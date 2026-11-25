@@ -33,6 +33,36 @@ interface Learner {
 }
 
 export default function Attendance() {
+  // Add print styles injection
+  useEffect(() => {
+    const styleEl = document.createElement('style');
+    styleEl.innerHTML = `
+      @media print {
+        body * {
+          visibility: hidden;
+        }
+        .printable-attendance-report, .printable-attendance-report * {
+          visibility: visible;
+        }
+        .printable-attendance-report {
+          position: absolute;
+          left: 0;
+          top: 0;
+          width: 100%;
+          background: white !important;
+          color: black !important;
+          padding: 20px;
+        }
+        .no-print {
+          display: none !important;
+        }
+      }
+    `;
+    document.head.appendChild(styleEl);
+    return () => {
+      document.head.removeChild(styleEl);
+    };
+  }, []);
   const [learners, setLearners] = useState<Learner[]>([]);
   const [grades, setGrades] = useState<string[]>([]);
   const [streams, setStreams] = useState<string[]>([]);
@@ -1003,9 +1033,21 @@ export default function Attendance() {
   };
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-6 pb-16 printable-attendance-report">
+      {/* Printable Report Header (Visible only on print or report export) */}
+      <div className="hidden print:block mb-6 text-center border-b pb-4">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Munyaka Primary & Junior School</h1>
+        <p className="text-sm font-medium text-slate-700">Official Learner Attendance & Roll Call Report</p>
+        <div className="flex justify-center gap-6 text-xs text-slate-600 mt-2">
+          <span>Academic Year: <b>{academicYearFilter}</b></span>
+          <span>Period: <b className="capitalize">{reportPeriod}</b></span>
+          <span>Date/Range: <b>{selectedDate}</b></span>
+          <span>Scope: <b>{getFilterBannerDescription()}</b></span>
+        </div>
+      </div>
+
       {/* Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-700 p-6 rounded-2xl text-white shadow-xl">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-700 p-6 rounded-2xl text-white shadow-xl no-print">
         <div>
           <div className="flex flex-wrap items-center gap-2 mb-1">
             <Badge variant="outline" className="bg-white/20 text-white border-white/30 text-xs px-2.5 py-0.5 whitespace-nowrap">
@@ -1170,7 +1212,16 @@ export default function Attendance() {
               variant="outline"
               className="bg-white/20 text-white border-white/30 hover:bg-white/30 gap-1.5 text-xs font-semibold"
             >
-              <Download className="w-3.5 h-3.5" /> Download Sheet
+              <Download className="w-3.5 h-3.5" /> Download CSV Sheet
+            </Button>
+            <Button
+              onClick={() => {
+                window.print();
+              }}
+              variant="outline"
+              className="bg-white/20 text-white border-white/30 hover:bg-white/30 gap-1.5 text-xs font-semibold"
+            >
+              <FileText className="w-3.5 h-3.5" /> Print / Save PDF
             </Button>
           </div>
 
