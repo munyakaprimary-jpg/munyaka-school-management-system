@@ -40,6 +40,10 @@ export default function Attendance() {
   const [selectedGrade, setSelectedGrade] = useState<string>('all');
   const [selectedStream, setSelectedStream] = useState<string>('all');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [academicYearFilter, setAcademicYearFilter] = useState<string>('All Years');
+  const [customStartDate, setCustomStartDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [customEndDate, setCustomEndDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [selectedTerm, setSelectedTerm] = useState<string>('Term 1');
   const [activeSession, setActiveSession] = useState<'morning' | 'afternoon'>('morning');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [bypassCutoff, setBypassCutoff] = useState<boolean>(() => {
