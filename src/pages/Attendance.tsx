@@ -634,7 +634,7 @@ export default function Attendance() {
   };
 
   const visibleLearners = getFilteredLearners ? getFilteredLearners() : learners;
-  const [reportPeriod, setReportPeriod] = useState<'daily' | 'weekly' | 'monthly'>('daily');
+  const [reportPeriod, setReportPeriod] = useState<string>('daily');
 
   const handleDownloadAttendanceReport = () => {
     const baseDate = selectedDate ? new Date(`${selectedDate}T00:00:00`) : new Date();
@@ -1076,16 +1076,95 @@ export default function Attendance() {
             </>
           )}
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Academic Year Filter */}
+            <select
+              value={academicYearFilter}
+              onChange={(e) => setAcademicYearFilter(e.target.value)}
+              className="bg-white/10 text-white border border-white/20 rounded-xl px-2.5 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-white/40 [&>option]:bg-slate-900 [&>option]:text-white"
+            >
+              <option value="All Years">All Years</option>
+              <option value="2025">2025</option>
+              <option value="2026">2026</option>
+            </select>
+
+            {/* Period / Scope Filter */}
             <select
               value={reportPeriod}
-              onChange={(e) => setReportPeriod(e.target.value as 'daily' | 'weekly' | 'monthly')}
+              onChange={(e) => setReportPeriod(e.target.value)}
               className="bg-white/10 text-white border border-white/20 rounded-xl px-2.5 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-white/40 [&>option]:bg-slate-900 [&>option]:text-white"
             >
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
               <option value="monthly">Monthly</option>
+              <option value="termly">Termly</option>
+              <option value="yearly">Yearly</option>
+              <option value="custom">Custom Date Range</option>
             </select>
+
+            {reportPeriod === 'daily' && (
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="bg-white/10 text-white border border-white/20 rounded-xl px-2 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-white/40"
+              />
+            )}
+
+            {reportPeriod === 'termly' && (
+              <select
+                value={selectedTerm}
+                onChange={(e) => setSelectedTerm(e.target.value)}
+                className="bg-white/10 text-white border border-white/20 rounded-xl px-2.5 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-white/40 [&>option]:bg-slate-900 [&>option]:text-white"
+              >
+                <option value="Term 1">Term 1</option>
+                <option value="Term 2">Term 2</option>
+                <option value="Term 3">Term 3</option>
+              </select>
+            )}
+
+            {reportPeriod === 'custom' && (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="date"
+                  value={customStartDate}
+                  onChange={(e) => setCustomStartDate(e.target.value)}
+                  className="bg-white/10 text-white border border-white/20 rounded-xl px-2 py-1.5 text-xs font-medium"
+                />
+                <span className="text-white text-xs">to</span>
+                <input
+                  type="date"
+                  value={customEndDate}
+                  onChange={(e) => setCustomEndDate(e.target.value)}
+                  className="bg-white/10 text-white border border-white/20 rounded-xl px-2 py-1.5 text-xs font-medium"
+                />
+              </div>
+            )}
+
+            {/* Grade Filter */}
+            <select
+              value={selectedGrade}
+              onChange={(e) => setSelectedGrade(e.target.value)}
+              className="bg-white/10 text-white border border-white/20 rounded-xl px-2.5 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-white/40 [&>option]:bg-slate-900 [&>option]:text-white"
+            >
+              <option value="all">All Grades</option>
+              {grades.map(g => (
+                <option key={g} value={g}>{g}</option>
+              ))}
+            </select>
+
+            {/* Stream Filter */}
+            <select
+              value={selectedStream}
+              onChange={(e) => setSelectedStream(e.target.value)}
+              className="bg-white/10 text-white border border-white/20 rounded-xl px-2.5 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-white/40 [&>option]:bg-slate-900 [&>option]:text-white"
+            >
+              <option value="all">All Streams</option>
+              {streams.map(s => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+
             <Button
               onClick={handleDownloadAttendanceReport}
               variant="outline"
