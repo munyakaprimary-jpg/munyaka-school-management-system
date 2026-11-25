@@ -667,7 +667,14 @@ export default function Attendance() {
   const [reportPeriod, setReportPeriod] = useState<string>('daily');
 
   const handleDownloadAttendanceReport = () => {
-    const baseDate = selectedDate ? new Date(`${selectedDate}T00:00:00`) : new Date();
+    // Normalize date helper
+    const parseIsoDate = (dStr: string) => {
+      if (!dStr) return null;
+      const clean = dStr.slice(0, 10);
+      const parsed = new Date(clean.includes('/') ? clean.split('/').reverse().join('-') : clean);
+      return isNaN(parsed.getTime()) ? null : parsed;
+    };
+
     const toIso = (d: Date) => {
       const y = d.getFullYear();
       const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -675,28 +682,53 @@ export default function Attendance() {
       return `${y}-${m}-${day}`;
     };
 
-    let startDateObj = new Date(baseDate);
-    let endDateObj = new Date(baseDate);
+    let startStr = selectedDate;
+    let endStr = selectedDate;
 
-    if (reportPeriod === 'weekly') {
+    const baseDate = parseIsoDate(selectedDate) || new Date();
+
+    if (reportPeriod === 'daily') {
+      startStr = toIso(baseDate);
+      endStr = startStr;
+    } else if (reportPeriod === 'weekly') {
       const dayOfWeek = baseDate.getDay();
       const diffToMon = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-      startDateObj = new Date(baseDate);
-      startDateObj.setDate(baseDate.getDate() + diffToMon);
-      endDateObj = new Date(startDateObj);
-      endDateObj.setDate(startDateObj.getDate() + 4);
+      const sObj = new Date(baseDate);
+      sObj.setDate(baseDate.getDate() + diffToMon);
+      const eObj = new Date(sObj);
+      eObj.setDate(sObj.getDate() + 4);
+      startStr = toIso(sObj);
+      endStr = toIso(eObj);
     } else if (reportPeriod === 'monthly') {
-      startDateObj = new Date(baseDate.getFullYear(), baseDate.getMonth(), 1);
-      endDateObj = new Date(baseDate.getFullYear(), baseDate.getMonth() + 1, 0);
+      const sObj = new Date(baseDate.getFullYear(), baseDate.getMonth(), 1);
+      const eObj = new Date(baseDate.getFullYear(), baseDate.getMonth() + 1, 0);
+      startStr = toIso(sObj);
+      endStr = toIso(eObj);
+    } else if (reportPeriod === 'termly') {
+      const y = baseDate.getFullYear();
+      if (selectedTerm === 'Term 1') {
+        startStr = `${y}-01-01`;
+        endStr = `${y}-04-30`;
+      } else if (selectedTerm === 'Term 2') {
+        startStr = `${y}-05-01`;
+        endStr = `${y}-08-31`;
+      } else {
+        startStr = `${y}-09-01`;
+        endStr = `${y}-12-31`;
+      }
+    } else if (reportPeriod === 'yearly') {
+      const y = baseDate.getFullYear();
+      startStr = `${y}-01-01`;
+      endStr = `${y}-12-31`;
+    } else if (reportPeriod === 'custom') {
+      startStr = customStartDate || toIso(baseDate);
+      endStr = customEndDate || toIso(baseDate);
     }
 
-    const startDateStr = toIso(startDateObj);
-    const endDateStr = toIso(endDateObj);
-    const academicYear = baseDate.getFullYear().toString();
-    const currentMonth = baseDate.getMonth() + 1;
-    const term = currentMonth <= 4 ? 'Term 1' : currentMonth <= 8 ? 'Term 2' : 'Term 3';
+    const academicYear = academicYearFilter !== 'All Years' ? academicYearFilter : baseDate.getFullYear().toString();
+    const term = selectedTerm || 'Term 1';
 
-    // 1. Gather all possible attendance and roll call records from localStorage
+    // Gather records matching active filters
     const allRecords: any[] = [];
     try {
       for (let i = 0; i < localStorage.length; i++) {
@@ -744,17 +776,10 @@ export default function Attendance() {
       stream: string;
       gradeStream: string;
       byDate: Record<string, DayMark>;
-      morningPresent: number;
-      afternoonPresent: number;
-      absent: number;
-      late: number;
-      excused: number;
-      totalMarkedSessions: number;
     };
 
     const learnerMap = new Map<string, LearnerSummary>();
 
-    // Normalize status without any 'P' fallback. Unmarked sessions remain '-'
     const normalizeStatus = (val: unknown): string => {
       if (!val) return '-';
       const s = String(val).trim().toUpperCase();
@@ -786,62 +811,54 @@ export default function Attendance() {
         stream,
         gradeStream,
         byDate: {},
-        morningPresent: 0,
-        afternoonPresent: 0,
-        absent: 0,
-        late: 0,
-        excused: 0,
-        totalMarkedSessions: 0,
       });
     }
 
-    // Populate from active component attendanceMap for selectedDate if present
+    // Populate from active attendanceMap if date is within range
     if (selectedDate && attendanceMap && Object.keys(attendanceMap).length > 0) {
-      for (const [id, markObj] of Object.entries(attendanceMap)) {
-        let entry = learnerMap.get(id);
-        if (!entry) {
-          const found = targetVisibleLearners.find(l => String(l.id || l.admissionNo || l.admissionNumber) === id);
-          if (found) {
-            const foundId = String(found.id || found.admissionNo || found.admissionNumber || id);
-            const grade = String(found.grade || found.classLevel || '');
-            const stream = String(found.stream || '');
-            entry = {
-              id: foundId,
-              academicYear,
-              term,
-              admissionNo: cleanAdmissionNo(found.admissionNo || found.admissionNumber || foundId),
-              name: found.name || found.fullName || found.learnerName || '',
-              grade,
-              stream,
-              gradeStream: `${grade} ${stream}`.trim(),
-              byDate: {},
-              morningPresent: 0,
-              afternoonPresent: 0,
-              absent: 0,
-              late: 0,
-              excused: 0,
-              totalMarkedSessions: 0,
-            };
-            learnerMap.set(foundId, entry);
+      if (selectedDate >= startStr && selectedDate <= endStr) {
+        for (const [id, markObj] of Object.entries(attendanceMap)) {
+          let entry = learnerMap.get(id);
+          if (!entry) {
+            const found = targetVisibleLearners.find(l => String(l.id || l.admissionNo || l.admissionNumber) === id);
+            if (found) {
+              const foundId = String(found.id || found.admissionNo || found.admissionNumber || id);
+              const grade = String(found.grade || found.classLevel || '');
+              const stream = String(found.stream || '');
+              entry = {
+                id: foundId,
+                academicYear,
+                term,
+                admissionNo: cleanAdmissionNo(found.admissionNo || found.admissionNumber || foundId),
+                name: found.name || found.fullName || found.learnerName || '',
+                grade,
+                stream,
+                gradeStream: `${grade} ${stream}`.trim(),
+                byDate: {},
+              };
+              learnerMap.set(foundId, entry);
+            }
           }
-        }
-        if (entry) {
-          const m = normalizeStatus(markObj.morning);
-          const a = normalizeStatus(markObj.afternoon);
-          const rem = markObj.remarks || '';
-
-          entry.byDate[selectedDate] = {
-            morning: m,
-            afternoon: a,
-            remarks: rem,
-          };
+          if (entry) {
+            const m = normalizeStatus(markObj.morning);
+            const a = normalizeStatus(markObj.afternoon);
+            const rem = markObj.remarks || '';
+            entry.byDate[selectedDate] = { morning: m, afternoon: a, remarks: rem };
+          }
         }
       }
     }
 
-    // Process all gathered records from storage and history
+    // Process all gathered records strictly within date & year range
     for (const rec of allRecords) {
       const recDate = String(rec.date || rec.key || '').slice(0, 10);
+      if (!recDate || recDate < startStr || recDate > endStr) continue;
+
+      if (academicYearFilter !== 'All Years') {
+        const recYear = recDate.slice(0, 4);
+        if (recYear !== academicYearFilter) continue;
+      }
+
       const studentsContainer = rec.students || rec.learners || rec.records || rec.marks || (typeof rec === 'object' && !rec.date ? rec : null);
 
       if (studentsContainer && typeof studentsContainer === 'object') {
@@ -858,7 +875,6 @@ export default function Attendance() {
             sVal.afternoonStatus ?? sVal.afternoon ?? sVal.pm ?? sVal.afternoon_status
           );
           const remarks = String(sVal.remarks || sVal.note || sVal.comment || '');
-          const targetDate = recDate || selectedDate;
 
           let entry = learnerMap.get(learnerId);
           if (!entry) {
@@ -888,57 +904,18 @@ export default function Attendance() {
               stream,
               gradeStream: `${grade} ${stream}`.trim(),
               byDate: {},
-              morningPresent: 0,
-              afternoonPresent: 0,
-              absent: 0,
-              late: 0,
-              excused: 0,
-              totalMarkedSessions: 0,
             };
             learnerMap.set(learnerId, entry);
           }
 
-          if (targetDate) {
-            const existingDay = entry.byDate[targetDate] || { morning: '-', afternoon: '-', remarks: '' };
-            entry.byDate[targetDate] = {
-              morning: mStatus !== '-' ? mStatus : existingDay.morning,
-              afternoon: aStatus !== '-' ? aStatus : existingDay.afternoon,
-              remarks: remarks || existingDay.remarks || '',
-            };
-          }
+          const existingDay = entry.byDate[recDate] || { morning: '-', afternoon: '-', remarks: '' };
+          entry.byDate[recDate] = {
+            morning: mStatus !== '-' ? mStatus : existingDay.morning,
+            afternoon: aStatus !== '-' ? aStatus : existingDay.afternoon,
+            remarks: remarks || existingDay.remarks || '',
+          };
         }
       }
-    }
-
-    // Compute strictly from actual marked records (never assuming P for unmarked sessions)
-    for (const [id, entry] of learnerMap.entries()) {
-      let mp = 0;
-      let ap = 0;
-      let ab = 0;
-      let lt = 0;
-      let ex = 0;
-      let markedCount = 0;
-
-      for (const [dKey, dm] of Object.entries(entry.byDate)) {
-        if (dm) {
-          if (dm.morning === 'P') { mp++; markedCount++; }
-          else if (dm.morning === 'A') { ab++; markedCount++; }
-          else if (dm.morning === 'L') { lt++; markedCount++; }
-          else if (dm.morning === 'E') { ex++; markedCount++; }
-
-          if (dm.afternoon === 'P') { ap++; markedCount++; }
-          else if (dm.afternoon === 'A') { ab++; markedCount++; }
-          else if (dm.afternoon === 'L') { lt++; markedCount++; }
-          else if (dm.afternoon === 'E') { ex++; markedCount++; }
-        }
-      }
-
-      entry.morningPresent = mp;
-      entry.afternoonPresent = ap;
-      entry.absent = ab;
-      entry.late = lt;
-      entry.excused = ex;
-      entry.totalMarkedSessions = markedCount;
     }
 
     const rows = Array.from(learnerMap.values()).filter(r => {
@@ -952,8 +929,6 @@ export default function Attendance() {
 
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
-    // Exact columns requested:
-    // Date, Academic Year, Term, Admission/Assessment No., Learner Name, Grade, Stream, Morning Status, Afternoon Status, and Remarks
     const headers = [
       'Date',
       'Academic Year',
@@ -970,15 +945,14 @@ export default function Attendance() {
     const csvRows: string[] = [headers.map(esc).join(',')];
 
     for (const r of rows) {
-      // Determine dates to output. If selectedDate has marks or if all byDate entries exist:
-      const datesToExport = Object.keys(r.byDate).length > 0 ? Object.keys(r.byDate).sort() : [selectedDate || toIso(new Date())];
+      const datesToExport = Object.keys(r.byDate).length > 0 ? Object.keys(r.byDate).sort() : [startStr];
       for (const dStr of datesToExport) {
         const dm = r.byDate[dStr] || { morning: '-', afternoon: '-', remarks: '' };
         csvRows.push(
           [
             dStr,
-            r.academicYear,
-            r.term,
+            academicYearFilter !== 'All Years' ? academicYearFilter : dStr.slice(0, 4),
+            term,
             r.admissionNo,
             r.name,
             r.grade,
@@ -998,7 +972,9 @@ export default function Attendance() {
     const a = document.createElement('a');
     const scopeSlug = (selectedGradeStream || 'All').replace(/[^a-zA-Z0-9_-]+/g, '_');
     a.href = url;
-    a.download = `Attendance_RollCall_${scopeSlug}_${selectedDate || toIso(new Date())}.csv`;
+    a.download = reportPeriod === 'daily' || startStr === endStr
+      ? `Munyaka_Attendance_${startStr}.csv`
+      : `Munyaka_Attendance_${startStr}_to_${endStr}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
