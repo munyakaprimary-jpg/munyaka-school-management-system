@@ -780,16 +780,17 @@ export default function Attendance() {
 
     const learnerMap = new Map<string, LearnerSummary>();
 
-    const normalizeStatus = (val: unknown): string => {
-      if (!val) return '-';
-      const s = String(val).trim().toUpperCase();
-      if (s === '-' || s === '—' || s === '' || s === 'NOT MARKED' || s === 'UNMARKED') return '-';
-      if (s.startsWith('P') || s === 'PRESENT') return 'P';
-      if (s.startsWith('A') || s === 'ABSENT') return 'A';
-      if (s.startsWith('L') || s === 'LATE') return 'L';
-      if (s.startsWith('E') || s === 'EXCUSED') return 'E';
-      return '-';
-    };
+  // Normalize status without any 'P' fallback. Unmarked sessions remain '-'
+  const normalizeStatus = (val: unknown): string => {
+    if (val === undefined || val === null || val === '') return '-';
+    const s = String(val).trim().toUpperCase();
+    if (s === '-' || s === '—' || s === '' || s === 'NOT MARKED' || s === 'UNMARKED') return '-';
+    if (s.startsWith('P') || s === 'PRESENT') return 'P';
+    if (s.startsWith('A') || s === 'ABSENT') return 'A';
+    if (s.startsWith('L') || s === 'LATE') return 'L';
+    if (s.startsWith('E') || s === 'EXCUSED') return 'E';
+    return '-';
+  };
 
     const targetVisibleLearners = visibleLearners && visibleLearners.length > 0 ? visibleLearners : learners;
 
