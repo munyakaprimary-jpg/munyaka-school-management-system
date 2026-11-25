@@ -3,6 +3,8 @@ import { getStudents } from '@/services/persistentStore';
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
 import { Search, UserCheck, Eye, Download, MessageSquare, Calendar, Layers } from 'lucide-react';
 import { showSuccess, showError } from '@/utils/toast';
+import { db } from "@/config/firebase";
+import { collection, query, orderBy, onSnapshot } from "firebase/firestore";
 
 const GRADES = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8'];
 const STREAMS = ['Green', 'Blue', 'Red', 'Gold', 'East', 'West', 'All'];
