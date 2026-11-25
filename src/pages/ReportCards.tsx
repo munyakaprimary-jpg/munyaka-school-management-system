@@ -49,6 +49,9 @@ export default function ReportCards() {
   const [academicYear, setAcademicYear] = useState('2026');
   const [term, setTerm] = useState('Term 3');
 
+  // Stored students from persistentStore
+  const [allStudents, setAllStudents] = useState<Learner[]>([]);
+
   // Read grades & streams configuration (synchronous localStorage read + fallback)
   const gradesConfig = useMemo(() => {
     try {
@@ -167,9 +170,6 @@ export default function ReportCards() {
   }, []);
 
   const [examType, setExamType] = useState<string>(() => examTypesList[0] || 'End Term Assessment');
-  
-  // Stored students from persistentStore
-  const [allStudents, setAllStudents] = useState<Learner[]>([]);
   
   // Search & Selected Student State
   const [searchTerm, setSearchTerm] = useState('');
