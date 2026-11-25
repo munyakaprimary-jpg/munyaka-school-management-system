@@ -661,20 +661,37 @@ const Assessments = () => {
       let clean = value.replace(/[^0-9]/g, "");
       if (clean !== "" && parseInt(clean, 10) > 100) clean = "100";
   
-      setMarksMatrix(prev => {
-        const updated = {
-          ...prev,
-          [studentId]: {
-            ...(prev[studentId] || {}),
-            [subj]: clean
-          }
-        };
-  
-        // 3. History Preservation & Merging: Save into specific targetKey
-        try {
+      // Update local state immediately without blocking heavy sync on every single keystroke
+      setMarksMatrix(prev => ({
+        ...prev,
+        [studentId]: {
+          ...(prev[studentId] || {}),
+          [subj]: clean
+        }
+      }));
+
+      setShowSavedBadge(true);
+      setTimeout(() => setShowSavedBadge(false), 2000);
+    }, []);
+
+    // Debounced or onBlur sync for heavy localStorage and result saves
+    const handleMarkBlur = useCallback((studentId: string, subj: string, value: string) => {
+      let clean = value.replace(/[^0-9]/g, "");
+      if (clean !== "" && parseInt(clean, 10) > 100) clean = "100";
+
+      try {
+        setMarksMatrix(prev => {
+          const updated = {
+            ...prev,
+            [studentId]: {
+              ...(prev[studentId] || {}),
+              [subj]: clean
+            }
+          };
+
           localStorage.setItem(targetKey, JSON.stringify(updated));
           notifyDataChanged(targetKey);
-  
+
           const existingMasterStr = localStorage.getItem("munyaka_assessment_scores");
           let masterObj: Record<string, any> = {};
           if (existingMasterStr) {
@@ -687,8 +704,7 @@ const Assessments = () => {
           masterObj[targetKey] = updated;
           localStorage.setItem("munyaka_assessment_scores", JSON.stringify(masterObj));
           notifyDataChanged("munyaka_assessment_scores");
-  
-          // Also write an AssessmentResult record linked to student/class/subject/term
+
           if (clean !== "") {
             const score = parseInt(clean, 10);
             if (!isNaN(score)) {
@@ -696,34 +712,30 @@ const Assessments = () => {
                 (s) => (s.id || s.admissionNumber) === studentId
               );
               if (student) {
-                              saveTeacherInputResult(score, {
-                                studentId,
-                                studentName: student.name,
-                                classId: student.grade || student.gradeLevel || currentGrade,
-                                className: student.grade || student.gradeLevel || currentGrade,
-                                stream: student.stream || student.classStream,
-                              }, {
-                                academicYear,
-                                term,
-                                examType,
-                                subjectId: subj,
-                                subjectName: subj,
-                                assessmentTitle: `${subj} – ${examType}`,
-                                maxScore: maxMarks,
-                              });
-                            }
+                saveTeacherInputResult(score, {
+                  studentId,
+                  studentName: student.name,
+                  classId: student.grade || student.gradeLevel || currentGrade,
+                  className: student.grade || student.gradeLevel || currentGrade,
+                  stream: student.stream || student.classStream,
+                }, {
+                  academicYear,
+                  term,
+                  examType,
+                  subjectId: subj,
+                  subjectName: subj,
+                  assessmentTitle: `${subj} – ${examType}`,
+                  maxScore: maxMarks,
+                });
+              }
             }
           }
-        } catch (e) {
-          console.error("Autosave/History preservation error:", e);
-        }
-  
-        return updated;
-      });
-  
-      setShowSavedBadge(true);
-      setTimeout(() => setShowSavedBadge(false), 2000);
-    }, [targetKey, filteredStudents, academicYear, term, examType, currentGrade]);
+          return updated;
+        });
+      } catch (e) {
+        console.error("Autosave/History preservation error:", e);
+      }
+    }, [targetKey, filteredStudents, academicYear, term, examType, currentGrade, maxMarks]);
 
   // Calculations for Totals, Subject Totals, Subject MSS, Class Average
   const studentTotals = useMemo(() => {
