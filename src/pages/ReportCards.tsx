@@ -10,7 +10,7 @@ const GRADES = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade
 const STREAMS = ['Green', 'Blue', 'Red', 'Gold', 'East', 'West', 'All'];
 const ACADEMIC_YEARS = ['2026', '2025', '2024'];
 const TERMS = ['Term 1', 'Term 2', 'Term 3'];
-const DEFAULT_EXAM_TYPES = ['End Term Assessment', 'Mid Term Assessment', 'Opener Assessment'];
+const EXAM_TYPES = ['End Term Assessment', 'Mid Term Assessment', 'Opener Assessment'];
 
 const SUBJECTS_BY_CATEGORY: Record<string, string[]> = {
   'PP': ['Language Activities', 'Mathematical Activities', 'Environmental Activities', 'Psychomotor & Creative', 'Religious Education'],
@@ -45,7 +45,67 @@ export default function ReportCards() {
   const [selectedStream, setSelectedStream] = useState('Green');
   const [academicYear, setAcademicYear] = useState('2026');
   const [term, setTerm] = useState('Term 1');
-  const [examType, setExamType] = useState('End Term Assessment');
+
+  const [examTypesList, setExamTypesList] = useState<string[]>(() => {
+    try {
+      const stored = localStorage.getItem("munyaka_exam_types");
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((et: any) => et.title || et.name || et.code || String(et));
+        }
+      }
+    } catch (e) {
+      console.error("Error loading munyaka_exam_types in ReportCards:", e);
+    }
+    return EXAM_TYPES;
+  });
+
+  // Subscribe to Firestore exam_types and localStorage updates
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+    try {
+      const q = query(collection(db, "exam_types"), orderBy("createdAt", "desc"));
+      unsubscribe = onSnapshot(q, (snapshot) => {
+        const fetched: string[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data();
+          const title = data.title || data.name || data.code || docSnap.id;
+          if (title && !fetched.includes(title)) {
+            fetched.push(title);
+          }
+        });
+        if (fetched.length > 0) {
+          setExamTypesList(fetched);
+          try {
+            localStorage.setItem("munyaka_exam_types", JSON.stringify(fetched.map(t => ({ title: t, name: t }))));
+          } catch {}
+        }
+      }, () => {});
+    } catch {}
+
+    const handleStorage = () => {
+      try {
+        const stored = localStorage.getItem("munyaka_exam_types");
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const mapped = parsed.map((et: any) => et.title || et.name || et.code || String(et));
+            setExamTypesList(mapped);
+          }
+        }
+      } catch {}
+    };
+    window.addEventListener("storage", handleStorage);
+    window.addEventListener("munyaka:data-changed", handleStorage);
+    return () => {
+      if (unsubscribe) unsubscribe();
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("munyaka:data-changed", handleStorage);
+    };
+  }, []);
+
+  const [examType, setExamType] = useState<string>(() => examTypesList[0] || 'End Term Assessment');
   
   // Stored students from persistentStore
   const [allStudents, setAllStudents] = useState<Learner[]>([]);
