@@ -251,6 +251,7 @@ const Assessments = () => {
   const [marksMatrix, setMarksMatrix] = useState<Record<string, Record<string, string>>>({});
   const [isSaving, setIsSaving] = useState(false);
   const [showSavedBadge, setShowSavedBadge] = useState(false);
+  const [isEditingMarks, setIsEditingMarks] = useState<boolean>(false);
 
   // Load system settings for default academic year and active term on mount and setup sync effect
   useEffect(() => {
@@ -634,6 +635,8 @@ const Assessments = () => {
 
       // 3. Ensure ALL filtered students have entries (blank if no saved marks)
       const completeData: Record<string, Record<string, string>> = {};
+      let hasAnyMarks = false;
+
       filteredStudents.forEach(student => {
         const studentId = student.id || student.admissionNumber;
         // Start with blank entries for all subjects
@@ -641,14 +644,23 @@ const Assessments = () => {
         allTierSubjects.forEach(subj => {
           blankEntries[subj] = "";
         });
-        // Merge with any saved marks
-        completeData[studentId] = { ...blankEntries, ...(loadedData[studentId] || {}) };
+        const studentLoaded = loadedData[studentId] || {};
+        // Check if any mark is non-empty
+        Object.values(studentLoaded).forEach(v => {
+          if (v !== undefined && String(v).trim() !== "") {
+            hasAnyMarks = true;
+          }
+        });
+        completeData[studentId] = { ...blankEntries, ...studentLoaded };
       });
 
       setMarksMatrix(completeData);
+      // Auto-lock into Read-Only mode if marks already exist, otherwise open in edit mode if no marks exist
+      setIsEditingMarks(!hasAnyMarks);
     } catch (e) {
       console.error("Error loading marks for targetKey:", e);
       setMarksMatrix({});
+      setIsEditingMarks(true);
     }
   }, [targetKey, filteredStudents, allTierSubjects]);
 
@@ -912,7 +924,8 @@ const Assessments = () => {
           .catch(() => {});
   
         setIsSaving(false);
-        showSuccess("All marks successfully saved!");
+        setIsEditingMarks(false); // Automatically lock into Read-Only mode after saving
+        showSuccess("All marks successfully saved & locked in Read-Only mode!");
       } catch (e) {
         setIsSaving(false);
         showError("Error saving marks: " + (e instanceof Error ? e.message : String(e)));
@@ -1096,6 +1109,21 @@ ${filteredStudents.length} learner(s) included.
           >
             <ClipboardCheck size={16} /> {historyMode ? "Back to Live" : "View Marks History"}
           </Button>
+
+          <Button
+            variant={isEditingMarks ? "default" : "secondary"}
+            className={cn(
+              "flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold rounded-lg shadow-sm transition-colors h-11",
+              isEditingMarks ? "bg-amber-600 hover:bg-amber-700 text-white" : "bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200"
+            )}
+            onClick={() => setIsEditingMarks(!isEditingMarks)}
+            disabled={isLocked}
+          >
+            {isEditingMarks ? <CheckCircle2 size={16} /> : <Save size={16} />}
+            {isEditingMarks ? "Lock (Read-Only)" : "Edit Marks"}
+            {!isEditingMarks && <span className="ml-1 text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">Locked</span>}
+          </Button>
+
           <Button
             variant="outline"
             className="flex items-center justify-center gap-2 px-3 py-2 bg-white border border-gray-200 text-gray-700 text-xs font-medium rounded-lg shadow-sm hover:bg-gray-50 transition-colors h-11"
@@ -1113,11 +1141,11 @@ ${filteredStudents.length} learner(s) included.
             {pdfExport.isDownloading ? <Loader2 className="animate-spin" size={16} /> : <FileText size={16} />} Download PDF
           </Button>
           <Button
-            className="flex items-center justify-center gap-2 px-3 py-2 bg-green-600 hover:bg-green-700 text-white text-xs font-medium rounded-lg shadow-sm transition-colors h-11 disabled:opacity-50"
+            className="flex items-center justify-center gap-2 col-span-2 px-3 py-2 bg-green-600 hover:bg-green-700 text-white text-xs font-medium rounded-lg shadow-sm transition-colors h-11 disabled:opacity-50"
             onClick={handleSaveAll}
             disabled={isSaving || isLocked}
           >
-            {isSaving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />} Save All Marks
+            {isSaving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />} Save All Marks & Lock
           </Button>
         </div>
       </div>
@@ -1356,24 +1384,34 @@ ${filteredStudents.length} learner(s) included.
                           </p>
                         </td>
 
-                        {activeSubjects.map(subj => (
-                          <td key={subj} className="px-2 py-3 border-r text-center min-w-[100px] max-w-[140px]">
-                            <Input
-                              type="number"
-                              min="0"
-                              max="100"
-                              value={studentMarks[subj] !== undefined ? studentMarks[subj] : ""}
-                              onChange={e => handleMarkChange(studentId, subj, e.target.value)}
-                              disabled={inputDisabled}
-                              readOnly={inputDisabled}
-                              placeholder="—"
-                              className={cn(
-                                "w-16 sm:w-20 h-10 mx-auto text-center font-black text-sm rounded-lg bg-slate-50 border-none focus:bg-white focus:ring-2 ring-indigo-100 transition-all",
-                                inputDisabled && "opacity-60 cursor-not-allowed bg-slate-100 text-slate-500"
+                        {activeSubjects.map(subj => {
+                          const val = studentMarks[subj];
+                          const hasVal = val !== undefined && String(val).trim() !== "";
+                          return (
+                            <td key={subj} className="px-2 py-3 border-r text-center min-w-[100px] max-w-[140px]">
+                              {isEditingMarks && !inputDisabled ? (
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  max="100"
+                                  value={val !== undefined ? val : ""}
+                                  onChange={e => handleMarkChange(studentId, subj, e.target.value)}
+                                  onBlur={e => handleMarkBlur(studentId, subj, e.target.value)}
+                                  onWheel={(e) => e.currentTarget.blur()}
+                                  placeholder="—"
+                                  className="w-16 sm:w-20 h-10 mx-auto text-center font-black text-sm rounded-lg bg-slate-50 border-none focus:bg-white focus:ring-2 ring-indigo-100 transition-all"
+                                />
+                              ) : (
+                                <div className={cn(
+                                  "w-16 sm:w-20 h-10 mx-auto flex items-center justify-center font-black text-sm rounded-lg",
+                                  hasVal ? "bg-indigo-50/70 text-indigo-900 border border-indigo-100/60" : "bg-slate-50 text-slate-400"
+                                )}>
+                                  {hasVal ? val : "—"}
+                                </div>
                               )}
-                            />
-                          </td>
-                        ))}
+                            </td>
+                          );
+                        })}
 
                         <td className="bg-indigo-50/60 px-4 py-3 text-center font-black text-sm text-indigo-600 min-w-[100px] border-l">
                           {hasMarks ? totalMarks : "—"}
