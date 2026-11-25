@@ -370,17 +370,6 @@ export default function Attendance() {
     }
   };
 
-      const sortedGrades = Array.from(gradeSet).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-      const sortedStreams = Array.from(streamSet).sort();
-
-      setGrades(sortedGrades);
-      setStreams(sortedStreams);
-    } catch (err) {
-      console.error('Failed to load master learners directory:', err);
-      toast.error('Failed to load registered learners from master directory.');
-    }
-  };
-
   const loadRollCallRecords = async () => {
     try {
       // Load both localStorage and Firestore if available without overwriting past years
@@ -713,6 +702,113 @@ export default function Attendance() {
 
   const visibleLearners = getFilteredLearners ? getFilteredLearners() : learners;
   const [reportPeriod, setReportPeriod] = useState<'daily' | 'weekly' | 'monthly'>('daily');
+
+  const handlePrintPdfReport = () => {
+    // Open a clean formatted A4 school report view and trigger window.print()
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      toast.error('Popup blocked. Please allow popups to print or save PDF reports.');
+      return;
+    }
+
+    const schoolHeader = 'MUNYAKA PRIMARY & JUNIOR SCHOOL';
+    const schoolMotto = 'Education for Excellence & Integrity';
+    const dateStr = selectedDate || new Date().toISOString().slice(0, 10);
+    const scopeStr = selectedGrade !== 'all' ? `${selectedGrade} ${selectedStream !== 'all' ? selectedStream : 'All Streams'}` : 'Whole School';
+    
+    const targetList = filteredLearners && filteredLearners.length > 0 ? filteredLearners : learners;
+    
+    const rowsHtml = targetList.map((l, idx) => {
+      const id = l.id || l.admissionNo || l.admissionNumber || '';
+      const adm = cleanAdmissionNo(l.admissionNo || l.admissionNumber || id);
+      const name = l.name || l.fullName || l.learnerName || '';
+      const gradeStream = `${l.grade || l.classLevel || ''} ${l.stream || ''}`.trim();
+      const mark = attendanceMap[id] || { morning: 'Present', afternoon: 'Present', remarks: '' };
+
+      return `
+        <tr>
+          <td style="text-align: center; padding: 6px; border: 1px solid #cbd5e1; font-size: 11px;">${idx + 1}</td>
+          <td style="padding: 6px; border: 1px solid #cbd5e1; font-family: monospace; font-size: 11px;">${adm}</td>
+          <td style="padding: 6px; border: 1px solid #cbd5e1; font-weight: 600; font-size: 11px;">${name}</td>
+          <td style="padding: 6px; border: 1px solid #cbd5e1; font-size: 11px;">${gradeStream}</td>
+          <td style="text-align: center; padding: 6px; border: 1px solid #cbd5e1; font-weight: bold; font-size: 11px; color: ${mark.morning === 'Present' ? '#047857' : mark.morning === 'Absent' ? '#b91c1c' : '#b45309'};">${mark.morning || 'Present'}</td>
+          <td style="text-align: center; padding: 6px; border: 1px solid #cbd5e1; font-weight: bold; font-size: 11px; color: ${mark.afternoon === 'Present' ? '#047857' : mark.afternoon === 'Absent' ? '#b91c1c' : '#b45309'};">${mark.afternoon || 'Present'}</td>
+          <td style="padding: 6px; border: 1px solid #cbd5e1; font-size: 11px; color: #64748b;">${mark.remarks || '—'}</td>
+        </tr>
+      `;
+    }).join('');
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Attendance Report - ${dateStr} - ${scopeStr}</title>
+          <style>
+            @page { size: A4 portrait; margin: 15mm; }
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1e293b; margin: 0; padding: 20px; background: #ffffff; }
+            .header { text-align: center; border-bottom: 3px double #047857; padding-bottom: 12px; margin-bottom: 20px; }
+            .header h1 { font-size: 22px; font-weight: 900; color: #047857; margin: 0 0 4px 0; letter-spacing: 0.5px; }
+            .header p { font-size: 12px; color: #475569; margin: 2px 0; }
+            .meta-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; display: flex; justify-content: space-between; font-size: 12px; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 30px; }
+            th { background: #047857; color: #ffffff; font-size: 11px; text-transform: uppercase; padding: 8px 6px; border: 1px solid #047857; text-align: left; }
+            th.center, td.center { text-align: center; }
+            .signatures { margin-top: 40px; display: flex; justify-content: space-between; font-size: 12px; page-break-inside: avoid; }
+            .sig-line { border-top: 1px solid #0f172a; width: 220px; padding-top: 6px; text-align: center; font-weight: 600; }
+            @media print {
+              .no-print { display: none !important; }
+            }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <h1>${schoolHeader}</h1>
+            <p>${schoolMotto}</p>
+            <p style="font-weight: bold; color: #0f172a; margin-top: 6px;">OFFICIAL DUAL-SESSION ATTENDANCE & ROLL CALL SHEET</p>
+          </div>
+
+          <div class="meta-box">
+            <div><strong>Date:</strong> ${dateStr}</div>
+            <div><strong>Scope / Class:</strong> ${scopeStr}</div>
+            <div><strong>Total Learners:</strong> ${targetList.length}</div>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 35px; text-align: center;">#</th>
+                <th>Admission No.</th>
+                <th>Learner Name</th>
+                <th>Grade & Stream</th>
+                <th style="text-align: center;">Morning</th>
+                <th style="text-align: center;">Afternoon</th>
+                <th>Remarks</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+            </tbody>
+          </table>
+
+          <div class="signatures">
+            <div>
+              <div class="sig-line">Class Teacher / Marker Signature</div>
+            </div>
+            <div>
+              <div class="sig-line">Head Teacher Stamp & Signature</div>
+            </div>
+          </div>
+
+          <script>
+            window.onload = function() {
+              window.print();
+            };
+          </script>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+  };
 
   const handleDownloadAttendanceReport = () => {
     const baseDate = selectedDate ? new Date(`${selectedDate}T00:00:00`) : new Date();
