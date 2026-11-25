@@ -41,10 +41,71 @@ interface Learner {
 }
 
 export default function ReportCards() {
+  const [students, setStudents] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedGrade, setSelectedGrade] = useState('All');
   const [selectedStream, setSelectedStream] = useState('All');
   const [academicYear, setAcademicYear] = useState('2026');
   const [term, setTerm] = useState('Term 3');
+
+  // Read grades & streams configuration (synchronous localStorage read + fallback)
+  const gradesConfig = useMemo(() => {
+    try {
+      return readGradesAndStreams();
+    } catch {
+      return { grades: [], streams: [], gradeStreamMap: {} };
+    }
+  }, []);
+
+  // Compute available grades from config and students
+  const availableGrades = useMemo(() => {
+    const gradeSet = new Set<string>();
+    if (gradesConfig.grades && gradesConfig.grades.length > 0) {
+      gradesConfig.grades.forEach((g: any) => {
+        const name = typeof g === 'string' ? g : g.name;
+        if (name) gradeSet.add(name);
+      });
+    }
+    allStudents.forEach(s => {
+      if (s.grade) gradeSet.add(s.grade);
+    });
+    const list = Array.from(gradeSet);
+    return list.length > 0 ? list : FALLBACK_GRADES;
+  }, [gradesConfig, allStudents]);
+
+  // Compute available streams for the selected grade (plus "All")
+  const availableStreams = useMemo(() => {
+    let streams: string[] = [];
+    if (selectedGrade === 'All') {
+      if (gradesConfig.streams && gradesConfig.streams.length > 0) {
+        streams = [...gradesConfig.streams];
+      } else {
+        const sSet = new Set<string>();
+        allStudents.forEach(s => { if (s.stream) sSet.add(s.stream); });
+        streams = Array.from(sSet);
+      }
+    } else {
+      const gradeStreams = getStreamsForGrade(selectedGrade, gradesConfig);
+      if (gradeStreams && gradeStreams.length > 0) {
+        streams = gradeStreams;
+      } else {
+        const sSet = new Set<string>();
+        allStudents.filter(s => s.grade === selectedGrade).forEach(s => {
+          if (s.stream) sSet.add(s.stream);
+        });
+        streams = Array.from(sSet);
+      }
+    }
+    return ['All', ...(streams.length > 0 ? streams : ['Green', 'Blue', 'Red'])];
+  }, [selectedGrade, gradesConfig, allStudents]);
+
+  // Auto-select first valid stream when grade changes so dropdown never gets stuck
+  useEffect(() => {
+    if (availableStreams.length > 0 && !availableStreams.includes(selectedStream)) {
+      setSelectedStream('All');
+    }
+  }, [selectedGrade, availableStreams]);
 
   const [examTypesList, setExamTypesList] = useState<string[]>(() => {
     try {
@@ -519,25 +580,26 @@ export default function ReportCards() {
           <div className="grid grid-cols-2 gap-3 pt-1">
             <div>
               <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Grade</label>
-              <select 
-                value={selectedGrade} 
-                onChange={(e) => setSelectedGrade(e.target.value)} 
+              <select
+                value={selectedGrade}
+                onChange={(e) => setSelectedGrade(e.target.value)}
                 className="w-full p-2.5 border rounded-xl bg-white text-slate-800 font-medium text-sm outline-none focus:ring-2 focus:ring-blue-500"
               >
-                {GRADES.map(g => (
+                <option value="All">All Grades</option>
+                {availableGrades.map(g => (
                   <option key={g} value={g}>{g}</option>
                 ))}
               </select>
             </div>
             <div>
               <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">Stream</label>
-              <select 
-                value={selectedStream} 
-                onChange={(e) => setSelectedStream(e.target.value)} 
+              <select
+                value={selectedStream}
+                onChange={(e) => setSelectedStream(e.target.value)}
                 className="w-full p-2.5 border rounded-xl bg-white text-slate-800 font-medium text-sm outline-none focus:ring-2 focus:ring-blue-500"
               >
-                {STREAMS.map(s => (
-                  <option key={s} value={s}>{s}</option>
+                {availableStreams.map(s => (
+                  <option key={s} value={s}>{s === 'All' ? 'All Streams' : s}</option>
                 ))}
               </select>
             </div>
