@@ -5,9 +5,9 @@ import { Search, UserCheck, Eye, Download, MessageSquare, Calendar, Layers } fro
 import { showSuccess, showError } from '@/utils/toast';
 import { db } from "@/config/firebase";
 import { collection, query, orderBy, onSnapshot } from "firebase/firestore";
+import { readGradesAndStreams, getStreamsForGrade } from "@/services/gradesStreamsConfig";
 
-const GRADES = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8'];
-const STREAMS = ['Green', 'Blue', 'Red', 'Gold', 'East', 'West', 'All'];
+const FALLBACK_GRADES = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8'];
 const ACADEMIC_YEARS = ['2026', '2025', '2024'];
 const TERMS = ['Term 1', 'Term 2', 'Term 3'];
 const EXAM_TYPES = ['End Term Assessment', 'Mid Term Assessment', 'Opener Assessment'];
@@ -41,10 +41,10 @@ interface Learner {
 }
 
 export default function ReportCards() {
-  const [selectedGrade, setSelectedGrade] = useState('Grade 6');
-  const [selectedStream, setSelectedStream] = useState('Green');
+  const [selectedGrade, setSelectedGrade] = useState('All');
+  const [selectedStream, setSelectedStream] = useState('All');
   const [academicYear, setAcademicYear] = useState('2026');
-  const [term, setTerm] = useState('Term 1');
+  const [term, setTerm] = useState('Term 3');
 
   const [examTypesList, setExamTypesList] = useState<string[]>(() => {
     try {
