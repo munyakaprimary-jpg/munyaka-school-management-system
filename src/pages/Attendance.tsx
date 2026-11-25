@@ -82,7 +82,6 @@ export default function Attendance() {
   const [attendanceMap, setAttendanceMap] = useState<Record<string, { morning: string; afternoon: string; remarks: string }>>({});
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
-  const [historicalRecords, setHistoricalRecords] = useState<any[]>([]);
 
   // Per-session submission / lock states per date & session
   const [sessionSubmittedData, setSessionSubmittedData] = useState<Record<string, { morning: boolean; afternoon: boolean }>>(() => {
