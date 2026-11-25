@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   Users, CheckCircle2, XCircle, Clock, AlertCircle, Save, Calendar,
   Filter, Search, RefreshCw, ShieldCheck, Unlock, Lock, CheckSquare,
-  FileText, Download, Award, ChevronDown, Sparkles
+  FileText, Download, Award, ChevronDown, Sparkles, History, CalendarRange
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -40,6 +40,11 @@ export default function Attendance() {
   const [selectedGrade, setSelectedGrade] = useState<string>('all');
   const [selectedStream, setSelectedStream] = useState<string>('all');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [selectedMonthTerm, setSelectedMonthTerm] = useState<string>('all');
+  const [selectedAcademicYear, setSelectedAcademicYear] = useState<string>('all');
+  const [viewMode, setViewMode] = useState<'single' | 'month' | 'range' | 'all'>('single');
+  const [dateRangeStart, setDateRangeStart] = useState<string>('');
+  const [dateRangeEnd, setDateRangeEnd] = useState<string>('');
   const [activeSession, setActiveSession] = useState<'morning' | 'afternoon'>('morning');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [bypassCutoff, setBypassCutoff] = useState<boolean>(() => {
@@ -70,9 +75,10 @@ export default function Attendance() {
   });
   
   const [attendanceMap, setAttendanceMap] = useState<Record<string, { morning: string; afternoon: string; remarks: string }>>({});
-  const [isSaving, setIsSaving] = useState<boolean>(false);
-  const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
-  const [historicalRecords, setHistoricalRecords] = useState<any[]>([]);
+    const [isSaving, setIsSaving] = useState<boolean>(false);
+    const [savedSuccess, setSavedSuccess] = useState<boolean>(false);
+    const [historicalRecords, setHistoricalRecords] = useState<any[]>([]);
+    const [filteredHistoricalRecords, setFilteredHistoricalRecords] = useState<any[]>([]);
 
   // Per-session submission / lock states per date & session
   const [sessionSubmittedData, setSessionSubmittedData] = useState<Record<string, { morning: boolean; afternoon: boolean }>>(() => {
@@ -271,7 +277,7 @@ export default function Attendance() {
     if (learners.length > 0) {
       loadRollCallRecords();
     }
-  }, [selectedDate, selectedGrade, selectedStream, learners]);
+  }, [selectedDate, selectedGrade, selectedStream, selectedAcademicYear, selectedMonthTerm, viewMode, dateRangeStart, dateRangeEnd, learners]);
 
   const loadMasterLearners = () => {
     try {
@@ -360,43 +366,94 @@ export default function Attendance() {
     }
   };
 
-  const loadRollCallRecords = () => {
-    try {
-      const rawRollCalls = localStorage.getItem('roll_call_records') || localStorage.getItem('munyaka_attendance_records') || '{}';
-      const parsedRollCalls = JSON.parse(rawRollCalls);
-      
-      if (Array.isArray(parsedRollCalls)) {
-        setHistoricalRecords(parsedRollCalls);
-      } else if (typeof parsedRollCalls === 'object' && parsedRollCalls !== null) {
-        const list = Object.entries(parsedRollCalls).map(([key, val]: [string, any]) => ({
-          key,
-          ...val
-        }));
-        setHistoricalRecords(list);
-      }
-
-      const activeKey = `${selectedDate}_${selectedGrade}_${selectedStream}`;
-      const existingRecord = parsedRollCalls[activeKey] || parsedRollCalls[`${selectedGrade}_${selectedStream}_${selectedDate}`];
-
-      const initialMap: Record<string, { morning: string | null; afternoon: string | null; remarks: string }> = {};
-      const targetLearners = getFilteredLearners();
-
-      targetLearners.forEach((learner) => {
-        const id = learner.id || learner.admissionNo || learner.admissionNumber || Math.random().toString();
-        const studentRecord = existingRecord?.students?.[id] || existingRecord?.learners?.[id];
+  // Helper to filter records by year/month/date range
+    const filterRecordsByDate = (records: any[], year: string, month: string, viewMode: string, dateRangeStart: string, dateRangeEnd: string, selectedDate: string) => {
+      return records.filter(rec => {
+        const recDate = String(rec.date || rec.key || '').slice(0, 10);
+        if (!recDate) return false;
         
-        initialMap[id] = {
-          morning: studentRecord?.morning !== undefined ? studentRecord.morning : (studentRecord?.status !== undefined ? studentRecord.status : null),
-          afternoon: studentRecord?.afternoon !== undefined ? studentRecord.afternoon : null,
-          remarks: studentRecord?.remarks || ''
-        };
+        const recYear = recDate.slice(0, 4);
+        const recMonth = recDate.slice(5, 7);
+        
+        // Year filter
+        if (year !== 'all' && recYear !== year) return false;
+        
+        // Month filter
+        if (month !== 'all' && recMonth !== month) return false;
+        
+        // View mode specific filters
+        if (viewMode === 'single') {
+          return recDate === selectedDate;
+        } else if (viewMode === 'month') {
+          // Already filtered by year/month above
+          return true;
+        } else if (viewMode === 'range') {
+          if (dateRangeStart && recDate < dateRangeStart) return false;
+          if (dateRangeEnd && recDate > dateRangeEnd) return false;
+          return true;
+        } else if (viewMode === 'all') {
+          return true;
+        }
+        
+        return true;
       });
-
-      setAttendanceMap(initialMap);
-    } catch (e) {
-      console.error('Error loading roll call records:', e);
-    }
-  };
+    };
+  
+    const loadRollCallRecords = () => {
+      try {
+        const rawRollCalls = localStorage.getItem('roll_call_records') || localStorage.getItem('munyaka_attendance_records') || '{}';
+        const parsedRollCalls = JSON.parse(rawRollCalls);
+        
+        let allRecords: any[] = [];
+        if (Array.isArray(parsedRollCalls)) {
+          allRecords = parsedRollCalls;
+        } else if (typeof parsedRollCalls === 'object' && parsedRollCalls !== null) {
+          allRecords = Object.entries(parsedRollCalls).map(([key, val]: [string, any]) => ({
+            key,
+            ...val
+          }));
+        }
+        
+        // Store ALL historical records (unfiltered) for reference
+        setHistoricalRecords(allRecords);
+        
+        // Filter records based on current view mode and filters
+        const filteredRecords = filterRecordsByDate(
+          allRecords,
+          selectedAcademicYear,
+          selectedMonthTerm,
+          viewMode,
+          dateRangeStart,
+          dateRangeEnd,
+          selectedDate
+        );
+  
+        // For the active table view, still use the selectedDate record for marking attendance
+        const activeKey = `${selectedDate}_${selectedGrade}_${selectedStream}`;
+        const existingRecord = parsedRollCalls[activeKey] || parsedRollCalls[`${selectedGrade}_${selectedStream}_${selectedDate}`];
+  
+        const initialMap: Record<string, { morning: string | null; afternoon: string | null; remarks: string }> = {};
+        const targetLearners = getFilteredLearners();
+  
+        targetLearners.forEach((learner) => {
+          const id = learner.id || learner.admissionNo || learner.admissionNumber || Math.random().toString();
+          const studentRecord = existingRecord?.students?.[id] || existingRecord?.learners?.[id];
+          
+          initialMap[id] = {
+            morning: studentRecord?.morning !== undefined ? studentRecord.morning : (studentRecord?.status !== undefined ? studentRecord.status : null),
+            afternoon: studentRecord?.afternoon !== undefined ? studentRecord.afternoon : null,
+            remarks: studentRecord?.remarks || ''
+          };
+        });
+  
+        setAttendanceMap(initialMap);
+        
+        // Store filtered records for download/export
+        setFilteredHistoricalRecords(filteredRecords);
+      } catch (e) {
+        console.error('Error loading roll call records:', e);
+      }
+    };
 
   // 2 & 3. Case-Insensitive String Normalization & All Grades/Streams Fallback (Displaying all learners)
   const getFilteredLearners = () => {
@@ -1518,6 +1575,120 @@ export default function Attendance() {
                   className="bg-white border-slate-200 h-9 text-xs pl-8"
                 />
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+              </div>
+            </div>
+          </div>
+
+          {/* Historical Filters Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3 pt-3 border-t border-slate-200/60">
+            <div>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">Academic Year</label>
+              <Select value={selectedAcademicYear} onValueChange={setSelectedAcademicYear}>
+                <SelectTrigger className="bg-white border-slate-200 h-9 text-xs">
+                  <SelectValue placeholder="Select Year" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Years / Date Range</SelectItem>
+                  <SelectItem value="2026">2026</SelectItem>
+                  <SelectItem value="2025">2025</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">Month / Term</label>
+              <Select value={selectedMonthTerm} onValueChange={setSelectedMonthTerm}>
+                <SelectTrigger className="bg-white border-slate-200 h-9 text-xs">
+                  <SelectValue placeholder="Select Month" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Months</SelectItem>
+                  <SelectItem value="january">January</SelectItem>
+                  <SelectItem value="february">February</SelectItem>
+                  <SelectItem value="march">March</SelectItem>
+                  <SelectItem value="april">April</SelectItem>
+                  <SelectItem value="may">May</SelectItem>
+                  <SelectItem value="june">June</SelectItem>
+                  <SelectItem value="july">July</SelectItem>
+                  <SelectItem value="august">August</SelectItem>
+                  <SelectItem value="september">September</SelectItem>
+                  <SelectItem value="october">October</SelectItem>
+                  <SelectItem value="november">November</SelectItem>
+                  <SelectItem value="december">December</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">Date Range</label>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="date"
+                  value={dateRangeStart}
+                  onChange={(e) => setDateRangeStart(e.target.value)}
+                  className="bg-white border-slate-200 h-9 text-xs w-full"
+                />
+                <span className="text-slate-400 text-xs">to</span>
+                <Input
+                  type="date"
+                  value={dateRangeEnd}
+                  onChange={(e) => setDateRangeEnd(e.target.value)}
+                  className="bg-white border-slate-200 h-9 text-xs w-full"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1 block">View Mode</label>
+              <div className="inline-flex rounded-lg p-1 bg-slate-200/80 border border-slate-300 w-full h-9">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('single')}
+                  className={`flex-1 rounded-md text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                    viewMode === 'single'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  Single Date
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('month')}
+                  className={`flex-1 rounded-md text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                    viewMode === 'month'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('range')}
+                  className={`flex-1 rounded-md text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                    viewMode === 'range'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <CalendarRange className="w-3.5 h-3.5" />
+                  Date Range
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('all')}
+                  className={`flex-1 rounded-md text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
+                    viewMode === 'all'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5" />
+                  All Years
+                </button>
               </div>
             </div>
           </div>
