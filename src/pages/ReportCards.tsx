@@ -449,7 +449,7 @@ export default function ReportCards() {
                 onChange={(e) => setExamType(e.target.value)} 
                 className="w-full p-2 border rounded-xl bg-white text-slate-800 font-medium text-xs outline-none focus:ring-2 focus:ring-blue-500"
               >
-                {EXAM_TYPES.map(et => (
+                {examTypesList.map(et => (
                   <option key={et} value={et}>{et}</option>
                 ))}
               </select>
