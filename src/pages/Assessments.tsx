@@ -836,9 +836,9 @@ const Assessments = () => {
 
   // Save All Marks explicitly commits to localStorage under targetKey
     // Also writes AssessmentResult records for every entered mark
+    // Non-blocking & asynchronous Firestore queue without blocking UI thread
     const handleSaveAll = async () => {
       setIsSaving(true);
-      await new Promise(r => setTimeout(r, 600));
       try {
         localStorage.setItem(targetKey, JSON.stringify(marksMatrix));
         notifyDataChanged(targetKey);
@@ -856,37 +856,63 @@ const Assessments = () => {
         localStorage.setItem("munyaka_assessment_scores", JSON.stringify(masterObj));
         notifyDataChanged("munyaka_assessment_scores");
   
-        // Bulk write AssessmentResult records for every entered mark
-        filteredStudents.forEach((student) => {
-                  const studentId = student.id || student.admissionNumber;
-                  const studentMarks = marksMatrix[studentId] || {};
-                  Object.entries(studentMarks).forEach(([subj, rawScore]) => {
-                    const scoreStr = String(rawScore || "").trim();
-                    if (scoreStr !== "") {
-                      const score = parseInt(scoreStr, 10);
-                      if (!isNaN(score)) {
-                        saveTeacherInputResult(score, {
-                          studentId,
-                          studentName: student.name,
-                          classId: student.grade || student.gradeLevel || currentGrade,
-                          className: student.grade || student.gradeLevel || currentGrade,
-                          stream: student.stream || student.classStream,
-                        }, {
-                          academicYear,
-                          term,
-                          examType,
-                          subjectId: subj,
-                          subjectName: subj,
-                          assessmentTitle: `${subj} – ${examType}`,
-                          maxScore: maxMarks,
-                        });
-                      }
-                    }
-                  });
-                });
+        // Bulk write AssessmentResult records for every entered mark without synchronous thread lock
+        setTimeout(() => {
+          try {
+            filteredStudents.forEach((student) => {
+              const studentId = student.id || student.admissionNumber;
+              const studentMarks = marksMatrix[studentId] || {};
+              Object.entries(studentMarks).forEach(([subj, rawScore]) => {
+                const scoreStr = String(rawScore || "").trim();
+                if (scoreStr !== "") {
+                  const score = parseInt(scoreStr, 10);
+                  if (!isNaN(score)) {
+                    saveTeacherInputResult(score, {
+                      studentId,
+                      studentName: student.name,
+                      classId: student.grade || student.gradeLevel || currentGrade,
+                      className: student.grade || student.gradeLevel || currentGrade,
+                      stream: student.stream || student.classStream,
+                    }, {
+                      academicYear,
+                      term,
+                      examType,
+                      subjectId: subj,
+                      subjectName: subj,
+                      assessmentTitle: `${subj} – ${examType}`,
+                      maxScore: maxMarks,
+                    });
+                  }
+                }
+              });
+            });
+          } catch (err) {
+            console.error("Background assessment result sync error:", err);
+          }
+        }, 0);
+  
+        // Asynchronously queue Firestore sync without blocking UI
+        import("@/services/firestoreSync")
+          .then(({ saveMarks: saveFirestoreMarks }) => {
+            if (typeof saveFirestoreMarks === "function") {
+              saveFirestoreMarks({
+                id: targetKey,
+                academicYear,
+                term,
+                grade,
+                stream,
+                examType,
+                marksMatrix,
+                updatedAt: new Date().toISOString()
+              }).catch((err) => {
+                console.error("Firestore async marks sync error:", err);
+              });
+            }
+          })
+          .catch(() => {});
   
         setIsSaving(false);
-        showSuccess("All marks successfully committed to localStorage!");
+        showSuccess("All marks successfully saved!");
       } catch (e) {
         setIsSaving(false);
         showError("Error saving marks: " + (e instanceof Error ? e.message : String(e)));
