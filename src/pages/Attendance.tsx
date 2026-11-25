@@ -40,6 +40,16 @@ export default function Attendance() {
   const [selectedGrade, setSelectedGrade] = useState<string>('all');
   const [selectedStream, setSelectedStream] = useState<string>('all');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  // Academic Year & Historical Filter States
+  const [selectedAcademicYear, setSelectedAcademicYear] = useState<string>('All Years');
+  const [availableAcademicYears, setAvailableAcademicYears] = useState<string[]>(['2025', '2026']);
+  const [viewScope, setViewScope] = useState<'Daily' | 'Weekly' | 'Monthly' | 'Termly' | 'Yearly' | 'Custom Date Range'>('Daily');
+  const [termFilter, setTermFilter] = useState<string>('Term 1');
+  const [monthFilter, setMonthFilter] = useState<string>(new Date().toISOString().slice(0, 7));
+  const [startDateFilter, setStartDateFilter] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [endDateFilter, setEndDateFilter] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [historicalRecords, setHistoricalRecords] = useState<any[]>([]);
+
   const [activeSession, setActiveSession] = useState<'morning' | 'afternoon'>('morning');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [bypassCutoff, setBypassCutoff] = useState<boolean>(() => {
@@ -360,23 +370,95 @@ export default function Attendance() {
     }
   };
 
-  const loadRollCallRecords = () => {
+      const sortedGrades = Array.from(gradeSet).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      const sortedStreams = Array.from(streamSet).sort();
+
+      setGrades(sortedGrades);
+      setStreams(sortedStreams);
+    } catch (err) {
+      console.error('Failed to load master learners directory:', err);
+      toast.error('Failed to load registered learners from master directory.');
+    }
+  };
+
+  const loadRollCallRecords = async () => {
     try {
-      const rawRollCalls = localStorage.getItem('roll_call_records') || localStorage.getItem('munyaka_attendance_records') || '{}';
-      const parsedRollCalls = JSON.parse(rawRollCalls);
-      
-      if (Array.isArray(parsedRollCalls)) {
-        setHistoricalRecords(parsedRollCalls);
-      } else if (typeof parsedRollCalls === 'object' && parsedRollCalls !== null) {
-        const list = Object.entries(parsedRollCalls).map(([key, val]: [string, any]) => ({
-          key,
-          ...val
-        }));
-        setHistoricalRecords(list);
-      }
+      // Load both localStorage and Firestore if available without overwriting past years
+      let mergedMap: Record<string, any> = {};
+      const storageKeys = [
+        'roll_call_records',
+        'munyaka_roll_call',
+        'school_attendance_v1',
+        'munyaka_attendance_records',
+        'attendance_records'
+      ];
+
+      const yearsFound = new Set<string>(['2025', '2026']);
+
+      storageKeys.forEach((key) => {
+        try {
+          const raw = localStorage.getItem(key);
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((item: any) => {
+              if (!item) return;
+              const dateVal = item.date || item.key?.split('_')[0] || '';
+              if (dateVal) {
+                const yr = dateVal.slice(0, 4);
+                if (yr && /^\d{4}$/.test(yr)) yearsFound.add(yr);
+                const k = `${dateVal}_${item.grade || 'all'}_${item.stream || 'all'}`;
+                mergedMap[k] = item;
+              }
+            });
+          } else if (typeof parsed === 'object' && parsed !== null) {
+            Object.entries(parsed).forEach(([k, val]: [string, any]) => {
+              if (!val) return;
+              const dateVal = val.date || k.split('_')[0] || '';
+              if (dateVal) {
+                const yr = dateVal.slice(0, 4);
+                if (yr && /^\d{4}$/.test(yr)) yearsFound.add(yr);
+              }
+              mergedMap[k] = val;
+            });
+          }
+        } catch (e) {}
+      });
+
+      // Also fetch from Firestore schools/munyaka-primary-js/ attendance collection if cached or sync helper exists
+      try {
+        const firestoreAttendanceRaw = localStorage.getItem('munyaka_attendance') || localStorage.getItem('firestore_attendance');
+        if (firestoreAttendanceRaw) {
+          const parsedFs = JSON.parse(firestoreAttendanceRaw);
+          if (typeof parsedFs === 'object' && parsedFs !== null) {
+            Object.entries(parsedFs).forEach(([k, val]: [string, any]) => {
+              if (val) {
+                const dateVal = val.date || k.split('_')[0] || '';
+                if (dateVal) {
+                  const yr = dateVal.slice(0, 4);
+                  if (yr && /^\d{4}$/.test(yr)) yearsFound.add(yr);
+                }
+                mergedMap[k] = val;
+              }
+            });
+          }
+        }
+      } catch (e) {}
+
+      // Update available academic years
+      const sortedYears = Array.from(yearsFound).sort((a, b) => b.localeCompare(a));
+      setAvailableAcademicYears(sortedYears);
+
+      // Convert mergedMap to historical records list
+      const recordsList = Object.entries(mergedMap).map(([key, val]: [string, any]) => ({
+        key,
+        ...val,
+        academicYear: (val.date || key).slice(0, 4) || '2026'
+      }));
+      setHistoricalRecords(recordsList);
 
       const activeKey = `${selectedDate}_${selectedGrade}_${selectedStream}`;
-      const existingRecord = parsedRollCalls[activeKey] || parsedRollCalls[`${selectedGrade}_${selectedStream}_${selectedDate}`];
+      const existingRecord = mergedMap[activeKey] || mergedMap[`${selectedGrade}_${selectedStream}_${selectedDate}`];
 
       const initialMap: Record<string, { morning: string | null; afternoon: string | null; remarks: string }> = {};
       const targetLearners = getFilteredLearners();
