@@ -8,7 +8,7 @@ const GRADES = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade
 const STREAMS = ['Green', 'Blue', 'Red', 'Gold', 'East', 'West', 'All'];
 const ACADEMIC_YEARS = ['2026', '2025', '2024'];
 const TERMS = ['Term 1', 'Term 2', 'Term 3'];
-const EXAM_TYPES = ['End Term Assessment', 'Mid Term Assessment', 'Opener Assessment'];
+const DEFAULT_EXAM_TYPES = ['End Term Assessment', 'Mid Term Assessment', 'Opener Assessment'];
 
 const SUBJECTS_BY_CATEGORY: Record<string, string[]> = {
   'PP': ['Language Activities', 'Mathematical Activities', 'Environmental Activities', 'Psychomotor & Creative', 'Religious Education'],
