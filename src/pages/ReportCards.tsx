@@ -237,7 +237,7 @@ const resolveLearnerAllSubjectMarks = (
       }
     }
 
-    // Helper to process targetKey parts and check backward-compatible match
+    // Helper to process targetKey parts and check strict/backward-compatible match
     const processTargetKey = (tk: string, matrix: any) => {
       if (!matrix || typeof matrix !== 'object') return;
       const parts = tk.split('_');
@@ -248,11 +248,11 @@ const resolveLearnerAllSubjectMarks = (
       const tkExam = parts.length >= 5 ? normalizeExamType(parts[parts.length - 1]) : '';
       const restSubjects = parts.length >= 5 ? parts.slice(3, parts.length - 1).join('_') : '';
 
-      // Backward-compatible leniency: if year/term/grade match or if master contains student marks directly regardless of strict exam type
+      // Strict term matching: Ensure tkTerm strictly matches normTerm (e.g., 'term 1' vs 'term 3')
       const yearMatch = !tkYear || tkYear === normYear || tkYear === '2026';
-      const termMatch = !tkTerm || tkTerm.includes(normTerm) || normTerm.includes(tkTerm) || tkTerm.includes('term 3');
-      const gradeMatch = !tkGrade || tkGrade.includes(normGrade) || normGrade.includes(tkGrade) || tkGrade.includes('grade 4');
-      const examMatch = !tkExam || tkExam === normExam || tkExam.includes(normExam) || normExam.includes(tkExam) || tkExam.includes('end') || tkExam.includes('mid') || tkExam.includes('term');
+      const termMatch = !tkTerm || tkTerm === normTerm || tkTerm.includes(normTerm) || normTerm.includes(tkTerm);
+      const gradeMatch = !tkGrade || tkGrade.includes(normGrade) || normGrade.includes(tkGrade);
+      const examMatch = !tkExam || tkExam === normExam || tkExam.includes(normExam) || normExam.includes(tkExam);
 
       if (!yearMatch || !termMatch || !gradeMatch) return;
 
