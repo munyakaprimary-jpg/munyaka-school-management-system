@@ -6,7 +6,6 @@ import { showSuccess, showError } from '@/utils/toast';
 import { db } from "@/config/firebase";
 import { collection, query, orderBy, onSnapshot } from "firebase/firestore";
 import { readGradesAndStreams, getStreamsForGrade } from "@/services/gradesStreamsConfig";
-import { MarksService, buildExamId } from '@/services/MarksService';
 
 const FALLBACK_GRADES = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8'];
 const ACADEMIC_YEARS = ['2026', '2025', '2024'];
@@ -78,21 +77,42 @@ const normalizeExamType = (label: string): string => {
 };
 
 /**
- * Builds the exam_id from the current report card context.
- * Matches the format used by MarksService.buildExamId.
+ * Fetches the marks matrix for a specific targetKey from localStorage.
+ * Reads from munyaka_assessment_scores master object first, falls back to individual targetKey key.
+ * Returns: { [studentId]: { [subject]: score } }
  */
-const buildReportExamId = (academicYear: string, term: string, examType: string, grade: string, stream: string): string => {
-  return `${academicYear}|${term}|${examType}|${grade}|${stream}`;
+const getMarksMatrixForTargetKey = (targetKey: string): Record<string, Record<string, string>> => {
+  try {
+    // 1. Try master object first (munyaka_assessment_scores)
+    const masterStr = localStorage.getItem('munyaka_assessment_scores');
+    if (masterStr) {
+      const master = JSON.parse(masterStr);
+      if (master && typeof master === 'object' && master[targetKey]) {
+        return master[targetKey] || {};
+      }
+    }
+    // 2. Fallback to individual targetKey localStorage entry
+    const directStr = localStorage.getItem(targetKey);
+    if (directStr) {
+      const direct = JSON.parse(directStr);
+      if (direct && typeof direct === 'object') {
+        return direct;
+      }
+    }
+  } catch (e) {
+    console.error('Error loading marks for targetKey:', targetKey, e);
+  }
+  return {};
 };
 
 /**
- * Finds a learner's marks from the MarksService matrix using flexible ID matching.
- * Matches against learner.id, admissionNumber, assessmentNumber, and assessmentNo.
+ * Finds a learner's marks from a marks matrix using flexible ID matching.
+ * Matches against learner.id, admissionNumber, admissionNo, assessmentNumber, assessmentNo.
  */
 const findLearnerMarks = (
-  marksMatrix: Record<string, Record<string, string | number>>,
+  marksMatrix: Record<string, Record<string, string>>,
   learner: Learner
-): Record<string, string | number> | null => {
+): Record<string, string> | null => {
   if (!marksMatrix || !learner) return null;
 
   // Collect all possible ID variants for this learner
@@ -119,18 +139,19 @@ const findLearnerMarks = (
 };
 
 /**
- * Resolves subject marks for a learner from the marks matrix.
- * Normalizes subject names to match SUBJECTS_BY_CATEGORY entries.
- * Returns an object keyed by the canonical subject name from SUBJECTS_BY_CATEGORY.
+ * Resolves all subject marks for a learner across all subjects.
+ * Scans all targetKeys from munyaka_assessment_scores, filters by academicYear/term/grade/examType,
+ * extracts the subject from each targetKey, normalizes it, and matches to canonical subjects.
+ * Returns an object keyed by canonical subject name from SUBJECTS_BY_CATEGORY.
  */
-const resolveLearnerSubjectMarks = (
-  marksMatrix: Record<string, Record<string, string | number>>,
+const resolveLearnerAllSubjectMarks = (
   learner: Learner,
-  subjects: string[]
+  subjects: string[],
+  academicYear: string,
+  term: string,
+  grade: string,
+  examType: string
 ): Record<string, { mid?: string; end?: string; avg?: string; rubric?: string }> => {
-  const learnerMarks = findLearnerMarks(marksMatrix, learner);
-  if (!learnerMarks) return {};
-
   // Build a lookup from normalized subject name -> canonical subject name
   const subjectLookup: Record<string, string> = {};
   subjects.forEach(s => {
@@ -139,22 +160,92 @@ const resolveLearnerSubjectMarks = (
 
   const resolved: Record<string, { mid?: string; end?: string; avg?: string; rubric?: string }> = {};
 
-  // For each stored subject, find its canonical name and map the score
-  Object.entries(learnerMarks).forEach(([storedSubject, score]) => {
-    const normalized = normalizeSubjectName(storedSubject);
-    const canonical = subjectLookup[normalized];
-    if (!canonical) return;
+  try {
+    // Collect all targetKeys from the master object (munyaka_assessment_scores)
+    const targetKeys = new Set<string>();
+    const masterStr = localStorage.getItem('munyaka_assessment_scores');
+    if (masterStr) {
+      const master = JSON.parse(masterStr);
+      if (master && typeof master === 'object') {
+        Object.keys(master).forEach(k => targetKeys.add(k));
+      }
+    }
 
-    const scoreNum = Number(score);
-    if (isNaN(scoreNum)) return;
+    // Also scan localStorage for individual targetKey entries
+    // Keys matching the pattern: ${academicYear}_${term}_${grade}_${subject}_${examType}
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.includes('_') && !targetKeys.has(key)) {
+        targetKeys.add(key);
+      }
+    }
 
-    // Determine exam type from the stored subject key or use the score as end term
-    // The marks matrix stores subject_id -> score, where subject_id may include exam type info
-    // We treat the score as the end term mark for this subject
-    if (!resolved[canonical]) resolved[canonical] = {};
-    resolved[canonical].end = String(scoreNum);
-    resolved[canonical].avg = String(scoreNum);
-  });
+    // Normalize the filter values for comparison
+    const normAcademicYear = String(academicYear).trim();
+    const normTerm = String(term).trim().toLowerCase();
+    const normGrade = String(grade).trim().toLowerCase();
+    const normExamType = normalizeExamType(examType);
+
+    // Iterate over all targetKeys
+    targetKeys.forEach(targetKey => {
+      // Parse targetKey: ${academicYear}_${term}_${grade}_${subject}_${examType}
+      const parts = targetKey.split('_');
+      if (parts.length < 5) return; // Invalid format
+
+      const [tkYear, tkTerm, tkGrade, ...rest] = parts;
+      // The subject is everything between grade and examType
+      // examType is the last part, subject is the rest joined by '_'
+      const tkExamType = rest.pop() || '';
+      const tkSubject = rest.join('_');
+
+      // Filter by academicYear, term, grade, examType (flexible matching)
+      if (String(tkYear).trim() !== normAcademicYear) return;
+      if (String(tkTerm).trim().toLowerCase() !== normTerm) return;
+      if (String(tkGrade).trim().toLowerCase() !== normGrade) return;
+      if (normalizeExamType(tkExamType) !== normExamType) return;
+
+      // Get the marks matrix for this targetKey (from master object or individual key)
+      let marksMatrix: Record<string, Record<string, string>> | undefined;
+      if (masterStr) {
+        const master = JSON.parse(masterStr);
+        if (master && typeof master === 'object' && master[targetKey]) {
+          marksMatrix = master[targetKey] || {};
+        }
+      }
+      if (!marksMatrix) {
+        const directStr = localStorage.getItem(targetKey);
+        if (directStr) {
+          const direct = JSON.parse(directStr);
+          if (direct && typeof direct === 'object') {
+            marksMatrix = direct;
+          }
+        }
+      }
+      if (!marksMatrix) return;
+
+      // Match subject to canonical subject
+      const normalizedSubject = normalizeSubjectName(tkSubject);
+      const canonicalSubject = subjectLookup[normalizedSubject];
+      if (!canonicalSubject) return;
+
+      // Get learner's marks from this targetKey's matrix
+      const learnerMarks = findLearnerMarks(marksMatrix, learner);
+      if (!learnerMarks) return;
+
+      // The marks matrix for this targetKey has subject as key
+      Object.entries(learnerMarks).forEach(([storedSubject, score]) => {
+        const scoreNum = Number(score);
+        if (isNaN(scoreNum)) return;
+
+        if (!resolved[canonicalSubject]) resolved[canonicalSubject] = {};
+        // The score from this targetKey is the end term mark for this subject
+        resolved[canonicalSubject].end = String(scoreNum);
+        resolved[canonicalSubject].avg = String(scoreNum);
+      });
+    });
+  } catch (e) {
+    console.error('Error resolving learner marks:', e);
+  }
 
   return resolved;
 };
@@ -162,7 +253,6 @@ const resolveLearnerSubjectMarks = (
 /**
  * Computes the CBC rubric level from a numeric score.
  * Default levels: EE (>=80), ME (>=65), AE (>=50), BE (<50).
- * Can be overridden via rubricLevels config.
  */
 const getRubric = (score: number): string => {
   if (score >= 80) return 'EE';
@@ -453,13 +543,6 @@ export default function ReportCards() {
     return dateStr;
   };
 
-  const getRubric = (score: number) => {
-    if (score >= 80) return 'EE';
-    if (score >= 65) return 'ME';
-    if (score >= 50) return 'AE';
-    return 'BE';
-  };
-
   const buildSingleReportHtml = (student: Learner, totalClassCount: number) => {
     const studentName = student.fullName || student.name || 'Learner';
     const admNo = student.admissionNumber || student.id || 'N/A';
@@ -470,10 +553,15 @@ export default function ReportCards() {
     const cat = getCategory(grade);
     const subjects = SUBJECTS_BY_CATEGORY[cat] || SUBJECTS_BY_CATEGORY['Upper'];
 
-    // Build exam_id and fetch marks from MarksService (shared lookup for preview + download)
-    const examId = buildReportExamId(academicYear, term, examType, grade, stream);
-    const marksMatrix = MarksService.getMarks(examId);
-    const resolvedMarks = resolveLearnerSubjectMarks(marksMatrix, student, subjects);
+    // Resolve marks for all subjects using the correct storage (munyaka_assessment_scores / targetKey)
+    const resolvedMarks = resolveLearnerAllSubjectMarks(
+      student,
+      subjects,
+      academicYear,
+      term,
+      grade,
+      examType
+    );
 
     const rowsHtml = subjects.map(subj => {
       const subjData = resolvedMarks[subj];
