@@ -152,7 +152,6 @@ const resolveLearnerAllSubjectMarks = (
   grade: string,
   examType: string
 ): Record<string, { mid?: string; end?: string; avg?: string; rubric?: string }> => {
-  // Build a lookup from normalized subject name -> canonical subject name
   const subjectLookup: Record<string, string> = {};
   subjects.forEach(s => {
     subjectLookup[normalizeSubjectName(s)] = s;
@@ -160,192 +159,218 @@ const resolveLearnerAllSubjectMarks = (
 
   const resolved: Record<string, { mid?: string; end?: string; avg?: string; rubric?: string }> = {};
 
+  // Collect all possible ID variants for this learner
+  const idVariants = new Set<string>();
+  if (learner.id) {
+    idVariants.add(String(learner.id));
+    idVariants.add(String(learner.id).toLowerCase());
+    idVariants.add(String(learner.id).replace(/^learner-/i, ''));
+  }
+  if (learner.admissionNumber) {
+    idVariants.add(String(learner.admissionNumber));
+    idVariants.add(String(learner.admissionNumber).toLowerCase());
+  }
+  if (learner.admissionNo) {
+    idVariants.add(String(learner.admissionNo));
+    idVariants.add(String(learner.admissionNo).toLowerCase());
+  }
+  if (learner.assessmentNumber) {
+    idVariants.add(String(learner.assessmentNumber));
+    idVariants.add(String(learner.assessmentNumber).toLowerCase());
+  }
+  if (learner.assessmentNo) {
+    idVariants.add(String(learner.assessmentNo));
+    idVariants.add(String(learner.assessmentNo).toLowerCase());
+  }
+  if (learner.fullName) {
+    idVariants.add(String(learner.fullName));
+    idVariants.add(String(learner.fullName).toLowerCase());
+  }
+  if (learner.name) {
+    idVariants.add(String(learner.name));
+    idVariants.add(String(learner.name).toLowerCase());
+  }
+
+  const debugCheckedKeys: string[] = [];
+  const debugFoundMatches: string[] = [];
+
   try {
-    // Collect all targetKeys from the master object (munyaka_assessment_scores)
-    const targetKeys = new Set<string>();
     const masterStr = localStorage.getItem('munyaka_assessment_scores');
+    let master: any = null;
     if (masterStr) {
-      const master = JSON.parse(masterStr);
-      if (master && typeof master === 'object') {
-        Object.keys(master).forEach(k => targetKeys.add(k));
+      try {
+        master = JSON.parse(masterStr);
+      } catch (err) {
+        console.error('Failed to parse munyaka_assessment_scores', err);
       }
     }
 
-    // Also scan localStorage for individual targetKey entries
-    // Keys matching the pattern: ${academicYear}_${term}_${grade}_${subject}_${examType}
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key && key.includes('_') && !targetKeys.has(key)) {
-        targetKeys.add(key);
-      }
-    }
+    // 1. Scan master object keys & entries
+    if (master && typeof master === 'object') {
+      Object.entries(master).forEach(([tk, matrix]) => {
+        debugCheckedKeys.push(tk);
+        if (!matrix || typeof matrix !== 'object') return;
 
-    // Normalize the filter values for comparison
-    const normAcademicYear = String(academicYear).trim();
-    const normTerm = String(term).trim().toLowerCase();
-    const normGrade = String(grade).trim().toLowerCase();
-    const normExamType = normalizeExamType(examType);
+        // Check if matrix has learner keys or if matrix is structured by student ID
+        // Structure A: master[tk] = { [studentId]: { [subject]: score } } or { [studentId]: score }
+        // Structure B: master[tk] = { [subject]: { [studentId]: score } }
+        // Structure C: master = { [studentId]: { [subject]: score } } (if tk is studentId)
 
-    // Iterate over all targetKeys
-    targetKeys.forEach(targetKey => {
-      // Parse targetKey: ${academicYear}_${term}_${grade}_${subject}_${examType}
-      const parts = targetKey.split('_');
-      if (parts.length < 5) return; // Invalid format
-
-      const [tkYear, tkTerm, tkGrade, ...rest] = parts;
-      // The subject is everything between grade and examType
-      // examType is the last part, subject is the rest joined by '_'
-      const tkExamType = rest.pop() || '';
-      const tkSubject = rest.join('_');
-
-      // Filter by academicYear, term, grade, examType (flexible matching)
-      if (String(tkYear).trim() !== normAcademicYear) return;
-      if (String(tkTerm).trim().toLowerCase() !== normTerm) return;
-      if (String(tkGrade).trim().toLowerCase() !== normGrade) return;
-      if (normalizeExamType(tkExamType) !== normExamType) return;
-
-      // Get the marks matrix for this targetKey (from master object or individual key)
-      let marksMatrix: Record<string, Record<string, string>> | undefined;
-      if (masterStr) {
-        const master = JSON.parse(masterStr);
-        if (master && typeof master === 'object' && master[targetKey]) {
-          marksMatrix = master[targetKey] || {};
-        }
-      }
-      if (!marksMatrix) {
-        const directStr = localStorage.getItem(targetKey);
-        if (directStr) {
-          const direct = JSON.parse(directStr);
-          if (direct && typeof direct === 'object') {
-            marksMatrix = direct;
-          }
-        }
-      }
-      if (!marksMatrix) return;
-
-      // Match subject to canonical subject
-      const normalizedSubject = normalizeSubjectName(tkSubject);
-      const canonicalSubject = subjectLookup[normalizedSubject];
-      if (!canonicalSubject) return;
-
-      // Get learner's marks from this targetKey's matrix
-      const learnerMarks = findLearnerMarks(marksMatrix, learner);
-      if (!learnerMarks) return;
-
-      let scoreVal: any = undefined;
-      if (learnerMarks[tkSubject] !== undefined) scoreVal = learnerMarks[tkSubject];
-      else if (learnerMarks[canonicalSubject] !== undefined) scoreVal = learnerMarks[canonicalSubject];
-      else if (learnerMarks['score'] !== undefined) scoreVal = learnerMarks['score'];
-      else if (typeof learnerMarks === 'object' && Object.keys(learnerMarks).length === 1) {
-        scoreVal = Object.values(learnerMarks)[0];
-      } else {
-        for (const [k, v] of Object.entries(learnerMarks)) {
-          if (normalizeSubjectName(k) === normalizedSubject || normalizeSubjectName(k) === normalizeSubjectName(canonicalSubject)) {
-            scoreVal = v;
+        // Let's inspect keys of matrix
+        const matrixKeys = Object.keys(matrix);
+        
+        // Is matrix keyed by student ID?
+        let studentData: any = null;
+        for (const v of idVariants) {
+          if ((matrix as any)[v] !== undefined) {
+            studentData = (matrix as any)[v];
+            debugFoundMatches.push(`Master tk=${tk} matched variant=${v}`);
             break;
           }
         }
-      }
 
-      if (scoreVal !== undefined && scoreVal !== null) {
-        if (!resolved[canonicalSubject]) resolved[canonicalSubject] = {};
-
-        if (typeof scoreVal === 'object') {
-          const m = scoreVal.mid ?? scoreVal.midTerm ?? scoreVal.opener;
-          const e = scoreVal.end ?? scoreVal.endTerm ?? scoreVal.score ?? scoreVal.marks;
-          if (m !== undefined && m !== '') resolved[canonicalSubject].mid = String(m);
-          if (e !== undefined && e !== '') resolved[canonicalSubject].end = String(e);
-          const avgVal = scoreVal.avg ?? scoreVal.average ?? e;
-          if (avgVal !== undefined && avgVal !== '') resolved[canonicalSubject].avg = String(avgVal);
-          if (scoreVal.rubric) resolved[canonicalSubject].rubric = String(scoreVal.rubric);
-        } else {
-          const scoreNum = Number(scoreVal);
-          if (!isNaN(scoreNum)) {
-            resolved[canonicalSubject].end = String(scoreNum);
-            resolved[canonicalSubject].avg = String(scoreNum);
+        if (studentData) {
+          // studentData could be { English: 65, Kiswahili: 60 } or { score: 65 } or just 65
+          const parts = tk.split('_');
+          let tkSub = '';
+          if (parts.length >= 5) {
+            const [, , , ...rest] = parts;
+            rest.pop(); // examType
+            tkSub = rest.join('_');
           }
-        }
-      }
 
-      Object.entries(learnerMarks).forEach(([subKey, subVal]) => {
-        const normSub = normalizeSubjectName(subKey);
-        if (normSub === normalizedSubject || normSub === normalizeSubjectName(canonicalSubject)) {
-          if (!resolved[canonicalSubject]) resolved[canonicalSubject] = {};
-          if (subVal !== null && typeof subVal === 'object') {
-            const m = (subVal as any).mid ?? (subVal as any).score;
-            const e = (subVal as any).end ?? (subVal as any).score ?? (subVal as any).marks;
-            if (m !== undefined && m !== '') resolved[canonicalSubject].mid = String(m);
-            if (e !== undefined && e !== '') resolved[canonicalSubject].end = String(e);
-            const avgVal = (subVal as any).avg ?? (subVal as any).average ?? e;
-            if (avgVal !== undefined && avgVal !== '') resolved[canonicalSubject].avg = String(avgVal);
+          if (typeof studentData === 'object' && studentData !== null) {
+            // Check if studentData has subject keys
+            Object.entries(studentData).forEach(([subKey, val]) => {
+              const normSub = normalizeSubjectName(subKey);
+              const canonical = subjectLookup[normSub] || subjectLookup[normalizeSubjectName(tkSub)];
+              if (canonical) {
+                if (!resolved[canonical]) resolved[canonical] = {};
+                if (val !== null && typeof val === 'object') {
+                  const m = (val as any).mid ?? (val as any).midTerm ?? (val as any).score;
+                  const e = (val as any).end ?? (val as any).endTerm ?? (val as any).score ?? (val as any).marks;
+                  if (m !== undefined && m !== '') resolved[canonical].mid = String(m);
+                  if (e !== undefined && e !== '') resolved[canonical].end = String(e);
+                  const avg = (val as any).avg ?? (val as any).average ?? e;
+                  if (avg !== undefined && avg !== '') resolved[canonical].avg = String(avg);
+                  if ((val as any).rubric) resolved[canonical].rubric = String((val as any).rubric);
+                } else {
+                  const num = Number(val);
+                  if (!isNaN(num)) {
+                    resolved[canonical].end = String(num);
+                    resolved[canonical].avg = String(num);
+                  }
+                }
+              }
+            });
           } else {
-            const num = Number(subVal);
-            if (!isNaN(num)) {
-              resolved[canonicalSubject].end = String(num);
-              resolved[canonicalSubject].avg = String(num);
+            // studentData is scalar score
+            const canonical = subjectLookup[normalizeSubjectName(tkSub)];
+            if (canonical) {
+              if (!resolved[canonical]) resolved[canonical] = {};
+              const num = Number(studentData);
+              if (!isNaN(num)) {
+                resolved[canonical].end = String(num);
+                resolved[canonical].avg = String(num);
+              }
             }
           }
         }
-      });
-    });
-  } catch (e) {
-    console.error('Error resolving learner marks:', e);
-  }
 
-  // Also check secondary master scan
-  try {
-    const masterStr = localStorage.getItem('munyaka_assessment_scores');
-    if (masterStr) {
-      const master = JSON.parse(masterStr);
-      if (master && typeof master === 'object') {
-        const idVariants = new Set<string>();
-        if (learner.id) idVariants.add(String(learner.id));
-        if (learner.admissionNumber) idVariants.add(String(learner.admissionNumber));
-        if (learner.admissionNo) idVariants.add(String(learner.admissionNo));
-        if (learner.assessmentNumber) idVariants.add(String(learner.assessmentNumber));
-        if (learner.assessmentNo) idVariants.add(String(learner.assessmentNo));
-        if (learner.fullName) idVariants.add(String(learner.fullName));
-        if (learner.name) idVariants.add(String(learner.name));
-
-        Object.entries(master).forEach(([tk, matrix]) => {
-          if (!matrix || typeof matrix !== 'object') return;
-          for (const variant of idVariants) {
-            const studentScores = (matrix as any)[variant] || (matrix as any)[variant.toLowerCase()];
-            if (studentScores && typeof studentScores === 'object') {
-              const parts = tk.split('_');
-              if (parts.length >= 5) {
-                const [tkYear, tkTerm, tkGrade, ...rest] = parts;
-                const tkExam = normalizeExamType(rest.pop() || '');
-                const tkSub = rest.join('_');
-                const normAcademicYear = String(academicYear).trim();
-                const normTerm = String(term).trim().toLowerCase();
-                const normGrade = String(grade).trim().toLowerCase();
-                const normExamType = normalizeExamType(examType);
-
-                if (String(tkYear).trim() === normAcademicYear &&
-                    String(tkTerm).trim().toLowerCase() === normTerm &&
-                    String(tkGrade).trim().toLowerCase() === normGrade &&
-                    tkExam === normExamType) {
-                  const normalizedSubject = normalizeSubjectName(tkSub);
-                  const canonicalSubject = subjectLookup[normalizedSubject];
-                  if (canonicalSubject) {
-                    if (!resolved[canonicalSubject]) resolved[canonicalSubject] = {};
-                    const scoreVal = Object.values(studentScores)[0];
-                    const num = Number(scoreVal);
-                    if (!isNaN(num)) {
-                      resolved[canonicalSubject].end = String(num);
-                      resolved[canonicalSubject].avg = String(num);
-                    }
+        // Also check if matrix is keyed by subject: matrix = { English: { 'MUN-VT34-2023': 65 } }
+        matrixKeys.forEach(subKey => {
+          const subMatrix = (matrix as any)[subKey];
+          if (subMatrix && typeof subMatrix === 'object') {
+            for (const v of idVariants) {
+              if (subMatrix[v] !== undefined) {
+                const val = subMatrix[v];
+                const canonical = subjectLookup[normalizeSubjectName(subKey)];
+                if (canonical) {
+                  if (!resolved[canonical]) resolved[canonical] = {};
+                  const num = Number(val);
+                  if (!isNaN(num)) {
+                    resolved[canonical].end = String(num);
+                    resolved[canonical].avg = String(num);
                   }
                 }
               }
             }
           }
         });
+      });
+    }
+
+    // 2. Scan all localStorage keys for direct targetKeys or student marks
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      debugCheckedKeys.push(key);
+      const valStr = localStorage.getItem(key);
+      if (!valStr) continue;
+
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(valStr);
+      } catch {
+        continue;
+      }
+
+      if (parsed && typeof parsed === 'object') {
+        // Could be { [studentId]: score or object }
+        for (const v of idVariants) {
+          if (parsed[v] !== undefined) {
+            debugFoundMatches.push(`Direct key=${key} matched variant=${v}`);
+            const studentVal = parsed[v];
+            // Parse subject from key e.g. 2026_Term 3_Grade 4_English_Mid Term
+            const parts = key.split('_');
+            if (parts.length >= 5) {
+              const [, , , ...rest] = parts;
+              rest.pop(); // examType
+              const subStr = rest.join('_');
+              const canonical = subjectLookup[normalizeSubjectName(subStr)];
+              if (canonical) {
+                if (!resolved[canonical]) resolved[canonical] = {};
+                if (typeof studentVal === 'object' && studentVal !== null) {
+                  const m = studentVal.mid ?? studentVal.midTerm ?? studentVal.score;
+                  const e = studentVal.end ?? studentVal.endTerm ?? studentVal.score ?? studentVal.marks;
+                  if (m !== undefined && m !== '') resolved[canonical].mid = String(m);
+                  if (e !== undefined && e !== '') resolved[canonical].end = String(e);
+                  const avg = studentVal.avg ?? studentVal.average ?? e;
+                  if (avg !== undefined && avg !== '') resolved[canonical].avg = String(avg);
+                } else {
+                  const num = Number(studentVal);
+                  if (!isNaN(num)) {
+                    resolved[canonical].end = String(num);
+                    resolved[canonical].avg = String(num);
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
+
+    // Also compute CBC rubric for any resolved items that have end/avg but missing rubric
+    Object.keys(resolved).forEach(sub => {
+      const item = resolved[sub];
+      const scoreNum = Number(item.avg ?? item.end);
+      if (!isNaN(scoreNum) && !item.rubric) {
+        item.rubric = getRubric(scoreNum);
+      }
+    });
+
   } catch (e) {
-    console.error('Error in secondary master scan:', e);
+    console.error('Error in resolveLearnerAllSubjectMarks:', e);
+  }
+
+  // If no marks were resolved and we want a debug hint in development / preview when debugging:
+  if (Object.keys(resolved).length === 0) {
+    console.debug('[ReportCards Debug] Unmatched learner:', learner.fullName || learner.name, {
+      idVariants: Array.from(idVariants),
+      checkedKeysCount: debugCheckedKeys.length,
+      sampleCheckedKeys: debugCheckedKeys.slice(0, 15)
+    });
   }
 
   return resolved;
@@ -1084,11 +1109,22 @@ export default function ReportCards() {
           </div>
 
           {/* Preview Container / Iframe */}
-          <div className="border border-slate-300 rounded-xl overflow-hidden bg-slate-100 shadow-inner p-4 min-h-[650px] flex items-center justify-center">
-            <iframe 
+          <div className="border border-slate-300 rounded-xl overflow-hidden bg-slate-100 shadow-inner p-4 min-h-[650px] flex flex-col items-center justify-center space-y-3">
+            {Object.keys(resolveLearnerAllSubjectMarks(selectedLearner, SUBJECTS_BY_CATEGORY[getCategory(selectedLearner.grade || selectedGrade)] || SUBJECTS_BY_CATEGORY['Upper'], academicYear, term, selectedLearner.grade || selectedGrade, examType)).length === 0 && (
+              <div className="w-full bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800 shadow-sm space-y-1">
+                <div className="font-bold flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-amber-500 inline-block"></span>
+                  Debug Hint (No saved marks matched):
+                </div>
+                <div>Learner: <span className="font-semibold">{selectedLearner.fullName || selectedLearner.name}</span> (Adm/AssID: {selectedLearner.admissionNumber || selectedLearner.admissionNo || selectedLearner.assessmentNumber || selectedLearner.assessmentNo || selectedLearner.id || 'N/A'})</div>
+                <div>Active Filters: Year={academicYear}, Term={term}, Grade={selectedLearner.grade || selectedGrade}, Exam={examType}</div>
+                <div className="text-[11px] text-amber-700/80">Check that assessment scores are saved on <code className="bg-amber-100 px-1 py-0.5 rounded font-mono">/#/assessments</code> for this exact term and exam type.</div>
+              </div>
+            )}
+            <iframe
               srcDoc={buildReportHtml()}
               title="Report Card Preview"
-              className="w-full h-[620px] bg-white rounded-lg shadow-md border border-slate-300"
+              className="w-full h-[580px] bg-white rounded-lg shadow-md border border-slate-300"
             />
           </div>
         </div>
