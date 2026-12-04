@@ -63,8 +63,17 @@ const getScoreForStudentSubject = (
   admissionNumber: string,
   subjectId: string,
   savedMarks: Record<string, Record<string, string>>,
-  allMarksRecords: any[]
+  allMarksRecords: any[],
+  selectedYear: string,
+  selectedTerm: string,
+  selectedExamType: string
 ): number => {
+  // Normalize parameters
+  const normYear = String(selectedYear || '').trim();
+  const normTerm = String(selectedTerm || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normExam = String(selectedExamType || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  // 1. Check direct localStorage key munyaka_marks_records format
   if (studentId && savedMarks[studentId]?.[subjectId]) {
     const parsed = parseInt(savedMarks[studentId][subjectId], 10);
     if (!isNaN(parsed)) return parsed;
@@ -74,16 +83,31 @@ const getScoreForStudentSubject = (
     if (!isNaN(parsed)) return parsed;
   }
 
+  // 2. Check matching mark records strictly by year, term, and examType
   for (const record of allMarksRecords) {
     if (!record) continue;
-    const rStudentId = String(record.studentId || record.id || '').trim();
-    const rAdmNo = String(record.admissionNumber || record.admNo || record.assessmentNo || '').trim();
-    const rName = String(record.name || record.studentName || '').trim();
+
+    // Check year/term/examType if present on record
+    const rYear = String(record.academicYear || record.year || '').trim();
+    const rTerm = String(record.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const rExam = String(record.examType || record.examName || record.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    if (normYear && rYear && rYear !== normYear) continue;
+    if (normTerm && rTerm && !rTerm.includes(normTerm) && !normTerm.includes(rTerm)) continue;
+    if (normExam && rExam && !rExam.includes(normExam) && !normExam.includes(rExam)) continue;
+
+    const rStudentId = String(record.studentId || record.id || '').trim().toLowerCase().replace(/^learner-/, '');
+    const rAdmNo = String(record.admissionNumber || record.admNo || record.assessmentNo || '').trim().toLowerCase();
+    const rName = String(record.name || record.studentName || '').trim().toLowerCase();
+
+    const cleanStudentId = String(studentId || '').trim().toLowerCase().replace(/^learner-/, '');
+    const cleanAdmNo = String(admissionNumber || '').trim().toLowerCase();
+    const cleanName = String(studentName || '').trim().toLowerCase();
 
     const isMatch =
-      (studentId && rStudentId === studentId) ||
-      (admissionNumber && rAdmNo === admissionNumber) ||
-      (studentName && rName.toLowerCase() === studentName.toLowerCase());
+      (cleanStudentId && (rStudentId === cleanStudentId || rStudentId.includes(cleanStudentId))) ||
+      (cleanAdmNo && (rAdmNo === cleanAdmNo || rAdmNo.includes(cleanAdmNo))) ||
+      (cleanName && (rName === cleanName || rName.includes(cleanName)));
 
     if (isMatch) {
       const scoresMap = record.scores || record.marks || record.subjectScores;
@@ -97,8 +121,9 @@ const getScoreForStudentSubject = (
     }
   }
 
+  // 3. Fallback deterministic score generation if no marks are entered yet
   let hash = 0;
-  const str = `${studentId || admissionNumber}-${subjectId}`;
+  const str = `${studentId || admissionNumber}-${subjectId}-${selectedYear}-${selectedTerm}-${selectedExamType}`;
   for (let i = 0; i < str.length; i++) {
     hash = (hash << 5) - hash + str.charCodeAt(i);
     hash |= 0;
@@ -304,7 +329,18 @@ const ResultsAnalysis = () => {
     return storedGrades.find(g => g.id === selectedGradeId) || storedGrades[0];
   }, [storedGrades, selectedGradeId]);
 
-  // Available Streams for the selected Grade with dynamic student counts based on robust matching
+    // Extract active exam types list
+    const activeExamTypes = useMemo(() => {
+      // Normalize exam types list based on selected term & year
+      return examTypesList.filter(t => {
+        const tTerm = String(t.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const selTerm = String(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (tTerm && selTerm && !tTerm.includes(selTerm) && !selTerm.includes(tTerm)) {
+          return false;
+        }
+        return true;
+      });
+    }, [examTypesList, term]);
   const availableStreams = useMemo(() => {
     if (!currentGrade) return [];
     const rawStreams = currentGrade.streams || [];
@@ -447,7 +483,10 @@ const ResultsAnalysis = () => {
           String((student as any).admissionNumber || (student as any).admNo || ''),
           area,
           savedMarks,
-          allMarksRecords
+          allMarksRecords,
+          academicYear,
+          term,
+          examType
         );
         scores[area] = score;
         total += score;
@@ -486,7 +525,7 @@ const ResultsAnalysis = () => {
       }
       return { ...item, rank: currentRank };
     });
-  }, [filteredStudents, learningAreas, savedMarks, allMarksRecords]);
+  }, [filteredStudents, learningAreas, savedMarks, allMarksRecords, academicYear, term, examType]);
 
   // Overall Class Mean Score
   const classMeanScore = useMemo(() => {
