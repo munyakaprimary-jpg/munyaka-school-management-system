@@ -203,9 +203,50 @@ const ResultsAnalysis = () => {
     return storedGrades.find(g => g.id === selectedGradeId) || storedGrades[0];
   }, [storedGrades, selectedGradeId]);
 
-  // Available Streams for the selected Grade
+  // Available Streams for the selected Grade with dynamic student counts based on robust matching
   const availableStreams = useMemo(() => {
-    return currentGrade ? currentGrade.streams : [];
+    if (!currentGrade) return [];
+    const rawStreams = currentGrade.streams || [];
+    const allStudents = getStudents();
+    
+    const rawGradeName = String(currentGrade.name || "").toLowerCase().trim();
+    const gradeNum = rawGradeName.replace(/[^0-9]/g, '');
+    const gradeTokens = rawGradeName.replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter(Boolean);
+
+    const gradeStudents = allStudents.filter(s => {
+      const studentGradeStr = String(s.grade || "").toLowerCase().trim();
+      const studentGradeNum = studentGradeStr.replace(/[^0-9]/g, '');
+      return (
+        (gradeNum && studentGradeNum === gradeNum) ||
+        (studentGradeStr && (
+          studentGradeStr === rawGradeName ||
+          rawGradeName.includes(studentGradeStr) ||
+          studentGradeStr.includes(rawGradeName) ||
+          gradeTokens.some(token => token.length > 1 && studentGradeStr.includes(token))
+        ))
+      );
+    });
+
+    return rawStreams.map((sItem: any) => {
+      const sName = typeof sItem === 'string' ? sItem : (sItem.name || '');
+      const sId = typeof sItem === 'string' ? sItem : (sItem.id || sItem.name);
+      const normalizedStreamName = String(sName || "").toLowerCase().replace(/stream/g, "").trim();
+
+      const matchedCount = gradeStudents.filter(st => {
+        const studentStreamStr = String(st.stream ?? "").toLowerCase().replace(/stream/g, "").trim();
+        return (
+          studentStreamStr === normalizedStreamName ||
+          studentStreamStr.includes(normalizedStreamName) ||
+          normalizedStreamName.includes(studentStreamStr)
+        );
+      }).length;
+
+      return {
+        id: sId,
+        name: sName,
+        studentsCount: Math.max(sItem.studentsCount || 0, matchedCount)
+      };
+    });
   }, [currentGrade]);
 
   // Learning Areas (Subjects) - filter out PPI and Pastoral
@@ -229,24 +270,42 @@ const ResultsAnalysis = () => {
     return subjects.filter(subj => !subj.toLowerCase().includes('ppi') && !subj.toLowerCase().includes('pastoral'));
   }, [currentGrade]);
 
-  // Filtered Students matching Grade, Stream, and Search
+  // Filtered Students matching Grade, Stream, and Search with robust string normalization
   const filteredStudents = useMemo(() => {
     if (!currentGrade) return [];
-    const gradeNum = currentGrade.name.replace(/[^0-9]/g, '');
+    
+    // Normalize selected grade string (e.g., "Grade 4 (Primary)" -> "grade 4", "4", etc.)
+    const rawGradeName = String(currentGrade.name || "").toLowerCase().trim();
+    const gradeNum = rawGradeName.replace(/[^0-9]/g, '');
+    const gradeTokens = rawGradeName.replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter(Boolean);
+
     const students = getStudents();
 
     return students.filter(s => {
+      const studentGradeStr = String(s.grade || "").toLowerCase().trim();
+      const studentGradeNum = studentGradeStr.replace(/[^0-9]/g, '');
+
       const matchesGrade =
-        s.grade === gradeNum ||
-        s.grade === currentGrade.name ||
-        `Grade ${s.grade}` === currentGrade.name;
+        (gradeNum && studentGradeNum === gradeNum) ||
+        (studentGradeStr && (
+          studentGradeStr === rawGradeName ||
+          rawGradeName.includes(studentGradeStr) ||
+          studentGradeStr.includes(rawGradeName) ||
+          gradeTokens.some(token => token.length > 1 && studentGradeStr.includes(token))
+        ));
 
       let matchesStream = true;
       if (selectedStreamId !== "all") {
         const streamObj = availableStreams.find((sItem: any) => (sItem.id || sItem.name) === selectedStreamId || sItem.name === selectedStreamId);
-        if (streamObj) {
-          matchesStream = String(s.stream ?? "").toLowerCase() === (typeof streamObj === 'string' ? streamObj : streamObj.name).toLowerCase();
-        }
+        const targetStreamName = streamObj ? (typeof streamObj === 'string' ? streamObj : streamObj.name) : selectedStreamId;
+        const normalizedTargetStream = String(targetStreamName || "").toLowerCase().replace(/stream/g, "").trim();
+        const studentStreamStr = String(s.stream ?? "").toLowerCase().replace(/stream/g, "").trim();
+
+        matchesStream =
+          !normalizedTargetStream ||
+          studentStreamStr === normalizedTargetStream ||
+          studentStreamStr.includes(normalizedTargetStream) ||
+          normalizedTargetStream.includes(studentStreamStr);
       }
 
       const matchesSearch =
