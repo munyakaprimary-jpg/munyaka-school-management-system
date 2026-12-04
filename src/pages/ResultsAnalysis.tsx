@@ -41,6 +41,19 @@ import { useFileDownload } from '@/utils/fileDownloader';
 import { db } from '@/config/firebase';
 import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
 
+// Grade level ordering for sorting
+const GRADE_ORDER = [
+  'playgroup', 'pp1', 'pp2', 'grade 1', 'grade 2', 'grade 3',
+  'grade 4', 'grade 5', 'grade 6', 'grade 7', 'grade 8', 'grade 9',
+  'grade 10', 'grade 11', 'grade 12'
+];
+
+const getGradeSortIndex = (gradeName: string): number => {
+  const normalized = String(gradeName || '').toLowerCase().trim();
+  const index = GRADE_ORDER.findIndex(g => normalized.includes(g));
+  return index !== -1 ? index : 99;
+};
+
 // Helper to get students across all possible local storage keys and wrappers
 const getAllSchoolStudents = (): any[] => {
   try {
