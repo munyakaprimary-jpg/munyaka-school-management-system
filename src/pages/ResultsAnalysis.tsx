@@ -41,6 +41,8 @@ import { useFileDownload } from '@/utils/fileDownloader';
 import { db } from '@/config/firebase';
 import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
 
+const STORAGE_KEY = 'munyaka_marks_records';
+
 // Grade level ordering for sorting
 const GRADE_ORDER = [
   'playgroup', 'pp1', 'pp2', 'grade 1', 'grade 2', 'grade 3',
