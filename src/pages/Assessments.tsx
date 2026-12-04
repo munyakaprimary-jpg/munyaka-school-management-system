@@ -126,6 +126,13 @@ const Assessments = () => {
   const [grade, setGrade] = useState<string>(() => "Grade 4");
   const [stream, setStream] = useState<string>("All Streams");
   const [examType, setExamType] = useState<string>("Formative Assessment");
+
+  // State for View Marks History / Academic Archive tab
+  const [historyMode, setHistoryMode] = useState<boolean>(false);
+  const [historyYear, setHistoryYear] = useState<string>(() => new Date().getFullYear().toString());
+  const [historyTerm, setHistoryTerm] = useState<string>("Term 1");
+  const [historyGrade, setHistoryGrade] = useState<string>(() => "Grade 4");
+  const [historyExamType, setHistoryExamType] = useState<string>("Formative Assessment");
     const [maxMarks, setMaxMarks] = useState<number>(100);
     const [examTypesList, setExamTypesList] = useState<any[]>(() => {
     try {
@@ -560,12 +567,14 @@ const Assessments = () => {
     return base.filter((subj: string) => !subj.toLowerCase().includes('ppi') && !subj.toLowerCase().includes('pastoral'));
   }, [subject, allTierSubjects]);
 
-  // ============================================
-  // STRICT 5-PART COMPOSITE KEY GENERATION
-  // ============================================
+  const activeTerm = historyMode ? historyTerm : term;
+  const activeYear = historyMode ? historyYear : academicYear;
+  const activeExamType = historyMode ? historyExamType : examType;
+  const activeGrade = historyMode ? historyGrade : grade;
+
   const targetKey = useMemo(() => {
-    return `${academicYear}_${term}_${grade}_${subject}_${examType}`;
-  }, [academicYear, term, grade, subject, examType]);
+    return `${activeYear}_${activeTerm}_${activeGrade}_${subject}_${activeExamType}`;
+  }, [activeYear, activeTerm, activeGrade, subject, activeExamType]);
 
   // ============================================
   // FILTERED STUDENTS - ROBUST GRADE & STREAM MATCHER
@@ -605,17 +614,16 @@ const Assessments = () => {
   }, [studentsList, grade, stream, searchTerm]);
 
   // ============================================
-  // RE-TRIGGER LOAD ON TERM SWITCH
-  // Include selectedTerm (term) in dependency array
+  // RE-TRIGGER LOAD ON TERM / YEAR / EXAM TYPE / GRADE SWITCH
   // ============================================
   useEffect(() => {
-    // 1. Immediately clear marks when term or any key filter changes
+    // 1. Immediately clear marks when any key filter changes
     setMarksMatrix({});
 
     try {
       let loadedData: Record<string, Record<string, string>> = {};
 
-      // 2. Strict composite key matching - NO FALLBACKS to other terms
+      // 2. Strict composite key matching - NO FALLBACKS to other terms or years
       const storedScores = localStorage.getItem("munyaka_assessment_scores");
       if (storedScores) {
         const parsedMaster = JSON.parse(storedScores);
@@ -731,12 +739,12 @@ const Assessments = () => {
                   className: student.grade || student.gradeLevel || currentGrade,
                   stream: student.stream || student.classStream,
                 }, {
-                  academicYear,
-                  term,
-                  examType,
+                  academicYear: activeYear,
+                  term: activeTerm,
+                  examType: activeExamType,
                   subjectId: subj,
                   subjectName: subj,
-                  assessmentTitle: `${subj} – ${examType}`,
+                  assessmentTitle: `${subj} – ${activeExamType}`,
                   maxScore: maxMarks,
                 });
               }
@@ -886,12 +894,12 @@ const Assessments = () => {
                       className: student.grade || student.gradeLevel || currentGrade,
                       stream: student.stream || student.classStream,
                     }, {
-                      academicYear,
-                      term,
-                      examType,
+                      academicYear: activeYear,
+                      term: activeTerm,
+                      examType: activeExamType,
                       subjectId: subj,
                       subjectName: subj,
-                      assessmentTitle: `${subj} – ${examType}`,
+                      assessmentTitle: `${subj} – ${activeExamType}`,
                       maxScore: maxMarks,
                     });
                   }
