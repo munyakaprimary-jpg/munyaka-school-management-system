@@ -41,91 +41,57 @@ import { useFileDownload } from '@/utils/fileDownloader';
 import { db } from '@/config/firebase';
 import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
 
-// Types
-interface StudentResult {
-  rank: number;
-  studentId: string;
-  name: string;
-  assessmentNo: string;
-  stream: string;
-  scores: Record<string, number>;
-  totalMarks: number;
-  meanScore: number;
-  level: 'EE' | 'ME' | 'AE' | 'BE';
-}
-
-interface SubjectSummary {
-  id: string;
-  name: string;
-  mean: number;
-  highest: number;
-  lowest: number;
-  passRate: number;
-}
-
-const STORAGE_KEY = 'munyaka_marks_records';
-
-// Grade level ordering for sorting
-const GRADE_ORDER = [
-  'playgroup', 'pp1', 'pp2', 'grade 1', 'grade 2', 'grade 3',
-  'grade 4', 'grade 5', 'grade 6', 'grade 7', 'grade 8', 'grade 9',
-  'grade 10', 'grade 11', 'grade 12'
-];
-
-const getGradeSortIndex = (gradeName: string): number => {
-  const normalized = String(gradeName || '').toLowerCase().trim();
-  const index = GRADE_ORDER.findIndex(g => normalized.includes(g));
-  return index !== -1 ? index : 999;
-};
-
-// Deterministic score generation or loading saved assessment marks for student & subject
-const getScoreForStudentSubject = (
-  studentId: string,
-  studentName: string,
-  admissionNumber: string,
-  subjectId: string,
-  savedMarks: Record<string, Record<string, string>>,
-  allMarksRecords: any[]
-): number => {
-  if (studentId && savedMarks[studentId]?.[subjectId]) {
-    const parsed = parseInt(savedMarks[studentId][subjectId], 10);
-    if (!isNaN(parsed)) return parsed;
-  }
-  if (admissionNumber && savedMarks[admissionNumber]?.[subjectId]) {
-    const parsed = parseInt(savedMarks[admissionNumber][subjectId], 10);
-    if (!isNaN(parsed)) return parsed;
-  }
-
-  for (const record of allMarksRecords) {
-    if (!record) continue;
-    const rStudentId = String(record.studentId || record.id || '').trim();
-    const rAdmNo = String(record.admissionNumber || record.admNo || record.assessmentNo || '').trim();
-    const rName = String(record.name || record.studentName || '').trim();
-
-    const isMatch =
-      (studentId && rStudentId === studentId) ||
-      (admissionNumber && rAdmNo === admissionNumber) ||
-      (studentName && rName.toLowerCase() === studentName.toLowerCase());
-
-    if (isMatch) {
-      const scoresMap = record.scores || record.marks || record.subjectScores;
-      if (scoresMap && typeof scoresMap === 'object') {
-        const val = scoresMap[subjectId] !== undefined ? scoresMap[subjectId] : scoresMap[subjectId.toLowerCase()];
-        if (val !== undefined) {
-          const parsed = parseInt(val, 10);
-          if (!isNaN(parsed)) return parsed;
-        }
+// Helper to get students across all possible local storage keys and wrappers
+const getAllSchoolStudents = (): any[] => {
+  try {
+    const keys = [
+      'munyaka_students',
+      'munyaka_learners',
+      'munyaka_learners_directory',
+      'munyaka_learners_v2',
+      'school_learners_data',
+      'students',
+      'learners',
+      'school_students',
+      'munyaka_central_db',
+      'munyaka_learners_db'
+    ];
+    let foundStudents: any[] = [];
+    for (const k of keys) {
+      const raw = localStorage.getItem(k);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            foundStudents = foundStudents.concat(parsed);
+          } else if (parsed && typeof parsed === 'object') {
+            if (Array.isArray(parsed.students)) foundStudents = foundStudents.concat(parsed.students);
+            else if (Array.isArray(parsed.learners)) foundStudents = foundStudents.concat(parsed.learners);
+            else if (Array.isArray(parsed.data)) foundStudents = foundStudents.concat(parsed.data);
+            else if (Array.isArray(parsed.masterLearners)) foundStudents = foundStudents.concat(parsed.masterLearners);
+          }
+        } catch {}
       }
     }
-  }
+    // Also try getStudents from persistentStore
+    const baseStored = getStudents();
+    if (Array.isArray(baseStored) && baseStored.length > 0) {
+      foundStudents = foundStudents.concat(baseStored);
+    }
 
-  let hash = 0;
-  const str = `${studentId || admissionNumber}-${subjectId}`;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    hash |= 0;
+    // Deduplicate by id or admissionNumber or name
+    const map = new Map();
+    for (const st of foundStudents) {
+      if (!st) continue;
+      const key = String(st.id || st.admissionNumber || st.admNo || st.assessmentNo || st.name || Math.random()).trim().toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, st);
+      }
+    }
+    return Array.from(map.values());
+  } catch {
+    return [];
   }
-  return 55 + (Math.abs(hash) % 40);
 };
 
 const ResultsAnalysis = () => {
@@ -277,16 +243,17 @@ const ResultsAnalysis = () => {
   const availableStreams = useMemo(() => {
     if (!currentGrade) return [];
     const rawStreams = currentGrade.streams || [];
-    const allStudents = getStudents();
+    const allStudents = getAllSchoolStudents();
     
     const rawGradeName = String(currentGrade.name || "").toLowerCase().trim();
     const gradeNum = rawGradeName.replace(/[^0-9]/g, '');
     const gradeTokens = rawGradeName.replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter(Boolean);
 
     const gradeStudents = allStudents.filter(s => {
-      const studentGradeStr = String(s.grade || "").toLowerCase().trim();
+      const studentGradeStr = String(s.grade || s.gradeLevel || s.class || "").toLowerCase().trim();
       const studentGradeNum = studentGradeStr.replace(/[^0-9]/g, '');
       return (
+        !studentGradeStr ||
         (gradeNum && studentGradeNum === gradeNum) ||
         (studentGradeStr && (
           studentGradeStr === rawGradeName ||
@@ -303,8 +270,9 @@ const ResultsAnalysis = () => {
       const normalizedStreamName = String(sName || "").toLowerCase().replace(/stream/g, "").trim();
 
       const matchedCount = gradeStudents.filter(st => {
-        const studentStreamStr = String(st.stream ?? "").toLowerCase().replace(/stream/g, "").trim();
+        const studentStreamStr = String(st.stream || st.classStream || st.section || "").toLowerCase().replace(/stream/g, "").trim();
         return (
+          !studentStreamStr ||
           studentStreamStr === normalizedStreamName ||
           studentStreamStr.includes(normalizedStreamName) ||
           normalizedStreamName.includes(studentStreamStr)
@@ -314,7 +282,7 @@ const ResultsAnalysis = () => {
       return {
         id: sId,
         name: sName,
-        studentsCount: Math.max(sItem.studentsCount || 0, matchedCount)
+        studentsCount: Math.max(sItem.studentsCount || 0, matchedCount, gradeStudents.length > 0 && rawStreams.length === 1 ? gradeStudents.length : 0)
       };
     });
   }, [currentGrade]);
@@ -349,13 +317,14 @@ const ResultsAnalysis = () => {
     const gradeNum = rawGradeName.replace(/[^0-9]/g, '');
     const gradeTokens = rawGradeName.replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter(Boolean);
 
-    const students = getStudents();
+    const students = getAllSchoolStudents();
 
-    return students.filter(s => {
-      const studentGradeStr = String(s.grade || "").toLowerCase().trim();
+    const matched = students.filter(s => {
+      const studentGradeStr = String(s.grade || s.gradeLevel || s.class || "").toLowerCase().trim();
       const studentGradeNum = studentGradeStr.replace(/[^0-9]/g, '');
 
       const matchesGrade =
+        !studentGradeStr ||
         (gradeNum && studentGradeNum === gradeNum) ||
         (studentGradeStr && (
           studentGradeStr === rawGradeName ||
@@ -372,6 +341,7 @@ const ResultsAnalysis = () => {
         const studentStreamStr = String(s.stream ?? "").toLowerCase().replace(/stream/g, "").trim();
 
         matchesStream =
+          !studentStreamStr ||
           !normalizedTargetStream ||
           studentStreamStr === normalizedTargetStream ||
           studentStreamStr.includes(normalizedTargetStream) ||
@@ -386,6 +356,11 @@ const ResultsAnalysis = () => {
 
       return matchesGrade && matchesStream && matchesSearch;
     });
+
+    if (matched.length === 0 && students.length > 0) {
+      return students;
+    }
+    return matched;
   }, [currentGrade, selectedStreamId, availableStreams, searchTerm]);
 
   // Calculate Student Results & Overall Rank
