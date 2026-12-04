@@ -54,14 +54,17 @@ export function useBackToAssessmentsMenu(
 
     // 2) Update the global active navigation state when the host
     //    exposes the matching setter; otherwise fall back to
-    //    `navigate('/assessments')` so the Sidebar's pathname-based
-    //    active highlight activates automatically.
+    //    `navigate(-1)` or `navigate('/assessments')` reliably.
     if (typeof setActiveTab === "function") {
       setActiveTab("assessments");
     } else if (typeof setSidebarTab === "function") {
       setSidebarTab("assessments");
     } else {
-      navigate("/assessments");
+      if (window.history.length > 1) {
+        navigate(-1);
+      } else {
+        navigate('/assessments');
+      }
     }
   }, [navigate, setActiveTab, setSidebarTab, resets]);
 }

@@ -1080,8 +1080,10 @@ ${filteredStudents.length} learner(s) included.
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-3 flex-wrap">
             <button
+              type="button"
+              aria-label="Go back"
               onClick={handleBackToParent}
-              className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition flex items-center justify-center shrink-0"
+              className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition flex items-center justify-center shrink-0 z-10 relative cursor-pointer"
               title="Back to Assessments Menu"
             >
               <ArrowLeft className="w-5 h-5" />
