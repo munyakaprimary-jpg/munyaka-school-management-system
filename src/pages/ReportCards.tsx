@@ -191,9 +191,9 @@ const resolveLearnerAllSubjectMarks = (
     idVariants.add(String(learner.name).toLowerCase());
   }
 
-  // Normalize target filter values strictly (with robust term normalization: "term 3" -> "term 3")
+  // Normalize target filter values strictly
   const normYear = String(academicYear || '').trim();
-  const normTerm = String(term || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const normTerm = String(term || '').trim().toLowerCase();
   const normGrade = String(grade || '').trim().toLowerCase();
   const normExam = normalizeExamType(examType);
 
@@ -228,13 +228,13 @@ const resolveLearnerAllSubjectMarks = (
       if (parts.length < 5) return;
 
       const tkYear = String(parts[0]).trim();
-      const tkTerm = String(parts[1]).trim().toLowerCase().replace(/\s+/g, ' ');
+      const tkTerm = String(parts[1]).trim().toLowerCase();
       const tkGrade = String(parts[2]).trim().toLowerCase();
       const tkExamRaw = parts[parts.length - 1];
       const tkExam = normalizeExamType(tkExamRaw);
       const tkSub = parts.slice(3, parts.length - 1).join('_');
 
-      // Strict filtering by Year, Term, Grade, ExamType (with normalized term & exam check)
+      // Strict filtering by Year, Term, Grade, ExamType
       if (tkYear !== normYear) return;
       if (tkTerm !== normTerm) return;
       if (tkGrade !== normGrade && normGrade !== 'all') return;
