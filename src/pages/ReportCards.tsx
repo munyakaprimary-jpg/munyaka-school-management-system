@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { getStudents } from '@/services/persistentStore';
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
 import { Search, UserCheck, Eye, Download, MessageSquare, Calendar, Layers } from 'lucide-react';
@@ -6,6 +6,7 @@ import { showSuccess, showError } from '@/utils/toast';
 import { db } from "@/config/firebase";
 import { collection, query, orderBy, onSnapshot } from "firebase/firestore";
 import { readGradesAndStreams, getStreamsForGrade } from "@/services/gradesStreamsConfig";
+import { MarksService, buildExamId } from '@/services/MarksService';
 
 const FALLBACK_GRADES = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8'];
 const ACADEMIC_YEARS = ['2026', '2025', '2024'];
@@ -17,6 +18,157 @@ const SUBJECTS_BY_CATEGORY: Record<string, string[]> = {
   'Lower': ['Literacy', 'English', 'Kiswahili', 'Mathematical Activities', 'Environmental Activities', 'Creative Arts', 'Religious Education'],
   'Upper': ['English', 'Kiswahili', 'Mathematics', 'Science & Tech', 'Social Studies', 'Agriculture & Nutrition', 'Creative Arts', 'Religious Education'],
   'Junior': ['English', 'Kiswahili', 'Mathematics', 'Integrated Science', 'Pre-Technical Studies', 'Social Studies', 'Agriculture & Nutrition', 'Creative Arts & Sports', 'Religious Education']
+};
+
+/** ─── Shared Mark Lookup (used by both preview and download) ─── */
+
+/**
+ * Normalizes a subject name for flexible matching:
+ * - trims whitespace
+ * - lowercases
+ * - maps common aliases (Science & Tech / Science and Technology, Agriculture & Nutrition / Agriculture)
+ */
+const normalizeSubjectName = (name: string): string => {
+  if (!name) return '';
+  let n = String(name).trim().toLowerCase();
+  // Common aliases
+  const aliases: Record<string, string> = {
+    'science & tech': 'science & tech',
+    'science and technology': 'science & tech',
+    'integrated science': 'integrated science',
+    'agriculture & nutrition': 'agriculture & nutrition',
+    'agriculture': 'agriculture & nutrition',
+    'creative arts & sports': 'creative arts & sports',
+    'creative arts': 'creative arts & sports',
+    'pre-technical studies': 'pre-technical studies',
+    'social studies': 'social studies',
+    'religious education': 'religious education',
+    'english': 'english',
+    'kiswahili': 'kiswahili',
+    'mathematics': 'mathematics',
+    'mathematical activities': 'mathematical activities',
+    'literacy': 'literacy',
+    'language activities': 'language activities',
+    'environmental activities': 'environmental activities',
+    'psychomotor & creative': 'psychomotor & creative',
+  };
+  return aliases[n] || n;
+};
+
+/**
+ * Normalizes an exam type label for flexible matching:
+ * - trims whitespace
+ * - lowercases
+ * - maps common variants (Mid Term / Mid term, End Term / End Term Assessment)
+ */
+const normalizeExamType = (label: string): string => {
+  if (!label) return '';
+  let n = String(label).trim().toLowerCase();
+  const aliases: Record<string, string> = {
+    'mid term': 'mid term',
+    'mid term assessment': 'mid term',
+    'midterm': 'mid term',
+    'end term': 'end term',
+    'end term assessment': 'end term',
+    'endterm': 'end term',
+    'opener': 'opener',
+    'opener assessment': 'opener',
+  };
+  return aliases[n] || n;
+};
+
+/**
+ * Builds the exam_id from the current report card context.
+ * Matches the format used by MarksService.buildExamId.
+ */
+const buildReportExamId = (academicYear: string, term: string, examType: string, grade: string, stream: string): string => {
+  return `${academicYear}|${term}|${examType}|${grade}|${stream}`;
+};
+
+/**
+ * Finds a learner's marks from the MarksService matrix using flexible ID matching.
+ * Matches against learner.id, admissionNumber, assessmentNumber, and assessmentNo.
+ */
+const findLearnerMarks = (
+  marksMatrix: Record<string, Record<string, string | number>>,
+  learner: Learner
+): Record<string, string | number> | null => {
+  if (!marksMatrix || !learner) return null;
+
+  // Collect all possible ID variants for this learner
+  const idVariants = new Set<string>();
+  if (learner.id) idVariants.add(String(learner.id));
+  if (learner.admissionNumber) idVariants.add(String(learner.admissionNumber));
+  if (learner.admissionNo) idVariants.add(String(learner.admissionNo));
+  if (learner.assessmentNumber) idVariants.add(String(learner.assessmentNumber));
+  if (learner.assessmentNo) idVariants.add(String(learner.assessmentNo));
+
+  // Try exact match first
+  for (const variant of idVariants) {
+    if (marksMatrix[variant]) return marksMatrix[variant];
+  }
+
+  // Try case-insensitive match
+  for (const [key, value] of Object.entries(marksMatrix)) {
+    for (const variant of idVariants) {
+      if (key.toLowerCase() === variant.toLowerCase()) return value;
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Resolves subject marks for a learner from the marks matrix.
+ * Normalizes subject names to match SUBJECTS_BY_CATEGORY entries.
+ * Returns an object keyed by the canonical subject name from SUBJECTS_BY_CATEGORY.
+ */
+const resolveLearnerSubjectMarks = (
+  marksMatrix: Record<string, Record<string, string | number>>,
+  learner: Learner,
+  subjects: string[]
+): Record<string, { mid?: string; end?: string; avg?: string; rubric?: string }> => {
+  const learnerMarks = findLearnerMarks(marksMatrix, learner);
+  if (!learnerMarks) return {};
+
+  // Build a lookup from normalized subject name -> canonical subject name
+  const subjectLookup: Record<string, string> = {};
+  subjects.forEach(s => {
+    subjectLookup[normalizeSubjectName(s)] = s;
+  });
+
+  const resolved: Record<string, { mid?: string; end?: string; avg?: string; rubric?: string }> = {};
+
+  // For each stored subject, find its canonical name and map the score
+  Object.entries(learnerMarks).forEach(([storedSubject, score]) => {
+    const normalized = normalizeSubjectName(storedSubject);
+    const canonical = subjectLookup[normalized];
+    if (!canonical) return;
+
+    const scoreNum = Number(score);
+    if (isNaN(scoreNum)) return;
+
+    // Determine exam type from the stored subject key or use the score as end term
+    // The marks matrix stores subject_id -> score, where subject_id may include exam type info
+    // We treat the score as the end term mark for this subject
+    if (!resolved[canonical]) resolved[canonical] = {};
+    resolved[canonical].end = String(scoreNum);
+    resolved[canonical].avg = String(scoreNum);
+  });
+
+  return resolved;
+};
+
+/**
+ * Computes the CBC rubric level from a numeric score.
+ * Default levels: EE (>=80), ME (>=65), AE (>=50), BE (<50).
+ * Can be overridden via rubricLevels config.
+ */
+const getRubric = (score: number): string => {
+  if (score >= 80) return 'EE';
+  if (score >= 65) return 'ME';
+  if (score >= 50) return 'AE';
+  return 'BE';
 };
 
 const getCategory = (grade: string) => {
@@ -33,6 +185,7 @@ interface Learner {
   name?: string;
   fullName?: string;
   admissionNumber?: string;
+  admissionNo?: string;
   assessmentNumber?: string;
   assessmentNo?: string;
   grade?: string;
@@ -316,30 +469,41 @@ export default function ReportCards() {
 
     const cat = getCategory(grade);
     const subjects = SUBJECTS_BY_CATEGORY[cat] || SUBJECTS_BY_CATEGORY['Upper'];
-    const learnerMarks = student.marks || {};
+
+    // Build exam_id and fetch marks from MarksService (shared lookup for preview + download)
+    const examId = buildReportExamId(academicYear, term, examType, grade, stream);
+    const marksMatrix = MarksService.getMarks(examId);
+    const resolvedMarks = resolveLearnerSubjectMarks(marksMatrix, student, subjects);
 
     const rowsHtml = subjects.map(subj => {
-      const subjData = (learnerMarks as any)[subj];
+      const subjData = resolvedMarks[subj];
       let mid = '-';
       let end = '-';
       let avg = '-';
       let rubric = '-';
 
-      if (subjData !== undefined && subjData !== null) {
-        if (typeof subjData === 'object') {
-          mid = subjData.mid !== undefined && subjData.mid !== '' ? subjData.mid : '-';
-          end = subjData.end !== undefined && subjData.end !== '' ? subjData.end : '-';
-          avg = subjData.avg !== undefined && subjData.avg !== '' ? subjData.avg : '-';
-          if (avg !== '-' && !isNaN(Number(avg))) {
-            rubric = getRubric(Number(avg));
-          } else if (subjData.rubric) {
-            rubric = subjData.rubric;
+      if (subjData) {
+        if (subjData.mid !== undefined && subjData.mid !== '') {
+          mid = subjData.mid;
+        }
+        if (subjData.end !== undefined && subjData.end !== '') {
+          end = subjData.end;
+        }
+        if (subjData.avg !== undefined && subjData.avg !== '') {
+          avg = subjData.avg;
+          const avgNum = Number(avg);
+          if (!isNaN(avgNum)) {
+            rubric = getRubric(avgNum);
           }
-        } else if (typeof subjData === 'number' || !isNaN(Number(subjData))) {
-          mid = '-';
-          end = String(subjData);
-          avg = String(subjData);
-          rubric = getRubric(Number(subjData));
+        } else if (subjData.end !== undefined && subjData.end !== '') {
+          const endNum = Number(subjData.end);
+          if (!isNaN(endNum)) {
+            avg = subjData.end;
+            rubric = getRubric(endNum);
+          }
+        }
+        if (subjData.rubric) {
+          rubric = subjData.rubric;
         }
       }
 
