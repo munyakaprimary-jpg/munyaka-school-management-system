@@ -1063,13 +1063,6 @@ ${filteredStudents.length} learner(s) included.
     });
   };
 
-  // State for View Marks History / Academic Archive tab
-  const [historyMode, setHistoryMode] = useState<boolean>(false);
-  const [historyYear, setHistoryYear] = useState<string>(() => new Date().getFullYear().toString());
-  const [historyTerm, setHistoryTerm] = useState<string>("Term 1");
-  const [historyGrade, setHistoryGrade] = useState<string>(() => "Grade 4");
-  const [historyExamType, setHistoryExamType] = useState<string>("Formative Assessment");
-
   return (
     <div className="w-full max-w-full overflow-x-hidden px-4 py-3 space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
       {/* Term Locked Warning Banner */}
