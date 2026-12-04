@@ -578,7 +578,7 @@ const Assessments = () => {
       } else {
         const cleanSelected = grade.toString().toLowerCase().replace(/[^a-z0-9]/g, '');
         const cleanLearnerGrade = (learner.grade || learner.gradeLevel || learner.class || '').toString().toLowerCase().replace(/[^a-z0-9]/g, '');
-        const matchesGrade = cleanLearnerGrade.includes(cleanSelected) || cleanSelected.includes(cleanLearnerGrade);
+        const matchesGrade = cleanLearnerGrade === cleanSelected || cleanLearnerGrade.includes(cleanSelected) || cleanSelected.includes(cleanLearnerGrade);
         if (!matchesGrade) return false;
       }
 
