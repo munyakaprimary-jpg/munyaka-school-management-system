@@ -696,26 +696,47 @@ export default function ReportCards() {
       let avg = '-';
       let rubric = '-';
 
+      const isMidTermExam = /mid/i.test(examType);
+
       if (subjData) {
-        if (subjData.mid !== undefined && subjData.mid !== '') {
-          mid = subjData.mid;
-        }
-        if (subjData.end !== undefined && subjData.end !== '') {
-          end = subjData.end;
-        }
-        if (subjData.avg !== undefined && subjData.avg !== '') {
-          avg = subjData.avg;
-          const avgNum = Number(avg);
-          if (!isNaN(avgNum)) {
-            rubric = getRubric(avgNum);
+        // If mid or end explicitly exist in subjData:
+        let rawMid = subjData.mid;
+        let rawEnd = subjData.end;
+        let rawAvg = subjData.avg;
+
+        // If rawMid is empty/undefined but rawEnd or rawAvg has score and this is a Mid Term exam,
+        // or vice versa, let's map appropriately based on whether the examType is Mid Term or End Term.
+        if (isMidTermExam) {
+          if (rawMid !== undefined && rawMid !== '') {
+            mid = rawMid;
+          } else if (rawEnd !== undefined && rawEnd !== '') {
+            mid = rawEnd;
+          } else if (rawAvg !== undefined && rawAvg !== '') {
+            mid = rawAvg;
           }
-        } else if (subjData.end !== undefined && subjData.end !== '') {
-          const endNum = Number(subjData.end);
-          if (!isNaN(endNum)) {
-            avg = subjData.end;
-            rubric = getRubric(endNum);
+        } else {
+          if (rawEnd !== undefined && rawEnd !== '') {
+            end = rawEnd;
+          } else if (rawAvg !== undefined && rawAvg !== '') {
+            end = rawAvg;
           }
         }
+
+        // Determine average & rubric
+        if (isMidTermExam) {
+          if (mid !== '-') {
+            avg = mid;
+            const num = Number(mid);
+            if (!isNaN(num)) rubric = getRubric(num);
+          }
+        } else {
+          if (end !== '-') {
+            avg = end;
+            const num = Number(end);
+            if (!isNaN(num)) rubric = getRubric(num);
+          }
+        }
+
         if (subjData.rubric) {
           rubric = subjData.rubric;
         }
