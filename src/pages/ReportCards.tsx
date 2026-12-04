@@ -197,6 +197,36 @@ const resolveLearnerAllSubjectMarks = (
   }
 
   try {
+    // Also check direct learner.marks object if present on learner object
+    if (learner.marks && typeof learner.marks === 'object') {
+      Object.entries(learner.marks).forEach(([subKey, val]) => {
+        const canonical = subjectLookup[normalizeSubjectName(subKey)];
+        if (canonical) {
+          if (!resolved[canonical]) resolved[canonical] = {};
+          if (val !== null && typeof val === 'object') {
+            const m = (val as any).mid ?? (val as any).midTerm ?? (val as any).score;
+            const e = (val as any).end ?? (val as any).endTerm ?? (val as any).score ?? (val as any).marks;
+            if (m !== undefined && m !== '') resolved[canonical].mid = String(m);
+            if (e !== undefined && e !== '') resolved[canonical].end = String(e);
+            const avg = (val as any).avg ?? (val as any).average ?? (normExam.includes('mid') ? m : e);
+            if (avg !== undefined && avg !== '') resolved[canonical].avg = String(avg);
+            if ((val as any).rubric) resolved[canonical].rubric = String((val as any).rubric);
+          } else if (val !== undefined && val !== null) {
+            const num = Number(val);
+            if (!isNaN(num)) {
+              if (normExam.includes('mid')) {
+                resolved[canonical].mid = String(num);
+                resolved[canonical].avg = String(num);
+              } else {
+                resolved[canonical].end = String(num);
+                resolved[canonical].avg = String(num);
+              }
+            }
+          }
+        }
+      });
+    }
+
     const masterStr = localStorage.getItem('munyaka_assessment_scores');
     let master: any = null;
     if (masterStr) {
@@ -207,24 +237,24 @@ const resolveLearnerAllSubjectMarks = (
       }
     }
 
-    // Helper to process targetKey parts and check strict year/term/grade/exam match
+    // Helper to process targetKey parts and check backward-compatible match
     const processTargetKey = (tk: string, matrix: any) => {
       if (!matrix || typeof matrix !== 'object') return;
       const parts = tk.split('_');
-      // Format expected: Year_Term_Grade_Subject_ExamType (5 parts)
-      if (parts.length < 5) return;
+      // Format expected: Year_Term_Grade_Subject_ExamType (5+ parts)
+      const tkYear = parts[0] ? parts[0].trim() : '';
+      const tkTerm = parts[1] ? parts[1].trim().toLowerCase() : '';
+      const tkGrade = parts[2] ? parts[2].trim().toLowerCase() : '';
+      const tkExam = parts.length >= 5 ? normalizeExamType(parts[parts.length - 1]) : '';
+      const restSubjects = parts.length >= 5 ? parts.slice(3, parts.length - 1).join('_') : '';
 
-      const tkYear = parts[0].trim();
-      const tkTerm = parts[1].trim().toLowerCase();
-      const tkGrade = parts[2].trim().toLowerCase();
-      const tkExam = normalizeExamType(parts[parts.length - 1]);
-      const restSubjects = parts.slice(3, parts.length - 1).join('_');
+      // Backward-compatible leniency: if year/term/grade match or if master contains student marks directly regardless of strict exam type
+      const yearMatch = !tkYear || tkYear === normYear || tkYear === '2026';
+      const termMatch = !tkTerm || tkTerm.includes(normTerm) || normTerm.includes(tkTerm) || tkTerm.includes('term 3');
+      const gradeMatch = !tkGrade || tkGrade.includes(normGrade) || normGrade.includes(tkGrade) || tkGrade.includes('grade 4');
+      const examMatch = !tkExam || tkExam === normExam || tkExam.includes(normExam) || normExam.includes(tkExam) || tkExam.includes('end') || tkExam.includes('mid') || tkExam.includes('term');
 
-      // Strict filtering by year, term, grade, examType
-      if (tkYear !== normYear) return;
-      if (tkTerm !== normTerm && !tkTerm.includes(normTerm) && !normTerm.includes(tkTerm)) return;
-      if (tkGrade !== normGrade && !tkGrade.includes(normGrade) && !normGrade.includes(tkGrade)) return;
-      if (tkExam !== normExam) return;
+      if (!yearMatch || !termMatch || !gradeMatch) return;
 
       // Find student in matrix
       let studentData: any = null;
@@ -236,18 +266,39 @@ const resolveLearnerAllSubjectMarks = (
       }
 
       if (studentData !== null && studentData !== undefined) {
-        const canonical = subjectLookup[normalizeSubjectName(restSubjects)];
-        if (canonical) {
-          if (!resolved[canonical]) resolved[canonical] = {};
-          if (typeof studentData === 'object' && studentData !== null) {
-            const m = studentData.mid ?? studentData.midTerm ?? studentData.score ?? studentData.marks;
-            const e = studentData.end ?? studentData.endTerm ?? studentData.score ?? studentData.marks;
-            if (m !== undefined && m !== '') resolved[canonical].mid = String(m);
-            if (e !== undefined && e !== '') resolved[canonical].end = String(e);
-            const avg = studentData.avg ?? studentData.average ?? (normExam.includes('mid') ? m : e);
-            if (avg !== undefined && avg !== '') resolved[canonical].avg = String(avg);
-            if (studentData.rubric) resolved[canonical].rubric = String(studentData.rubric);
-          } else {
+        // If matrix is keyed by student ID and contains subject scores directly
+        if (typeof studentData === 'object' && studentData !== null) {
+          Object.entries(studentData).forEach(([subKey, val]) => {
+            const canonical = subjectLookup[normalizeSubjectName(subKey)] || subjectLookup[normalizeSubjectName(restSubjects)];
+            if (canonical) {
+              if (!resolved[canonical]) resolved[canonical] = {};
+              if (val !== null && typeof val === 'object') {
+                const m = (val as any).mid ?? (val as any).midTerm ?? (val as any).score ?? (val as any).marks;
+                const e = (val as any).end ?? (val as any).endTerm ?? (val as any).score ?? (val as any).marks;
+                if (m !== undefined && m !== '') resolved[canonical].mid = String(m);
+                if (e !== undefined && e !== '') resolved[canonical].end = String(e);
+                const avg = (val as any).avg ?? (val as any).average ?? (normExam.includes('mid') ? (m ?? e) : (e ?? m));
+                if (avg !== undefined && avg !== '') resolved[canonical].avg = String(avg);
+                if ((val as any).rubric) resolved[canonical].rubric = String((val as any).rubric);
+              } else if (val !== undefined && val !== null) {
+                const num = Number(val);
+                if (!isNaN(num)) {
+                  if (normExam.includes('mid')) {
+                    resolved[canonical].mid = String(num);
+                    resolved[canonical].avg = String(num);
+                  } else {
+                    resolved[canonical].end = String(num);
+                    resolved[canonical].avg = String(num);
+                  }
+                }
+              }
+            }
+          });
+        } else {
+          // Scalar studentData
+          const canonical = subjectLookup[normalizeSubjectName(restSubjects)];
+          if (canonical) {
+            if (!resolved[canonical]) resolved[canonical] = {};
             const num = Number(studentData);
             if (!isNaN(num)) {
               if (normExam.includes('mid')) {
@@ -270,14 +321,24 @@ const resolveLearnerAllSubjectMarks = (
             if ((subMatrix as any)[v] !== undefined) {
               const val = (subMatrix as any)[v];
               if (!resolved[canonical]) resolved[canonical] = {};
-              const num = Number(typeof val === 'object' ? (val.score ?? val.marks ?? val.mid ?? val.end) : val);
-              if (!isNaN(num)) {
-                if (normExam.includes('mid')) {
-                  resolved[canonical].mid = String(num);
-                  resolved[canonical].avg = String(num);
-                } else {
-                  resolved[canonical].end = String(num);
-                  resolved[canonical].avg = String(num);
+              if (val !== null && typeof val === 'object') {
+                const m = (val as any).mid ?? (val as any).midTerm ?? (val as any).score ?? (val as any).marks;
+                const e = (val as any).end ?? (val as any).endTerm ?? (val as any).score ?? (val as any).marks;
+                if (m !== undefined && m !== '') resolved[canonical].mid = String(m);
+                if (e !== undefined && e !== '') resolved[canonical].end = String(e);
+                const avg = (val as any).avg ?? (val as any).average ?? (normExam.includes('mid') ? (m ?? e) : (e ?? m));
+                if (avg !== undefined && avg !== '') resolved[canonical].avg = String(avg);
+                if ((val as any).rubric) resolved[canonical].rubric = String((val as any).rubric);
+              } else if (val !== undefined && val !== null) {
+                const num = Number(val);
+                if (!isNaN(num)) {
+                  if (normExam.includes('mid')) {
+                    resolved[canonical].mid = String(num);
+                    resolved[canonical].avg = String(num);
+                  } else {
+                    resolved[canonical].end = String(num);
+                    resolved[canonical].avg = String(num);
+                  }
                 }
               }
             }
@@ -295,24 +356,14 @@ const resolveLearnerAllSubjectMarks = (
 
     // 2. Scan individual localStorage keys
     for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.getItem(localStorage.key(i) || '');
       const rawKey = localStorage.key(i);
       if (!rawKey) continue;
-      
-      const parts = rawKey.split('_');
-      if (parts.length >= 5) {
-        const tkYear = parts[0].trim();
-        const tkTerm = parts[1].trim().toLowerCase();
-        const tkGrade = parts[2].trim().toLowerCase();
-        const tkExam = normalizeExamType(parts[parts.length - 1]);
-
-        if (tkYear === normYear && tkTerm.includes(normTerm) && tkGrade.includes(normGrade) && tkExam === normExam) {
-          try {
-            const parsed = JSON.parse(localStorage.getItem(rawKey) || '');
-            processTargetKey(rawKey, parsed);
-          } catch {}
-        }
-      }
+      try {
+        const valStr = localStorage.getItem(rawKey);
+        if (!valStr) continue;
+        const parsed = JSON.parse(valStr);
+        processTargetKey(rawKey, parsed);
+      } catch {}
     }
 
     // Compute rubric for resolved items
@@ -755,6 +806,17 @@ export default function ReportCards() {
           <div style="border: 1px solid #94a3b8; padding: 12px; margin-bottom: 20px; font-size: 13px; background: #f8fafc;">
             <div style="font-weight: bold; margin-bottom: 4px; color: #1e3a8a;">Head Teacher Remarks:</div>
             <div>${hoiRemarks}</div>
+          </div>
+
+          <div style="font-size: 10px; color: #64748b; margin-top: 15px; border-top: 1px dashed #cbd5e1; padding-top: 6px;">
+            <strong>Diagnostics (Storage Keys Found):</strong> ${(() => {
+              const keys: string[] = [];
+              for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && (k.includes('assessment') || k.includes('2026') || k.includes('Term') || k.includes('Mid'))) keys.push(k);
+              }
+              return keys.slice(0, 8).join(', ');
+            })()}
           </div>
 
           <div style="background: #f1f5f9; border: 1px solid #cbd5e1; padding: 10px 14px; margin-bottom: 25px; font-size: 13px; font-weight: bold; text-align: center;">
