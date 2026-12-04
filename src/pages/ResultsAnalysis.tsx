@@ -458,9 +458,6 @@ const ResultsAnalysis = () => {
       return matchesGrade && matchesStream && matchesSearch;
     });
 
-    if (matched.length === 0 && students.length > 0) {
-      return students;
-    }
     return matched;
   }, [currentGrade, selectedStreamId, availableStreams, searchTerm]);
 
