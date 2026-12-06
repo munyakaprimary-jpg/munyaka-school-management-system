@@ -48,16 +48,10 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
     if (parts.length >= 2) {
       const lastPartLower = parts[parts.length - 1].toLowerCase();
       if (knownStreams.includes(lastPartLower)) {
-        const potentialGrade = parts.slice(0, -1).join(' ');
-        if (grades.some(g => g.toLowerCase() === potentialGrade.toLowerCase())) {
-          return grades.find(g => g.toLowerCase() === potentialGrade.toLowerCase()) || potentialGrade;
-        }
+        return parts.slice(0, -1).join(' ');
       }
     }
-    if (grades.some(g => g.toLowerCase() === trimmed.toLowerCase())) {
-      return grades.find(g => g.toLowerCase() === trimmed.toLowerCase()) || trimmed;
-    }
-    return grades[0] || 'Grade 1';
+    return trimmed;
   }, [initialClassStr, grade, grades]);
 
   const parsedInitialStream = useMemo(() => {
@@ -69,7 +63,7 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
     if (parts.length >= 2) {
       const lastPart = parts[parts.length - 1];
       if (knownStreams.includes(lastPart.toLowerCase())) {
-        return streams.find(s => s.toLowerCase() === lastPart.toLowerCase()) || lastPart;
+        return lastPart;
       }
     }
     return streams[0] || 'Yellow';
