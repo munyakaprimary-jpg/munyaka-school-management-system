@@ -9,12 +9,13 @@ import { useSchoolStore } from '../../store/useSchoolStore';
 import { readGradesAndStreams } from '@/services/gradesStreamsConfig';
 import { getStoredLearners } from '@/utils/storage';
 import { useCentralData } from '../../hooks/useCentralData';
-import { Users, GraduationCap, Briefcase, CheckCircle2, Table as TableIcon, FileText, ShieldCheck, Database, ArrowRight, Sparkles, Upload, QrCode, Camera, RefreshCw, X } from 'lucide-react';
+import { Users, GraduationCap, Briefcase, CheckCircle2, Table as TableIcon, FileText, ShieldCheck, Database, ArrowRight, Sparkles, Upload, QrCode, Camera, RefreshCw, X, FileJson } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { showSuccess, showError } from '@/utils/toast';
 import { Html5QrcodeScanner } from 'html5-qrcode';
+import { ImportTeacherPackageModal } from '../admin/ImportTeacherPackageModal';
 
 const SCHOOL_CENTRE_CODE = '26534178';
 
