@@ -67,52 +67,8 @@ export default function Attendance() {
   const [grades, setGrades] = useState<string[]>([]);
   const [streams, setStreams] = useState<string[]>([]);
   
-  const { user } = useAuth();
-  const location = useLocation() as any;
-  const currentUserObj = useMemo(() => {
-    try {
-      return JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
-    } catch {
-      return {};
-    }
-  }, []);
-  const roleStr = String((user as any)?.role || currentUserObj.role || '');
-  const isAdmin = ['admin', 'head_teacher', 'owner', 'developer', 'senior_teacher'].includes(roleStr.toLowerCase()) || user?.email?.includes('admin');
-  const isAdminOrOwner = ['admin', 'owner', 'developer', 'head_teacher'].includes(roleStr.toLowerCase());
-
-  const teacherBoundClass = useMemo(() => {
-    try {
-      const centralDb = JSON.parse(localStorage.getItem('munyaka_central_db') || '{}');
-      const staffList = centralDb.staff || centralDb.teachers || [];
-      const userId = String(user?.id || currentUserObj.id || currentUserObj.email || '');
-      const userEmail = String(user?.email || currentUserObj.email || '').toLowerCase();
-      const matchedStaffRecord = staffList.find((st: any) => {
-        const stId = String(st.id || st.staffId || st.tscNo || '');
-        const stEmail = String(st.email || '').toLowerCase();
-        return (userId && stId === userId) || (userEmail && stEmail === userEmail);
-      }) || {};
-      return getTeacherBoundClass(currentUserObj, matchedStaffRecord);
-    } catch {
-      return null;
-    }
-  }, [user, currentUserObj]);
-
-  const isTeacherLocked = Boolean(teacherBoundClass);
-  const boundClassParsed = useMemo(() => parseBoundClass(teacherBoundClass), [teacherBoundClass]);
-
-  const [selectedGrade, setSelectedGrade] = useState<string>(() => {
-    if (location.state?.grade) return String(location.state.grade);
-    if (isTeacherLocked && boundClassParsed.grade) return `Grade ${boundClassParsed.grade}`;
-    if (!isAdminOrOwner) return 'Grade 4';
-    return 'all';
-  });
-
-  const [selectedStream, setSelectedStream] = useState<string>(() => {
-    if (location.state?.stream) return String(location.state.stream);
-    if (isTeacherLocked && boundClassParsed.stream) return boundClassParsed.stream;
-    if (!isAdminOrOwner) return 'Yellow';
-    return 'all';
-  });
+  const [selectedGrade, setSelectedGrade] = useState<string>('all');
+  const [selectedStream, setSelectedStream] = useState<string>('all');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [academicYearFilter, setAcademicYearFilter] = useState<string>('All Years');
   const [customStartDate, setCustomStartDate] = useState<string>(new Date().toISOString().split('T')[0]);
@@ -223,27 +179,10 @@ export default function Attendance() {
     toast.success(`${session === 'morning' ? 'Morning' : 'Afternoon'} session submission unlocked.`);
   };
 
-  // Auto-apply and lock class lock on mount & ensure state synchronization
-  useEffect(() => {
-    if (location.state?.grade) {
-      setSelectedGrade(String(location.state.grade));
-    }
-    if (location.state?.stream) {
-      setSelectedStream(String(location.state.stream));
-    }
-  }, [location.state]);
-
-  useEffect(() => {
-    if (isTeacherLocked && boundClassParsed.grade) {
-      setSelectedGrade(`Grade ${boundClassParsed.grade}`);
-      if (boundClassParsed.stream) {
-        setSelectedStream(boundClassParsed.stream);
-      }
-    } else if (!isAdminOrOwner && !location.state?.grade) {
-      setSelectedGrade('Grade 4');
-      setSelectedStream('Yellow');
-    }
-  }, [isTeacherLocked, boundClassParsed.grade, boundClassParsed.stream, isAdminOrOwner, location.state]);
+  // Time Lock & Role check helper
+  const { user } = useAuth();
+  const roleStr = String((user as any)?.role || '');
+  const isAdmin = roleStr === 'admin' || roleStr === 'head_teacher' || roleStr === 'owner' || user?.email?.includes('admin');
 
   // Helper function to convert "HH:MM" string to minutes from midnight
   const timeToMinutes = (timeStr: string): number => {
