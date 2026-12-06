@@ -34,7 +34,6 @@ import {
   Download
 } from 'lucide-react';
 import { GRADES_DATA, GradeInfo as Grade } from '@/lib/mock-data';
-import { getStudents } from '@/services/persistentStore';
 import { showSuccess, showError } from '@/utils/toast';
 import { cn } from "@/lib/utils";
 import { useFileDownload } from '@/utils/fileDownloader';
@@ -63,6 +62,15 @@ interface SubjectSummary {
   lowest: number;
   passRate: number;
 }
+
+// Normalization helpers matching Admissions filter logic
+const normalizeGradeValue = (g: any): string => {
+  return String(g || '').toLowerCase().replace(/\([^)]*\)/g, '').trim();
+};
+
+const normalizeStreamValue = (s: any): string => {
+  return String(s || '').toLowerCase().replace(/stream/g, '').replace(/\([^)]*\)/g, '').trim();
+};
 
 // Grade level ordering for sorting
 const GRADE_ORDER = [
@@ -152,57 +160,38 @@ const getScoreForStudentSubject = (
   return 55 + (Math.abs(hash) % 40);
 };
 
-// Helper to get students across all possible local storage keys and wrappers
-const getAllSchoolStudents = (): any[] => {
+// Helper to get learners from the exact same canonical storage source as Admissions
+const getCanonicalLearners = (): any[] => {
   try {
-    const keys = [
-      'munyaka_students',
-      'munyaka_learners',
-      'munyaka_learners_directory',
-      'munyaka_learners_v2',
-      'school_learners_data',
-      'students',
-      'learners',
-      'school_students',
-      'munyaka_central_db',
-      'munyaka_learners_db'
-    ];
-    let foundStudents: any[] = [];
-    for (const k of keys) {
-      const raw = localStorage.getItem(k);
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            foundStudents = foundStudents.concat(parsed);
-          } else if (parsed && typeof parsed === 'object') {
-            if (Array.isArray(parsed.students)) foundStudents = foundStudents.concat(parsed.students);
-            else if (Array.isArray(parsed.learners)) foundStudents = foundStudents.concat(parsed.learners);
-            else if (Array.isArray(parsed.data)) foundStudents = foundStudents.concat(parsed.data);
-            else if (Array.isArray(parsed.masterLearners)) foundStudents = foundStudents.concat(parsed.masterLearners);
-          }
-        } catch {}
-      }
-    }
-    // Also try getStudents from persistentStore
-    const baseStored = getStudents();
-    if (Array.isArray(baseStored) && baseStored.length > 0) {
-      foundStudents = foundStudents.concat(baseStored);
+    const centralDbRaw = localStorage.getItem('munyaka_central_db');
+    if (centralDbRaw) {
+      const parsedDb = JSON.parse(centralDbRaw);
+      if (Array.isArray(parsedDb) && parsedDb.length > 0) return parsedDb;
+      if (parsedDb && Array.isArray(parsedDb.learners) && parsedDb.learners.length > 0) return parsedDb.learners;
+      if (parsedDb && parsedDb.data && Array.isArray(parsedDb.data.learners) && parsedDb.data.learners.length > 0) return parsedDb.data.learners;
     }
 
-    // Deduplicate by id or admissionNumber or name
-    const map = new Map();
-    for (const st of foundStudents) {
-      if (!st) continue;
-      const key = String(st.id || st.admissionNumber || st.admNo || st.assessmentNo || st.name || Math.random()).trim().toLowerCase();
-      if (!map.has(key)) {
-        map.set(key, st);
+    const masterStateRaw = localStorage.getItem('munyaka_master_state');
+    if (masterStateRaw) {
+      const parsedMaster = JSON.parse(masterStateRaw);
+      if (Array.isArray(parsedMaster.learners) && parsedMaster.learners.length > 0) return parsedMaster.learners;
+      if (Array.isArray(parsedMaster.students) && parsedMaster.students.length > 0) return parsedMaster.students;
+    }
+
+    const keys = ['munyaka_learners', 'learners', 'school_students', 'munyaka_learners_directory'];
+    for (const key of keys) {
+      const saved = localStorage.getItem(key);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed;
+        }
       }
     }
-    return Array.from(map.values());
-  } catch {
-    return [];
+  } catch (e) {
+    console.error("Error reading canonical learners", e);
   }
+  return [];
 };
 
 const ResultsAnalysis = () => {
@@ -365,40 +354,24 @@ const ResultsAnalysis = () => {
   const availableStreams = useMemo(() => {
     if (!currentGrade) return [];
     const rawStreams = currentGrade.streams || [];
-    const allStudents = getAllSchoolStudents();
-    
-    const rawGradeName = String(currentGrade.name || "").toLowerCase().trim();
-    const gradeNum = rawGradeName.replace(/[^0-9]/g, '');
-    const gradeTokens = rawGradeName.replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter(Boolean);
+    const allStudents = getCanonicalLearners();
+
+    // Strict normalized grade match (aligns with Admissions filter)
+    const selectedGradeNorm = normalizeGradeValue(currentGrade.name);
 
     const gradeStudents = allStudents.filter(s => {
-      const studentGradeStr = String(s.grade || s.gradeLevel || s.class || "").toLowerCase().trim();
-      const studentGradeNum = studentGradeStr.replace(/[^0-9]/g, '');
-      return (
-        !studentGradeStr ||
-        (gradeNum && studentGradeNum === gradeNum) ||
-        (studentGradeStr && (
-          studentGradeStr === rawGradeName ||
-          rawGradeName.includes(studentGradeStr) ||
-          studentGradeStr.includes(rawGradeName) ||
-          gradeTokens.some(token => token.length > 1 && studentGradeStr.includes(token))
-        ))
-      );
+      const studentGradeStr = normalizeGradeValue(s.grade || s.gradeLevel || s.class);
+      return !selectedGradeNorm || studentGradeStr === selectedGradeNorm;
     });
 
     return rawStreams.map((sItem: any) => {
       const sName = typeof sItem === 'string' ? sItem : (sItem.name || '');
       const sId = typeof sItem === 'string' ? sItem : (sItem.id || sItem.name);
-      const normalizedStreamName = String(sName || "").toLowerCase().replace(/stream/g, "").trim();
+      const normalizedStreamName = normalizeStreamValue(sName);
 
       const matchedCount = gradeStudents.filter(st => {
-        const studentStreamStr = String(st.stream || st.classStream || st.section || "").toLowerCase().replace(/stream/g, "").trim();
-        return (
-          !studentStreamStr ||
-          studentStreamStr === normalizedStreamName ||
-          studentStreamStr.includes(normalizedStreamName) ||
-          normalizedStreamName.includes(studentStreamStr)
-        );
+        const studentStreamStr = normalizeStreamValue(st.stream || st.classStream || st.section);
+        return !studentStreamStr || studentStreamStr === normalizedStreamName;
       }).length;
 
       return {
@@ -430,51 +403,41 @@ const ResultsAnalysis = () => {
     return subjects.filter(subj => !subj.toLowerCase().includes('ppi') && !subj.toLowerCase().includes('pastoral'));
   }, [currentGrade]);
 
-  // Filtered Students matching Grade, Stream, and Search with robust string normalization
+  // Filtered Students matching Grade, Stream, and Search (aligned with Admissions filter predicate)
   const filteredStudents = useMemo(() => {
     if (!currentGrade) return [];
-    
-    // Normalize selected grade string (e.g., "Grade 4 (Primary)" -> "grade 4", "4", etc.)
-    const rawGradeName = String(currentGrade.name || "").toLowerCase().trim();
-    const gradeNum = rawGradeName.replace(/[^0-9]/g, '');
-    const gradeTokens = rawGradeName.replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter(Boolean);
 
-    const students = getAllSchoolStudents();
+    // Normalize selected grade (strip parentheticals/casing) e.g. "Grade 4 (Primary)" -> "grade 4"
+    const selectedGradeNorm = normalizeGradeValue(currentGrade.name);
+
+    // Resolve selected stream name (if a specific stream is chosen)
+    let selectedStreamNorm: string | null = null;
+    if (selectedStreamId !== "all") {
+      const streamObj = availableStreams.find((sItem: any) => (sItem.id || sItem.name) === selectedStreamId || sItem.name === selectedStreamId);
+      const targetStreamName = streamObj ? (typeof streamObj === 'string' ? streamObj : streamObj.name) : selectedStreamId;
+      selectedStreamNorm = normalizeStreamValue(targetStreamName);
+    }
+
+    const students = getCanonicalLearners();
 
     const matched = students.filter(s => {
-      const studentGradeStr = String(s.grade || s.gradeLevel || s.class || "").toLowerCase().trim();
-      const studentGradeNum = studentGradeStr.replace(/[^0-9]/g, '');
+      const studentGradeStr = normalizeGradeValue(s.grade || s.gradeLevel || s.class);
+      const studentStreamStr = normalizeStreamValue(s.stream || s.classStream || s.section);
 
-      const matchesGrade =
-        !studentGradeStr ||
-        (gradeNum && studentGradeNum === gradeNum) ||
-        (studentGradeStr && (
-          studentGradeStr === rawGradeName ||
-          rawGradeName.includes(studentGradeStr) ||
-          studentGradeStr.includes(rawGradeName) ||
-          gradeTokens.some(token => token.length > 1 && studentGradeStr.includes(token))
-        ));
+      // Grade must match the selected grade (normalized)
+      const matchesGrade = !selectedGradeNorm || studentGradeStr === selectedGradeNorm;
 
+      // Stream must match when a specific stream is selected
       let matchesStream = true;
       if (selectedStreamId !== "all") {
-        const streamObj = availableStreams.find((sItem: any) => (sItem.id || sItem.name) === selectedStreamId || sItem.name === selectedStreamId);
-        const targetStreamName = streamObj ? (typeof streamObj === 'string' ? streamObj : streamObj.name) : selectedStreamId;
-        const normalizedTargetStream = String(targetStreamName || "").toLowerCase().replace(/stream/g, "").trim();
-        const studentStreamStr = String(s.stream ?? "").toLowerCase().replace(/stream/g, "").trim();
-
-        matchesStream =
-          !studentStreamStr ||
-          !normalizedTargetStream ||
-          studentStreamStr === normalizedTargetStream ||
-          studentStreamStr.includes(normalizedTargetStream) ||
-          normalizedTargetStream.includes(studentStreamStr);
+        matchesStream = !studentStreamStr || studentStreamStr === selectedStreamNorm;
       }
 
       const matchesSearch =
-              !String(searchTerm || '').trim() ||
-              (s.name && String(s.name).toLowerCase().includes(String(searchTerm || '').toLowerCase().trim())) ||
-              (s.admNo && String(s.admNo).toLowerCase().includes(String(searchTerm || '').toLowerCase().trim())) ||
-              (s.id && String(s.id).toLowerCase().includes(String(searchTerm || '').toLowerCase().trim()));
+        !String(searchTerm || '').trim() ||
+        (s.name && String(s.name).toLowerCase().includes(String(searchTerm || '').toLowerCase().trim())) ||
+        (s.admNo && String(s.admNo).toLowerCase().includes(String(searchTerm || '').toLowerCase().trim())) ||
+        (s.id && String(s.id).toLowerCase().includes(String(searchTerm || '').toLowerCase().trim()));
 
       return matchesGrade && matchesStream && matchesSearch;
     });
@@ -490,7 +453,24 @@ const ResultsAnalysis = () => {
       try { savedMarks = JSON.parse(savedMarksRaw); } catch (e) {}
     }
 
-    const rawResults = filteredStudents.map(student => {
+    // Defensive filter: verify each row's normalized grade/stream matches the selected grade/stream
+    const selectedGradeNorm = currentGrade ? normalizeGradeValue(currentGrade.name) : '';
+    let selectedStreamNorm: string | null = null;
+    if (selectedStreamId !== "all") {
+      const streamObj = availableStreams.find((sItem: any) => (sItem.id || sItem.name) === selectedStreamId || sItem.name === selectedStreamId);
+      const targetStreamName = streamObj ? (typeof streamObj === 'string' ? streamObj : streamObj.name) : selectedStreamId;
+      selectedStreamNorm = normalizeStreamValue(targetStreamName);
+    }
+
+    const defensiveFiltered = filteredStudents.filter(s => {
+      const studentGradeStr = normalizeGradeValue(s.grade || s.gradeLevel || s.class);
+      const studentStreamStr = normalizeStreamValue(s.stream || s.classStream || s.section);
+      if (selectedGradeNorm && studentGradeStr !== selectedGradeNorm) return false;
+      if (selectedStreamNorm !== null && studentStreamStr !== selectedStreamNorm) return false;
+      return true;
+    });
+
+    const rawResults = defensiveFiltered.map(student => {
       const scores: Record<string, number> = {};
       let total = 0;
       
@@ -543,7 +523,7 @@ const ResultsAnalysis = () => {
       }
       return { ...item, rank: currentRank };
     });
-  }, [filteredStudents, learningAreas, savedMarks, allMarksRecords, academicYear, term, examType]);
+  }, [filteredStudents, currentGrade, selectedStreamId, availableStreams, learningAreas, savedMarks, allMarksRecords, academicYear, term, examType]);
 
   // Overall Class Mean Score
   const classMeanScore = useMemo(() => {
