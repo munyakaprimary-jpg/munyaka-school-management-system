@@ -998,9 +998,31 @@ export default function TeacherDashboard() {
   }, [fullClassTitle]);
 
   const gradePart = activeClassNorm.cleanGrade;
-  const streamPart = activeClassNorm.cleanStream;
-
-  // Exact & normalized matching learners across directory sources
+    const streamPart = activeClassNorm.cleanStream;
+  
+    // Display-format grade/stream from the active/locked class (e.g., "Grade 4" / "Yellow")
+    // These are used to bind the Teacher Export Module's grade/stream fields
+    const displayGradePart = React.useMemo(() => {
+      const raw = String(fullClassTitle || '').trim();
+      if (!raw || raw === 'No Class Assigned') return '';
+      const parts = raw.split(/\\s+/);
+      if (parts.length >= 2) {
+        return parts.slice(0, -1).join(' ');
+      }
+      return raw;
+    }, [fullClassTitle]);
+  
+    const displayStreamPart = React.useMemo(() => {
+      const raw = String(fullClassTitle || '').trim();
+      if (!raw || raw === 'No Class Assigned') return '';
+      const parts = raw.split(/\\s+/);
+      if (parts.length >= 2) {
+        return parts[parts.length - 1];
+      }
+      return '';
+    }, [fullClassTitle]);
+  
+    // Exact & normalized matching learners across directory sources
   const classStudents = React.useMemo(() => {
     if (!fullClassTitle || fullClassTitle === 'No Class Assigned') return [];
     return allLearners.filter((s: any) => matchesBoundClass(s, fullClassTitle));
@@ -1224,7 +1246,11 @@ export default function TeacherDashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-2 space-y-6">
           {/* Teacher Export & Records Module */}
-          <TeacherExportModule />
+          <TeacherExportModule
+            grade={displayGradePart || undefined}
+            stream={displayStreamPart || undefined}
+            locked={isClassLocked}
+          />
         </div>
 
         {/* Sidebar Announcements & Quick Notice */}

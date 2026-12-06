@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Download, ShieldCheck, Calendar as CalendarIcon, BookOpen } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { readGradesAndStreams, getStreamsForGrade } from '@/services/gradesStreamsConfig';
@@ -12,7 +13,13 @@ import TeacherSyncQrGenerator from '@/components/teacher/TeacherSyncQrGenerator'
 
 const SCHOOL_CENTRE_CODE = '26534178';
 
-export const TeacherExportModule: React.FC = () => {
+interface TeacherExportModuleProps {
+  grade?: string;
+  stream?: string;
+  locked?: boolean;
+}
+
+export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade, stream, locked = false }) => {
   const { user } = useAuth();
 
   const config = useMemo(() => readGradesAndStreams(), []);
@@ -51,8 +58,12 @@ export const TeacherExportModule: React.FC = () => {
     return streams[0] || 'Green';
   }, [initialClassStr, initialGradePart, config, streams]);
 
-  const [selectedGrade, setSelectedGrade] = useState<string>(initialGradePart);
-  const [selectedStream, setSelectedStream] = useState<string>(initialStreamPart);
+  // When bound grade/stream props are provided (locked class or synced selection), use them as initial values
+  const [selectedGrade, setSelectedGrade] = useState<string>(grade || initialGradePart);
+  const [selectedStream, setSelectedStream] = useState<string>(stream || initialStreamPart);
+
+  // A teacher is locked when the parent marks it locked
+  const isLocked = locked === true;
 
   // Optional Date Picker for Missed Syncs (defaults to today YYYY-MM-DD)
   const todayLocalString = useMemo(() => {
@@ -335,49 +346,92 @@ export const TeacherExportModule: React.FC = () => {
           </div>
 
           {/* Locked Assigned Class & Export Date Display Box */}
-          <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-100 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-700">Teacher: {user?.name || 'Class Teacher'}</span>
-              <Badge className="bg-indigo-50 text-indigo-700 border-indigo-200 text-[10px] font-mono">
-                ID: {(user as any)?.staffId || user?.staff_id || user?.id || 'TCH-001'}
-              </Badge>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-              {/* Read-Only Grade / Class */}
-              <div className="space-y-1">
-                <Label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
-                  <BookOpen className="w-3 h-3 text-indigo-600" /> Grade / Class
-                </Label>
-                <div className="h-10 px-3 rounded-xl bg-white border border-slate-200 font-bold text-xs text-slate-800 flex items-center shadow-sm">
-                  {selectedGrade}
-                </div>
-              </div>
-
-              {/* Read-Only Stream */}
-              <div className="space-y-1">
-                <Label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Stream
-                </Label>
-                <div className="h-10 px-3 rounded-xl bg-white border border-slate-200 font-bold text-xs text-slate-800 flex items-center shadow-sm">
-                  {selectedStream}
-                </div>
-              </div>
-
-              {/* Export Date Selector */}
-              <div className="space-y-1">
-                <Label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
-                  <CalendarIcon className="w-3 h-3 text-indigo-600" /> Export Date
-                </Label>
-                <Input
-                  type="date"
-                  value={exportDate}
-                  onChange={(e) => setExportDate(e.target.value)}
-                  className="h-10 rounded-xl bg-white border-slate-200 font-bold text-xs text-slate-800 px-3 shadow-sm"
-                />
-              </div>
-            </div>
-          </div>
+                    <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-100 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-700">Teacher: {user?.name || 'Class Teacher'}</span>
+                        <Badge className="bg-indigo-50 text-indigo-700 border-indigo-200 text-[10px] font-mono">
+                          ID: {(user as any)?.staffId || user?.staff_id || user?.id || 'TCH-001'}
+                        </Badge>
+                      </div>
+          
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                        {isLocked ? (
+                          <>
+                            {/* Read-Only Grade / Class */}
+                            <div className="space-y-1">
+                              <Label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                                <BookOpen className="w-3 h-3 text-indigo-600" /> Grade / Class
+                              </Label>
+                              <div className="h-10 px-3 rounded-xl bg-white border border-slate-200 font-bold text-xs text-slate-800 flex items-center shadow-sm">
+                                {selectedGrade}
+                              </div>
+                            </div>
+                            {/* Read-Only Stream */}
+                            <div className="space-y-1">
+                              <Label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                Stream
+                              </Label>
+                              <div className="h-10 px-3 rounded-xl bg-white border border-slate-200 font-bold text-xs text-slate-800 flex items-center shadow-sm">
+                                {selectedStream}
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            {/* Grade / Class Select */}
+                            <div className="space-y-1">
+                              <Label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                                <BookOpen className="w-3 h-3 text-indigo-600" /> Grade / Class
+                              </Label>
+                              <Select value={selectedGrade} onValueChange={setSelectedGrade}>
+                                <SelectTrigger className="h-10 w-full rounded-xl bg-white border border-slate-200 font-bold text-xs text-slate-800 shadow-sm">
+                                  <SelectValue placeholder="Select Grade / Class" />
+                                </SelectTrigger>
+                                <SelectContent className="bg-slate-900 border-slate-700 text-white">
+                                  {grades.map((g: string) => (
+                                    <SelectItem key={g} value={g} className="font-bold focus:bg-teal-800 focus:text-white">
+                                      {g}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+          
+                            {/* Stream Select */}
+                            <div className="space-y-1">
+                              <Label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                Stream
+                              </Label>
+                              <Select value={selectedStream} onValueChange={setSelectedStream}>
+                                <SelectTrigger className="h-10 w-full rounded-xl bg-white border border-slate-200 font-bold text-xs text-slate-800 shadow-sm">
+                                  <SelectValue placeholder="Select Stream" />
+                                </SelectTrigger>
+                                <SelectContent className="bg-slate-900 border-slate-700 text-white">
+                                  {streams.map((s: string) => (
+                                    <SelectItem key={s} value={s} className="font-bold focus:bg-teal-800 focus:text-white">
+                                      {s}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </>
+                        )}
+          
+                        {/* Export Date Selector */}
+                        <div className="space-y-1">
+                          <Label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                            <CalendarIcon className="w-3 h-3 text-indigo-600" /> Export Date
+                          </Label>
+                          <Input
+                            type="date"
+                            value={exportDate}
+                            onChange={(e) => setExportDate(e.target.value)}
+                            className="h-10 rounded-xl bg-white border-slate-200 font-bold text-xs text-slate-800 px-3 shadow-sm"
+                          />
+                        </div>
+                      </div>
+                    </div>
 
           {/* Action Buttons: Generate Sync QR Code + Export Class Package */}
           <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
