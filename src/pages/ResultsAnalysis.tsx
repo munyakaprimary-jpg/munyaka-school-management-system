@@ -43,6 +43,27 @@ import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
 
 const STORAGE_KEY = 'munyaka_marks_records';
 
+interface StudentResult {
+  studentId: string;
+  name: string;
+  assessmentNo: string;
+  stream: string;
+  scores: Record<string, number>;
+  totalMarks: number;
+  meanScore: number;
+  level: 'EE' | 'ME' | 'AE' | 'BE';
+  rank: number;
+}
+
+interface SubjectSummary {
+  id: string;
+  name: string;
+  mean: number;
+  highest: number;
+  lowest: number;
+  passRate: number;
+}
+
 // Grade level ordering for sorting
 const GRADE_ORDER = [
   'playgroup', 'pp1', 'pp2', 'grade 1', 'grade 2', 'grade 3',
