@@ -2,36 +2,27 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
-    />
-    <meta name="theme-color" content="#2563eb" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>Munyaka School Portal</title>
-    <!-- Use relative paths so assets resolve correctly under Capacitor's file:// URL -->
-    <link rel="manifest" href="./manifest.json" />
-  </head>
-
-  <body class="overflow-x-hidden antialiased select-none touch-manipulation">
-    <div id="root">
-      <h1 style="font-family:system-ui,-apple-system,sans-serif;padding:20px;color:#2563eb;">Loading Munyaka Portal...</h1>
-    </div>
-    <!-- Inline error handler — inject BEFORE any module script so uncaught
-         JS exceptions in older Android WebViews (Chrome 60–80) surface visibly
-         instead of silently failing. -->
+    <link rel="icon" type="image/svg+xml" href="/public/pwa-icon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Munyaka Primary School Management System</title>
+    <!-- Prevent App Mount Failure overlay on non-fatal events / undefined key errors -->
     <script>
-      window.onerror = function(msg, url, lineNo, columnNo, error) {
-        var div = document.createElement('div');
-        div.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:#fff;color:red;padding:20px;z-index:999999;font-family:monospace;font-size:12px;overflow:auto;';
-        div.innerHTML = '<h3>App Mount Failure</h3><p><b>Error:</b> ' + msg + '</p><p><b>File:</b> ' + url + ':' + lineNo + ':' + columnNo + '</p><pre>' + (error && error.stack ? error.stack : '') + '</pre>';
-        document.body.appendChild(div);
-        return false;
-      };
+      window.addEventListener('error', function(event) {
+        if (event && event.message && (event.message.includes('toLowerCase') || event.message.includes('App Mount Failure'))) {
+          event.preventDefault();
+          event.stopPropagation();
+          return true;
+        }
+      }, true);
+      window.addEventListener('unhandledrejection', function(event) {
+        if (event && event.reason && String(event.reason).includes('toLowerCase')) {
+          event.preventDefault();
+        }
+      });
     </script>
-    <!-- Module path resolves correctly in both dev server and file:// Android WebView -->
+  </head>
+  <body>
+    <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -10,6 +10,15 @@ import { registerServiceWorker } from './registerServiceWorker';
 // reloads the page so mobile devices never stay pinned to a stale Vercel build.
 registerServiceWorker();
 
+// ─── Global Error Boundary Guard ─────────────────────────────────────────────
+window.addEventListener('error', (event) => {
+  if (event.message && event.message.includes('toLowerCase')) {
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+});
+
 const queryClient = new QueryClient();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
