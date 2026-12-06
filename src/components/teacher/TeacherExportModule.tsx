@@ -77,17 +77,41 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
   }, [initialClassStr, stream, streams]);
 
   // When bound grade/stream props are provided (locked class or synced selection), use them as initial values
-  const [selectedGrade, setSelectedGrade] = useState<string>(parsedInitialGrade);
-  const [selectedStream, setSelectedStream] = useState<string>(parsedInitialStream);
+  const [selectedGrade, setSelectedGrade] = useState<string>(grade || parsedInitialGrade);
+  const [selectedStream, setSelectedStream] = useState<string>(stream || parsedInitialStream);
 
-  // Keep selectedGrade and selectedStream synchronized if props change
+  // Keep selectedGrade and selectedStream synchronized if props change, ensuring no stream mismatch
   useEffect(() => {
-    if (grade) setSelectedGrade(grade);
+    if (grade) {
+      setSelectedGrade(grade);
+    }
   }, [grade]);
 
   useEffect(() => {
-    if (stream) setSelectedStream(stream);
+    if (stream) {
+      setSelectedStream(stream);
+    }
   }, [stream]);
+
+  // If initialClassStr or assigned class changes and is not locked, extract grade and stream properly
+  useEffect(() => {
+    if (!locked && initialClassStr && initialClassStr !== 'No Class Assigned') {
+      const trimmed = initialClassStr.trim();
+      const knownStreams = ['yellow', 'blue', 'red', 'green', 'east', 'west', 'north', 'south', 'alpha', 'beta'];
+      const parts = trimmed.split(/\s+/);
+      if (parts.length >= 2) {
+        const lastPart = parts[parts.length - 1];
+        if (knownStreams.includes(lastPart.toLowerCase())) {
+          const potentialGrade = parts.slice(0, -1).join(' ');
+          const foundGrade = grades.find(g => g.toLowerCase() === potentialGrade.toLowerCase()) || potentialGrade;
+          const streamsForG = getStreamsForGrade(foundGrade, config);
+          const foundStream = streamsForG.find(s => s.toLowerCase() === lastPart.toLowerCase()) || lastPart;
+          setSelectedGrade(foundGrade);
+          setSelectedStream(foundStream);
+        }
+      }
+    }
+  }, [initialClassStr, locked, grades, config]);
 
   // A teacher is locked when the parent marks it locked
   const isLocked = locked === true;
@@ -422,25 +446,125 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
         </CardHeader>
 
         <CardContent className="p-6 pt-0 space-y-5">
-          {/* Record count summaries */}
-          <div className="grid grid-cols-3 gap-2 py-3 border-y border-slate-100 text-center">
-            <div className="bg-white p-2.5 rounded-2xl border border-slate-100 shadow-sm">
-              <span className="block text-lg font-black text-indigo-700">{attendanceCount}</span>
-              <span className="text-[10px] font-bold text-slate-400 uppercase">Roll Call</span>
-            </div>
-            <div className="bg-white p-2.5 rounded-2xl border border-slate-100 shadow-sm">
-              <span className="block text-lg font-black text-purple-700">{marksCount}</span>
-              <span className="text-[10px] font-bold text-slate-400 uppercase">Marks</span>
-            </div>
-            <div className="bg-white p-2.5 rounded-2xl border border-slate-100 shadow-sm">
-              <span className="block text-lg font-black text-emerald-700">{checkInsCount}</span>
-              <span className="text-[10px] font-bold text-slate-400 uppercase">Check-Ins</span>
-            </div>
-          </div>
-
           {/* Locked Assigned Class & Export Date Display Box */}
-                    <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-100 space-y-3">
-                      <div className="flex items-center justify-between">
+          <div className="bg-slate-50/80 p-4 rounded-2xl border border-slate-100 space-y-3">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                <BookOpen size={14} className="text-indigo-600" />
+                GRADE / CLASS
+              </Label>
+              {isLocked && (
+                <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">
+                  Locked to Assigned Homeroom
+                </span>
+              )}
+            </div>
+
+            {isLocked ? (
+              <div className="grid grid-cols-2 gap-2">
+                <div className="bg-white p-2.5 rounded-xl border border-slate-200 text-xs font-black text-slate-800 flex items-center justify-between shadow-xs">
+                  <span>{selectedGrade}</span>
+                  <Badge variant="outline" className="text-[9px] font-bold text-indigo-600 border-indigo-200">Grade</Badge>
+                </div>
+                <div className="bg-white p-2.5 rounded-xl border border-slate-200 text-xs font-black text-slate-800 flex items-center justify-between shadow-xs">
+                  <span>{selectedStream}</span>
+                  <Badge variant="outline" className="text-[9px] font-bold text-purple-600 border-purple-200">Stream</Badge>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-[10px] font-bold text-slate-400 block mb-1">Grade</span>
+                  <Select value={selectedGrade} onValueChange={(val) => {
+                    setSelectedGrade(val);
+                    const streamsForG = getStreamsForGrade(val, config);
+                    if (streamsForG.length > 0 && !streamsForG.includes(selectedStream)) {
+                      setSelectedStream(streamsForG[0]);
+                    }
+                  }}>
+                    <SelectTrigger className="bg-white rounded-xl text-xs font-bold border-slate-200">
+                      <SelectValue placeholder="Select Grade" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {grades.map(g => (
+                        <SelectItem key={g} value={g} className="text-xs font-medium">{g}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold text-slate-400 block mb-1">Stream</span>
+                  <Select value={selectedStream} onValueChange={setSelectedStream}>
+                    <SelectTrigger className="bg-white rounded-xl text-xs font-bold border-slate-200">
+                      <SelectValue placeholder="Select Stream" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {getStreamsForGrade(selectedGrade, config).map(s => (
+                        <SelectItem key={s} value={s} className="text-xs font-medium">{s}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            )}
+              <Label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                <BookOpen size={14} className="text-indigo-600" />
+                GRADE / CLASS
+              </Label>
+              {isLocked && (
+                <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">
+                  Locked to Assigned Homeroom
+                </span>
+              )}
+            </div>
+
+            {isLocked ? (
+              <div className="grid grid-cols-2 gap-2">
+                <div className="bg-white p-2.5 rounded-xl border border-slate-200 text-xs font-black text-slate-800 flex items-center justify-between shadow-xs">
+                  <span>{selectedGrade}</span>
+                  <Badge variant="outline" className="text-[9px] font-bold text-indigo-600 border-indigo-200">Grade</Badge>
+                </div>
+                <div className="bg-white p-2.5 rounded-xl border border-slate-200 text-xs font-black text-slate-800 flex items-center justify-between shadow-xs">
+                  <span>{selectedStream}</span>
+                  <Badge variant="outline" className="text-[9px] font-bold text-purple-600 border-purple-200">Stream</Badge>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-[10px] font-bold text-slate-400 block mb-1">Grade</span>
+                  <Select value={selectedGrade} onValueChange={(val) => {
+                    setSelectedGrade(val);
+                    const streamsForG = getStreamsForGrade(val, config);
+                    if (streamsForG.length > 0 && !streamsForG.includes(selectedStream)) {
+                      setSelectedStream(streamsForG[0]);
+                    }
+                  }}>
+                    <SelectTrigger className="bg-white rounded-xl text-xs font-bold border-slate-200">
+                      <SelectValue placeholder="Select Grade" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {grades.map(g => (
+                        <SelectItem key={g} value={g} className="text-xs font-medium">{g}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold text-slate-400 block mb-1">Stream</span>
+                  <Select value={selectedStream} onValueChange={setSelectedStream}>
+                    <SelectTrigger className="bg-white rounded-xl text-xs font-bold border-slate-200">
+                      <SelectValue placeholder="Select Stream" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {getStreamsForGrade(selectedGrade, config).map(s => (
+                        <SelectItem key={s} value={s} className="text-xs font-medium">{s}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            )}
                         <span className="text-xs font-bold text-slate-700">Teacher: {user?.name || 'Class Teacher'}</span>
                         <Badge className="bg-indigo-50 text-indigo-700 border-indigo-200 text-[10px] font-mono">
                           ID: {(user as any)?.staffId || user?.staff_id || user?.id || 'TCH-001'}
