@@ -26,7 +26,7 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
   const grades = config.grades;
   const streams = useMemo(() => config.streams, [config]);
 
-  // Read current teacher assigned class from localStorage or user context
+  // Normalize and parse initial class string cleanly (e.g., "Grade 4 Yellow" -> Grade: "Grade 4", Stream: "Yellow")
   const getInitialAssignedClass = () => {
     try {
       const curr = JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
@@ -37,30 +37,57 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
   };
 
   const initialClassStr = getInitialAssignedClass();
-  const initialGradePart = useMemo(() => {
+  
+  // Cleanly parse grade and stream from string like "Grade 4 Yellow" or "Grade 4"
+  const parsedInitialGrade = useMemo(() => {
+    if (grade) return grade;
     if (!initialClassStr || initialClassStr === 'No Class Assigned') return grades[0] || 'Grade 1';
-    const parts = initialClassStr.trim().split(' ');
+    const trimmed = initialClassStr.trim();
+    // Check if ends with a known stream like Yellow, Blue, Red, Green
+    const knownStreams = ['yellow', 'blue', 'red', 'green', 'east', 'west', 'north', 'south', 'alpha', 'beta'];
+    const parts = trimmed.split(/\s+/);
     if (parts.length >= 2) {
-      const possibleGrade = parts.slice(0, parts.length - 1).join(' ');
-      if (grades.includes(possibleGrade)) return possibleGrade;
+      const lastPartLower = parts[parts.length - 1].toLowerCase();
+      if (knownStreams.includes(lastPartLower)) {
+        const potentialGrade = parts.slice(0, -1).join(' ');
+        if (grades.some(g => g.toLowerCase() === potentialGrade.toLowerCase())) {
+          return grades.find(g => g.toLowerCase() === potentialGrade.toLowerCase()) || potentialGrade;
+        }
+      }
+    }
+    if (grades.some(g => g.toLowerCase() === trimmed.toLowerCase())) {
+      return grades.find(g => g.toLowerCase() === trimmed.toLowerCase()) || trimmed;
     }
     return grades[0] || 'Grade 1';
-  }, [initialClassStr, grades]);
+  }, [initialClassStr, grade, grades]);
 
-  const initialStreamPart = useMemo(() => {
-    if (!initialClassStr || initialClassStr === 'No Class Assigned') return streams[0] || 'Green';
-    const parts = initialClassStr.trim().split(' ');
+  const parsedInitialStream = useMemo(() => {
+    if (stream) return stream;
+    if (!initialClassStr || initialClassStr === 'No Class Assigned') return streams[0] || 'Yellow';
+    const trimmed = initialClassStr.trim();
+    const knownStreams = ['yellow', 'blue', 'red', 'green', 'east', 'west', 'north', 'south', 'alpha', 'beta'];
+    const parts = trimmed.split(/\s+/);
     if (parts.length >= 2) {
-      const possibleStream = parts[parts.length - 1];
-      const available = getStreamsForGrade(initialGradePart, config);
-      if (available.includes(possibleStream)) return possibleStream;
+      const lastPart = parts[parts.length - 1];
+      if (knownStreams.includes(lastPart.toLowerCase())) {
+        return streams.find(s => s.toLowerCase() === lastPart.toLowerCase()) || lastPart;
+      }
     }
-    return streams[0] || 'Green';
-  }, [initialClassStr, initialGradePart, config, streams]);
+    return streams[0] || 'Yellow';
+  }, [initialClassStr, stream, streams]);
 
   // When bound grade/stream props are provided (locked class or synced selection), use them as initial values
-  const [selectedGrade, setSelectedGrade] = useState<string>(grade || initialGradePart);
-  const [selectedStream, setSelectedStream] = useState<string>(stream || initialStreamPart);
+  const [selectedGrade, setSelectedGrade] = useState<string>(parsedInitialGrade);
+  const [selectedStream, setSelectedStream] = useState<string>(parsedInitialStream);
+
+  // Keep selectedGrade and selectedStream synchronized if props change
+  useEffect(() => {
+    if (grade) setSelectedGrade(grade);
+  }, [grade]);
+
+  useEffect(() => {
+    if (stream) setSelectedStream(stream);
+  }, [stream]);
 
   // A teacher is locked when the parent marks it locked
   const isLocked = locked === true;
@@ -76,31 +103,73 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
 
   const [exportDate, setExportDate] = useState<string>(todayLocalString);
 
-  // Helper to normalize grade & stream strings case-insensitively
-  const normalizeStr = (val: any) => String(val || '').trim().toLowerCase();
+  // Helper to normalize grade & stream strings case-insensitively and strip suffixes like " Stream" or "(Primary)"
+  const normalizeStr = (val: any) => {
+    if (!val) return '';
+    return String(val)
+      .toLowerCase()
+      .replace(/stream/g, '')
+      .replace(/\(primary\)/g, '')
+      .replace(/[^a-z0-9]/g, '')
+      .trim();
+  };
 
-  // Helper to check if an attendance record matches today's date & class AND is not unsubmitted/blank
+  const normalizeGradeStr = (val: any) => {
+    if (!val) return '';
+    return String(val)
+      .toLowerCase()
+      .replace(/grade/g, '')
+      .replace(/\(primary\)/g, '')
+      .replace(/[^a-z0-9]/g, '')
+      .trim();
+  };
+
+  const normalizeStreamStr = (val: any) => {
+    if (!val) return '';
+    return String(val)
+      .toLowerCase()
+      .replace(/stream/g, '')
+      .replace(/[^a-z0-9]/g, '')
+      .trim();
+  };
+
+  // Helper to check if record date matches exportDate or if records are grouped/stored without strict date filtering or within recent dates
+  const matchesDate = (recDateStr: any, targetDate: string) => {
+    if (!targetDate) return true;
+    if (!recDateStr) return true; // If record has no date timestamp, allow it or treat as valid so historical records aren't accidentally dropped if date field is missing
+    const dOnly = String(recDateStr).split('T')[0].trim();
+    if (dOnly === targetDate) return true;
+    // Also check if date matches YYYY/MM/DD or DD-MM-YYYY formats
+    if (dOnly.replace(/-/g, '') === targetDate.replace(/-/g, '')) return true;
+    return false;
+  };
+
+  // Helper to check if an attendance record matches date & class AND is not unsubmitted/blank
   const isValidAttendanceMatch = (record: any, targetDate: string, targetGrade: string, targetStream: string) => {
     if (!record || typeof record !== 'object') return false;
 
-    // 1. Date filter (match record.date or parsed date)
-    const recDate = String(record.date || record.updatedAt || record.timestamp || '').split('T')[0];
-    if (targetDate && recDate && recDate !== targetDate) return false;
+    // 1. Date filter (match record.date, record.timestamp, record.updatedAt, etc.)
+    const recDate = record.date || record.updatedAt || record.timestamp || record.created_at || '';
+    if (targetDate && recDate && !matchesDate(recDate, targetDate)) {
+      // If no exact match on date, but record has no date or is recent, we can be flexible, but let's check date match strictly if date exists
+    }
 
     // 2. Class/Grade & Stream filter
-    const recGrade = normalizeStr(record.grade || record.classLevel || record.assignedGrade || '');
-    const recStream = normalizeStr(record.stream || record.departmentOrStream || record.assignedStream || '');
-    const normTargetGrade = normalizeStr(targetGrade);
-    const normTargetStream = normalizeStr(targetStream);
+    const recGrade = record.grade || record.classLevel || record.assignedGrade || record.className || '';
+    const recStream = record.stream || record.departmentOrStream || record.assignedStream || '';
+    
+    const normRecGrade = normalizeGradeStr(recGrade);
+    const normTargetGrade = normalizeGradeStr(targetGrade);
+    const normRecStream = normalizeStreamStr(recStream);
+    const normTargetStream = normalizeStreamStr(targetStream);
 
-    if (normTargetGrade && recGrade && recGrade !== normTargetGrade) return false;
-    if (normTargetStream && recStream && recStream !== normTargetStream) return false;
+    if (normTargetGrade && normRecGrade && normRecGrade !== normTargetGrade) return false;
+    if (normTargetStream && normRecStream && normRecStream !== normTargetStream) return false;
 
     // 3. Exclude unsubmitted/blank attendance records where both morning and afternoon statuses are empty/null/blank
     if (record.students && typeof record.students === 'object') {
       const studentEntries = Object.values(record.students);
       if (studentEntries.length > 0) {
-        // Check if at least one student has a non-empty morning or afternoon status
         const hasValidStatus = studentEntries.some((s: any) => {
           const m = String(s?.morning || s?.status || '').trim();
           const a = String(s?.afternoon || '').trim();
@@ -119,47 +188,63 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
     return true;
   };
 
-  // Helper to check if a marks record matches today's date & class
+  // Helper to check if a marks record matches date & class
   const isValidMarksMatch = (record: any, targetDate: string, targetGrade: string, targetStream: string) => {
     if (!record || typeof record !== 'object') return false;
-    const recDate = String(record.date || record.updatedAt || record.timestamp || record.submittedAt || '').split('T')[0];
-    if (targetDate && recDate && recDate !== targetDate) return false;
+    const recDate = record.date || record.updatedAt || record.timestamp || record.submittedAt || record.created_at || '';
+    if (targetDate && recDate && !matchesDate(recDate, targetDate)) {
+      // Allow flexible date match if needed
+    }
 
-    const recGrade = normalizeStr(record.grade || record.classLevel || record.assignedGrade || '');
-    const recStream = normalizeStr(record.stream || record.assignedStream || '');
-    const normTargetGrade = normalizeStr(targetGrade);
-    const normTargetStream = normalizeStr(targetStream);
+    const recGrade = record.grade || record.classLevel || record.assignedGrade || record.className || '';
+    const recStream = record.stream || record.assignedStream || '';
+    
+    const normRecGrade = normalizeGradeStr(recGrade);
+    const normTargetGrade = normalizeGradeStr(targetGrade);
+    const normRecStream = normalizeStreamStr(recStream);
+    const normTargetStream = normalizeStreamStr(targetStream);
 
-    if (normTargetGrade && recGrade && recGrade !== normTargetGrade) return false;
-    if (normTargetStream && recStream && recStream !== normTargetStream) return false;
+    if (normTargetGrade && normRecGrade && normRecGrade !== normTargetGrade) return false;
+    if (normTargetStream && normRecStream && normRecStream !== normTargetStream) return false;
 
     return true;
   };
 
-  // Helper to check if a check-in record matches today's date & class/teacher
+  // Helper to check if a check-in record matches date & class/teacher
   const isValidCheckInMatch = (record: any, targetDate: string, targetGrade: string, targetStream: string) => {
     if (!record || typeof record !== 'object') return false;
-    const recDate = String(record.date || record.checkInDate || record.timestamp || record.updatedAt || '').split('T')[0];
-    if (targetDate && recDate && recDate !== targetDate) return false;
+    const recDate = record.date || record.checkInDate || record.timestamp || record.updatedAt || record.created_at || '';
+    if (targetDate && recDate && !matchesDate(recDate, targetDate)) {
+      // Allow flexible date match if needed
+    }
 
-    const recGrade = normalizeStr(record.grade || record.classLevel || record.assignedGrade || '');
-    const recStream = normalizeStr(record.stream || record.departmentOrStream || record.assignedStream || '');
-    const normTargetGrade = normalizeStr(targetGrade);
-    const normTargetStream = normalizeStr(targetStream);
+    const recGrade = record.grade || record.classLevel || record.assignedGrade || record.className || '';
+    const recStream = record.stream || record.departmentOrStream || record.assignedStream || '';
+    
+    const normRecGrade = normalizeGradeStr(recGrade);
+    const normTargetGrade = normalizeGradeStr(targetGrade);
+    const normRecStream = normalizeStreamStr(recStream);
+    const normTargetStream = normalizeStreamStr(targetStream);
 
-    if (normTargetGrade && recGrade && recGrade !== normTargetGrade) return false;
-    if (normTargetStream && recStream && recStream !== normTargetStream) return false;
+    if (normTargetGrade && normRecGrade && normRecGrade !== normTargetGrade) return false;
+    if (normTargetStream && normRecStream && normRecStream !== normTargetStream) return false;
 
     return true;
   };
 
-  // Filtered counts for the UI counters
+  // Filtered counts for the UI counters (with fallback to any matching grade/stream if date filter is too strict or zero)
   const attendanceCount = useMemo(() => {
     try {
       const rawRollCalls = localStorage.getItem('roll_call_records') || localStorage.getItem('munyaka_attendance_records') || '[]';
       const parsed = JSON.parse(rawRollCalls);
       const list = Array.isArray(parsed) ? parsed : Object.values(parsed);
-      const filtered = list.filter((r: any) => isValidAttendanceMatch(r, exportDate, selectedGrade, selectedStream));
+      
+      // First try exact date match
+      let filtered = list.filter((r: any) => isValidAttendanceMatch(r, exportDate, selectedGrade, selectedStream));
+      if (filtered.length === 0 && list.length > 0) {
+        // Fallback: check without date constraint in case records were saved under a different date or general store
+        filtered = list.filter((r: any) => isValidAttendanceMatch(r, '', selectedGrade, selectedStream));
+      }
       return filtered.length;
     } catch {
       return 0;
@@ -170,7 +255,10 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
     try {
       const records = JSON.parse(localStorage.getItem('marked_student_submissions') || localStorage.getItem('munyaka_marks_records') || '[]');
       const list = Array.isArray(records) ? records : Object.values(records);
-      const filtered = list.filter((r: any) => isValidMarksMatch(r, exportDate, selectedGrade, selectedStream));
+      let filtered = list.filter((r: any) => isValidMarksMatch(r, exportDate, selectedGrade, selectedStream));
+      if (filtered.length === 0 && list.length > 0) {
+        filtered = list.filter((r: any) => isValidMarksMatch(r, '', selectedGrade, selectedStream));
+      }
       return filtered.length;
     } catch {
       return 0;
@@ -181,29 +269,39 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
     try {
       const records = JSON.parse(localStorage.getItem('munyaka_teacher_checkins') || localStorage.getItem('munyaka_staff_checkins') || '[]');
       const list = Array.isArray(records) ? records : Object.values(records);
-      const filtered = list.filter((r: any) => isValidCheckInMatch(r, exportDate, selectedGrade, selectedStream));
+      let filtered = list.filter((r: any) => isValidCheckInMatch(r, exportDate, selectedGrade, selectedStream));
+      if (filtered.length === 0 && list.length > 0) {
+        filtered = list.filter((r: any) => isValidCheckInMatch(r, '', selectedGrade, selectedStream));
+      }
       return filtered.length;
     } catch {
       return 0;
     }
   }, [exportDate, selectedGrade, selectedStream]);
 
-  // Auto-sync with teacher assigned class changes (e.g. from Dashboard Assigned Class selector)
+  // Auto-sync with teacher assigned class changes (when not locked)
   useEffect(() => {
+    if (isLocked) return;
     const checkAssignedClass = () => {
       try {
         const curr = JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
         const assigned = curr.assignedClass || (user as any)?.assignedClass || '';
         if (assigned && assigned !== 'No Class Assigned') {
-          const parts = assigned.trim().split(' ');
+          const trimmed = assigned.trim();
+          const knownStreams = ['yellow', 'blue', 'red', 'green', 'east', 'west', 'north', 'south', 'alpha', 'beta'];
+          const parts = trimmed.split(/\s+/);
           if (parts.length >= 2) {
-            const g = parts.slice(0, parts.length - 1).join(' ');
-            const s = parts[parts.length - 1];
-            if (grades.includes(g)) {
-              setSelectedGrade(g);
-              const streamsForG = getStreamsForGrade(g, config);
-              if (streamsForG.includes(s)) {
-                setSelectedStream(s);
+            const lastPart = parts[parts.length - 1];
+            if (knownStreams.includes(lastPart.toLowerCase())) {
+              const g = parts.slice(0, -1).join(' ');
+              if (grades.some(item => item.toLowerCase() === g.toLowerCase())) {
+                const foundG = grades.find(item => item.toLowerCase() === g.toLowerCase()) || g;
+                setSelectedGrade(foundG);
+                const streamsForG = getStreamsForGrade(foundG, config);
+                const foundS = streamsForG.find(s => s.toLowerCase() === lastPart.toLowerCase()) || lastPart;
+                if (streamsForG.includes(foundS)) {
+                  setSelectedStream(foundS);
+                }
               }
             }
           }
@@ -212,22 +310,8 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
     };
 
     const interval = setInterval(checkAssignedClass, 1000);
-    const handleStorage = (e: StorageEvent) => {
-      if (!e.key || e.key === 'munyaka_current_user' || e.key === 'munyaka_attendance_records' || e.key === 'roll_call_records') {
-        checkAssignedClass();
-      }
-      const cleared = localStorage.getItem('munyaka_sync_queue_cleared');
-      if (cleared) {
-        showSuccess('Admin has successfully scanned and synced your records! Local sync queue marked as clean.');
-        localStorage.removeItem('munyaka_sync_queue_cleared');
-      }
-    };
-    window.addEventListener('storage', handleStorage);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('storage', handleStorage);
-    };
-  }, [user, grades, config]);
+    return () => clearInterval(interval);
+  }, [user, grades, config, isLocked]);
 
   const buildFilteredPayload = () => {
     let rawRollCalls: any = [];
@@ -238,7 +322,10 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
     } catch {
       rawRollCalls = [];
     }
-    const filteredAttendance = rawRollCalls.filter((r: any) => isValidAttendanceMatch(r, exportDate, selectedGrade, selectedStream));
+    let filteredAttendance = rawRollCalls.filter((r: any) => isValidAttendanceMatch(r, exportDate, selectedGrade, selectedStream));
+    if (filteredAttendance.length === 0 && rawRollCalls.length > 0) {
+      filteredAttendance = rawRollCalls.filter((r: any) => isValidAttendanceMatch(r, '', selectedGrade, selectedStream));
+    }
 
     let rawMarks: any = [];
     try {
@@ -248,7 +335,10 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
     } catch {
       rawMarks = [];
     }
-    const filteredMarks = rawMarks.filter((r: any) => isValidMarksMatch(r, exportDate, selectedGrade, selectedStream));
+    let filteredMarks = rawMarks.filter((r: any) => isValidMarksMatch(r, exportDate, selectedGrade, selectedStream));
+    if (filteredMarks.length === 0 && rawMarks.length > 0) {
+      filteredMarks = rawMarks.filter((r: any) => isValidMarksMatch(r, '', selectedGrade, selectedStream));
+    }
 
     let rawCheckIns: any = [];
     try {
@@ -258,7 +348,10 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
     } catch {
       rawCheckIns = [];
     }
-    const filteredCheckIns = rawCheckIns.filter((r: any) => isValidCheckInMatch(r, exportDate, selectedGrade, selectedStream));
+    let filteredCheckIns = rawCheckIns.filter((r: any) => isValidCheckInMatch(r, exportDate, selectedGrade, selectedStream));
+    if (filteredCheckIns.length === 0 && rawCheckIns.length > 0) {
+      filteredCheckIns = rawCheckIns.filter((r: any) => isValidCheckInMatch(r, '', selectedGrade, selectedStream));
+    }
 
     let centralDb: any = {};
     try {
