@@ -513,7 +513,7 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
                 payload={buildFilteredPayload()}
                 grade={selectedGrade}
                 stream={selectedStream}
-                date={exportDate}
+                exportDate={exportDate}
               />
             </div>
           </div>
