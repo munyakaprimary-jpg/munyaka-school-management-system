@@ -38,53 +38,49 @@ export const TeacherExportModule: React.FC<TeacherExportModuleProps> = ({ grade,
 
   const initialClassStr = getInitialAssignedClass();
   
-  // Cleanly parse grade and stream from string like "Grade 4 Yellow" or "Grade 4"
-  const parsedInitialGrade = useMemo(() => {
-    if (grade) return grade;
-    if (!initialClassStr || initialClassStr === 'No Class Assigned') return grades[0] || 'Grade 1';
-    const trimmed = initialClassStr.trim();
-    const knownStreams = ['yellow', 'blue', 'red', 'green', 'east', 'west', 'north', 'south', 'alpha', 'beta'];
-    const parts = trimmed.split(/\s+/);
-    if (parts.length >= 2) {
-      const lastPartLower = parts[parts.length - 1].toLowerCase();
-      if (knownStreams.includes(lastPartLower)) {
-        return parts.slice(0, -1).join(' ');
-      }
-    }
-    return trimmed;
-  }, [initialClassStr, grade, grades]);
-
-  const parsedInitialStream = useMemo(() => {
-    if (stream) return stream;
-    if (!initialClassStr || initialClassStr === 'No Class Assigned') return streams[0] || 'Yellow';
-    const trimmed = initialClassStr.trim();
-    const knownStreams = ['yellow', 'blue', 'red', 'green', 'east', 'west', 'north', 'south', 'alpha', 'beta'];
-    const parts = trimmed.split(/\s+/);
+  // Master helper to split homeroom into clean grade and stream
+  const splitHomeroom = (val: string, currentStream: string) => {
+    const trimmed = String(val || '').trim();
+    const knownStreams = ['yellow', 'blue', 'red', 'green', 'east', 'west', 'north', 'south', 'alpha', 'beta', 'purple', 'orange'];
+    const parts = trimmed.split(/[\s\-–()]+/);
     if (parts.length >= 2) {
       const lastPart = parts[parts.length - 1];
       if (knownStreams.includes(lastPart.toLowerCase())) {
-        return lastPart;
+        return {
+          grade: parts.slice(0, -1).join(' '),
+          stream: parts[parts.length - 1]
+        };
       }
     }
-    return streams[0] || 'Yellow';
-  }, [initialClassStr, stream, streams]);
+    return {
+      grade: trimmed || 'Grade 4',
+      stream: currentStream || 'Yellow'
+    };
+  };
+
+  const initialParsed = splitHomeroom(grade || initialClassStr, stream || '');
+
+  // Cleanly parse grade and stream from string like "Grade 4 Yellow" or "Grade 4"
+  const parsedInitialGrade = useMemo(() => {
+    return initialParsed.grade;
+  }, [initialParsed]);
+
+  const parsedInitialStream = useMemo(() => {
+    return initialParsed.stream;
+  }, [initialParsed]);
 
   // When bound grade/stream props are provided (locked class or synced selection), use them as initial values
-  const [selectedGrade, setSelectedGrade] = useState<string>(grade || parsedInitialGrade);
-  const [selectedStream, setSelectedStream] = useState<string>(stream || parsedInitialStream);
+  const [selectedGrade, setSelectedGrade] = useState<string>(parsedInitialGrade);
+  const [selectedStream, setSelectedStream] = useState<string>(parsedInitialStream);
 
   // Keep selectedGrade and selectedStream synchronized if props change
   useEffect(() => {
-    if (grade) {
-      setSelectedGrade(grade);
+    if (grade || stream) {
+      const p = splitHomeroom(grade || '', stream || '');
+      setSelectedGrade(p.grade);
+      if (p.stream) setSelectedStream(p.stream);
     }
-  }, [grade]);
-
-  useEffect(() => {
-    if (stream) {
-      setSelectedStream(stream);
-    }
-  }, [stream]);
+  }, [grade, stream]);
 
   // A teacher is locked when the parent marks it locked
   const isLocked = locked === true;
