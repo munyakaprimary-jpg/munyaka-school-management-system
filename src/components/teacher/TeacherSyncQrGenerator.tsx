@@ -15,7 +15,9 @@ interface TeacherSyncQrGeneratorProps {
   grade?: string;
   stream?: string;
   exportDate?: string;
+  date?: string;
   disabled?: boolean;
+  payload?: any;
 }
 
 const normalizeStr = (val: any) => String(val || '').trim().toLowerCase();

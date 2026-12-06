@@ -39,10 +39,6 @@ export default function TeacherDashboard() {
   const navigate = useNavigate();
   const { user } = useAuth();
   
-  if (isLocked) {
-    return <TeacherPortalLockedScreen />;
-  }
-  
   // Dynamic User Profile details from session
   const displayName = user?.name || (user as any)?.username || 'Staff Member';
   const userRole = user?.role || 'Staff Member';
@@ -127,6 +123,10 @@ export default function TeacherDashboard() {
       (currUserObj.name && String(s.name || '').trim().toUpperCase() === String(currUserObj.name).trim().toUpperCase())
     );
   } catch {}
+
+  if (isLocked) {
+    return <TeacherPortalLockedScreen />;
+  }
 
   const resolvedSysRole = String(trueStaffRecord?.systemRole || trueStaffRecord?.role || currUserObj.rbacRole || currUserObj.role || '').trim();
   const normalizedRole = resolvedSysRole.toUpperCase().replace(/\s+/g, '_');
