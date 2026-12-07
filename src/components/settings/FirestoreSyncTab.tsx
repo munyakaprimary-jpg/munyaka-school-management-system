@@ -551,18 +551,51 @@ export default function FirestoreSyncTab() {
 
       // Assessment Marks Collection
       const assessmentSnap = await getDocs(collection(db, 'assessment_marks')).catch(() => ({ size: 0, docs: [] }));
+      
+      // Also fetch learners to ensure accurate name lookup
+      let allLearners: any[] = [];
+      try {
+        const learnersSnap = await getDocs(collection(db, 'learners')).catch(() => ({ docs: [] }));
+        allLearners = learnersSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      } catch {}
+      if (allLearners.length === 0) {
+        try {
+          const rawL = localStorage.getItem('munyaka_learners_v2') || localStorage.getItem('munyaka_learners') || localStorage.getItem('students');
+          if (rawL) allLearners = JSON.parse(rawL);
+        } catch {}
+      }
+
+      const learnerNameMap = new Map<string, string>();
+      allLearners.forEach((l: any) => {
+        const name = String(l.name || l.fullName || l.studentName || l.learnerName || '').trim();
+        const adms = [
+          l.admissionNumber, l.admissionNo, l.admNo, l.admission_number, l.id, l.learnerId
+        ].filter(Boolean);
+        adms.forEach(a => {
+          const cleanA = String(a).trim().toLowerCase().replace(/^learner-/i, '');
+          if (name && cleanA) {
+            learnerNameMap.set(cleanA, name);
+            learnerNameMap.set(`learner-${cleanA}`, name);
+          }
+        });
+      });
+
       const assessmentDocs = (assessmentSnap?.docs || []).map((doc: any) => {
         const d = doc.data() || {};
         const rawAdm = String(d.admission_number || d.admissionNumber || d.learner_id || doc.id.split('_')[0] || '').trim();
         const cleanAdm = rawAdm.replace(/^learner-/i, '');
+        const subject = String(d.learning_area || d.learningArea || d.subject || 'General').trim();
         const termRaw = d.term || 'Term 3';
         const term = termRaw.toLowerCase().startsWith('term') ? termRaw : `Term ${termRaw}`;
+
+        // Look up real name
+        const resolvedName = learnerNameMap.get(cleanAdm.toLowerCase()) || learnerNameMap.get(rawAdm.toLowerCase()) || d.learner_name || d.learnerName || d.name || `Learner ${cleanAdm || rawAdm}`;
 
         return {
           id: doc.id,
           admission_number: cleanAdm || rawAdm,
-          learner_name: d.learner_name || d.learnerName || d.name || `Learner ${cleanAdm || rawAdm}`,
-          learning_area: d.learning_area || d.learningArea || d.subject || 'General',
+          learner_name: resolvedName,
+          learning_area: subject,
           score: Number(d.score ?? d.marks ?? 0),
           max_score: Number(d.max_score || d.maxScore || 100),
           term,
