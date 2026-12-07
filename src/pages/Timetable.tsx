@@ -377,6 +377,9 @@ export default function Timetable() {
     return slots;
   }, [config]);
 
+  // timeSlots alias for compatibility
+  const timeSlots = LESSON_SLOTS;
+
   // Allocations state
   const [allocations, setAllocations] = useState<Allocation[]>(() => {
     try {
