@@ -39,6 +39,8 @@ import { cn } from "@/lib/utils";
 import { useFileDownload } from '@/utils/fileDownloader';
 import { db } from '@/config/firebase';
 import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
+import { subscribeGranularMarks } from '@/services/granularFirestoreSync';
+import { marksKey } from '@/utils/firestoreKeys';
 
 const STORAGE_KEY = 'munyaka_marks_records';
 
@@ -251,6 +253,57 @@ const ResultsAnalysis = () => {
 
   // ====== Unified file-download state for CSV export ======
   const resultsExport = useFileDownload();
+
+  // Real-time Firestore subscription to granular marks under schools/munyaka-primary-js/marks
+  useEffect(() => {
+    const subjectsList = ['Mathematics', 'English', 'Kiswahili', 'Science & Technology', 'Social Studies', 'Creative Arts', 'CRE', 'IRE', 'HRE'];
+    const unsubscribers: (() => void)[] = [];
+
+    subjectsList.forEach((subj) => {
+      const unsub = subscribeGranularMarks(
+        term || 'Term 1',
+        examType || 'Termly Exam',
+        grade || 'Grade 6',
+        stream || 'East',
+        subj,
+        (remoteScores) => {
+          if (!remoteScores || Object.keys(remoteScores).length === 0) return;
+          // Trigger a storage event / state update so ResultsAnalysis immediately reflects incoming scores
+          try {
+            const raw = localStorage.getItem('munyaka_marks_records') || '{}';
+            let parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              // Convert array or update
+            } else if (parsed && typeof parsed === 'object') {
+              // parsed could be matrix { [studentId]: { [subject]: score } }
+              let updated = false;
+              Object.entries(remoteScores).forEach(([adm, scoreObj]: [string, any]) => {
+                // Find matching key in parsed
+                Object.keys(parsed).forEach((k) => {
+                  if (k === adm || String(parsed[k]?.admissionNumber) === String(adm)) {
+                    if (!parsed[k]) parsed[k] = {};
+                    parsed[k][subj] = scoreObj.score;
+                    updated = true;
+                  }
+                });
+                if (!updated) {
+                  if (!parsed[adm]) parsed[adm] = {};
+                  parsed[adm][subj] = scoreObj.score;
+                }
+              });
+              localStorage.setItem('munyaka_marks_records', JSON.stringify(parsed));
+              window.dispatchEvent(new Event('storage'));
+            }
+          } catch {}
+        }
+      );
+      unsubscribers.push(unsub);
+    });
+
+    return () => {
+      unsubscribers.forEach((fn) => fn());
+    };
+  }, [term, examType, grade, stream]);
 
   // Load marks records from all possible storage locations
   const allMarksRecords = useMemo(() => {

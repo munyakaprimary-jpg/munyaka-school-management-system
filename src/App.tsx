@@ -225,8 +225,10 @@ export function runLegacyKeyMigrations() {
     migrateStorageKey('learners', 'munyaka_learners');
     migrateStorageKey('students', 'munyaka_learners');
     migrateStorageKey('staff', 'munyaka_staff');
+// Normalize and sync storage keys on boot
     migrateStorageKey('assessments', 'munyaka_assessments');
     migrateStorageKey('marks', 'munyaka_assessments');
+    migrateStorageKey('munyaka_marks', 'munyaka_marks_records');
 
     localStorage.setItem(MIGRATION_DONE_FLAG, 'true');
   } catch (err) {

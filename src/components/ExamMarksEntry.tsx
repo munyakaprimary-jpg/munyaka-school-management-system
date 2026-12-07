@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Save, 
-  Search, 
-  Award, 
-  AlertCircle, 
+import {
+  Save,
+  Search,
+  Award,
+  AlertCircle,
   Lock
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Card } from '@/components/ui/card';
 import { showSuccess, showError } from '@/utils/toast';
 import { CentralDataService } from '@/services/centralDataService';
+import { saveGranularMarks, subscribeGranularMarks } from '@/services/granularFirestoreSync';
 
 interface Learner {
   id: string;
@@ -89,6 +90,41 @@ const ExamMarksEntry: React.FC<ExamMarksEntryProps> = ({
     'Creative Arts',
   ]);
 
+  // Real-time Firestore subscription for marks under schools/munyaka-primary-js/marks/{key}
+  useEffect(() => {
+    const examSlug = selectedExamPeriod || 'Termly Exam';
+    const gradeSlug = learners[0]?.grade || 'Grade 6';
+    const streamSlug = learners[0]?.stream || 'East';
+    const termSlug = effectiveTerm;
+
+    // We subscribe to all main subjects or aggregate per subject. Let's subscribe per subject or globally if doc aggregates all subjects.
+    // Actually saveGranularMarks stores per subject or per exam key. Let's check granularFirestoreSync marksKey format.
+    // marksKey(term, exam, grade, stream, subject)
+    // Let's subscribe to each subject and combine into marks state!
+    const unsubscribers: (() => void)[] = [];
+
+    subjects.forEach((subj) => {
+      const unsub = subscribeGranularMarks(termSlug, examSlug, gradeSlug, streamSlug, subj, (remoteScores) => {
+        setMarks(prev => {
+          const next = { ...prev };
+          Object.entries(remoteScores || {}).forEach(([adm, scoreObj]: [string, any]) => {
+            // Find learner matching adm
+            const l = learners.find(x => String(x.admissionNumber || x.admNo || x.id) === adm);
+            const lId = l ? l.id : adm;
+            if (!next[lId]) next[lId] = {};
+            next[lId][subj] = String(scoreObj.score ?? '');
+          });
+          return next;
+        });
+      });
+      unsubscribers.push(unsub);
+    });
+
+    return () => {
+      unsubscribers.forEach(fn => fn());
+    };
+  }, [effectiveTerm, selectedExamPeriod, learners, subjects]);
+
   // Load term locks
   const [lockedTermsMap, setLockedTermsMap] = useState<Record<string, boolean>>({});
 
@@ -153,15 +189,54 @@ const ExamMarksEntry: React.FC<ExamMarksEntryProps> = ({
     }));
   };
 
-  const handleSaveAll = () => {
+  const handleSaveAll = async () => {
     if (isLocked) {
       showError(`Term "${selectedExamPeriod}" is locked and archived. Mark entries are read-only.`);
       return;
     }
-    if (onSubmit) {
-      onSubmit(marks);
+
+    const examSlug = selectedExamPeriod || 'Termly Exam';
+    const gradeSlug = learners[0]?.grade || 'Grade 6';
+    const streamSlug = learners[0]?.stream || 'East';
+    const termSlug = effectiveTerm;
+
+    try {
+      // Save each subject to shared Firestore subcollection schools/munyaka-primary-js/marks/{key}
+      for (const subj of subjects) {
+        const subjectScores: any[] = [];
+        Object.entries(marks).forEach(([learnerId, learnerMarks]) => {
+          const l = learners.find(x => x.id === learnerId);
+          const adm = l ? (l.admissionNumber || l.admNo || l.id) : learnerId;
+          const scoreVal = learnerMarks[subj];
+          if (scoreVal !== undefined && scoreVal !== '') {
+            subjectScores.push({
+              admissionNumber: adm,
+              learnerId,
+              score: parseFloat(scoreVal) || 0,
+            });
+          }
+        });
+
+        if (subjectScores.length > 0) {
+          await saveGranularMarks({
+            term: termSlug,
+            exam: examSlug,
+            grade: gradeSlug,
+            stream: streamSlug,
+            subject: subj,
+            scores: subjectScores,
+            teacherName: 'Teacher',
+          });
+        }
+      }
+
+      if (onSubmit) {
+        onSubmit(marks);
+      }
+      showSuccess("All marks saved directly to shared Firestore and local storage!");
+    } catch (e: any) {
+      showError(`Failed to save marks to Firestore: ${e?.message || e}`);
     }
-    showSuccess("All marks saved successfully!");
   };
 
   const filteredLearners = useMemo(() => {
