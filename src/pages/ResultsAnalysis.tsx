@@ -197,6 +197,7 @@ const getCanonicalLearners = (): any[] => {
 };
 
 const ResultsAnalysis = () => {
+  const resultsExport = useFileDownload();
   // Filter States
   const [academicYear, setAcademicYear] = useState<string>(new Date().getFullYear().toString());
   const [selectedGradeId, setSelectedGradeId] = useState<string>(GRADES_DATA[0]?.id || '');

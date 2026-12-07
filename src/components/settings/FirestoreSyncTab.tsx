@@ -105,7 +105,6 @@ export default function FirestoreSyncTab() {
   const [cloudStreamsCount, setCloudStreamsCount] = useState(0);
   const [cloudAttendanceCount, setCloudAttendanceCount] = useState(0);
   const [cloudFeesCount, setCloudFeesCount] = useState(0);
-  const [cloudExamsCount, setCloudExamsCount] = useState(0);
 
   const [cloudLearnersList, setCloudLearnersList] = useState<any[]>([]);
   const [cloudGradesList, setCloudGradesList] = useState<any[]>([]);
@@ -136,8 +135,6 @@ export default function FirestoreSyncTab() {
   const [isSyncingLibrary, setIsSyncingLibrary] = useState(false);
 
   const [isSyncingExams, setIsSyncingExams] = useState(false);
-  const [cloudExamsCount, setCloudExamsCount] = useState(0);
-  const [cloudExamsList, setCloudExamsList] = useState<any[]>([]);
   const [cloudExamsCount, setCloudExamsCount] = useState(0);
   const [cloudExamsList, setCloudExamsList] = useState<any[]>([]);
 
