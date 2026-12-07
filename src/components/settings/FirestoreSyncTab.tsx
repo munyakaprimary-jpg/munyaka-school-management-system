@@ -6,7 +6,7 @@ import { showSuccess, showError } from "@/utils/toast";
 import { Database, Cloud, RefreshCw, CheckCircle2, ShieldCheck, Server, Table as TableIcon, Wallet } from 'lucide-react';
 import { db } from '@/config/firebase';
 import { getAuth, signInAnonymously } from 'firebase/auth';
-import { collection, doc, setDoc, getDocs, writeBatch } from 'firebase/firestore';
+import { collection, doc, setDoc, getDocs, writeBatch, query } from 'firebase/firestore';
 import { readGradesAndStreams } from '@/services/gradesStreamsConfig';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -105,8 +105,19 @@ export default function FirestoreSyncTab() {
   const [cloudStreamsCount, setCloudStreamsCount] = useState(0);
   const [cloudAttendanceCount, setCloudAttendanceCount] = useState(0);
   const [cloudFeesCount, setCloudFeesCount] = useState(0);
+  const [cloudExamsCount, setCloudExamsCount] = useState(0);
 
   const [cloudLearnersList, setCloudLearnersList] = useState<any[]>([]);
+  const [cloudGradesList, setCloudGradesList] = useState<any[]>([]);
+  const [cloudStreamsList, setCloudStreamsList] = useState<any[]>([]);
+  const [cloudAttendanceList, setCloudAttendanceList] = useState<any[]>([]);
+  const [cloudFeesList, setCloudFeesList] = useState<any[]>([]);
+  const [cloudLibraryList, setCloudLibraryList] = useState<any[]>([]);
+  const [cloudLibraryCount, setCloudLibraryCount] = useState(0);
+
+  const [isSyncingGrades, setIsSyncingGrades] = useState(false);
+  const [isSyncingStreams, setIsSyncingStreams] = useState(false);
+  const [isSyncingAttendance, setIsSyncingAttendance] = useState(false);
   const [isCheckingCollections, setIsCheckingCollections] = useState(false);
 
   // Removed duplicate useEffect for localCount
@@ -115,9 +126,10 @@ export default function FirestoreSyncTab() {
   const [cloudAssessmentMarks, setCloudAssessmentMarks] = useState<any[]>([]);
 
   // State for marks & assessments sync
-  const [isSyncingMarks, setIsSyncingMarks] = useState(false);
-  const [cloudMarksCount, setCloudMarksCount] = useState(0);
+  const [marksCount, setMarksCount] = useState<number>(0);
+  const [isSyncingMarks, setIsSyncingMarks] = useState<boolean>(false);
   const [cloudMarksList, setCloudMarksList] = useState<any[]>([]);
+  const [cloudMarksCount, setCloudMarksCount] = useState(0);
 
   // Function to fetch marks records from cloud
   const fetchCloudMarks = async () => {
@@ -126,9 +138,10 @@ export default function FirestoreSyncTab() {
       const snapshot = await getDocs(q);
       const list: any[] = [];
       snapshot.forEach(docSnap => {
-        list.push({ id: docSnap.id, ...docSnap.data() });
+        list.push({ id: docSnap.id, ...(docSnap.data() as any) });
       });
       setCloudMarksCount(list.length);
+      setMarksCount(list.length);
       setCloudMarksList(list);
     } catch (e) {
       console.error("Error fetching cloud marks:", e);
@@ -147,38 +160,6 @@ export default function FirestoreSyncTab() {
       const storedScores = localStorage.getItem("munyaka_assessment_scores");
       if (storedScores) {
         const parsedMaster = JSON.parse(storedScores);
-  const [isSyncingAttendance, setIsSyncingAttendance] = useState(false);
-
-  // State for marks & assessments sync
-  const [marksCount, setMarksCount] = useState<number>(0);
-  const [isSyncingMarks, setIsSyncingMarks] = useState<boolean>(false);
-  const [cloudMarksList, setCloudMarksList] = useState<any[]>([]);
-
-  // Function to fetch marks records from cloud
-  const fetchCloudMarks = async () => {
-    try {
-      const q = query(collection(db, "schools", "munyaka-primary-js", "marks"));
-      const snapshot = await getDocs(q);
-      const list: any[] = [];
-      snapshot.forEach(docSnap => {
-        list.push({ id: docSnap.id, ...docSnap.data() });
-      });
-      setMarksCount(list.length);
-      setCloudMarksList(list);
-    } catch (e) {
-      console.error("Error fetching cloud marks:", e);
-    }
-  };
-
-  useEffect(() => {
-    fetchCloudMarks();
-  const handleSyncMarksToCloud = async () => {
-    setIsSyncingMarks(true);
-    try {
-      let count = 0;
-      const storedScores = localStorage.getItem("munyaka_assessment_scores");
-      if (storedScores) {
-        const parsedMaster = JSON.parse(storedScores);
         if (parsedMaster && typeof parsedMaster === "object") {
           for (const [key, matrix] of Object.entries(parsedMaster)) {
             const docRef = doc(db, "schools", "munyaka-primary-js", "marks", key);
@@ -186,20 +167,6 @@ export default function FirestoreSyncTab() {
               id: key,
               marksMatrix: matrix,
               updatedAt: new Date().toISOString()
-            }, { merge: true });
-            count++;
-          }
-        }
-      }
-
-      await fetchCloudMarks();
-      setIsSyncingMarks(false);
-      showSuccess(`Successfully synchronized ${count} CBC marks and assessment records to Firestore!`);
-    } catch (e: any) {
-      setIsSyncingMarks(false);
-      showError("Failed to sync marks to cloud: " + (e?.message || e));
-    }
-  };
             }, { merge: true });
             count++;
           }
