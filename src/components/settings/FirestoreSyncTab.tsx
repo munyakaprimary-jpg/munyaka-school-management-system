@@ -172,8 +172,6 @@ export default function FirestoreSyncTab() {
 
   useEffect(() => {
     fetchCloudMarks();
-  }, []);
-
   const handleSyncMarksToCloud = async () => {
     setIsSyncingMarks(true);
     try {
@@ -202,22 +200,6 @@ export default function FirestoreSyncTab() {
       showError("Failed to sync marks to cloud: " + (e?.message || e));
     }
   };
-  }, []);
-
-  const handleSyncMarksToCloud = async () => {
-    setIsSyncingMarks(true);
-    try {
-      let count = 0;
-      const storedScores = localStorage.getItem("munyaka_assessment_scores");
-      if (storedScores) {
-        const parsedMaster = JSON.parse(storedScores);
-        if (parsedMaster && typeof parsedMaster === "object") {
-          for (const [key, matrix] of Object.entries(parsedMaster)) {
-            const docRef = doc(db, "schools", "munyaka-primary-js", "marks", key);
-            await setDoc(docRef, {
-              id: key,
-              marksMatrix: matrix,
-              updatedAt: new Date().toISOString()
             }, { merge: true });
             count++;
           }
