@@ -155,35 +155,13 @@ export default function Timetable() {
   const [selectedTerm, setSelectedTerm] = useState('Term 3');
   const selectedClassKey = `${selectedYear}-${selectedTerm}-${selectedGrade}-${selectedStream}`;
 
-  const teacherAllowedGrades = useMemo(() => {
-    if (isAdmin || !teacherAllowedPairs) return GRADES;
-    const set = new Set<string>();
-    for (const p of teacherAllowedPairs) {
-      set.add(p.grade);
-    }
-    return Array.from(set);
-  }, [isAdmin, teacherAllowedPairs]);
-
-  const teacherAllowedStreams = useMemo(() => {
-    if (isAdmin || !teacherAllowedPairs) return STREAMS;
-    const set = new Set<string>();
-    for (const p of teacherAllowedPairs) {
-      if (p.grade.toLowerCase() === selectedGrade.toLowerCase().trim()) {
-        set.add(p.stream);
-      }
-    }
-    return Array.from(set);
-  }, [isAdmin, teacherAllowedPairs, selectedGrade]);
+  // Teachers can view any grade & stream timetable (read-only), but Settings remains hidden and cells are unclickable for teachers
+  const teacherAllowedGrades = GRADES;
+  const teacherAllowedStreams = STREAMS;
 
   // Enforce lock when teacher has bound class or homeroom
   useEffect(() => {
-    if (!isAdmin && teacherAllowedPairs && teacherAllowedPairs.length > 0) {
-      const match = teacherAllowedPairs.find(p => p.grade.toLowerCase() === selectedGrade.toLowerCase().trim() && p.stream.toLowerCase() === selectedStream.toLowerCase().trim());
-      if (!match) {
-        setSelectedGrade(teacherAllowedPairs[0].grade);
-        setSelectedStream(teacherAllowedPairs[0].stream);
-      }
-    }
+    // Teachers are now allowed to freely select any grade and stream in read-only mode
   }, [isAdmin, teacherAllowedPairs, selectedGrade, selectedStream]);
 
   // Dynamic Learning Areas from LocalStorage / Learning Area Manager store with window storage event listening
@@ -597,8 +575,10 @@ export default function Timetable() {
               <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
                 Active Class Schedule: <span className="text-emerald-700">{selectedYear} • {selectedTerm} • {selectedGrade} {selectedStream}</span>
               </span>
-              {isAdmin && (
+              {isAdmin ? (
                 <span className="text-xs text-slate-500 font-medium">Click any lesson cell to assign subject & teacher</span>
+              ) : (
+                <span className="text-xs text-emerald-700 font-medium">Read-only view • You can freely select any grade & stream</span>
               )}
             </div>
 
