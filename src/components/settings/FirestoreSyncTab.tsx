@@ -606,12 +606,11 @@ export default function FirestoreSyncTab() {
         if (!rawAdm) rawAdm = docId.split('_')[0] || '';
         if (!subject || isSubj(subject)) subject = 'General';
 
-        const cleanAdm = rawAdm.replace(/^learner-/i, '');
+        const cleanAdm = rawAdm.replace(/^learner-/i, '').trim();
         const termRaw = d.term || 'Term 3';
         const term = termRaw.toLowerCase().startsWith('term') ? termRaw : `Term ${termRaw}`;
 
         // Look up real name
-        const cleanAdm = rawAdm.replace(/^learner-/i, '').trim();
         let resolvedName = learnerNameMap.get(cleanAdm.toLowerCase()) || learnerNameMap.get(rawAdm.toLowerCase()) || d.learner_name || d.learnerName || d.name || '';
         if (!resolvedName || resolvedName.toLowerCase().startsWith('learner') || resolvedName === cleanAdm || isSubj(resolvedName)) {
           resolvedName = `Learner ${cleanAdm || rawAdm}`;
