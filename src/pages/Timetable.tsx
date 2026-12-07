@@ -922,7 +922,7 @@ export default function Timetable() {
               <thead>
                 <tr className="bg-emerald-900 text-white">
                   <th className="p-2 border border-emerald-800 text-left w-24">Day</th>
-                  {timeSlots.map(slot => (
+                  {LESSON_SLOTS.map(slot => (
                     <th key={slot.id} className="p-2 border border-emerald-800 text-center">
                       <div className="font-bold">{slot.name}</div>
                       <div className="text-[10px] text-emerald-200">{slot.startTime} - {slot.endTime}</div>
