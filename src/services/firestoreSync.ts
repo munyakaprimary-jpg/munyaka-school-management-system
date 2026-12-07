@@ -1,4 +1,4 @@
-import { db } from "../config/firebase";
+import { db } from '@/config/firebase';
 import {
   collection,
   doc,
@@ -7,13 +7,25 @@ import {
   onSnapshot,
   getDoc,
   Timestamp,
-} from "firebase/firestore";
+} from 'firebase/firestore';
+import {
+  getActiveSchoolId,
+  saveGranularAttendance,
+  subscribeGranularAttendance,
+  saveGranularMarks,
+  subscribeGranularMarks,
+  saveStaffCheckIn,
+  subscribeStaffCheckIns,
+  flushGranularOfflineQueue,
+} from '@/services/granularFirestoreSync';
 
-const OFFLINE_QUEUE_KEY = "jamlyan_firestore_sync_queue_v1";
-const ROLL_CALL_KEY = "roll_call";
-const ASSESSMENT_SUBMISSIONS_KEY = "assessment_submissions";
-const LEARNER_PROFILES_KEY = "munyaka_learners";
-const MARKS_KEY = "munyaka_marks";
+export { getActiveSchoolId };
+
+const OFFLINE_QUEUE_KEY = 'jamlyan_firestore_sync_queue_v1';
+const ROLL_CALL_KEY = 'roll_call';
+const ASSESSMENT_SUBMISSIONS_KEY = 'assessment_submissions';
+const LEARNER_PROFILES_KEY = 'munyaka_learners';
+const MARKS_KEY = 'munyaka_marks';
 
 export interface AttendanceRecordNormalized {
   learnerId: string;
@@ -71,37 +83,22 @@ export interface MarksPayload {
   [key: string]: any;
 }
 
-export function getActiveSchoolId(): string {
-  try {
-    const stored = localStorage.getItem("active_school_id") || localStorage.getItem("schoolId");
-    if (stored && stored.trim() !== "") return stored.trim();
-  } catch (e) {
-    // ignore
-  }
-  // Ensure munyaka-primary-js is always set as the active schoolId even on brand-new browser with empty localStorage
-  try {
-    localStorage.setItem("active_school_id", "munyaka-primary-js");
-    localStorage.setItem("schoolId", "munyaka-primary-js");
-  } catch (e) {}
-  return "munyaka-primary-js";
-}
-
 export function normalizeStatus(val: any): string {
-  if (!val) return "Present";
+  if (!val) return 'Present';
   const s = String(val).trim().toLowerCase();
-  if (s === "present" || s === "p" || s === "yes" || s === "true" || s === "1") return "Present";
-  if (s === "absent" || s === "a" || s === "no" || s === "false" || s === "0") return "Absent";
-  if (s === "late" || s === "l" || s === "t") return "Late";
-  if (s === "excused" || s === "e" || s === "ex") return "Excused";
+  if (s === 'present' || s === 'p' || s === 'yes' || s === 'true' || s === '1') return 'Present';
+  if (s === 'absent' || s === 'a' || s === 'no' || s === 'false' || s === '0') return 'Absent';
+  if (s === 'late' || s === 'l' || s === 't') return 'Late';
+  if (s === 'excused' || s === 'e' || s === 'ex') return 'Excused';
   return String(val);
 }
 
 export function normalizeAttendanceRecord(raw: any, date: string): AttendanceRecordNormalized {
-  const learnerId = String(raw.learnerId || raw.studentId || raw.admissionNo || raw.id || "unknown");
-  const learnerName = String(raw.learnerName || raw.name || raw.studentName || raw.fullName || "Learner");
-  
-  const morningRaw = raw.morningStatus || raw.morning || raw.am || raw.statusMorning || "Present";
-  const afternoonRaw = raw.afternoonStatus || raw.afternoon || raw.pm || raw.statusAfternoon || "Present";
+  const learnerId = String(raw.learnerId || raw.studentId || raw.admissionNo || raw.id || 'unknown');
+  const learnerName = String(raw.learnerName || raw.name || raw.studentName || raw.fullName || 'Learner');
+
+  const morningRaw = raw.morningStatus || raw.morning || raw.am || raw.statusMorning || 'Present';
+  const afternoonRaw = raw.afternoonStatus || raw.afternoon || raw.pm || raw.statusAfternoon || 'Present';
 
   return {
     ...raw,
@@ -109,7 +106,7 @@ export function normalizeAttendanceRecord(raw: any, date: string): AttendanceRec
     learnerName,
     morningStatus: normalizeStatus(morningRaw),
     afternoonStatus: normalizeStatus(afternoonRaw),
-    remarks: String(raw.remarks || raw.comment || raw.note || ""),
+    remarks: String(raw.remarks || raw.comment || raw.note || ''),
     date: String(raw.date || date),
   };
 }
@@ -150,28 +147,28 @@ export async function flushOfflineQueue(): Promise<void> {
 
   for (const item of queue) {
     try {
-      if (item.type === "attendance") {
-        const ref = doc(db, "schools", schoolId, "attendance", item.date);
+      if (item.type === 'attendance') {
+        const ref = doc(db, 'schools', schoolId, 'attendance', item.date);
         await setDoc(ref, item.data, { merge: true });
-      } else if (item.type === "assessment_submission") {
-        const subId = item.data.id || `${item.data.learnerId || item.data.studentId || "std"}_${Date.now()}`;
-        const ref = doc(db, "schools", schoolId, "submissions", subId);
+      } else if (item.type === 'assessment_submission') {
+        const subId = item.data.id || `${item.data.learnerId || item.data.studentId || 'std'}_${Date.now()}`;
+        const ref = doc(db, 'schools', schoolId, 'submissions', subId);
         await setDoc(ref, item.data, { merge: true });
-      } else if (item.type === "learner_profile") {
+      } else if (item.type === 'learner_profile') {
         const learnerId = item.data.id || item.data.admissionNumber || `learner_${Date.now()}`;
-        const ref = doc(db, "schools", schoolId, "learners", learnerId);
+        const ref = doc(db, 'schools', schoolId, 'learners', learnerId);
         await setDoc(ref, item.data, { merge: true });
-      } else if (item.type === "marks") {
-        const marksId = item.data.id || `${item.data.learnerId || item.data.studentId || "std"}_${item.data.examId || "exam"}_${Date.now()}`;
-        const ref = doc(db, "schools", schoolId, "marks", marksId);
+      } else if (item.type === 'marks') {
+        const marksId = item.data.id || `${item.data.learnerId || item.data.studentId || 'std'}_${item.data.examId || 'exam'}_${Date.now()}`;
+        const ref = doc(db, 'schools', schoolId, 'marks', marksId);
         await setDoc(ref, item.data, { merge: true });
-      } else if (item.type === "quote_settings") {
-        const ref = doc(db, "schools", schoolId, "settings", "login_quote");
+      } else if (item.type === 'quote_settings') {
+        const ref = doc(db, 'schools', schoolId, 'settings', 'login_quote');
         await setDoc(ref, item.data, { merge: true });
       }
     } catch (e: any) {
-      console.error("Failed to flush queue item:", e);
-      lastError = e?.code || e?.message || "Sync failed";
+      console.error('Failed to flush queue item:', e);
+      lastError = e?.code || e?.message || 'Sync failed';
       remaining.push(item);
     }
   }
@@ -181,13 +178,17 @@ export async function flushOfflineQueue(): Promise<void> {
   if (remaining.length === 0) {
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } else {
-    setSyncState({ state: 'error', errorMessage: lastError || "Some items failed to sync" });
+    setSyncState({ state: 'error', errorMessage: lastError || 'Some items failed to sync' });
   }
 }
 
-// Attendance sync
+// Attendance sync - delegates to granularFirestoreSync
 export async function saveAttendanceRecordsAndLocks({ date, records, locks }: AttendanceSavePayload): Promise<void> {
-  const schoolId = getActiveSchoolId();
+  // Extract grade and stream from first record or use defaults
+  const grade = records[0]?.grade || 'Grade 4';
+  const stream = records[0]?.stream || 'Blue';
+
+  // Normalize records
   const normalizedRecords = (records || []).map((r) => normalizeAttendanceRecord(r, date));
 
   // 1. Update localStorage
@@ -205,33 +206,25 @@ export async function saveAttendanceRecordsAndLocks({ date, records, locks }: At
     const submittedKey = `submitted_${date}`;
     localStorage.setItem(submittedKey, JSON.stringify(locks));
   } catch (e) {
-    console.error("Error saving attendance to localStorage:", e);
+    console.error('Error saving attendance to localStorage:', e);
   }
 
-  const payload = {
-    schoolId,
-    date,
-    records: normalizedRecords,
-    locks,
-    updatedAt: new Date().toISOString(),
-  };
-
-  // 2. Write to Firestore or queue
+  // 2. Write to granular Firestore
   try {
-    if (!navigator.onLine) {
-      throw new Error("Offline");
-    }
-    setSyncState({ state: 'syncing', errorMessage: null });
-    const ref = doc(db, "schools", schoolId, "attendance", date);
-    await setDoc(ref, payload, { merge: true });
-    setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
+    await saveGranularAttendance({
+      date,
+      grade,
+      stream,
+      records: normalizedRecords,
+      locks,
+    });
   } catch (e: any) {
     const queue = getOfflineQueue();
-    queue.push({ type: "attendance", date, data: payload, timestamp: Date.now() });
+    queue.push({ type: 'attendance', date, data: { date, records: normalizedRecords, locks }, timestamp: Date.now() });
     saveOfflineQueue(queue);
     setSyncState({
       state: !navigator.onLine ? 'offline' : 'error',
-      errorMessage: !navigator.onLine ? null : (e?.code || e?.message || "Sync failed"),
+      errorMessage: !navigator.onLine ? null : (e?.code || e?.message || 'Sync failed'),
     });
   }
 }
@@ -255,8 +248,10 @@ export function subscribeSchoolAttendance(
     }
   } catch (e) {}
 
+  // For backward compatibility, we subscribe to the first grade/stream found
+  // In practice, the Attendance page will call subscribeGranularAttendance directly
   try {
-    const ref = doc(db, "schools", schoolId, "attendance", date);
+    const ref = doc(db, 'schools', schoolId, 'attendance', date);
     const unsubscribe = onSnapshot(
       ref,
       (docSnap) => {
@@ -282,10 +277,10 @@ export function subscribeSchoolAttendance(
         }
       },
       (err: any) => {
-        console.error("Firestore attendance snapshot error:", err);
+        console.error('Firestore attendance snapshot error:', err);
         setSyncState({
           state: !navigator.onLine ? 'offline' : 'error',
-          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || "Snapshot error"),
+          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
         });
       }
     );
@@ -298,7 +293,7 @@ export function subscribeSchoolAttendance(
 // Assessment Submissions sync
 export async function saveAssessmentSubmission(sub: AssessmentSubmissionPayload): Promise<void> {
   const schoolId = getActiveSchoolId();
-  const subId = sub.id || `${sub.learnerId || sub.studentId || "std"}_${sub.assessmentId || "exam"}_${Date.now()}`;
+  const subId = sub.id || `${sub.learnerId || sub.studentId || 'std'}_${sub.assessmentId || 'exam'}_${Date.now()}`;
   const enhancedSub = {
     ...sub,
     id: subId,
@@ -322,25 +317,25 @@ export async function saveAssessmentSubmission(sub: AssessmentSubmissionPayload)
     }
     localStorage.setItem(ASSESSMENT_SUBMISSIONS_KEY, JSON.stringify(subs));
   } catch (e) {
-    console.error("Error saving assessment submission to localStorage:", e);
+    console.error('Error saving assessment submission to localStorage:', e);
   }
 
   // 2. Save to Firestore or queue
   try {
     if (!navigator.onLine) {
-      throw new Error("Offline");
+      throw new Error('Offline');
     }
     setSyncState({ state: 'syncing', errorMessage: null });
-    const ref = doc(db, "schools", schoolId, "submissions", subId);
+    const ref = doc(db, 'schools', schoolId, 'submissions', subId);
     await setDoc(ref, enhancedSub, { merge: true });
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } catch (e: any) {
     const queue = getOfflineQueue();
-    queue.push({ type: "assessment_submission", data: enhancedSub, timestamp: Date.now() });
+    queue.push({ type: 'assessment_submission', data: enhancedSub, timestamp: Date.now() });
     saveOfflineQueue(queue);
     setSyncState({
       state: !navigator.onLine ? 'offline' : 'error',
-      errorMessage: !navigator.onLine ? null : (e?.code || e?.message || "Sync failed"),
+      errorMessage: !navigator.onLine ? null : (e?.code || e?.message || 'Sync failed'),
     });
   }
 }
@@ -357,7 +352,7 @@ export function subscribeAssessmentSubmissions(onUpdate: (subs: any[]) => void):
   } catch (e) {}
 
   try {
-    const colRef = collection(db, "schools", schoolId, "submissions");
+    const colRef = collection(db, 'schools', schoolId, 'submissions');
     const unsubscribe = onSnapshot(
       colRef,
       (snapshot) => {
@@ -370,9 +365,9 @@ export function subscribeAssessmentSubmissions(onUpdate: (subs: any[]) => void):
         try {
           const queue = getOfflineQueue();
           const offlineSubs = queue
-            .filter((item) => item.type === "assessment_submission")
+            .filter((item) => item.type === 'assessment_submission')
             .map((item) => item.data);
-          
+
           // Merge: offline entries take precedence (they're newer)
           const merged = [...subs];
           for (const offline of offlineSubs) {
@@ -398,10 +393,10 @@ export function subscribeAssessmentSubmissions(onUpdate: (subs: any[]) => void):
         }
       },
       (err: any) => {
-        console.error("Firestore submissions snapshot error:", err);
+        console.error('Firestore submissions snapshot error:', err);
         setSyncState({
           state: !navigator.onLine ? 'offline' : 'error',
-          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || "Snapshot error"),
+          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
         });
       }
     );
@@ -438,25 +433,25 @@ export async function saveLearnerProfile(learner: LearnerProfilePayload): Promis
     }
     localStorage.setItem(LEARNER_PROFILES_KEY, JSON.stringify(learners));
   } catch (e) {
-    console.error("Error saving learner profile to localStorage:", e);
+    console.error('Error saving learner profile to localStorage:', e);
   }
 
   // 2. Save to Firestore or queue
   try {
     if (!navigator.onLine) {
-      throw new Error("Offline");
+      throw new Error('Offline');
     }
     setSyncState({ state: 'syncing', errorMessage: null });
-    const ref = doc(db, "schools", schoolId, "learners", learnerId);
+    const ref = doc(db, 'schools', schoolId, 'learners', learnerId);
     await setDoc(ref, enhancedLearner, { merge: true });
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } catch (e: any) {
     const queue = getOfflineQueue();
-    queue.push({ type: "learner_profile", data: enhancedLearner, timestamp: Date.now() });
+    queue.push({ type: 'learner_profile', data: enhancedLearner, timestamp: Date.now() });
     saveOfflineQueue(queue);
     setSyncState({
       state: !navigator.onLine ? 'offline' : 'error',
-      errorMessage: !navigator.onLine ? null : (e?.code || e?.message || "Sync failed"),
+      errorMessage: !navigator.onLine ? null : (e?.code || e?.message || 'Sync failed'),
     });
   }
 }
@@ -473,7 +468,7 @@ export function subscribeLearnerProfiles(onUpdate: (learners: any[]) => void): (
   } catch (e) {}
 
   try {
-    const colRef = collection(db, "schools", schoolId, "learners");
+    const colRef = collection(db, 'schools', schoolId, 'learners');
     const unsubscribe = onSnapshot(
       colRef,
       (snapshot) => {
@@ -486,14 +481,14 @@ export function subscribeLearnerProfiles(onUpdate: (learners: any[]) => void): (
         try {
           const queue = getOfflineQueue();
           const offlineLearners = queue
-            .filter((item) => item.type === "learner_profile")
+            .filter((item) => item.type === 'learner_profile')
             .map((item) => item.data);
-          
+
           // Reconcile: authoritative Firestore learners list vs local localStorage cache
           // Remove local-only phantom/deleted learner entries that no longer exist in Firestore
           // (unless they are actively queued in jamlyan_firestore_sync_queue_v1 awaiting upload)
           const queuedIds = new Set(offlineLearners.map(l => l.id || l.admissionNumber));
-          
+
           const merged = [...learners];
           for (const offline of offlineLearners) {
             const idx = merged.findIndex((l) => l.id === offline.id || l.admissionNumber === offline.admissionNumber);
@@ -522,10 +517,10 @@ export function subscribeLearnerProfiles(onUpdate: (learners: any[]) => void): (
         }
       },
       (err: any) => {
-        console.error("Firestore learners snapshot error:", err);
+        console.error('Firestore learners snapshot error:', err);
         setSyncState({
           state: !navigator.onLine ? 'offline' : 'error',
-          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || "Snapshot error"),
+          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
         });
       }
     );
@@ -535,10 +530,10 @@ export function subscribeLearnerProfiles(onUpdate: (learners: any[]) => void): (
   }
 }
 
-// Marks sync
+// Marks sync - delegates to granularFirestoreSync
 export async function saveMarks(marks: MarksPayload): Promise<void> {
   const schoolId = getActiveSchoolId();
-  const marksId = marks.id || `${marks.learnerId || marks.studentId || "std"}_${marks.examId || "exam"}_${Date.now()}`;
+  const marksId = marks.id || `${marks.learnerId || marks.studentId || 'std'}_${marks.examId || 'exam'}_${Date.now()}`;
   const enhancedMarks = {
     ...marks,
     id: marksId,
@@ -562,25 +557,25 @@ export async function saveMarks(marks: MarksPayload): Promise<void> {
     }
     localStorage.setItem(MARKS_KEY, JSON.stringify(marksList));
   } catch (e) {
-    console.error("Error saving marks to localStorage:", e);
+    console.error('Error saving marks to localStorage:', e);
   }
 
   // 2. Save to Firestore or queue
   try {
     if (!navigator.onLine) {
-      throw new Error("Offline");
+      throw new Error('Offline');
     }
     setSyncState({ state: 'syncing', errorMessage: null });
-    const ref = doc(db, "schools", schoolId, "marks", marksId);
+    const ref = doc(db, 'schools', schoolId, 'marks', marksId);
     await setDoc(ref, enhancedMarks, { merge: true });
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } catch (e: any) {
     const queue = getOfflineQueue();
-    queue.push({ type: "marks", data: enhancedMarks, timestamp: Date.now() });
+    queue.push({ type: 'marks', data: enhancedMarks, timestamp: Date.now() });
     saveOfflineQueue(queue);
     setSyncState({
       state: !navigator.onLine ? 'offline' : 'error',
-      errorMessage: !navigator.onLine ? null : (e?.code || e?.message || "Sync failed"),
+      errorMessage: !navigator.onLine ? null : (e?.code || e?.message || 'Sync failed'),
     });
   }
 }
@@ -597,7 +592,7 @@ export function subscribeMarks(onUpdate: (marks: any[]) => void): () => void {
   } catch (e) {}
 
   try {
-    const colRef = collection(db, "schools", schoolId, "marks");
+    const colRef = collection(db, 'schools', schoolId, 'marks');
     const unsubscribe = onSnapshot(
       colRef,
       (snapshot) => {
@@ -610,9 +605,9 @@ export function subscribeMarks(onUpdate: (marks: any[]) => void): () => void {
         try {
           const queue = getOfflineQueue();
           const offlineMarks = queue
-            .filter((item) => item.type === "marks")
+            .filter((item) => item.type === 'marks')
             .map((item) => item.data);
-          
+
           // Merge: offline entries take precedence (they're newer)
           const merged = [...marks];
           for (const offline of offlineMarks) {
@@ -638,10 +633,10 @@ export function subscribeMarks(onUpdate: (marks: any[]) => void): () => void {
         }
       },
       (err: any) => {
-        console.error("Firestore marks snapshot error:", err);
+        console.error('Firestore marks snapshot error:', err);
         setSyncState({
           state: !navigator.onLine ? 'offline' : 'error',
-          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || "Snapshot error"),
+          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
         });
       }
     );
@@ -654,11 +649,11 @@ export function subscribeMarks(onUpdate: (marks: any[]) => void): () => void {
 export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<void> {
   await flushOfflineQueue();
   const schoolId = getActiveSchoolId();
-  const targetDate = date || new Date().toISOString().split("T")[0];
+  const targetDate = date || new Date().toISOString().split('T')[0];
 
   try {
     // Pull attendance for targetDate
-    const attRef = doc(db, "schools", schoolId, "attendance", targetDate);
+    const attRef = doc(db, 'schools', schoolId, 'attendance', targetDate);
     const attSnap = await getDoc(attRef);
     if (attSnap.exists()) {
       const data = attSnap.data();
@@ -674,7 +669,7 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
     }
 
     // Pull all submissions
-    const subColRef = collection(db, "schools", schoolId, "submissions");
+    const subColRef = collection(db, 'schools', schoolId, 'submissions');
     const subSnap = await getDocs(subColRef);
     const subs: any[] = [];
     subSnap.forEach((d) => subs.push(d.data()));
@@ -683,7 +678,7 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
     }
 
     // Pull all learners
-    const learnerColRef = collection(db, "schools", schoolId, "learners");
+    const learnerColRef = collection(db, 'schools', schoolId, 'learners');
     const learnerSnap = await getDocs(learnerColRef);
     const learners: any[] = [];
     learnerSnap.forEach((d) => learners.push(d.data()));
@@ -698,7 +693,7 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
     }
 
     // Pull all marks
-    const marksColRef = collection(db, "schools", schoolId, "marks");
+    const marksColRef = collection(db, 'schools', schoolId, 'marks');
     const marksSnap = await getDocs(marksColRef);
     const marks: any[] = [];
     marksSnap.forEach((d) => marks.push(d.data()));
@@ -707,20 +702,20 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
     }
 
     // Pull quote / styling settings
-    const quoteRef = doc(db, "schools", schoolId, "settings", "login_quote");
+    const quoteRef = doc(db, 'schools', schoolId, 'settings', 'login_quote');
     const quoteSnap = await getDoc(quoteRef);
     if (quoteSnap.exists()) {
       const qData = quoteSnap.data();
       if (qData) {
-        if (qData.quote) localStorage.setItem("munyaka_login_quote", qData.quote);
-        if (qData.author) localStorage.setItem("munyaka_login_author", qData.author);
-        if (qData.textTransform) localStorage.setItem("munyaka_login_quote_transform", qData.textTransform);
-        if (qData.accentColor) localStorage.setItem("munyaka_login_quote_color", qData.accentColor);
-        if (qData.theme) localStorage.setItem("munyaka_login_quote_theme", qData.theme);
+        if (qData.quote) localStorage.setItem('munyaka_login_quote', qData.quote);
+        if (qData.author) localStorage.setItem('munyaka_login_author', qData.author);
+        if (qData.textTransform) localStorage.setItem('munyaka_login_quote_transform', qData.textTransform);
+        if (qData.accentColor) localStorage.setItem('munyaka_login_quote_color', qData.accentColor);
+        if (qData.theme) localStorage.setItem('munyaka_login_quote_theme', qData.theme);
       }
     }
   } catch (e) {
-    console.error("Error pulling attendance, submissions, learners, marks & quote from Firestore:", e);
+    console.error('Error pulling attendance, submissions, learners, marks & quote from Firestore:', e);
   }
 }
 
@@ -736,36 +731,36 @@ export interface QuoteSettingsPayload {
 
 export async function saveQuoteSettings(payload: QuoteSettingsPayload): Promise<void> {
   const schoolId = getActiveSchoolId();
- 
+
   // Save to localStorage cache
   try {
-    if (payload.quote !== undefined) localStorage.setItem("munyaka_login_quote", payload.quote);
-    if (payload.author !== undefined) localStorage.setItem("munyaka_login_author", payload.author);
-    if (payload.textTransform !== undefined) localStorage.setItem("munyaka_login_quote_transform", payload.textTransform);
-    if (payload.accentColor !== undefined) localStorage.setItem("munyaka_login_quote_color", payload.accentColor);
-    if (payload.theme !== undefined) localStorage.setItem("munyaka_login_quote_theme", payload.theme);
-    localStorage.setItem("munyaka_login_quote_settings", JSON.stringify(payload));
+    if (payload.quote !== undefined) localStorage.setItem('munyaka_login_quote', payload.quote);
+    if (payload.author !== undefined) localStorage.setItem('munyaka_login_author', payload.author);
+    if (payload.textTransform !== undefined) localStorage.setItem('munyaka_login_quote_transform', payload.textTransform);
+    if (payload.accentColor !== undefined) localStorage.setItem('munyaka_login_quote_color', payload.accentColor);
+    if (payload.theme !== undefined) localStorage.setItem('munyaka_login_quote_theme', payload.theme);
+    localStorage.setItem('munyaka_login_quote_settings', JSON.stringify(payload));
   } catch (e) {}
 
   // Save to Firestore or queue
-    try {
-      if (!navigator.onLine) {
-        throw new Error("Offline");
-      }
-      setSyncState({ state: 'syncing', errorMessage: null });
-      const ref = doc(db, "schools", schoolId, "settings", "login_quote");
-      await setDoc(ref, { ...payload, updatedAt: new Date().toISOString() }, { merge: true });
-      setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
-    } catch (e: any) {
-      const queue = getOfflineQueue();
-      queue.push({ type: "quote_settings", data: payload, timestamp: Date.now() });
-      saveOfflineQueue(queue);
-      setSyncState({
-        state: !navigator.onLine ? 'offline' : 'error',
-        errorMessage: !navigator.onLine ? null : (e?.code || e?.message || "Sync failed"),
-      });
+  try {
+    if (!navigator.onLine) {
+      throw new Error('Offline');
     }
+    setSyncState({ state: 'syncing', errorMessage: null });
+    const ref = doc(db, 'schools', schoolId, 'settings', 'login_quote');
+    await setDoc(ref, { ...payload, updatedAt: new Date().toISOString() }, { merge: true });
+    setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
+  } catch (e: any) {
+    const queue = getOfflineQueue();
+    queue.push({ type: 'quote_settings', data: payload, timestamp: Date.now() });
+    saveOfflineQueue(queue);
+    setSyncState({
+      state: !navigator.onLine ? 'offline' : 'error',
+      errorMessage: !navigator.onLine ? null : (e?.code || e?.message || 'Sync failed'),
+    });
   }
+}
 
 export function subscribeQuoteSettings(onUpdate: (payload: QuoteSettingsPayload) => void): () => void {
   const schoolId = getActiveSchoolId();
@@ -773,11 +768,11 @@ export function subscribeQuoteSettings(onUpdate: (payload: QuoteSettingsPayload)
   // Load from localStorage first
   try {
     const cached = {
-      quote: localStorage.getItem("munyaka_login_quote"),
-      author: localStorage.getItem("munyaka_login_author"),
-      textTransform: localStorage.getItem("munyaka_login_quote_transform"),
-      accentColor: localStorage.getItem("munyaka_login_quote_color"),
-      theme: localStorage.getItem("munyaka_login_quote_theme"),
+      quote: localStorage.getItem('munyaka_login_quote'),
+      author: localStorage.getItem('munyaka_login_author'),
+      textTransform: localStorage.getItem('munyaka_login_quote_transform'),
+      accentColor: localStorage.getItem('munyaka_login_quote_color'),
+      theme: localStorage.getItem('munyaka_login_quote_theme'),
     };
     if (cached.quote || cached.author) {
       onUpdate(cached);
@@ -785,7 +780,7 @@ export function subscribeQuoteSettings(onUpdate: (payload: QuoteSettingsPayload)
   } catch (e) {}
 
   try {
-    const ref = doc(db, "schools", schoolId, "settings", "login_quote");
+    const ref = doc(db, 'schools', schoolId, 'settings', 'login_quote');
     const unsubscribe = onSnapshot(
       ref,
       (docSnap) => {
@@ -793,22 +788,22 @@ export function subscribeQuoteSettings(onUpdate: (payload: QuoteSettingsPayload)
           const data = docSnap.data();
           if (data) {
             try {
-              if (data.quote) localStorage.setItem("munyaka_login_quote", data.quote);
-              if (data.author) localStorage.setItem("munyaka_login_author", data.author);
-              if (data.textTransform) localStorage.setItem("munyaka_login_quote_transform", data.textTransform);
-              if (data.accentColor) localStorage.setItem("munyaka_login_quote_color", data.accentColor);
-              if (data.theme) localStorage.setItem("munyaka_login_quote_theme", data.theme);
-              localStorage.setItem("munyaka_login_quote_settings", JSON.stringify(data));
+              if (data.quote) localStorage.setItem('munyaka_login_quote', data.quote);
+              if (data.author) localStorage.setItem('munyaka_login_author', data.author);
+              if (data.textTransform) localStorage.setItem('munyaka_login_quote_transform', data.textTransform);
+              if (data.accentColor) localStorage.setItem('munyaka_login_quote_color', data.accentColor);
+              if (data.theme) localStorage.setItem('munyaka_login_quote_theme', data.theme);
+              localStorage.setItem('munyaka_login_quote_settings', JSON.stringify(data));
             } catch (e) {}
             onUpdate(data);
           }
         }
       },
       (err: any) => {
-        console.error("Firestore quote settings snapshot error:", err);
+        console.error('Firestore quote settings snapshot error:', err);
         setSyncState({
           state: !navigator.onLine ? 'offline' : 'error',
-          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || "Snapshot error"),
+          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
         });
       }
     );

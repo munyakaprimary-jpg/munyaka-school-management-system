@@ -1,6 +1,7 @@
-import { db } from "@/config/firebase";
-import { doc, setDoc } from "firebase/firestore";
-import { getActiveSchoolId, slugifyKey } from "@/services/granularFirestoreSync";
+import { db } from '@/config/firebase';
+import { doc, setDoc } from 'firebase/firestore';
+import { getActiveSchoolId } from '@/services/granularFirestoreSync';
+import { attendanceKey, marksKey, checkInKey } from '@/utils/firestoreKeys';
 
 export interface TeacherExportPackage {
   packageType?: string;
@@ -44,28 +45,28 @@ export interface MergeResult {
 
 export function validateTeacherPackage(json: any): { valid: boolean; error?: string; summary?: any } {
   if (!json || typeof json !== 'object') {
-    return { valid: false, error: "Invalid JSON object format." };
+    return { valid: false, error: 'Invalid JSON object format.' };
   }
 
   const grade = json.grade || json.metadata?.assignedClass || json.assignedClass;
-  const stream = json.stream || json.metadata?.assignedStream || json.assignedStream || "Blue";
+  const stream = json.stream || json.metadata?.assignedStream || json.assignedStream || 'Blue';
 
   if (!grade) {
-    return { valid: false, error: "Package missing required 'grade' or 'assignedClass' field." };
+    return { valid: false, error: 'Package missing required grade or assignedClass field.' };
   }
 
-  const attendanceCount = Array.isArray(json.attendanceRecords) ? json.attendanceRecords.length : 
+  const attendanceCount = Array.isArray(json.attendanceRecords) ? json.attendanceRecords.length :
                           Array.isArray(json.data?.attendance) ? json.data.attendance.length : 0;
-  const marksCount = Array.isArray(json.marks) ? json.marks.length : 
+  const marksCount = Array.isArray(json.marks) ? json.marks.length :
                      Array.isArray(json.data?.marks) ? json.data.marks.length : 0;
-  const checkInsCount = Array.isArray(json.checkIns) ? json.checkIns.length : 
+  const checkInsCount = Array.isArray(json.checkIns) ? json.checkIns.length :
                         Array.isArray(json.data?.checkIns) ? json.data.checkIns.length : 0;
 
   return {
     valid: true,
     summary: {
-      teacherName: json.teacher?.name || json.metadata?.senderName || "Homeroom Teacher",
-      staffId: json.teacher?.staffId || json.metadata?.staffId || "N/A",
+      teacherName: json.teacher?.name || json.metadata?.senderName || 'Homeroom Teacher',
+      staffId: json.teacher?.staffId || json.metadata?.staffId || 'N/A',
       grade,
       stream,
       exportedAt: json.exportedAt || json.metadata?.exportedAt || new Date().toISOString(),
@@ -79,7 +80,7 @@ export function validateTeacherPackage(json: any): { valid: boolean; error?: str
 export async function mergeTeacherPackage(json: TeacherExportPackage): Promise<MergeResult> {
   const validation = validateTeacherPackage(json);
   if (!validation.valid) {
-    throw new Error(validation.error || "Invalid package");
+    throw new Error(validation.error || 'Invalid package');
   }
 
   const summary = validation.summary;
@@ -95,15 +96,12 @@ export async function mergeTeacherPackage(json: TeacherExportPackage): Promise<M
   // 1. Non-Destructive Merge: Attendance / Roll Call
   const rawAttendance = json.attendanceRecords || json.data?.attendance || json.records || [];
   if (Array.isArray(rawAttendance) && rawAttendance.length > 0) {
-    const cacheKey = `roll_call_${date}_${grade}_${stream}`;
-    const existingRollCall = JSON.parse(localStorage.getItem(cacheKey) || "[]");
-    
     // Merge by learnerId / admissionNumber / admissionNo
-    const mergedRollCall = [...existingRollCall];
+    const mergedRollCall = [...rawAttendance];
     rawAttendance.forEach((incoming: any) => {
-      const incId = String(incoming.learnerId || incoming.studentId || incoming.admissionNumber || incoming.admissionNo || "").trim();
-      const idx = mergedRollCall.findIndex(r => 
-        String(r.learnerId || r.studentId || r.admissionNumber || r.admissionNo || "").trim() === incId
+      const incId = String(incoming.learnerId || incoming.studentId || incoming.admissionNumber || incoming.admissionNo || '').trim();
+      const idx = mergedRollCall.findIndex(r =>
+        String(r.learnerId || r.studentId || r.admissionNumber || r.admissionNo || '').trim() === incId
       );
       if (idx >= 0) {
         mergedRollCall[idx] = { ...mergedRollCall[idx], ...incoming, updatedAt: new Date().toISOString() };
@@ -112,17 +110,10 @@ export async function mergeTeacherPackage(json: TeacherExportPackage): Promise<M
       }
     });
 
-    localStorage.setItem(cacheKey, JSON.stringify(mergedRollCall));
-
-    // Also update global roll_call map
-    const globalRollCall = JSON.parse(localStorage.getItem("roll_call") || "{}");
-    globalRollCall[date] = mergedRollCall;
-    localStorage.setItem("roll_call", JSON.stringify(globalRollCall));
-
-    // Push to granular Firestore path
-    const docKey = `${date}_${slugifyKey(grade)}_${slugifyKey(stream)}`;
+    // Push to granular Firestore path: schools/{schoolId}/attendance/{date}_{gradeSlug}_{streamSlug}
+    const docKey = attendanceKey(date, grade, stream);
     try {
-      await setDoc(doc(db, "schools", schoolId, "attendance", docKey), {
+      await setDoc(doc(db, 'schools', schoolId, 'attendance', docKey), {
         schoolId,
         date,
         grade,
@@ -139,20 +130,19 @@ export async function mergeTeacherPackage(json: TeacherExportPackage): Promise<M
   // 2. Non-Destructive Merge: CBC Marks
   const rawMarks = json.marks || json.data?.marks || json.assessmentMarks || [];
   if (Array.isArray(rawMarks) && rawMarks.length > 0) {
-    const existingMarks = JSON.parse(localStorage.getItem("munyaka_marks") || "[]");
-    const mergedMarks = [...existingMarks];
-
+    // Merge by admissionNumber + subject + term + exam
+    const mergedMarks = [...rawMarks];
     rawMarks.forEach((incoming: any) => {
-      const incAdm = String(incoming.admissionNumber || incoming.admission_number || incoming.learnerId || "").trim();
-      const incSub = String(incoming.subject || incoming.learningArea || "").trim();
-      const incTerm = String(incoming.term || "Term 1").trim();
-      const incExam = String(incoming.exam || incoming.examId || "MidTerm").trim();
+      const incAdm = String(incoming.admissionNumber || incoming.admission_number || incoming.learnerId || '').trim();
+      const incSub = String(incoming.subject || incoming.learningArea || '').trim();
+      const incTerm = String(incoming.term || 'Term 1').trim();
+      const incExam = String(incoming.exam || incoming.examId || 'MidTerm').trim();
 
-      const idx = mergedMarks.findIndex(m => 
-        String(m.admissionNumber || m.admission_number || m.learnerId || "").trim() === incAdm &&
-        String(m.subject || m.learningArea || "").trim() === incSub &&
-        String(m.term || "Term 1").trim() === incTerm &&
-        String(m.exam || m.examId || "MidTerm").trim() === incExam
+      const idx = mergedMarks.findIndex(m =>
+        String(m.admissionNumber || m.admission_number || m.learnerId || '').trim() === incAdm &&
+        String(m.subject || m.learningArea || '').trim() === incSub &&
+        String(m.term || 'Term 1').trim() === incTerm &&
+        String(m.exam || m.examId || 'MidTerm').trim() === incExam
       );
 
       if (idx >= 0) {
@@ -162,15 +152,13 @@ export async function mergeTeacherPackage(json: TeacherExportPackage): Promise<M
       }
     });
 
-    localStorage.setItem("munyaka_marks", JSON.stringify(mergedMarks));
-
-    // Push to granular Firestore marks path
-    const term = json.term || "Term 1";
-    const exam = json.exam || "MidTerm";
-    const subject = json.subject || "General";
-    const markDocKey = `${slugifyKey(term)}_${slugifyKey(exam)}_${slugifyKey(grade)}_${slugifyKey(stream)}_${slugifyKey(subject)}`;
+    // Push to granular Firestore marks path: schools/{schoolId}/marks/{termSlug}_{examSlug}_{gradeSlug}_{streamSlug}_{subjectSlug}
+    const term = json.term || 'Term 1';
+    const exam = json.exam || 'MidTerm';
+    const subject = json.subject || 'General';
+    const docKey = marksKey(term, exam, grade, stream, subject);
     try {
-      await setDoc(doc(db, "schools", schoolId, "marks", markDocKey), {
+      await setDoc(doc(db, 'schools', schoolId, 'marks', docKey), {
         schoolId,
         term,
         exam,
@@ -190,12 +178,11 @@ export async function mergeTeacherPackage(json: TeacherExportPackage): Promise<M
   const rawCheckIns = json.checkIns || json.data?.checkIn || [];
   if (Array.isArray(rawCheckIns) && rawCheckIns.length > 0) {
     const staffId = summary.staffId;
-    const checkInKey = `${date}_${slugifyKey(staffId)}`;
     const checkInData = rawCheckIns[0];
-    localStorage.setItem(`munyaka_checkin_${checkInKey}`, JSON.stringify(checkInData));
-
+    // Push to granular Firestore checkins path: schools/{schoolId}/checkins/{date}_{staffSlug}
+    const docKey = checkInKey(date, checkInData.staffName || staffId || 'staff');
     try {
-      await setDoc(doc(db, "schools", schoolId, "checkins", checkInKey), {
+      await setDoc(doc(db, 'schools', schoolId, 'checkins', docKey), {
         schoolId,
         date,
         staffId,

@@ -1,4 +1,4 @@
-import { db } from "../config/firebase";
+import { db } from '@/config/firebase';
 import {
   collection,
   doc,
@@ -7,117 +7,175 @@ import {
   onSnapshot,
   getDoc,
   Timestamp,
-  enableIndexedDbPersistence
-} from "firebase/firestore";
+  enableIndexedDbPersistence,
+} from 'firebase/firestore';
+import {
+  normalizeGrade,
+  normalizeStream,
+  normalizeSubject,
+  normalizeExam,
+  normalizeTerm,
+  normalizeStaffSlug,
+  attendanceKey,
+  marksKey,
+  checkInKey,
+  parseAttendanceKey,
+  parseMarksKey,
+  parseCheckInKey,
+} from '@/utils/firestoreKeys';
 
 // Enable offline persistence for Firestore if supported
 try {
   enableIndexedDbPersistence(db).catch((err) => {
     if (err.code === 'failed-precondition') {
-      console.warn("Firestore persistence failed: Multiple tabs open");
+      console.warn('Firestore persistence failed: Multiple tabs open');
     } else if (err.code === 'unimplemented') {
-      console.warn("Firestore persistence not available in this browser");
+      console.warn('Firestore persistence not available in this browser');
     }
   });
 } catch (e) {}
 
-const OFFLINE_QUEUE_KEY = "jamlyan_granular_firestore_sync_queue_v2";
-
+/**
+ * Get the active school ID from localStorage.
+ * Always returns 'munyaka-primary-js' as the canonical school prefix.
+ */
 export function getActiveSchoolId(): string {
   try {
-    const stored = localStorage.getItem("active_school_id") || localStorage.getItem("schoolId");
-    if (stored && stored.trim() !== "") return stored.trim();
+    const stored = localStorage.getItem('active_school_id') || localStorage.getItem('schoolId');
+    if (stored && stored.trim() !== '') return stored.trim();
   } catch (e) {}
   try {
-    localStorage.setItem("active_school_id", "munyaka-primary-js");
-    localStorage.setItem("schoolId", "munyaka-primary-js");
+    localStorage.setItem('active_school_id', 'munyaka-primary-js');
+    localStorage.setItem('schoolId', 'munyaka-primary-js');
   } catch (e) {}
-  return "munyaka-primary-js";
+  return 'munyaka-primary-js';
 }
 
-// Helper to sanitize slug keys for Firestore document IDs (e.g., "Grade 4" & "Blue" -> "grade_4_blue")
-export function slugifyKey(str: string): string {
-  return String(str || "general")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_]/g, "_")
-    .replace(/_+/g, "_");
+/**
+ * Determine the scope for Firestore listeners based on user role.
+ * Admin gets full school scope; teachers are scoped to their assigned homeroom.
+ */
+export function getFirestoreScope(user: any): { schoolId: string; grade?: string; stream?: string } {
+  if (!user) return { schoolId: getActiveSchoolId() };
+
+  const isAdmin =
+    user.role === 'admin' ||
+    user.role === 'head_teacher' ||
+    user.role === 'owner' ||
+    user.email?.includes('admin') ||
+    user.rbacRole === 'admin' ||
+    user.rbacRole === 'head_teacher' ||
+    user.rbacRole === 'owner';
+
+  if (isAdmin) {
+    return { schoolId: getActiveSchoolId() };
+  }
+
+  // Teacher: scope to their assigned homeroom
+  const grade = user.assignedClass || user.assignedGrade || user.grade || '';
+  const stream = user.assignedStream || user.stream || '';
+
+  if (grade || stream) {
+    return { schoolId: getActiveSchoolId(), grade, stream };
+  }
+
+  // Fallback: try to get from staff directory
+  return { schoolId: getActiveSchoolId() };
 }
 
-// ── 1. Granular Attendance Sync (schools/{schoolId}/attendance/{date}_{grade}_{stream}) ──
+/*──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  1. GRANULAR ATTENDANCE
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────*/
+
+/**
+ * Save attendance records to a granular Firestore subcollection path:
+ * schools/munyaka-primary-js/attendance/{date}_{gradeSlug}_{streamSlug}
+ *
+ * Records format: { [admissionNo]: { status, remarks, updatedAt, updatedBy } }
+ */
 export async function saveGranularAttendance({
   date,
   grade,
   stream,
   records,
-  locks
+  locks,
+  teacherId,
+  teacherName,
 }: {
   date: string;
   grade: string;
   stream: string;
   records: any[];
   locks?: { morning: boolean; afternoon: boolean };
+  teacherId?: string;
+  teacherName?: string;
 }): Promise<void> {
   const schoolId = getActiveSchoolId();
-  const docKey = `${date}_${slugifyKey(grade)}_${slugifyKey(stream)}`;
-  
-  // Save to localStorage cache immediately
-  try {
-    const cacheKey = `roll_call_${date}_${grade}_${stream}`;
-    localStorage.setItem(cacheKey, JSON.stringify(records));
-    if (locks) {
-      localStorage.setItem(`submitted_${date}_${grade}_${stream}`, JSON.stringify(locks));
+  const docKey = attendanceKey(date, grade, stream);
+
+  // Convert records array to map keyed by admission number
+  const recordsMap: Record<string, { status: string; remarks?: string; updatedAt: string; updatedBy?: string }> = {};
+  (records || []).forEach((r: any) => {
+    const adm = String(r.learnerId || r.admissionNumber || r.admissionNo || r.id || '').trim();
+    if (adm) {
+      recordsMap[adm] = {
+        status: r.morningStatus || r.afternoonStatus || r.status || 'Present',
+        remarks: r.remarks || '',
+        updatedAt: new Date().toISOString(),
+        updatedBy: teacherName || teacherId || 'system',
+      };
     }
-    // Also save to global legacy roll_call for backward compatibility
-    const globalRollCall = JSON.parse(localStorage.getItem("roll_call") || "{}");
-    globalRollCall[date] = records;
-    localStorage.setItem("roll_call", JSON.stringify(globalRollCall));
-  } catch (e) {}
+  });
 
   const payload = {
     schoolId,
     date,
     grade,
     stream,
-    records,
+    records: recordsMap,
     locks: locks || { morning: false, afternoon: false },
-    updatedAt: new Date().toISOString()
+    updatedAt: new Date().toISOString(),
+    updatedBy: teacherName || teacherId || 'system',
   };
 
   try {
-    if (!navigator.onLine) throw new Error("Offline");
-    const ref = doc(db, "schools", schoolId, "attendance", docKey);
+    if (!navigator.onLine) throw new Error('Offline');
+    const ref = doc(db, 'schools', schoolId, 'attendance', docKey);
     await setDoc(ref, payload, { merge: true });
-    setSyncState({ state: 'synced', lastSync: new Date().toISOString() });
-  } catch (err) {
-    queueOfflineOperation({ type: "attendance", docKey, payload });
-    setSyncState({ state: 'offline', errorMessage: 'Offline - queued to Firestore' });
+  } catch (e) {
+    // Queue for offline retry
+    queueOfflineOperation({ type: 'attendance', docKey, payload });
+    throw e;
   }
 }
 
+/**
+ * Subscribe to granular attendance updates scoped to a teacher's homeroom + date.
+ * Merges incoming snapshots into localStorage and React state.
+ */
 export function subscribeGranularAttendance(
   date: string,
   grade: string,
   stream: string,
-  onUpdate: (data: { records: any[]; locks: { morning: boolean; afternoon: boolean } }) => void
+  onUpdate: (data: { records: Record<string, { status: string; remarks?: string }>; locks: { morning: boolean; afternoon: boolean } }) => void
 ): () => void {
   const schoolId = getActiveSchoolId();
-  const docKey = `${date}_${slugifyKey(grade)}_${slugifyKey(stream)}`;
+  const docKey = attendanceKey(date, grade, stream);
 
-  // Load from local storage immediately
+  // Load from localStorage immediately
   try {
     const local = localStorage.getItem(`roll_call_${date}_${grade}_${stream}`);
     const locksLocal = localStorage.getItem(`submitted_${date}_${grade}_${stream}`);
     if (local) {
       onUpdate({
         records: JSON.parse(local),
-        locks: locksLocal ? JSON.parse(locksLocal) : { morning: false, afternoon: false }
+        locks: locksLocal ? JSON.parse(locksLocal) : { morning: false, afternoon: false },
       });
     }
   } catch (e) {}
 
   try {
-    const ref = doc(db, "schools", schoolId, "attendance", docKey);
+    const ref = doc(db, 'schools', schoolId, 'attendance', docKey);
     const unsubscribe = onSnapshot(ref, (snap) => {
       if (snap.exists()) {
         const data = snap.data();
@@ -127,47 +185,69 @@ export function subscribeGranularAttendance(
             if (data.locks) {
               localStorage.setItem(`submitted_${date}_${grade}_${stream}`, JSON.stringify(data.locks));
             }
-            window.dispatchEvent(new CustomEvent('munyaka:attendance-updated', { detail: { date, grade, stream } }));
           } catch (e) {}
-          onUpdate({ records: data.records, locks: data.locks || { morning: false, afternoon: false } });
+
+          onUpdate({
+            records: data.records,
+            locks: data.locks || { morning: false, afternoon: false },
+          });
         }
       }
     }, (err) => {
-      console.warn("Attendance snapshot warning:", err);
+      console.warn('Attendance snapshot warning:', err);
     });
+
     return () => unsubscribe();
   } catch (e) {
     return () => {};
   }
 }
 
-// ── 2. Granular Marks Sync (schools/{schoolId}/marks/{term}_{exam}_{grade}_{stream}_{subject}) ──
+/*──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  2. GRANULAR EXAM MARKS
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────*/
+
+/**
+ * Save exam marks to a granular Firestore subcollection path:
+ * schools/munyaka-primary-js/marks/{termSlug}_{examSlug}_{gradeSlug}_{streamSlug}_{subjectSlug}
+ *
+ * Scores format: { [admissionNo]: { score, level, updatedAt, updatedBy } }
+ */
 export async function saveGranularMarks({
   term,
   exam,
   grade,
   stream,
   subject,
-  marksRecords
+  scores,
+  teacherId,
+  teacherName,
 }: {
   term: string;
   exam: string;
   grade: string;
   stream: string;
   subject: string;
-  marksRecords: any[];
+  scores: any[];
+  teacherId?: string;
+  teacherName?: string;
 }): Promise<void> {
   const schoolId = getActiveSchoolId();
-  const docKey = `${slugifyKey(term)}_${slugifyKey(exam)}_${slugifyKey(grade)}_${slugifyKey(stream)}_${slugifyKey(subject)}`;
+  const docKey = marksKey(term, exam, grade, stream, subject);
 
-  try {
-    const cacheKey = `munyaka_marks_${docKey}`;
-    localStorage.setItem(cacheKey, JSON.stringify(marksRecords));
-    // Also save to global munyaka_marks array
-    const allMarks = JSON.parse(localStorage.getItem("munyaka_marks") || "[]");
-    const filtered = allMarks.filter((m: any) => !(m.term === term && m.exam === exam && m.grade === grade && m.stream === stream && m.subject === subject));
-    localStorage.setItem("munyaka_marks", JSON.stringify([...filtered, ...marksRecords]));
-  } catch (e) {}
+  // Convert scores array to map keyed by admission number
+  const scoresMap: Record<string, { score: number; level?: string; updatedAt: string; updatedBy?: string }> = {};
+  (scores || []).forEach((s: any) => {
+    const adm = String(s.admissionNumber || s.admissionNo || s.learnerId || s.id || '').trim();
+    if (adm) {
+      scoresMap[adm] = {
+        score: s.marks || s.score || 0,
+        level: s.level || '',
+        updatedAt: new Date().toISOString(),
+        updatedBy: teacherName || teacherId || 'system',
+      };
+    }
+  });
 
   const payload = {
     schoolId,
@@ -176,166 +256,151 @@ export async function saveGranularMarks({
     grade,
     stream,
     subject,
-    marksRecords,
-    updatedAt: new Date().toISOString()
+    scores: scoresMap,
+    updatedAt: new Date().toISOString(),
+    updatedBy: teacherName || teacherId || 'system',
   };
 
   try {
-    if (!navigator.onLine) throw new Error("Offline");
-    const ref = doc(db, "schools", schoolId, "marks", docKey);
+    if (!navigator.onLine) throw new Error('Offline');
+    const ref = doc(db, 'schools', schoolId, 'marks', docKey);
     await setDoc(ref, payload, { merge: true });
-    setSyncState({ state: 'synced', lastSync: new Date().toISOString() });
   } catch (e) {
-    queueOfflineOperation({ type: "marks", docKey, payload });
-    setSyncState({ state: 'offline', errorMessage: 'Offline - marks queued' });
+    queueOfflineOperation({ type: 'marks', docKey, payload });
+    throw e;
   }
 }
 
+/**
+ * Subscribe to granular marks updates scoped to a teacher's homeroom + term/exam/subject.
+ * Merges incoming snapshots into localStorage and React state.
+ */
 export function subscribeGranularMarks(
   term: string,
   exam: string,
   grade: string,
   stream: string,
   subject: string,
-  onUpdate: (marks: any[]) => void
+  onUpdate: (marks: Record<string, { score: number; level?: string }>) => void
 ): () => void {
   const schoolId = getActiveSchoolId();
-  const docKey = `${slugifyKey(term)}_${slugifyKey(exam)}_${slugifyKey(grade)}_${slugifyKey(stream)}_${slugifyKey(subject)}`;
+  const docKey = marksKey(term, exam, grade, stream, subject);
 
+  // Load from localStorage immediately
   try {
     const local = localStorage.getItem(`munyaka_marks_${docKey}`);
     if (local) onUpdate(JSON.parse(local));
   } catch (e) {}
 
   try {
-    const ref = doc(db, "schools", schoolId, "marks", docKey);
+    const ref = doc(db, 'schools', schoolId, 'marks', docKey);
     const unsubscribe = onSnapshot(ref, (snap) => {
       if (snap.exists()) {
         const data = snap.data();
-        if (data && data.marksRecords) {
+        if (data && data.scores) {
           try {
-            localStorage.setItem(`munyaka_marks_${docKey}`, JSON.stringify(data.marksRecords));
+            localStorage.setItem(`munyaka_marks_${docKey}`, JSON.stringify(data.scores));
           } catch (e) {}
-          onUpdate(data.marksRecords);
+          onUpdate(data.scores);
         }
       }
     }, () => {});
+
     return () => unsubscribe();
   } catch (e) {
     return () => {};
   }
 }
 
-// ── 3. Granular Staff Check-ins (schools/{schoolId}/checkins/{date}_{staffId}) ──
+/*──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  3. GRANULAR STAFF CHECK-INS
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────*/
+
+/**
+ * Save staff check-in to a granular Firestore subcollection path:
+ * schools/munyaka-primary-js/checkins/{date}_{staffSlug}
+ */
 export async function saveStaffCheckIn({
   date,
   staffId,
-  checkInData
+  staffName,
+  checkInTime,
+  checkOutTime,
 }: {
   date: string;
   staffId: string;
-  checkInData: any;
+  staffName: string;
+  checkInTime: string;
+  checkOutTime?: string;
 }): Promise<void> {
   const schoolId = getActiveSchoolId();
-  const docKey = `${date}_${slugifyKey(staffId)}`;
-
-  try {
-    const key = `munyaka_checkin_${docKey}`;
-    localStorage.setItem(key, JSON.stringify(checkInData));
-  } catch (e) {}
+  const docKey = checkInKey(date, staffName || staffId);
 
   const payload = {
     schoolId,
     date,
     staffId,
-    ...checkInData,
-    updatedAt: new Date().toISOString()
+    staffName,
+    checkInTime,
+    checkOutTime: checkOutTime || '',
+    updatedAt: new Date().toISOString(),
   };
 
   try {
-    if (!navigator.onLine) throw new Error("Offline");
-    const ref = doc(db, "schools", schoolId, "checkins", docKey);
+    if (!navigator.onLine) throw new Error('Offline');
+    const ref = doc(db, 'schools', schoolId, 'checkins', docKey);
     await setDoc(ref, payload, { merge: true });
-    setSyncState({ state: 'synced', lastSync: new Date().toISOString() });
   } catch (e) {
-    queueOfflineOperation({ type: "checkin", docKey, payload });
-    setSyncState({ state: 'offline', errorMessage: 'Check-in queued offline' });
+    queueOfflineOperation({ type: 'checkin', docKey, payload });
+    throw e;
   }
 }
 
+/**
+ * Subscribe to all staff check-ins (optionally filtered by date).
+ * Returns all check-in items from the granular subcollection.
+ */
 export function subscribeStaffCheckIns(
-  date: string,
-  onUpdate: (checkins: any[]) => void
+  onUpdate: (checkins: Array<{ date: string; staffId: string; staffName: string; checkInTime: string; checkOutTime?: string; updatedAt: string }>) => void,
+  date?: string
 ): () => void {
   const schoolId = getActiveSchoolId();
 
   try {
-    const colRef = collection(db, "schools", schoolId, "checkins");
+    const colRef = collection(db, 'schools', schoolId, 'checkins');
     const unsubscribe = onSnapshot(colRef, (snap) => {
       const items: any[] = [];
       snap.forEach(d => {
         const data = d.data();
-        if (!date || data.date === date) items.push(data);
+        if (!date || data.date === date) {
+          items.push({
+            date: data.date,
+            staffId: data.staffId,
+            staffName: data.staffName,
+            checkInTime: data.checkInTime,
+            checkOutTime: data.checkOutTime,
+            updatedAt: data.updatedAt,
+          });
+        }
       });
       onUpdate(items);
     }, () => {});
+
     return () => unsubscribe();
   } catch (e) {
     return () => {};
   }
 }
 
-// ── 4. Granular Notices & Events (schools/{schoolId}/notices/{noticeId}) ──
-export async function saveGranularNotice(notice: { id?: string; title: string; content: string; [key: string]: any }): Promise<void> {
-  const schoolId = getActiveSchoolId();
-  const noticeId = notice.id || `notice_${Date.now()}`;
-  const payload = {
-    ...notice,
-    id: noticeId,
-    updatedAt: new Date().toISOString()
-  };
+/*──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. OFFLINE QUEUE HANDLER
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────*/
 
-  try {
-    const existing = JSON.parse(localStorage.getItem("munyaka_notices") || "[]");
-    const filtered = existing.filter((n: any) => n.id !== noticeId);
-    localStorage.setItem("munyaka_notices", JSON.stringify([payload, ...filtered]));
-  } catch (e) {}
+const OFFLINE_QUEUE_KEY = 'jamlyan_granular_firestore_sync_queue_v3';
 
-  try {
-    if (!navigator.onLine) throw new Error("Offline");
-    const ref = doc(db, "schools", schoolId, "notices", noticeId);
-    await setDoc(ref, payload, { merge: true });
-    setSyncState({ state: 'synced', lastSync: new Date().toISOString() });
-  } catch (e) {
-    queueOfflineOperation({ type: "notice", docKey: noticeId, payload });
-  }
-}
-
-export function subscribeGranularNotices(onUpdate: (notices: any[]) => void): () => void {
-  const schoolId = getActiveSchoolId();
-
-  try {
-    const colRef = collection(db, "schools", schoolId, "notices");
-    const unsubscribe = onSnapshot(colRef, (snap) => {
-      const list: any[] = [];
-      snap.forEach(d => list.push(d.data()));
-      if (list.length > 0) {
-        try {
-          localStorage.setItem("munyaka_notices", JSON.stringify(list));
-        } catch (e) {}
-        onUpdate(list);
-      }
-    }, () => {});
-    return () => unsubscribe();
-  } catch (e) {
-    return () => {};
-  }
-}
-
-// Offline Queue Handler
 function queueOfflineOperation(item: { type: string; docKey: string; payload: any }) {
   try {
-    const queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || "[]");
+    const queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
     queue.push({ ...item, timestamp: Date.now() });
     localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
   } catch (e) {}
@@ -344,7 +409,7 @@ function queueOfflineOperation(item: { type: string; docKey: string; payload: an
 export async function flushGranularOfflineQueue(): Promise<void> {
   if (!navigator.onLine) return;
   try {
-    const queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || "[]");
+    const queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
     if (queue.length === 0) return;
 
     const schoolId = getActiveSchoolId();
@@ -352,13 +417,7 @@ export async function flushGranularOfflineQueue(): Promise<void> {
 
     for (const item of queue) {
       try {
-        let path = item.type;
-        if (item.type === 'attendance') path = 'attendance';
-        else if (item.type === 'marks') path = 'marks';
-        else if (item.type === 'checkin') path = 'checkins';
-        else if (item.type === 'notice') path = 'notices';
-
-        const ref = doc(db, "schools", schoolId, path, item.docKey);
+        const ref = doc(db, 'schools', schoolId, item.type, item.docKey);
         await setDoc(ref, item.payload, { merge: true });
       } catch (e) {
         remaining.push(item);
@@ -369,26 +428,12 @@ export async function flushGranularOfflineQueue(): Promise<void> {
   } catch (e) {}
 }
 
-// ── Sync State Management ──
-export interface SyncStatus {
-  state: 'synced' | 'syncing' | 'offline' | 'error';
-  errorMessage?: string | null;
-  lastSync?: string | null;
-}
+/*──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. PARSE HELPERS (for extracting grade/stream from document keys)
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────*/
 
-let currentSyncState: SyncStatus = { state: 'synced', errorMessage: null, lastSync: null };
-const syncListeners: Array<(st: SyncStatus) => void> = [];
-
-export function setSyncState(st: Partial<SyncStatus>) {
-  currentSyncState = { ...currentSyncState, ...st };
-  syncListeners.forEach(fn => fn(currentSyncState));
-}
-
-export function subscribeSyncState(fn: (st: SyncStatus) => void): () => void {
-  syncListeners.push(fn);
-  fn(currentSyncState);
-  return () => {
-    const idx = syncListeners.indexOf(fn);
-    if (idx >= 0) syncListeners.splice(idx, 1);
-  };
-}
+export {
+  parseAttendanceKey,
+  parseMarksKey,
+  parseCheckInKey,
+};

@@ -5,7 +5,8 @@ import { showSuccess, showError } from "@/utils/toast";
 import { Upload, FileJson, CheckCircle2, AlertCircle } from 'lucide-react';
 import { db } from '@/config/firebase';
 import { doc, setDoc } from 'firebase/firestore';
-import { getActiveSchoolId, slugifyKey } from '@/services/granularFirestoreSync';
+import { getActiveSchoolId } from '@/services/granularFirestoreSync';
+import { attendanceKey, marksKey, checkInKey } from '@/utils/firestoreKeys';
 
 interface ImportTeacherPackageModalProps {
   isOpen: boolean;
@@ -62,8 +63,8 @@ export function ImportTeacherPackageModal({ isOpen, onClose, onImportComplete }:
         localStorage.setItem("roll_call", JSON.stringify(globalRollCall));
 
         // Sync to granular Firestore path
-        const docKey = `${date}_${slugifyKey(grade)}_${slugifyKey(stream)}`;
-        await setDoc(doc(db, "schools", schoolId, "attendance", docKey), {
+                const docKey = attendanceKey(date, grade, stream);
+                await setDoc(doc(db, "schools", schoolId, "attendance", docKey), {
           schoolId,
           date,
           grade,
@@ -98,7 +99,7 @@ export function ImportTeacherPackageModal({ isOpen, onClose, onImportComplete }:
         const term = fileContent.term || 'Term 1';
         const exam = fileContent.exam || 'MidTerm';
         const subject = fileContent.subject || 'General';
-        const markDocKey = `${slugifyKey(term)}_${slugifyKey(exam)}_${slugifyKey(grade)}_${slugifyKey(stream)}_${slugifyKey(subject)}`;
+        const markDocKey = marksKey(term, exam, grade, stream, subject);
         await setDoc(doc(db, "schools", schoolId, "marks", markDocKey), {
           schoolId,
           term,
@@ -115,9 +116,9 @@ export function ImportTeacherPackageModal({ isOpen, onClose, onImportComplete }:
       if (fileContent.checkIns || fileContent.data?.checkIn) {
         const checkIn = fileContent.checkIns || fileContent.data?.checkIn;
         const staffId = fileContent.staffId || fileContent.metadata?.staffId || 'staff_001';
-        const checkInKey = `${date}_${slugifyKey(staffId)}`;
-        localStorage.setItem(`munyaka_checkin_${checkInKey}`, JSON.stringify(checkIn));
-        await setDoc(doc(db, "schools", schoolId, "checkins", checkInKey), {
+        const checkInDocKey = checkInKey(date, staffId);
+        localStorage.setItem(`munyaka_checkin_${checkInDocKey}`, JSON.stringify(checkIn));
+        await setDoc(doc(db, "schools", schoolId, "checkins", checkInDocKey), {
           schoolId,
           date,
           staffId,

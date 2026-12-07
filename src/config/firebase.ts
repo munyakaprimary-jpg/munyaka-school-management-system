@@ -1,6 +1,6 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, getFirestore } from 'firebase/firestore';
 
 const firebaseConfig = {
   apiKey: "AIzaSyAEBVxqYzzBA191xqb74TzAYqo9-ud9f0s",
@@ -15,7 +15,14 @@ const firebaseConfig = {
 // Initialize Firebase app safely
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+
+// Initialize Firestore with offline persistence enabled
+// Uses IndexedDB for local cache and supports multi-tab synchronization
+export const db = initializeFirestore(app, {
+  localCache: persistentLocalCache({
+    tabManager: persistentMultipleTabManager()
+  })
+});
 
 // Automatically sign in anonymously on startup so request.auth != null is satisfied for Firestore rules
 if (typeof window !== 'undefined') {
