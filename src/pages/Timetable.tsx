@@ -917,6 +917,8 @@ export default function Timetable() {
         onClose={() => setIsPreviewOpen(false)}
         title={`Timetable • ${selectedYear} • ${selectedTerm} • ${selectedGrade} ${selectedStream}`}
         filename={`Timetable_${selectedYear}_${selectedTerm.replace(/\s+/g, '')}_${selectedGrade.replace(/\s+/g, '')}_${selectedStream.replace(/\s+/g, '')}.pdf`}
+        defaultOrientation="landscape"
+        defaultPaperSize="a4"
       >
         <div className="space-y-4">
           <div className="text-center border-b border-slate-200 pb-4">
