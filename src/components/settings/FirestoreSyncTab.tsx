@@ -551,8 +551,23 @@ export default function FirestoreSyncTab() {
 
       // Assessment Marks Collection
       const assessmentSnap = await getDocs(collection(db, 'assessment_marks')).catch(() => ({ size: 0, docs: [] }));
-      setCloudAssessmentCount(assessmentSnap?.size || 0);
-      const assessmentDocs = (assessmentSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
+      const assessmentDocs = (assessmentSnap?.docs || []).map((doc: any) => {
+        const d = doc.data() || {};
+        const adm = d.admission_number || d.admissionNumber || d.learner_id || doc.id.split('_')[0] || '';
+        return {
+          id: doc.id,
+          admission_number: adm,
+          learner_name: d.learner_name || d.learnerName || d.name || 'Learner',
+          learning_area: d.learning_area || d.learningArea || d.subject || 'General',
+          score: d.score ?? d.marks ?? 0,
+          max_score: d.max_score || d.maxScore || 100,
+          term: d.term || 'Term 3',
+          academic_year: d.academic_year || d.academicYear || '2026',
+          ...d
+        };
+      }).filter((m: any) => m.admission_number && !m.admission_number.includes('2026_Term') && m.admission_number !== 'adm_unknown');
+      
+      setCloudAssessmentCount(assessmentDocs.length);
       setCloudAssessmentMarks(assessmentDocs);
 
       // Grades Collection (11 main grade levels: PP1 through Grade 9)
@@ -1921,79 +1936,172 @@ export default function FirestoreSyncTab() {
     setIsSyncingAssessments(true);
 
     try {
-      // 1. Gather all local scores from munyaka_assessment_scores, marked_student_submissions, munyaka_marks_records, etc.
+      // 1. Gather all learners from storage to map IDs/admission numbers to real names
+      let allLearners: any[] = [];
+      try {
+        const learnersRaw = localStorage.getItem('munyaka_learners_v2') || localStorage.getItem('munyaka_learners') || localStorage.getItem('students');
+        if (learnersRaw) {
+          const parsed = JSON.parse(learnersRaw);
+          if (Array.isArray(parsed)) allLearners = parsed;
+        }
+      } catch {}
+
+      const learnerMap = new Map<string, any>();
+      allLearners.forEach((l: any) => {
+        const adm = String(l.admissionNumber || l.admissionNo || l.admNo || l.admission_number || l.id || '').trim().toLowerCase();
+        const name = String(l.name || l.fullName || l.studentName || l.learnerName || '').trim();
+        const grade = String(l.grade || l.gradeLevel || l.class || '').trim();
+        const stream = String(l.stream || l.classStream || '').trim();
+        if (adm) {
+          learnerMap.set(adm, { name, grade, stream, admissionNumber: l.admissionNumber || l.admissionNo || l.admission_number || adm });
+        }
+        if (l.id) {
+          learnerMap.set(String(l.id).toLowerCase(), { name, grade, stream, admissionNumber: l.admissionNumber || l.admissionNo || l.admission_number || l.id });
+        }
+      });
+
+      let localMarks: any[] = [];
+
+      // 2. Unpack `munyaka_assessment_scores` master object properly
+      const storedScores = localStorage.getItem("munyaka_assessment_scores");
+      if (storedScores) {
+        try {
+          const parsedMaster = JSON.parse(storedScores);
+          if (parsedMaster && typeof parsedMaster === "object") {
+            for (const [targetKey, matrix] of Object.entries(parsedMaster)) {
+              if (matrix && typeof matrix === "object") {
+                const parts = targetKey.split('_');
+                // Format: Year_Term_Grade_Subject_ExamType (or similar)
+                const academicYear = parts[0] && parts[0].length === 4 ? parts[0] : '2026';
+                const term = parts[1] ? (parts[1].toLowerCase().includes('term') ? parts[1] : `Term ${parts[1]}`) : 'Term 3';
+                const grade = parts[2] ? parts.slice(2, parts.length - 2).join(' ') || 'Grade 4' : 'Grade 4';
+                const subject = parts.length >= 5 ? parts[parts.length - 2] : (parts[3] || 'General');
+                const examType = parts[parts.length - 1] || 'Formative Assessment';
+
+                // matrix can be { [admNo]: { score, remarks, ... } or number } or { [subject]: { [admNo]: score } }
+                for (const [keyOrAdm, studentData] of Object.entries(matrix as any)) {
+                  if (studentData && typeof studentData === 'object' && !('score' in studentData) && !('marks' in studentData) && !('mid' in studentData) && !('end' in studentData)) {
+                    // This might be keyed by subject: { Mathematics: { adm_1: { score: 50 } } }
+                    const subName = keyOrAdm;
+                    if (subName && typeof studentData === 'object') {
+                      for (const [adm, val] of Object.entries(studentData as any)) {
+                        const scoreVal = typeof val === 'object' && val !== null ? ((val as any).score ?? (val as any).marks ?? (val as any).end ?? (val as any).mid ?? 0) : val;
+                        const remarks = typeof val === 'object' && val !== null ? ((val as any).remarks || '') : '';
+                        const learnerInfo = learnerMap.get(adm.toLowerCase()) || { name: `Learner ${adm}`, grade, stream: 'East', admissionNumber: adm };
+                        
+                        localMarks.push({
+                          id: `${adm}_${subName}_${term}_${academicYear}`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+                          admissionNumber: learnerInfo.admissionNumber || adm,
+                          learnerName: learnerInfo.name || `Learner ${adm}`,
+                          grade: learnerInfo.grade || grade,
+                          stream: learnerInfo.stream || 'East',
+                          learningArea: subName,
+                          score: Number(scoreVal || 0),
+                          maxScore: 100,
+                          term,
+                          academicYear,
+                          examType,
+                          remarks,
+                          updatedAt: new Date().toISOString()
+                        });
+                      }
+                    }
+                  } else {
+                    // Keyed by admissionNo / student ID: { "adm_1": { score: 50 } } or number 50
+                    const adm = keyOrAdm;
+                    const scoreVal = typeof studentData === 'object' && studentData !== null ? ((studentData as any).score ?? (studentData as any).marks ?? (studentData as any).end ?? (studentData as any).mid ?? 0) : studentData;
+                    const remarks = typeof studentData === 'object' && studentData !== null ? ((studentData as any).remarks || '') : '';
+                    const learnerInfo = learnerMap.get(adm.toLowerCase()) || { name: `Learner ${adm}`, grade, stream: 'East', admissionNumber: adm };
+
+                    localMarks.push({
+                      id: `${adm}_${subject}_${term}_${academicYear}`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+                      admissionNumber: learnerInfo.admissionNumber || adm,
+                      learnerName: learnerInfo.name || `Learner ${adm}`,
+                      grade: learnerInfo.grade || grade,
+                      stream: learnerInfo.stream || 'East',
+                      learningArea: subject,
+                      score: Number(scoreVal || 0),
+                      maxScore: 100,
+                      term,
+                      academicYear,
+                      examType,
+                      remarks,
+                      updatedAt: new Date().toISOString()
+                    });
+                  }
+                }
+              }
+            }
+          }
+        } catch (e) {
+          console.error("Error parsing munyaka_assessment_scores:", e);
+        }
+      }
+
+      // 3. Scan other marks sources (marked_student_submissions, munyaka_marks_records, etc.)
       const marksSources = [
         'marked_student_submissions',
         'munyaka_marks_records',
         'assessment_marks_data',
+        'assessment_marks',
         'marks',
         'munyaka_assessments',
-        'munyaka_marks',
-        'munyaka_assessment_scores'
+        'munyaka_marks'
       ];
 
-      let localMarks: any[] = [];
       for (const key of marksSources) {
         const raw = localStorage.getItem(key);
         if (raw) {
           try {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed) && parsed.length > 0) {
-              localMarks = [...localMarks, ...parsed];
-            } else if (parsed && typeof parsed === "object") {
-              // Handle master object like munyaka_assessment_scores { "2026_Term_3_Grade_4_Mathematics_Formative": { "adm_1": { score: 50 }, ... } }
-              for (const [scoreKey, matrix] of Object.entries(parsed)) {
-                if (matrix && typeof matrix === "object") {
-                  const parts = scoreKey.split('_');
-                  for (const [adm, scoreData] of Object.entries(matrix as any)) {
-                    localMarks.push({
-                      id: `${scoreKey}_${adm}`,
-                      admissionNumber: adm,
-                      learningArea: parts[3] || 'General',
-                      term: parts[1] ? `Term ${parts[1]}` : 'Term 3',
-                      academicYear: parts[0] || '2026',
-                      grade: parts[2] || 'Grade 4',
-                      score: typeof scoreData === 'object' && scoreData !== null ? (scoreData as any).score || (scoreData as any).marks || 0 : scoreData
-                    });
-                  }
+              parsed.forEach((m: any) => {
+                if (!m) return;
+                const adm = String(m.admissionNumber || m.admission_number || m.learnerId || m.learner_id || '').trim();
+                const sub = String(m.learningArea || m.learning_area || m.subject || m.learningAreaName || 'General').trim();
+                const learnerInfo = learnerMap.get(adm.toLowerCase()) || {};
+                const name = m.learnerName || m.learner_name || m.name || m.studentName || learnerInfo.name || `Learner ${adm || 'Unknown'}`;
+                const grade = m.grade || m.gradeLevel || learnerInfo.grade || 'Grade 4';
+                const stream = m.stream || m.classStream || learnerInfo.stream || 'East';
+                const score = Number(m.score ?? m.marks ?? m.marksObtained ?? 0);
+                const maxScore = Number(m.maxScore || m.max_score || m.maxMarks || 100);
+                const term = m.term || 'Term 3';
+                const academicYear = m.academicYear || m.academic_year || '2026';
+                const examType = m.examType || m.exam_type || 'Formative Assessment';
+
+                if (adm) {
+                  localMarks.push({
+                    id: `${adm}_${sub}_${term}_${academicYear}`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+                    admissionNumber: adm,
+                    learnerName: name,
+                    grade,
+                    stream,
+                    learningArea: sub,
+                    score,
+                    maxScore,
+                    term,
+                    academicYear,
+                    examType,
+                    remarks: m.remarks || '',
+                    updatedAt: new Date().toISOString()
+                  });
                 }
-              }
+              });
             }
           } catch {}
         }
       }
 
-      // Also scan all localStorage keys for any term/assessment score entries
-      for (let i = 0; i < localStorage.length; i++) {
-        const keyName = localStorage.key(i);
-        if (keyName && (keyName.includes("Term ") || keyName.includes("Assessment") || keyName.includes("Exam") || keyName.includes("munyaka_assessment"))) {
-          const rawVal = localStorage.getItem(keyName);
-          if (rawVal) {
-            try {
-              const parsed = JSON.parse(rawVal);
-              if (parsed && typeof parsed === "object") {
-                if (Array.isArray(parsed)) {
-                  localMarks = [...localMarks, ...parsed];
-                } else {
-                  for (const [adm, val] of Object.entries(parsed)) {
-                    localMarks.push({
-                      id: `${keyName}_${adm}`,
-                      admissionNumber: adm,
-                      score: typeof val === 'object' && val !== null ? (val as any).score || (val as any).marks || 0 : val,
-                      sourceKey: keyName
-                    });
-                  }
-                }
-              }
-            } catch {}
-          }
-        }
-      }
+      // Filter out invalid items or pure composite keys that aren't real learner score entries
+      localMarks = localMarks.filter(m => {
+        if (!m || !m.admissionNumber) return false;
+        if (m.admissionNumber.includes('2026_Term') || m.admissionNumber === 'adm_unknown') return false;
+        return true;
+      });
 
       const seen = new Set<string>();
       localMarks = localMarks.filter(m => {
-        if (!m) return false;
-        const key = String(m.id || `${m.admissionNumber || m.admission_number || ''}_${m.learningArea || m.learning_area || m.subject || ''}_${m.term || ''}`);
+        const key = `${m.admissionNumber}_${m.learningArea}_${m.term}_${m.academicYear}`.toLowerCase();
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
@@ -2005,29 +2113,21 @@ export default function FirestoreSyncTab() {
         return;
       }
 
-      const marksPayload = localMarks.map((m: any) => {
-        const admissionNumber = String(m.admissionNumber || m.admission_number || m.learnerId || m.learner_id || '').trim();
-        return {
-          learner_id: m.learnerId || m.learner_id || admissionNumber,
-          admission_number: admissionNumber || 'adm_unknown',
-          learner_name: String(m.learnerName || m.learner_name || m.name || m.studentName || 'Learner').trim(),
-          grade: String(m.grade || m.gradeLevel || 'Grade 4').trim(),
-          stream: String(m.stream || m.classStream || 'East').trim(),
-          learning_area: String(m.learningArea || m.learning_area || m.subject || m.learningAreaName || 'General').trim(),
-          score: Number(m.score ?? m.marks ?? m.marksObtained ?? 0),
-          max_score: Number(m.maxScore || m.max_score || m.maxMarks || 100),
-          term: String(m.term || 'Term 3'),
-          academic_year: String(m.academicYear || m.academic_year || '2026'),
-          remarks: String(m.remarks || ''),
-          updated_at: new Date().toISOString()
-        };
-      }).filter(m => Boolean(m.admission_number));
-
-      if (marksPayload.length === 0) {
-        showError('No valid assessment marks to sync.');
-        setIsSyncingAssessments(false);
-        return;
-      }
+      const marksPayload = localMarks.map((m: any) => ({
+        learner_id: m.admissionNumber,
+        admission_number: m.admissionNumber,
+        learner_name: m.learnerName,
+        grade: m.grade,
+        stream: m.stream,
+        learning_area: m.learningArea,
+        score: m.score,
+        max_score: m.maxScore,
+        term: m.term,
+        academic_year: m.academicYear,
+        exam_type: m.examType,
+        remarks: m.remarks || '',
+        updated_at: new Date().toISOString()
+      }));
 
       const batch = writeBatch(db);
       marksPayload.forEach((mark) => {
@@ -2035,7 +2135,7 @@ export default function FirestoreSyncTab() {
         const docRef = doc(db, 'assessment_marks', docId);
         batch.set(docRef, mark, { merge: true });
         
-        // Also save to schools/munyaka-primary-js/marks for robustness
+        // Also save to schools/munyaka-primary-js/marks
         const schoolDocRef = doc(db, 'schools', 'munyaka-primary-js', 'marks', docId);
         batch.set(schoolDocRef, mark, { merge: true });
       });
@@ -3374,11 +3474,11 @@ export default function FirestoreSyncTab() {
                     <TableBody>
                       {cloudAssessmentMarks.map((m, idx) => (
                         <TableRow key={m.id || idx} className="hover:bg-muted/20">
-                          <TableCell className="p-2 font-mono text-xs">{m.admission_number}</TableCell>
-                          <TableCell className="p-2 font-medium">{m.learner_name || '—'}</TableCell>
-                          <TableCell className="p-2 text-xs">{m.learning_area}</TableCell>
-                          <TableCell className="p-2 font-semibold text-primary text-xs">{m.score} / {m.max_score || 100}</TableCell>
-                          <TableCell className="p-2 text-muted-foreground text-xs">{m.term}</TableCell>
+                          <TableCell className="p-2 font-mono text-xs">{m.admission_number || m.admissionNumber || '—'}</TableCell>
+                          <TableCell className="p-2 font-medium">{m.learner_name || m.learnerName || '—'}</TableCell>
+                          <TableCell className="p-2 text-xs">{m.learning_area || m.learningArea || 'General'}</TableCell>
+                          <TableCell className="p-2 font-semibold text-primary text-xs">{m.score ?? m.marks ?? 0} / {m.max_score || m.maxScore || 100}</TableCell>
+                          <TableCell className="p-2 text-muted-foreground text-xs">{m.term || 'Term 3'}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
