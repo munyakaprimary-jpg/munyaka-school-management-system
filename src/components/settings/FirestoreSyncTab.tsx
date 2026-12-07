@@ -147,28 +147,6 @@ export default function FirestoreSyncTab() {
       const storedScores = localStorage.getItem("munyaka_assessment_scores");
       if (storedScores) {
         const parsedMaster = JSON.parse(storedScores);
-        if (parsedMaster && typeof parsedMaster === "object") {
-          for (const [key, matrix] of Object.entries(parsedMaster)) {
-            const docRef = doc(db, "schools", "munyaka-primary-js", "marks", key);
-            await setDoc(docRef, {
-              id: key,
-              marksMatrix: matrix,
-              updatedAt: new Date().toISOString()
-            }, { merge: true });
-            count++;
-          }
-        }
-      }
-
-      await fetchCloudMarks();
-      setIsSyncingMarks(false);
-      showSuccess(`Successfully synchronized ${count} CBC marks and assessment records to Firestore!`);
-    } catch (e: any) {
-      setIsSyncingMarks(false);
-      showError("Failed to sync marks to cloud: " + (e?.message || e));
-    }
-  };
-
   const [isSyncingAttendance, setIsSyncingAttendance] = useState(false);
 
   // State for marks & assessments sync
@@ -224,30 +202,6 @@ export default function FirestoreSyncTab() {
       showError("Failed to sync marks to cloud: " + (e?.message || e));
     }
   };
-
-  // State for marks & assessments sync
-  const [marksCount, setMarksCount] = useState<number>(0);
-  const [isSyncingMarks, setIsSyncingMarks] = useState<boolean>(false);
-  const [cloudMarksList, setCloudMarksList] = useState<any[]>([]);
-
-  // Function to fetch marks records from cloud
-  const fetchCloudMarks = async () => {
-    try {
-      const q = query(collection(db, "schools", "munyaka-primary-js", "marks"));
-      const snapshot = await getDocs(q);
-      const list: any[] = [];
-      snapshot.forEach(docSnap => {
-        list.push({ id: docSnap.id, ...docSnap.data() });
-      });
-      setMarksCount(list.length);
-      setCloudMarksList(list);
-    } catch (e) {
-      console.error("Error fetching cloud marks:", e);
-    }
-  };
-
-  useEffect(() => {
-    fetchCloudMarks();
   }, []);
 
   const handleSyncMarksToCloud = async () => {
