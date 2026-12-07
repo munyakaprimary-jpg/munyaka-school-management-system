@@ -1,15 +1,17 @@
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Calendar as CalendarIcon,
   Printer,
   Trash2,
   X,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Download
 } from 'lucide-react';
 import { useSchoolStore } from '@/store/useSchoolStore';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DEFAULT_CBC_CLUSTERS } from '@/data/initialSeedData';
+import { getTeacherBoundClass, parseBoundClass } from '@/utils/classLockUtils';
 
 interface Allocation {
   id: string; // `${classKey}-${day}-${slotId}`
@@ -63,12 +65,107 @@ export default function Timetable() {
   const role = (currentUser?.role || 'admin').toLowerCase();
   const isAdmin = role === 'admin' || role === 'headteacher' || role === 'principal' || role === 'super_admin';
 
+  // Find matching staff record for teacher scoping
+  const matchedStaffRecord = useMemo(() => {
+    if (isAdmin || !Array.isArray(staffMembers)) return null;
+    const userId = String(currentUser?.id || currentUser?.uid || '');
+    const userEmail = String(currentUser?.email || '').toLowerCase();
+    const userName = String(currentUser?.name || currentUser?.fullName || '').toLowerCase();
+
+    return staffMembers.find((s: any) => {
+      const sId = String(s.id || s.staffId || '');
+      const sEmail = String(s.email || '').toLowerCase();
+      const sName = String(s.name || s.fullName || '').toLowerCase();
+      return (userId && sId === userId) || (userEmail && sEmail === userEmail) || (userName && sName === userName);
+    }) || null;
+  }, [isAdmin, staffMembers, currentUser]);
+
+  // Allowed grades and streams for teacher
+  const teacherAllowedPairs = useMemo(() => {
+    if (isAdmin) return null;
+    const pairs: { grade: string; stream: string }[] = [];
+
+    // Check homeroom
+    const hmGrade = matchedStaffRecord?.homeroomGrade || currentUser?.homeroomGrade;
+    const hmStream = matchedStaffRecord?.homeroomStream || currentUser?.homeroomStream;
+    if (hmGrade && hmStream) {
+      pairs.push({ grade: String(hmGrade).trim(), stream: String(hmStream).trim() });
+    }
+
+    // Check bound class
+    const bound = getTeacherBoundClass(currentUser, matchedStaffRecord);
+    if (bound) {
+      const parsed = parseBoundClass(bound);
+      if (parsed.grade && parsed.stream) {
+        if (!pairs.some(p => p.grade.toLowerCase() === parsed.grade.toLowerCase() && p.stream.toLowerCase() === parsed.stream.toLowerCase())) {
+          pairs.push({ grade: parsed.grade, stream: parsed.stream });
+        }
+      }
+    }
+
+    // Check assignedClasses array
+    const assignedClasses = matchedStaffRecord?.assignedClasses || currentUser?.assignedClasses || [];
+    if (Array.isArray(assignedClasses)) {
+      for (const ac of assignedClasses) {
+        const parsed = parseBoundClass(ac);
+        if (parsed.grade && parsed.stream) {
+          if (!pairs.some(p => p.grade.toLowerCase() === parsed.grade.toLowerCase() && p.stream.toLowerCase() === parsed.stream.toLowerCase())) {
+            pairs.push({ grade: parsed.grade, stream: parsed.stream });
+          }
+        }
+      }
+    }
+
+    return pairs;
+  }, [isAdmin, matchedStaffRecord, currentUser]);
+
+  const teacherAllowedGrades = useMemo(() => {
+    if (isAdmin || !teacherAllowedPairs) return GRADES;
+    const set = new Set<string>();
+    for (const p of teacherAllowedPairs) {
+      set.add(p.grade);
+    }
+    return Array.from(set);
+  }, [isAdmin, teacherAllowedPairs]);
+
+  const teacherAllowedStreams = useMemo(() => {
+    if (isAdmin || !teacherAllowedPairs) return STREAMS;
+    const set = new Set<string>();
+    for (const p of teacherAllowedPairs) {
+      if (p.grade.toLowerCase() === selectedGrade.toLowerCase().trim()) {
+        set.add(p.stream);
+      }
+    }
+    return Array.from(set);
+  }, [isAdmin, teacherAllowedPairs, selectedGrade]);
+
   // Grade, Stream, Year & Term state
-  const [selectedGrade, setSelectedGrade] = useState('Grade 4');
-  const [selectedStream, setSelectedStream] = useState('Green');
+  const [selectedGrade, setSelectedGrade] = useState(() => {
+    if (!isAdmin && teacherAllowedPairs && teacherAllowedPairs.length > 0) {
+      return teacherAllowedPairs[0].grade;
+    }
+    return 'Grade 4';
+  });
+  const [selectedStream, setSelectedStream] = useState(() => {
+    if (!isAdmin && teacherAllowedPairs && teacherAllowedPairs.length > 0) {
+      return teacherAllowedPairs[0].stream;
+    }
+    return 'Green';
+  });
   const [selectedYear, setSelectedYear] = useState('2026');
   const [selectedTerm, setSelectedTerm] = useState('Term 3');
   const selectedClassKey = `${selectedYear}-${selectedTerm}-${selectedGrade}-${selectedStream}`;
+
+  // Enforce lock when teacher has bound class or homeroom
+  useEffect(() => {
+    if (!isAdmin && teacherAllowedPairs && teacherAllowedPairs.length > 0) {
+      const match = teacherAllowedPairs.find(p => p.grade.toLowerCase() === selectedGrade.toLowerCase().trim() && p.stream.toLowerCase() === selectedStream.toLowerCase().trim());
+      if (!match) {
+        setSelectedGrade(teacherAllowedPairs[0].grade);
+        setSelectedStream(teacherAllowedPairs[0].stream);
+      }
+    }
+  }, [isAdmin, teacherAllowedPairs, selectedGrade, selectedStream]);
 
   // Dynamic Learning Areas from LocalStorage / Learning Area Manager store with window storage event listening
   const [learningAreaClusters, setLearningAreaClusters] = useState(() => {
