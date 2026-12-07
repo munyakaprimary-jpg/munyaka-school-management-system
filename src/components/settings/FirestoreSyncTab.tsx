@@ -2004,7 +2004,7 @@ export default function FirestoreSyncTab() {
         const grade = String(l.grade || l.gradeLevel || l.class || '').trim();
         const stream = String(l.stream || l.classStream || '').trim();
         
-        const learnerObj = { name, grade, stream, admissionNumber: rawAdm || cleanAdm };
+        const learnerObj = { name, grade, stream, admissionNumber: cleanAdm };
         if (rawAdm) learnerMap.set(rawAdm.toLowerCase(), learnerObj);
         if (cleanAdm) learnerMap.set(cleanAdm.toLowerCase(), learnerObj);
         if (l.id) learnerMap.set(String(l.id).toLowerCase(), learnerObj);
@@ -2041,14 +2041,15 @@ export default function FirestoreSyncTab() {
                       const cleanAdm = admKey.replace(/^learner-/i, '');
                       const scoreVal = typeof scoreValObj === 'object' && scoreValObj !== null ? ((scoreValObj as any).score ?? (scoreValObj as any).marks ?? (scoreValObj as any).end ?? (scoreValObj as any).mid ?? 0) : scoreValObj;
                       const remarks = typeof scoreValObj === 'object' && scoreValObj !== null ? ((scoreValObj as any).remarks || '') : '';
-                      const learnerInfo = learnerMap.get(admKey.toLowerCase()) || learnerMap.get(cleanAdm.toLowerCase()) || { name: `Learner ${cleanAdm}`, grade, stream: 'East', admissionNumber: cleanAdm };
+                      const learnerInfo = learnerMap.get(admKey.toLowerCase()) || learnerMap.get(cleanAdm.toLowerCase()) || { name: '', grade, stream: 'Green', admissionNumber: cleanAdm };
+                      const resolvedLearnerName = learnerInfo.name && !learnerInfo.name.toLowerCase().startsWith('learner') ? learnerInfo.name : (allLearners.find(l => String(l.admissionNumber || l.admNo || l.id || '').replace(/^learner-/i, '').toLowerCase() === cleanAdm.toLowerCase())?.name || cleanAdm);
 
                       localMarks.push({
                         id: `${cleanAdm}_${subjectName}_${term}_${academicYear}`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
                         admissionNumber: cleanAdm,
-                        learnerName: learnerInfo.name || `Learner ${cleanAdm}`,
+                        learnerName: resolvedLearnerName,
                         grade: learnerInfo.grade || grade,
-                        stream: learnerInfo.stream || 'East',
+                        stream: learnerInfo.stream || 'Green',
                         learningArea: subjectName,
                         score: Number(scoreVal || 0),
                         maxScore: 100,
@@ -2063,7 +2064,8 @@ export default function FirestoreSyncTab() {
                     // It's keyed by admissionNo / learner ID: { "MUN-8663-2026": { English: 65, Mathematics: 80 } } or { "MUN-8663-2026": { score: 70 } }
                     const admKey = keyOrSubject;
                     const cleanAdm = admKey.replace(/^learner-/i, '');
-                    const learnerInfo = learnerMap.get(admKey.toLowerCase()) || learnerMap.get(cleanAdm.toLowerCase()) || { name: `Learner ${cleanAdm}`, grade, stream: 'East', admissionNumber: cleanAdm };
+                    const learnerInfo = learnerMap.get(admKey.toLowerCase()) || learnerMap.get(cleanAdm.toLowerCase()) || { name: '', grade, stream: 'Green', admissionNumber: cleanAdm };
+                    const resolvedLearnerName = learnerInfo.name && !learnerInfo.name.toLowerCase().startsWith('learner') ? learnerInfo.name : (allLearners.find(l => String(l.admissionNumber || l.admNo || l.id || '').replace(/^learner-/i, '').toLowerCase() === cleanAdm.toLowerCase())?.name || cleanAdm);
 
                     if (studentOrSubjData && typeof studentOrSubjData === 'object' && !('score' in studentOrSubjData) && !('marks' in studentOrSubjData)) {
                       // Student data is a map of subjects: { English: 65, Mathematics: 80 } or { English: { score: 65 } }
@@ -2074,9 +2076,9 @@ export default function FirestoreSyncTab() {
                         localMarks.push({
                           id: `${cleanAdm}_${subName}_${term}_${academicYear}`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
                           admissionNumber: cleanAdm,
-                          learnerName: learnerInfo.name || `Learner ${cleanAdm}`,
+                          learnerName: resolvedLearnerName,
                           grade: learnerInfo.grade || grade,
-                          stream: learnerInfo.stream || 'East',
+                          stream: learnerInfo.stream || 'Green',
                           learningArea: subName,
                           score: Number(scoreVal || 0),
                           maxScore: 100,
@@ -2096,9 +2098,9 @@ export default function FirestoreSyncTab() {
                       localMarks.push({
                         id: `${cleanAdm}_${subjectName}_${term}_${academicYear}`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
                         admissionNumber: cleanAdm,
-                        learnerName: learnerInfo.name || `Learner ${cleanAdm}`,
+                        learnerName: resolvedLearnerName,
                         grade: learnerInfo.grade || grade,
-                        stream: learnerInfo.stream || 'East',
+                        stream: learnerInfo.stream || 'Green',
                         learningArea: subjectName,
                         score: Number(scoreVal || 0),
                         maxScore: 100,
