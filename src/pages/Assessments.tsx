@@ -663,12 +663,9 @@ const Assessments = () => {
       });
 
       setMarksMatrix(completeData);
-      // Auto-lock into Read-Only mode if marks already exist, otherwise open in edit mode if no marks exist
-      setIsEditingMarks(!hasAnyMarks);
     } catch (e) {
       console.error("Error loading marks for targetKey:", e);
       setMarksMatrix({});
-      setIsEditingMarks(true);
     }
   }, [targetKey, filteredStudents, allTierSubjects]);
 
