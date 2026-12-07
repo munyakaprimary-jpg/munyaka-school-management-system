@@ -553,15 +553,19 @@ export default function FirestoreSyncTab() {
       const assessmentSnap = await getDocs(collection(db, 'assessment_marks')).catch(() => ({ size: 0, docs: [] }));
       const assessmentDocs = (assessmentSnap?.docs || []).map((doc: any) => {
         const d = doc.data() || {};
-        const adm = d.admission_number || d.admissionNumber || d.learner_id || doc.id.split('_')[0] || '';
+        const rawAdm = String(d.admission_number || d.admissionNumber || d.learner_id || doc.id.split('_')[0] || '').trim();
+        const cleanAdm = rawAdm.replace(/^learner-/i, '');
+        const termRaw = d.term || 'Term 3';
+        const term = termRaw.toLowerCase().startsWith('term') ? termRaw : `Term ${termRaw}`;
+
         return {
           id: doc.id,
-          admission_number: adm,
-          learner_name: d.learner_name || d.learnerName || d.name || 'Learner',
+          admission_number: cleanAdm || rawAdm,
+          learner_name: d.learner_name || d.learnerName || d.name || `Learner ${cleanAdm || rawAdm}`,
           learning_area: d.learning_area || d.learningArea || d.subject || 'General',
-          score: d.score ?? d.marks ?? 0,
-          max_score: d.max_score || d.maxScore || 100,
-          term: d.term || 'Term 3',
+          score: Number(d.score ?? d.marks ?? 0),
+          max_score: Number(d.max_score || d.maxScore || 100),
+          term,
           academic_year: d.academic_year || d.academicYear || '2026',
           ...d
         };
@@ -1948,16 +1952,16 @@ export default function FirestoreSyncTab() {
 
       const learnerMap = new Map<string, any>();
       allLearners.forEach((l: any) => {
-        const adm = String(l.admissionNumber || l.admissionNo || l.admNo || l.admission_number || l.id || '').trim().toLowerCase();
+        const rawAdm = String(l.admissionNumber || l.admissionNo || l.admNo || l.admission_number || l.id || '').trim();
+        const cleanAdm = rawAdm.replace(/^learner-/i, '');
         const name = String(l.name || l.fullName || l.studentName || l.learnerName || '').trim();
         const grade = String(l.grade || l.gradeLevel || l.class || '').trim();
         const stream = String(l.stream || l.classStream || '').trim();
-        if (adm) {
-          learnerMap.set(adm, { name, grade, stream, admissionNumber: l.admissionNumber || l.admissionNo || l.admission_number || adm });
-        }
-        if (l.id) {
-          learnerMap.set(String(l.id).toLowerCase(), { name, grade, stream, admissionNumber: l.admissionNumber || l.admissionNo || l.admission_number || l.id });
-        }
+        
+        const learnerObj = { name, grade, stream, admissionNumber: rawAdm || cleanAdm };
+        if (rawAdm) learnerMap.set(rawAdm.toLowerCase(), learnerObj);
+        if (cleanAdm) learnerMap.set(cleanAdm.toLowerCase(), learnerObj);
+        if (l.id) learnerMap.set(String(l.id).toLowerCase(), learnerObj);
       });
 
       let localMarks: any[] = [];
@@ -1971,28 +1975,60 @@ export default function FirestoreSyncTab() {
             for (const [targetKey, matrix] of Object.entries(parsedMaster)) {
               if (matrix && typeof matrix === "object") {
                 const parts = targetKey.split('_');
-                // Format: Year_Term_Grade_Subject_ExamType (or similar)
+                // Format: Year_Term_Grade_Subject_ExamType or similar
                 const academicYear = parts[0] && parts[0].length === 4 ? parts[0] : '2026';
-                const term = parts[1] ? (parts[1].toLowerCase().includes('term') ? parts[1] : `Term ${parts[1]}`) : 'Term 3';
+                let termRaw = parts[1] || 'Term 3';
+                const term = termRaw.toLowerCase().startsWith('term') ? termRaw : `Term ${termRaw}`;
                 const grade = parts[2] ? parts.slice(2, parts.length - 2).join(' ') || 'Grade 4' : 'Grade 4';
-                const subject = parts.length >= 5 ? parts[parts.length - 2] : (parts[3] || 'General');
+                const subjectFromKey = parts.length >= 5 ? parts[parts.length - 2] : (parts[3] || 'General');
                 const examType = parts[parts.length - 1] || 'Formative Assessment';
 
-                // matrix can be { [admNo]: { score, remarks, ... } or number } or { [subject]: { [admNo]: score } }
-                for (const [keyOrAdm, studentData] of Object.entries(matrix as any)) {
-                  if (studentData && typeof studentData === 'object' && !('score' in studentData) && !('marks' in studentData) && !('mid' in studentData) && !('end' in studentData)) {
-                    // This might be keyed by subject: { Mathematics: { adm_1: { score: 50 } } }
-                    const subName = keyOrAdm;
-                    if (subName && typeof studentData === 'object') {
-                      for (const [adm, val] of Object.entries(studentData as any)) {
-                        const scoreVal = typeof val === 'object' && val !== null ? ((val as any).score ?? (val as any).marks ?? (val as any).end ?? (val as any).mid ?? 0) : val;
-                        const remarks = typeof val === 'object' && val !== null ? ((val as any).remarks || '') : '';
-                        const learnerInfo = learnerMap.get(adm.toLowerCase()) || { name: `Learner ${adm}`, grade, stream: 'East', admissionNumber: adm };
+                // matrix can be:
+                // Case A: { "adm_1": { score: 50, subject: "English", ... } }
+                // Case B: { "Mathematics": { "adm_1": { score: 50 } } }
+                // Case C: { "learner-MUN-9068-2026": 75 } or { "MUN-8663-2026": { English: 65, Mathematics: 80 } }
+                for (const [keyOrSubject, studentOrSubjData] of Object.entries(matrix as any)) {
+                  if (studentOrSubjData && typeof studentOrSubjData === 'object' && !('score' in studentOrSubjData) && !('marks' in studentOrSubjData) && !('end' in studentOrSubjData) && !('mid' in studentOrSubjData)) {
+                    // It's keyed by Subject name: { "Mathematics": { "adm_1": 80 } }
+                    const subjectName = keyOrSubject;
+                    for (const [admKey, scoreValObj] of Object.entries(studentOrSubjData as any)) {
+                      const cleanAdm = admKey.replace(/^learner-/i, '');
+                      const scoreVal = typeof scoreValObj === 'object' && scoreValObj !== null ? ((scoreValObj as any).score ?? (scoreValObj as any).marks ?? (scoreValObj as any).end ?? (scoreValObj as any).mid ?? 0) : scoreValObj;
+                      const remarks = typeof scoreValObj === 'object' && scoreValObj !== null ? ((scoreValObj as any).remarks || '') : '';
+                      const learnerInfo = learnerMap.get(admKey.toLowerCase()) || learnerMap.get(cleanAdm.toLowerCase()) || { name: `Learner ${cleanAdm}`, grade, stream: 'East', admissionNumber: cleanAdm };
+
+                      localMarks.push({
+                        id: `${cleanAdm}_${subjectName}_${term}_${academicYear}`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+                        admissionNumber: cleanAdm,
+                        learnerName: learnerInfo.name || `Learner ${cleanAdm}`,
+                        grade: learnerInfo.grade || grade,
+                        stream: learnerInfo.stream || 'East',
+                        learningArea: subjectName,
+                        score: Number(scoreVal || 0),
+                        maxScore: 100,
+                        term,
+                        academicYear,
+                        examType,
+                        remarks,
+                        updatedAt: new Date().toISOString()
+                      });
+                    }
+                  } else {
+                    // It's keyed by admissionNo / learner ID: { "MUN-8663-2026": { English: 65, Mathematics: 80 } } or { "MUN-8663-2026": { score: 70 } }
+                    const admKey = keyOrSubject;
+                    const cleanAdm = admKey.replace(/^learner-/i, '');
+                    const learnerInfo = learnerMap.get(admKey.toLowerCase()) || learnerMap.get(cleanAdm.toLowerCase()) || { name: `Learner ${cleanAdm}`, grade, stream: 'East', admissionNumber: cleanAdm };
+
+                    if (studentOrSubjData && typeof studentOrSubjData === 'object' && !('score' in studentOrSubjData) && !('marks' in studentOrSubjData)) {
+                      // Student data is a map of subjects: { English: 65, Mathematics: 80 } or { English: { score: 65 } }
+                      for (const [subName, subVal] of Object.entries(studentOrSubjData as any)) {
+                        const scoreVal = typeof subVal === 'object' && subVal !== null ? ((subVal as any).score ?? (subVal as any).marks ?? (subVal as any).end ?? (subVal as any).mid ?? 0) : subVal;
+                        const remarks = typeof subVal === 'object' && subVal !== null ? ((subVal as any).remarks || '') : '';
                         
                         localMarks.push({
-                          id: `${adm}_${subName}_${term}_${academicYear}`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
-                          admissionNumber: learnerInfo.admissionNumber || adm,
-                          learnerName: learnerInfo.name || `Learner ${adm}`,
+                          id: `${cleanAdm}_${subName}_${term}_${academicYear}`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+                          admissionNumber: cleanAdm,
+                          learnerName: learnerInfo.name || `Learner ${cleanAdm}`,
                           grade: learnerInfo.grade || grade,
                           stream: learnerInfo.stream || 'East',
                           learningArea: subName,
@@ -2005,29 +2041,28 @@ export default function FirestoreSyncTab() {
                           updatedAt: new Date().toISOString()
                         });
                       }
-                    }
-                  } else {
-                    // Keyed by admissionNo / student ID: { "adm_1": { score: 50 } } or number 50
-                    const adm = keyOrAdm;
-                    const scoreVal = typeof studentData === 'object' && studentData !== null ? ((studentData as any).score ?? (studentData as any).marks ?? (studentData as any).end ?? (studentData as any).mid ?? 0) : studentData;
-                    const remarks = typeof studentData === 'object' && studentData !== null ? ((studentData as any).remarks || '') : '';
-                    const learnerInfo = learnerMap.get(adm.toLowerCase()) || { name: `Learner ${adm}`, grade, stream: 'East', admissionNumber: adm };
+                    } else {
+                      // Single score value or object
+                      const scoreVal = typeof studentOrSubjData === 'object' && studentOrSubjData !== null ? ((studentOrSubjData as any).score ?? (studentOrSubjData as any).marks ?? (studentOrSubjData as any).end ?? (studentOrSubjData as any).mid ?? 0) : studentOrSubjData;
+                      const remarks = typeof studentOrSubjData === 'object' && studentOrSubjData !== null ? ((studentOrSubjData as any).remarks || '') : '';
+                      const subjectName = subjectFromKey !== 'All Subjects' ? subjectFromKey : 'General';
 
-                    localMarks.push({
-                      id: `${adm}_${subject}_${term}_${academicYear}`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
-                      admissionNumber: learnerInfo.admissionNumber || adm,
-                      learnerName: learnerInfo.name || `Learner ${adm}`,
-                      grade: learnerInfo.grade || grade,
-                      stream: learnerInfo.stream || 'East',
-                      learningArea: subject,
-                      score: Number(scoreVal || 0),
-                      maxScore: 100,
-                      term,
-                      academicYear,
-                      examType,
-                      remarks,
-                      updatedAt: new Date().toISOString()
-                    });
+                      localMarks.push({
+                        id: `${cleanAdm}_${subjectName}_${term}_${academicYear}`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+                        admissionNumber: cleanAdm,
+                        learnerName: learnerInfo.name || `Learner ${cleanAdm}`,
+                        grade: learnerInfo.grade || grade,
+                        stream: learnerInfo.stream || 'East',
+                        learningArea: subjectName,
+                        score: Number(scoreVal || 0),
+                        maxScore: 100,
+                        term,
+                        academicYear,
+                        examType,
+                        remarks,
+                        updatedAt: new Date().toISOString()
+                      });
+                    }
                   }
                 }
               }
@@ -2038,64 +2073,96 @@ export default function FirestoreSyncTab() {
         }
       }
 
-      // 3. Scan other marks sources (marked_student_submissions, munyaka_marks_records, etc.)
-      const marksSources = [
-        'marked_student_submissions',
-        'munyaka_marks_records',
-        'assessment_marks_data',
-        'assessment_marks',
-        'marks',
-        'munyaka_assessments',
-        'munyaka_marks'
-      ];
+      // 3. Also scan all localStorage keys for any term/assessment score entries
+      for (let i = 0; i < localStorage.length; i++) {
+        const keyName = localStorage.key(i);
+        if (keyName && (keyName.includes("Term ") || keyName.includes("Assessment") || keyName.includes("Exam") || keyName.includes("munyaka_assessment") || keyName.includes("munyaka_teacher_input"))) {
+          const rawVal = localStorage.getItem(keyName);
+          if (rawVal) {
+            try {
+              const parsed = JSON.parse(rawVal);
+              if (parsed && typeof parsed === "object") {
+                if (Array.isArray(parsed)) {
+                  parsed.forEach((m: any) => {
+                    if (!m) return;
+                    const adm = String(m.admissionNumber || m.admission_number || m.learnerId || '').trim();
+                    const cleanAdm = adm.replace(/^learner-/i, '');
+                    if (!cleanAdm) return;
+                    const sub = String(m.learningArea || m.learning_area || m.subject || 'General').trim();
+                    const learnerInfo = learnerMap.get(adm.toLowerCase()) || learnerMap.get(cleanAdm.toLowerCase()) || {};
+                    const termRaw = m.term || 'Term 3';
+                    const term = termRaw.toLowerCase().startsWith('term') ? termRaw : `Term ${termRaw}`;
 
-      for (const key of marksSources) {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              parsed.forEach((m: any) => {
-                if (!m) return;
-                const adm = String(m.admissionNumber || m.admission_number || m.learnerId || m.learner_id || '').trim();
-                const sub = String(m.learningArea || m.learning_area || m.subject || m.learningAreaName || 'General').trim();
-                const learnerInfo = learnerMap.get(adm.toLowerCase()) || {};
-                const name = m.learnerName || m.learner_name || m.name || m.studentName || learnerInfo.name || `Learner ${adm || 'Unknown'}`;
-                const grade = m.grade || m.gradeLevel || learnerInfo.grade || 'Grade 4';
-                const stream = m.stream || m.classStream || learnerInfo.stream || 'East';
-                const score = Number(m.score ?? m.marks ?? m.marksObtained ?? 0);
-                const maxScore = Number(m.maxScore || m.max_score || m.maxMarks || 100);
-                const term = m.term || 'Term 3';
-                const academicYear = m.academicYear || m.academic_year || '2026';
-                const examType = m.examType || m.exam_type || 'Formative Assessment';
-
-                if (adm) {
-                  localMarks.push({
-                    id: `${adm}_${sub}_${term}_${academicYear}`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
-                    admissionNumber: adm,
-                    learnerName: name,
-                    grade,
-                    stream,
-                    learningArea: sub,
-                    score,
-                    maxScore,
-                    term,
-                    academicYear,
-                    examType,
-                    remarks: m.remarks || '',
-                    updatedAt: new Date().toISOString()
+                    localMarks.push({
+                      id: `${cleanAdm}_${sub}_${term}_2026`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+                      admissionNumber: cleanAdm,
+                      learnerName: m.learnerName || m.learner_name || m.name || learnerInfo.name || `Learner ${cleanAdm}`,
+                      grade: m.grade || learnerInfo.grade || 'Grade 4',
+                      stream: m.stream || learnerInfo.stream || 'East',
+                      learningArea: sub,
+                      score: Number(m.score ?? m.marks ?? 0),
+                      maxScore: Number(m.maxScore || m.max_score || 100),
+                      term,
+                      academicYear: m.academicYear || '2026',
+                      examType: m.examType || 'Formative Assessment',
+                      remarks: m.remarks || '',
+                      updatedAt: new Date().toISOString()
+                    });
                   });
+                } else {
+                  // Object mapping key -> value
+                  for (const [admKey, val] of Object.entries(parsed)) {
+                    const cleanAdm = admKey.replace(/^learner-/i, '');
+                    const learnerInfo = learnerMap.get(admKey.toLowerCase()) || learnerMap.get(cleanAdm.toLowerCase()) || {};
+                    if (val && typeof val === 'object' && !('score' in val) && !('marks' in val)) {
+                      // Sub-object of subjects: { English: 70, Maths: 85 }
+                      for (const [subName, subScore] of Object.entries(val as any)) {
+                        const scoreNum = typeof subScore === 'object' && subScore !== null ? ((subScore as any).score ?? (subScore as any).marks ?? 0) : subScore;
+                        localMarks.push({
+                          id: `${cleanAdm}_${subName}_Term_3_2026`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+                          admissionNumber: cleanAdm,
+                          learnerName: learnerInfo.name || `Learner ${cleanAdm}`,
+                          grade: learnerInfo.grade || 'Grade 4',
+                          stream: learnerInfo.stream || 'East',
+                          learningArea: subName,
+                          score: Number(scoreNum || 0),
+                          maxScore: 100,
+                          term: 'Term 3',
+                          academicYear: '2026',
+                          examType: 'Formative Assessment',
+                          updatedAt: new Date().toISOString()
+                        });
+                      }
+                    } else {
+                      const scoreNum = typeof val === 'object' && val !== null ? ((val as any).score ?? (val as any).marks ?? 0) : val;
+                      localMarks.push({
+                        id: `${cleanAdm}_General_Term_3_2026`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+                        admissionNumber: cleanAdm,
+                        learnerName: learnerInfo.name || `Learner ${cleanAdm}`,
+                        grade: learnerInfo.grade || 'Grade 4',
+                        stream: learnerInfo.stream || 'East',
+                        learningArea: 'General',
+                        score: Number(scoreNum || 0),
+                        maxScore: 100,
+                        term: 'Term 3',
+                        academicYear: '2026',
+                        examType: 'Formative Assessment',
+                        updatedAt: new Date().toISOString()
+                      });
+                    }
+                  }
                 }
-              });
-            }
-          } catch {}
+              }
+            } catch {}
+          }
         }
       }
 
-      // Filter out invalid items or pure composite keys that aren't real learner score entries
+      // Filter out invalid items or pure composite keys
       localMarks = localMarks.filter(m => {
         if (!m || !m.admissionNumber) return false;
         if (m.admissionNumber.includes('2026_Term') || m.admissionNumber === 'adm_unknown') return false;
+        if (m.learningArea === 'All Subjects' && m.score === 0) return false;
         return true;
       });
 
