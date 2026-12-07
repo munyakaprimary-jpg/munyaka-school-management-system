@@ -168,7 +168,8 @@ export default function Timetable() {
     // Teachers are now allowed to freely select any grade and stream in read-only mode
   }, [isAdmin, teacherAllowedPairs, selectedGrade, selectedStream]);
 
-  // Dynamic Learning Areas from LocalStorage / Learning Area Manager store with window storage event listening
+  // timeSlots alias for compatibility
+  const timeSlots = LESSON_SLOTS;
   const [learningAreaClusters, setLearningAreaClusters] = useState(() => {
     try {
       const saved = localStorage.getItem('munyaka_cbc_learning_area_clusters');
@@ -934,7 +935,7 @@ export default function Timetable() {
                 {DAYS.map(day => (
                   <tr key={day} className="odd:bg-white even:bg-slate-50">
                     <td className="p-2 border border-slate-200 font-bold text-slate-900 bg-slate-100">{day}</td>
-                    {timeSlots.map(slot => {
+                    {LESSON_SLOTS.map(slot => {
                       const slotKey = `${day}-${slot.time}`;
                       const slotData = classTimetable[slotKey];
                       const isBreak = slot.type === 'break' || slot.type === 'assembly' || slot.type === 'lunch';
