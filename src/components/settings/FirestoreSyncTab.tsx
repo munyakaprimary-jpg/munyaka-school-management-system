@@ -3650,11 +3650,40 @@ export default function FirestoreSyncTab() {
               {isSyncingAssessments ? 'Syncing Assessment Marks...' : 'Sync Assessment Marks to Cloud'}
             </Button>
 
-            {cloudAssessmentMarks.length > 0 && (
+            {cloudAssessmentMarks.length > 0 && (() => {
+              // Group marks by admissionNumber / learner
+              const groupedMap = new Map<string, { admNo: string; learnerName: string; term: string; subjects: { name: string; score: number; maxScore: number }[] }>();
+              cloudAssessmentMarks.forEach((m: any) => {
+                const adm = String(m.admission_number || m.admissionNumber || '').trim();
+                if (!adm) return;
+                if (!groupedMap.has(adm)) {
+                  let lName = String(m.learner_name || m.learnerName || '').trim();
+                  if (!lName || lName.toLowerCase().startsWith('learner') || lName === adm) {
+                    lName = '—';
+                  }
+                  groupedMap.set(adm, {
+                    admNo: adm,
+                    learnerName: lName,
+                    term: String(m.term || 'Term 3'),
+                    subjects: []
+                  });
+                }
+                const group = groupedMap.get(adm)!;
+                const subjName = String(m.learning_area || m.learningArea || 'General').trim();
+                const score = Number(m.score ?? m.marks ?? 0);
+                const maxScore = Number(m.max_score || m.maxScore || 100);
+                // Avoid duplicate subjects per learner if any
+                if (!group.subjects.some(s => s.name.toLowerCase() === subjName.toLowerCase())) {
+                  group.subjects.push({ name: subjName, score, maxScore });
+                }
+              });
+              const groupedList = Array.from(groupedMap.values());
+
+              return (
               <div className="mt-6 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
-                  <span>Synced Assessment Marks Preview ({cloudAssessmentMarks.length})</span>
-                  <button 
+                  <span>Synced Assessment Marks Preview ({cloudAssessmentMarks.length} mark records across {groupedList.length} learners)</span>
+                  <button
                     onClick={handleTestCloudTables}
                     className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                   >
@@ -3667,26 +3696,33 @@ export default function FirestoreSyncTab() {
                       <TableRow>
                         <TableHead className="p-2 font-medium">Adm No</TableHead>
                         <TableHead className="p-2 font-medium">Learner</TableHead>
-                        <TableHead className="p-2 font-medium">Subject</TableHead>
-                        <TableHead className="p-2 font-medium">Score</TableHead>
+                        <TableHead className="p-2 font-medium">Subjects & Scores</TableHead>
                         <TableHead className="p-2 font-medium">Term</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {cloudAssessmentMarks.map((m, idx) => (
-                        <TableRow key={m.id || idx} className="hover:bg-muted/20">
-                          <TableCell className="p-2 font-mono text-xs">{m.admission_number || m.admissionNumber || '—'}</TableCell>
-                          <TableCell className="p-2 font-medium">{m.learner_name || m.learnerName || '—'}</TableCell>
-                          <TableCell className="p-2 text-xs">{m.learning_area || m.learningArea || 'General'}</TableCell>
-                          <TableCell className="p-2 font-semibold text-primary text-xs">{m.score ?? m.marks ?? 0} / {m.max_score || m.maxScore || 100}</TableCell>
-                          <TableCell className="p-2 text-muted-foreground text-xs">{m.term || 'Term 3'}</TableCell>
+                      {groupedList.map((g, idx) => (
+                        <TableRow key={g.admNo || idx} className="hover:bg-muted/20">
+                          <TableCell className="p-2 font-mono text-xs font-semibold">{g.admNo}</TableCell>
+                          <TableCell className="p-2 font-medium text-slate-900">{g.learnerName !== '—' ? g.learnerName : <span className="text-muted-foreground italic">—</span>}</TableCell>
+                          <TableCell className="p-2 text-xs">
+                            <div className="flex flex-wrap gap-1.5">
+                              {g.subjects.map((sub, sIdx) => (
+                                <span key={sIdx} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  {sub.name}: <strong className="ml-1 font-semibold">{sub.score}/{sub.maxScore}</strong>
+                                </span>
+                              ))}
+                            </div>
+                          </TableCell>
+                          <TableCell className="p-2 text-muted-foreground text-xs">{g.term}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
                   </Table>
                 </div>
               </div>
-            )}
+              );
+            })()}
           </div>
 
           {/* Library & E-Resources Cloud Sync & Preview Section */}
