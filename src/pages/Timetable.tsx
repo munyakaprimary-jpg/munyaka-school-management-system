@@ -586,13 +586,6 @@ export default function Timetable() {
                 </Button>
                 <Button
                   variant="outline"
-                  onClick={() => setIsPreviewOpen(true)}
-                  className="rounded-xl font-bold border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 flex items-center justify-center gap-2 h-10 flex-1 lg:flex-none"
-                >
-                  <Eye size={16} /> Preview A4 & PDF
-                </Button>
-                <Button
-                  variant="outline"
                   onClick={() => window.print()}
                   className="rounded-xl font-bold border-slate-200 flex items-center justify-center gap-2 h-10 flex-1 lg:flex-none"
                 >
