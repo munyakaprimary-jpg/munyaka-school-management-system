@@ -14,7 +14,6 @@ import { Card } from '@/components/ui/card';
 import { DEFAULT_CBC_CLUSTERS } from '@/data/initialSeedData';
 import { getTeacherBoundClass, parseBoundClass } from '@/utils/classLockUtils';
 import { PrintPreviewModal } from '@/components/common/PrintPreviewModal';
-import { PrintPreviewModal } from '@/components/common/PrintPreviewModal';
 import html2pdf from 'html2pdf.js';
 
 interface Allocation {
