@@ -131,6 +131,53 @@ export default function FirestoreSyncTab() {
   const [cloudMarksList, setCloudMarksList] = useState<any[]>([]);
   const [cloudMarksCount, setCloudMarksCount] = useState(0);
 
+  const [isSyncingFees, setIsSyncingFees] = useState(false);
+
+  const [isSyncingLibrary, setIsSyncingLibrary] = useState(false);
+
+  const [isSyncingExams, setIsSyncingExams] = useState(false);
+
+  const [isSyncingIctLab, setIsSyncingIctLab] = useState(false);
+  const [cloudIctLabCount, setCloudIctLabCount] = useState(0);
+  const [cloudIctLabList, setCloudIctLabList] = useState<any[]>([]);
+
+  const [isSyncingStore, setIsSyncingStore] = useState(false);
+  const [cloudStoreCount, setCloudStoreCount] = useState(0);
+  const [cloudStoreList, setCloudStoreList] = useState<any[]>([]);
+
+  const [isSyncingStaff, setIsSyncingStaff] = useState(false);
+  const [cloudStaffCount, setCloudStaffCount] = useState(0);
+  const [cloudStaffList, setCloudStaffList] = useState<any[]>([]);
+
+  const [isSyncingReportCards, setIsSyncingReportCards] = useState(false);
+  const [cloudReportCardsCount, setCloudReportCardsCount] = useState(0);
+  const [cloudReportCardsList, setCloudReportCardsList] = useState<any[]>([]);
+
+  // Learning Areas Cloud Sync state
+  const [isSyncingLearningAreas, setIsSyncingLearningAreas] = useState(false);
+  const [cloudLearningAreasCount, setCloudLearningAreasCount] = useState(0);
+  const [cloudLearningAreasList, setCloudLearningAreasList] = useState<any[]>([]);
+
+  // Exam Types Cloud Sync state
+  const [isSyncingExamTypes, setIsSyncingExamTypes] = useState(false);
+  const [cloudExamTypesCount, setCloudExamTypesCount] = useState(0);
+  const [cloudExamTypesList, setCloudExamTypesList] = useState<any[]>([]);
+
+  // Communication Cloud Sync state
+  const [isSyncingCommunication, setIsSyncingCommunication] = useState(false);
+  const [cloudCommunicationCount, setCloudCommunicationCount] = useState(0);
+  const [cloudCommunicationList, setCloudCommunicationList] = useState<any[]>([]);
+
+  // Events & Notices Cloud Sync state
+  const [isSyncingEventsNotices, setIsSyncingEventsNotices] = useState(false);
+  const [cloudEventsNoticesCount, setCloudEventsNoticesCount] = useState(0);
+  const [cloudEventsNoticesList, setCloudEventsNoticesList] = useState<any[]>([]);
+
+  // Timetable Cloud Sync state
+  const [isSyncingTimetables, setIsSyncingTimetables] = useState(false);
+  const [cloudTimetablesCount, setCloudTimetablesCount] = useState(0);
+  const [cloudTimetablesList, setCloudTimetablesList] = useState<any[]>([]);
+
   // Function to fetch marks records from cloud
   const fetchCloudMarks = async () => {
     try {
@@ -181,58 +228,6 @@ export default function FirestoreSyncTab() {
       showError("Failed to sync marks to cloud: " + (e?.message || e));
     }
   };
-
-  const [isSyncingFees, setIsSyncingFees] = useState(false);
-  const [cloudFeesList, setCloudFeesList] = useState<any[]>([]);
-
-  const [isSyncingLibrary, setIsSyncingLibrary] = useState(false);
-  const [cloudLibraryCount, setCloudLibraryCount] = useState(0);
-  const [cloudLibraryList, setCloudLibraryList] = useState<any[]>([]);
-
-  const [isSyncingExams, setIsSyncingExams] = useState(false);
-  const [cloudExamsCount, setCloudExamsCount] = useState(0);
-  const [cloudExamsList, setCloudExamsList] = useState<any[]>([]);
-
-  const [isSyncingIctLab, setIsSyncingIctLab] = useState(false);
-  const [cloudIctLabCount, setCloudIctLabCount] = useState(0);
-  const [cloudIctLabList, setCloudIctLabList] = useState<any[]>([]);
-
-  const [isSyncingStore, setIsSyncingStore] = useState(false);
-  const [cloudStoreCount, setCloudStoreCount] = useState(0);
-  const [cloudStoreList, setCloudStoreList] = useState<any[]>([]);
-
-  const [isSyncingStaff, setIsSyncingStaff] = useState(false);
-  const [cloudStaffCount, setCloudStaffCount] = useState(0);
-  const [cloudStaffList, setCloudStaffList] = useState<any[]>([]);
-
-  const [isSyncingReportCards, setIsSyncingReportCards] = useState(false);
-  const [cloudReportCardsCount, setCloudReportCardsCount] = useState(0);
-  const [cloudReportCardsList, setCloudReportCardsList] = useState<any[]>([]);
-
-  // Learning Areas Cloud Sync state
-  const [isSyncingLearningAreas, setIsSyncingLearningAreas] = useState(false);
-  const [cloudLearningAreasCount, setCloudLearningAreasCount] = useState(0);
-  const [cloudLearningAreasList, setCloudLearningAreasList] = useState<any[]>([]);
-
-  // Exam Types Cloud Sync state
-  const [isSyncingExamTypes, setIsSyncingExamTypes] = useState(false);
-  const [cloudExamTypesCount, setCloudExamTypesCount] = useState(0);
-  const [cloudExamTypesList, setCloudExamTypesList] = useState<any[]>([]);
-
-  // Communication Cloud Sync state
-  const [isSyncingCommunication, setIsSyncingCommunication] = useState(false);
-  const [cloudCommunicationCount, setCloudCommunicationCount] = useState(0);
-  const [cloudCommunicationList, setCloudCommunicationList] = useState<any[]>([]);
-
-  // Events & Notices Cloud Sync state
-  const [isSyncingEventsNotices, setIsSyncingEventsNotices] = useState(false);
-  const [cloudEventsNoticesCount, setCloudEventsNoticesCount] = useState(0);
-  const [cloudEventsNoticesList, setCloudEventsNoticesList] = useState<any[]>([]);
-
-  // Timetable Cloud Sync state
-  const [isSyncingTimetables, setIsSyncingTimetables] = useState(false);
-  const [cloudTimetablesCount, setCloudTimetablesCount] = useState(0);
-  const [cloudTimetablesList, setCloudTimetablesList] = useState<any[]>([]);
 
   // Local timetable schedules count (per grade)
   const localTimetablesCount = (() => {
@@ -506,13 +501,13 @@ export default function FirestoreSyncTab() {
       const examsSnap = await getDocs(collection(db, 'exam_creator_records')).catch(() => ({ size: 0, docs: [] }));
       setCloudExamsCount(examsSnap?.size || 0);
       const examsDocs = (examsSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
+      setCloudExamsList(examsDocs);
 
       // Games Hub Collection
       const gamesSnap = await getDocs(collection(db, 'games_hub')).catch(() => ({ size: 0, docs: [] }));
       setCloudGamesCount(gamesSnap?.size || 0);
       const gamesDocs = (gamesSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudGamesList(gamesDocs);
-      setCloudExamsList(examsDocs);
 
       // ICT Lab Records Collection
       const ictSnap = await getDocs(collection(db, 'ict_lab_records')).catch(() => ({ size: 0, docs: [] }));
