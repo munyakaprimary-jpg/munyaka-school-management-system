@@ -586,25 +586,60 @@ export default function FirestoreSyncTab() {
         let rawAdm = String(d.admission_number || d.admissionNumber || d.learner_id || '').trim();
         let subject = String(d.learning_area || d.learningArea || d.subject || '').trim();
 
-        // If data fields were stored inverted or in docId
-        let knownSubjects = ['english', 'kiswahili', 'mathematics', 'science', 'social studies', 'agriculture', 'creative arts', 'religious education', 'cre'];
-        const isSubj = (val: string) => knownSubjects.some(s => val.toLowerCase().includes(s));
+        let knownSubjects = [
+          'english', 'kiswahili', 'mathematic', 'mathematics', 'science', 'science & technology',
+          'social studies', 'agriculture', 'agriculture & nutrition', 'creative arts', 'creative',
+          'religious education', 'cre', 'ire', 'hre', 'arabic', 'french', 'german', 'mandarin',
+          'music', 'art & craft', 'physical education', 'pe', 'business', 'computer science'
+        ];
+        const isSubj = (val: string) => {
+          if (!val) return false;
+          const lower = val.toLowerCase().trim();
+          if (lower.startsWith('learner') || lower.includes('mun-')) return false;
+          return knownSubjects.some(s => lower.includes(s));
+        };
 
-        if (isSubj(rawAdm) && !isSubj(subject)) {
+        const isIdOrAdm = (val: string) => {
+          if (!val) return false;
+          const lower = val.toLowerCase().trim();
+          return lower.startsWith('learner') || lower.includes('mun-');
+        };
+
+        // Handle Group A: where subject is in rawAdm / learner and ID is in subject
+        if (isSubj(rawAdm) && (isIdOrAdm(subject) || !isSubj(subject))) {
           const temp = rawAdm;
-          rawAdm = subject || 'MUN-001';
+          rawAdm = subject;
+          subject = temp;
+        }
+
+        // Also check if docId has ID and subject swapped
+        if (!isIdOrAdm(rawAdm) && isIdOrAdm(subject)) {
+          const temp = rawAdm;
+          rawAdm = subject;
           subject = temp;
         }
 
         if (!rawAdm || rawAdm.includes('&') || rawAdm.length > 30 || rawAdm.includes(' ') || isSubj(rawAdm)) {
           const parts = docId.split('_');
-          if (parts.length >= 2) {
+          for (const p of parts) {
+            if (isIdOrAdm(p)) {
+              rawAdm = p;
+              break;
+            }
+            if (isSubj(p)) {
+              subject = p;
+            }
+          }
+          if ((!rawAdm || isSubj(rawAdm)) && parts.length >= 1) {
             rawAdm = parts[0];
-            if (!subject || isSubj(subject)) subject = parts[1];
+          }
+          if ((!subject || !isSubj(subject)) && parts.length >= 2) {
+            subject = parts[1];
           }
         }
+
         if (!rawAdm) rawAdm = docId.split('_')[0] || '';
-        if (!subject || isSubj(subject)) subject = 'General';
+        if (!subject || isSubj(rawAdm)) subject = 'General';
 
         const cleanAdm = rawAdm.replace(/^learner-/i, '').trim();
         const termRaw = d.term || 'Term 3';
@@ -613,7 +648,7 @@ export default function FirestoreSyncTab() {
         // Look up real name
         let resolvedName = learnerNameMap.get(cleanAdm.toLowerCase()) || learnerNameMap.get(rawAdm.toLowerCase()) || d.learner_name || d.learnerName || d.name || '';
         if (!resolvedName || resolvedName.toLowerCase().startsWith('learner') || resolvedName === cleanAdm || isSubj(resolvedName)) {
-          resolvedName = `Learner ${cleanAdm || rawAdm}`;
+          resolvedName = cleanAdm;
         }
 
         return {
