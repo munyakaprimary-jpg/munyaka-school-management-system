@@ -5,13 +5,17 @@ import {
   Trash2,
   X,
   SlidersHorizontal,
-  Download
+  Download,
+  Eye
 } from 'lucide-react';
 import { useSchoolStore } from '@/store/useSchoolStore';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DEFAULT_CBC_CLUSTERS } from '@/data/initialSeedData';
 import { getTeacherBoundClass, parseBoundClass } from '@/utils/classLockUtils';
+import { PrintPreviewModal } from '@/components/common/PrintPreviewModal';
+import { PrintPreviewModal } from '@/components/common/PrintPreviewModal';
+import html2pdf from 'html2pdf.js';
 
 interface Allocation {
   id: string; // `${classKey}-${day}-${slotId}`
@@ -153,6 +157,7 @@ export default function Timetable() {
   });
   const [selectedYear, setSelectedYear] = useState('2026');
   const [selectedTerm, setSelectedTerm] = useState('Term 3');
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const selectedClassKey = `${selectedYear}-${selectedTerm}-${selectedGrade}-${selectedStream}`;
 
   // Teachers can view any grade & stream timetable (read-only), but Settings remains hidden and cells are unclickable for teachers
@@ -560,6 +565,20 @@ export default function Timetable() {
                 )}
                 <Button
                   variant="outline"
+                  onClick={() => setIsPreviewOpen(true)}
+                  className="rounded-xl font-bold border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 flex items-center justify-center gap-2 h-10 flex-1 lg:flex-none"
+                >
+                  <Eye size={16} /> Preview A4 & PDF
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setIsPreviewOpen(true)}
+                  className="rounded-xl font-bold border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 flex items-center justify-center gap-2 h-10 flex-1 lg:flex-none"
+                >
+                  <Eye size={16} /> Preview A4 & PDF
+                </Button>
+                <Button
+                  variant="outline"
                   onClick={() => window.print()}
                   className="rounded-xl font-bold border-slate-200 flex items-center justify-center gap-2 h-10 flex-1 lg:flex-none"
                 >
@@ -885,6 +904,70 @@ export default function Timetable() {
       )}
 
       {/* Assign Lesson Drawer / Modal */}
+      {/* Print Preview Modal */}
+      <PrintPreviewModal
+        isOpen={isPreviewOpen}
+        onClose={() => setIsPreviewOpen(false)}
+        title={`Timetable • ${selectedYear} • ${selectedTerm} • ${selectedGrade} ${selectedStream}`}
+        filename={`Timetable_${selectedYear}_${selectedTerm.replace(/\s+/g, '')}_${selectedGrade.replace(/\s+/g, '')}_${selectedStream.replace(/\s+/g, '')}.pdf`}
+      >
+        <div className="space-y-4">
+          <div className="text-center border-b border-slate-200 pb-4">
+            <h1 className="text-xl font-bold text-slate-900">MUNYAKA PRIMARY SCHOOL</h1>
+            <p className="text-sm font-semibold text-emerald-800">MASTER CLASS TIMETABLE — {selectedYear} • {selectedTerm}</p>
+            <p className="text-xs font-bold text-slate-600 mt-1">CLASS: {selectedGrade} {selectedStream}</p>
+          </div>
+
+          <div className="border border-slate-200 rounded-xl overflow-hidden">
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr className="bg-emerald-900 text-white">
+                  <th className="p-2 border border-emerald-800 text-left w-24">Day</th>
+                  {timeSlots.map(slot => (
+                    <th key={slot.id} className="p-2 border border-emerald-800 text-center">
+                      <div className="font-bold">{slot.name}</div>
+                      <div className="text-[10px] text-emerald-200">{slot.startTime} - {slot.endTime}</div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {DAYS.map(day => (
+                  <tr key={day} className="odd:bg-white even:bg-slate-50">
+                    <td className="p-2 border border-slate-200 font-bold text-slate-900 bg-slate-100">{day}</td>
+                    {timeSlots.map(slot => {
+                      const slotKey = `${day}-${slot.time}`;
+                      const slotData = classTimetable[slotKey];
+                      const isBreak = slot.type === 'break' || slot.type === 'assembly' || slot.type === 'lunch';
+                      return (
+                        <td key={slot.id} className="p-2 border border-slate-200 align-top h-20 text-center">
+                          {isBreak ? (
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{slot.name}</span>
+                          ) : slotData && (slotData.subject || slotData.customName) ? (
+                            <div className="space-y-0.5">
+                              <div className="font-bold text-emerald-900 text-xs">{slotData.customName || slotData.subject}</div>
+                              {slotData.teacher && <div className="text-[10px] text-slate-600">{slotData.teacher}</div>}
+                              {slotData.room && <div className="text-[9px] text-slate-500 bg-slate-100 rounded px-1 w-fit mx-auto">{slotData.room}</div>}
+                            </div>
+                          ) : (
+                            <span className="text-slate-300 text-[10px]">—</span>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex justify-between items-center text-[10px] text-slate-500 pt-4 border-t border-slate-200">
+            <span>Generated via Munyaka School Management System</span>
+            <span>Page 1 of 1</span>
+          </div>
+        </div>
+      </PrintPreviewModal>
+
       {isDrawerOpen && selectedSlot && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-6">
