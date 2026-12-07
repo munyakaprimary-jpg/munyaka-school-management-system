@@ -181,7 +181,6 @@ export default function FirestoreSyncTab() {
       showError("Failed to sync marks to cloud: " + (e?.message || e));
     }
   };
-  const [cloudAttendanceList, setCloudAttendanceList] = useState<any[]>([]);
 
   const [isSyncingFees, setIsSyncingFees] = useState(false);
   const [cloudFeesList, setCloudFeesList] = useState<any[]>([]);
