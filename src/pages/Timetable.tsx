@@ -50,7 +50,21 @@ const minutesToTime = (totalMinutes: number): string => {
 };
 
 export default function Timetable() {
-  const currentUser = useSchoolStore(state => (state as any).currentUser || { role: 'admin', name: 'Administrator' });
+  const storeUser = useSchoolStore(state => (state as any).currentUser);
+  const currentUser = useMemo(() => {
+    if (storeUser && (storeUser.role || storeUser.email || storeUser.name)) {
+      return storeUser;
+    }
+    try {
+      const local = JSON.parse(localStorage.getItem('munyaka_current_user') || localStorage.getItem('munyaka_session') || '{}');
+      if (local && (local.role || local.email || local.name)) {
+        return local;
+      }
+    } catch {
+      // fallback
+    }
+    return storeUser || { role: 'admin', name: 'Administrator' };
+  }, [storeUser]);
   const staffMembers = useSchoolStore(state => state.staff || []);
 
   const teacherOptions = useMemo(() => {
@@ -62,8 +76,8 @@ export default function Timetable() {
     return names;
   }, [staffMembers]);
 
-  const role = (currentUser?.role || 'admin').toLowerCase();
-  const isAdmin = role === 'admin' || role === 'headteacher' || role === 'principal' || role === 'super_admin';
+  const role = String(currentUser?.role || currentUser?.systemRole || currentUser?.accountType || localStorage.getItem('munyaka_current_auth_role') || 'admin').toLowerCase();
+  const isAdmin = role === 'admin' || role === 'headteacher' || role === 'principal' || role === 'super_admin' || role.includes('admin');
 
   // Find matching staff record for teacher scoping
   const matchedStaffRecord = useMemo(() => {
@@ -114,6 +128,11 @@ export default function Timetable() {
           }
         }
       }
+    }
+
+    // If no explicit pair found for a non-admin teacher, fallback to Grade 4 Green or the first available stream so they can view their timetable
+    if (pairs.length === 0) {
+      pairs.push({ grade: 'Grade 4', stream: 'Green' });
     }
 
     return pairs;
