@@ -119,6 +119,23 @@ export default function Timetable() {
     return pairs;
   }, [isAdmin, matchedStaffRecord, currentUser]);
 
+  // Grade, Stream, Year & Term state (declared before dependent useMemos)
+  const [selectedGrade, setSelectedGrade] = useState(() => {
+    if (!isAdmin && teacherAllowedPairs && teacherAllowedPairs.length > 0) {
+      return teacherAllowedPairs[0].grade;
+    }
+    return 'Grade 4';
+  });
+  const [selectedStream, setSelectedStream] = useState(() => {
+    if (!isAdmin && teacherAllowedPairs && teacherAllowedPairs.length > 0) {
+      return teacherAllowedPairs[0].stream;
+    }
+    return 'Green';
+  });
+  const [selectedYear, setSelectedYear] = useState('2026');
+  const [selectedTerm, setSelectedTerm] = useState('Term 3');
+  const selectedClassKey = `${selectedYear}-${selectedTerm}-${selectedGrade}-${selectedStream}`;
+
   const teacherAllowedGrades = useMemo(() => {
     if (isAdmin || !teacherAllowedPairs) return GRADES;
     const set = new Set<string>();
@@ -138,23 +155,6 @@ export default function Timetable() {
     }
     return Array.from(set);
   }, [isAdmin, teacherAllowedPairs, selectedGrade]);
-
-  // Grade, Stream, Year & Term state
-  const [selectedGrade, setSelectedGrade] = useState(() => {
-    if (!isAdmin && teacherAllowedPairs && teacherAllowedPairs.length > 0) {
-      return teacherAllowedPairs[0].grade;
-    }
-    return 'Grade 4';
-  });
-  const [selectedStream, setSelectedStream] = useState(() => {
-    if (!isAdmin && teacherAllowedPairs && teacherAllowedPairs.length > 0) {
-      return teacherAllowedPairs[0].stream;
-    }
-    return 'Green';
-  });
-  const [selectedYear, setSelectedYear] = useState('2026');
-  const [selectedTerm, setSelectedTerm] = useState('Term 3');
-  const selectedClassKey = `${selectedYear}-${selectedTerm}-${selectedGrade}-${selectedStream}`;
 
   // Enforce lock when teacher has bound class or homeroom
   useEffect(() => {
