@@ -168,8 +168,6 @@ export default function Timetable() {
     // Teachers are now allowed to freely select any grade and stream in read-only mode
   }, [isAdmin, teacherAllowedPairs, selectedGrade, selectedStream]);
 
-  // timeSlots alias for compatibility
-  const timeSlots = LESSON_SLOTS;
   const [learningAreaClusters, setLearningAreaClusters] = useState(() => {
     try {
       const saved = localStorage.getItem('munyaka_cbc_learning_area_clusters');
@@ -268,6 +266,11 @@ export default function Timetable() {
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [tempConfig, setTempConfig] = useState(config);
+
+  // timeSlots alias for compatibility
+  const timeSlots = useMemo(() => {
+    return [];
+  }, []);
 
   // Dynamic Full Schedule Sequence Generator with TWO short breaks + Lunch + Assembly + Games
   const LESSON_SLOTS = useMemo<TimeSlot[]>(() => {
@@ -376,9 +379,6 @@ export default function Timetable() {
 
     return slots;
   }, [config]);
-
-  // timeSlots alias for compatibility
-  const timeSlots = LESSON_SLOTS;
 
   // Allocations state
   const [allocations, setAllocations] = useState<Allocation[]>(() => {
