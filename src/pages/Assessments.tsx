@@ -908,65 +908,7 @@ const Assessments = () => {
           }
         }, 0);
 
-        // Asynchronously queue Firestore sync without blocking UI AND write directly to shared Firestore granular marks subcollection
-        import("@/services/firestoreSync")
-          .then(({ saveMarks: saveFirestoreMarks, saveGranularMarks: saveGranular }) => {
-            if (typeof saveFirestoreMarks === "function") {
-              saveFirestoreMarks({
-                id: targetKey,
-                academicYear,
-                term,
-                grade,
-                stream,
-                examType,
-                marksMatrix,
-                updatedAt: new Date().toISOString()
-              }).catch((err) => {
-                console.error("Firestore async marks sync error:", err);
-              });
-            }
-
-            if (typeof saveGranular === "function") {
-              allTierSubjects.forEach(async (subj) => {
-                const subjectScores: any[] = [];
-                filteredStudents.forEach((student) => {
-                  const studentId = student.id || student.admissionNumber;
-                  const studentMarks = marksMatrix[studentId] || {};
-                  const rawScore = studentMarks[subj];
-                  if (rawScore !== undefined && rawScore !== "") {
-                    const score = parseInt(String(rawScore), 10);
-                    if (!isNaN(score)) {
-                      subjectScores.push({
-                        admissionNumber: student.admissionNumber || student.admNo || studentId,
-                        learnerId: studentId,
-                        score,
-                      });
-                    }
-                  }
-                });
-
-                if (subjectScores.length > 0) {
-                  try {
-                    await saveGranular({
-                      term: activeTerm,
-                      exam: activeExamType,
-                      grade: currentGrade,
-                      stream: stream || 'East',
-                      subject: subj,
-                      scores: subjectScores,
-                      teacherName: 'Teacher',
-                    });
-                  } catch (e) {
-                    console.error("Granular marks Firestore sync error for subject:", subj, e);
-                  }
-                }
-              });
-            }
-          })
-          .catch(() => {});
-
         setIsSaving(false);
-        setIsEditingMarks(false); // Automatically lock into Read-Only mode after saving
         showSuccess("All marks successfully saved & locked in Read-Only mode!");
       } catch (e) {
         setIsSaving(false);
