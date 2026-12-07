@@ -587,22 +587,35 @@ export default function FirestoreSyncTab() {
         let subject = String(d.learning_area || d.learningArea || d.subject || '').trim();
 
         // If data fields were stored inverted or in docId
-        if (!rawAdm || rawAdm.includes('&') || rawAdm.length > 30 || rawAdm.includes(' ')) {
+        let knownSubjects = ['english', 'kiswahili', 'mathematics', 'science', 'social studies', 'agriculture', 'creative arts', 'religious education', 'cre'];
+        const isSubj = (val: string) => knownSubjects.some(s => val.toLowerCase().includes(s));
+
+        if (isSubj(rawAdm) && !isSubj(subject)) {
+          const temp = rawAdm;
+          rawAdm = subject || 'MUN-001';
+          subject = temp;
+        }
+
+        if (!rawAdm || rawAdm.includes('&') || rawAdm.length > 30 || rawAdm.includes(' ') || isSubj(rawAdm)) {
           const parts = docId.split('_');
           if (parts.length >= 2) {
             rawAdm = parts[0];
-            if (!subject) subject = parts[1];
+            if (!subject || isSubj(subject)) subject = parts[1];
           }
         }
         if (!rawAdm) rawAdm = docId.split('_')[0] || '';
-        if (!subject) subject = 'General';
+        if (!subject || isSubj(subject)) subject = 'General';
 
         const cleanAdm = rawAdm.replace(/^learner-/i, '');
         const termRaw = d.term || 'Term 3';
         const term = termRaw.toLowerCase().startsWith('term') ? termRaw : `Term ${termRaw}`;
 
         // Look up real name
-        const resolvedName = learnerNameMap.get(cleanAdm.toLowerCase()) || learnerNameMap.get(rawAdm.toLowerCase()) || d.learner_name || d.learnerName || d.name || `Learner ${cleanAdm || rawAdm}`;
+        const cleanAdm = rawAdm.replace(/^learner-/i, '').trim();
+        let resolvedName = learnerNameMap.get(cleanAdm.toLowerCase()) || learnerNameMap.get(rawAdm.toLowerCase()) || d.learner_name || d.learnerName || d.name || '';
+        if (!resolvedName || resolvedName.toLowerCase().startsWith('learner') || resolvedName === cleanAdm || isSubj(resolvedName)) {
+          resolvedName = `Learner ${cleanAdm || rawAdm}`;
+        }
 
         return {
           id: docId,
@@ -2000,7 +2013,7 @@ export default function FirestoreSyncTab() {
       allLearners.forEach((l: any) => {
         const rawAdm = String(l.admissionNumber || l.admissionNo || l.admNo || l.admission_number || l.id || '').trim();
         const cleanAdm = rawAdm.replace(/^learner-/i, '');
-        const name = String(l.name || l.fullName || l.studentName || l.learnerName || '').trim();
+        const name = String(l.name || l.fullName || l.studentName || l.learnerName || [l.firstName, l.lastName].filter(Boolean).join(' ') || '').trim();
         const grade = String(l.grade || l.gradeLevel || l.class || '').trim();
         const stream = String(l.stream || l.classStream || '').trim();
         
@@ -2009,6 +2022,45 @@ export default function FirestoreSyncTab() {
         if (cleanAdm) learnerMap.set(cleanAdm.toLowerCase(), learnerObj);
         if (l.id) learnerMap.set(String(l.id).toLowerCase(), learnerObj);
       });
+
+      const knownSubjects = new Set([
+        'english', 'kiswahili', 'mathematic', 'mathematics', 'science', 'science & technology',
+        'social studies', 'agriculture', 'agriculture & nutrition', 'creative arts', 'creative',
+        'religious education', 'cre', 'ire', 'hre', 'arabic', 'french', 'german', 'mandarin',
+        'music', 'art & craft', 'physical education', 'pe', 'business', 'computer science'
+      ]);
+
+      const isLikelySubject = (val: string) => {
+        if (!val) return false;
+        const lower = val.toLowerCase().trim();
+        if (lower.startsWith('learner') || lower.includes('mun-')) return false;
+        for (const subj of knownSubjects) {
+          if (lower.includes(subj)) return true;
+        }
+        return false;
+      };
+
+      const resolveRealLearnerName = (rawAdm: string, rawName: string) => {
+        const cleanAdm = rawAdm.replace(/^learner-/i, '').trim();
+        const info = learnerMap.get(rawAdm.toLowerCase()) || learnerMap.get(cleanAdm.toLowerCase());
+        if (info && info.name && !info.name.toLowerCase().startsWith('learner') && info.name !== cleanAdm && !isLikelySubject(info.name)) {
+          return info.name;
+        }
+        const found = allLearners.find(l => {
+          const lAdm = String(l.admissionNumber || l.admNo || l.admission_number || l.id || '').replace(/^learner-/i, '').trim();
+          return lAdm.toLowerCase() === cleanAdm.toLowerCase();
+        });
+        if (found) {
+          const foundName = String(found.name || found.fullName || found.studentName || found.learnerName || [found.firstName, found.lastName].filter(Boolean).join(' ') || '').trim();
+          if (foundName && !foundName.toLowerCase().startsWith('learner') && !isLikelySubject(foundName)) {
+            return foundName;
+          }
+        }
+        if (rawName && !rawName.toLowerCase().startsWith('learner') && !isLikelySubject(rawName) && rawName !== cleanAdm) {
+          return rawName;
+        }
+        return `Learner ${cleanAdm}`;
+      };
 
       let localMarks: any[] = [];
 
@@ -2144,9 +2196,9 @@ export default function FirestoreSyncTab() {
                     localMarks.push({
                       id: `${cleanAdm}_${sub}_${term}_2026`.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
                       admissionNumber: cleanAdm,
-                      learnerName: m.learnerName || m.learner_name || m.name || learnerInfo.name || `Learner ${cleanAdm}`,
+                      learnerName: resolveRealLearnerName(cleanAdm, m.learnerName || m.learner_name || m.name),
                       grade: m.grade || learnerInfo.grade || 'Grade 4',
-                      stream: m.stream || learnerInfo.stream || 'East',
+                      stream: m.stream || learnerInfo.stream || 'Green',
                       learningArea: sub,
                       score: Number(m.score ?? m.marks ?? 0),
                       maxScore: Number(m.maxScore || m.max_score || 100),
