@@ -397,6 +397,17 @@ export default function Timetable() {
     ];
   });
 
+  // classTimetable mapping for print preview compatibility
+  const classTimetable = useMemo(() => {
+    const map: Record<string, any> = {};
+    for (const alloc of allocations) {
+      if (alloc.classKey === selectedClassKey) {
+        map[`${alloc.day}-${alloc.slotId}`] = alloc;
+      }
+    }
+    return map;
+  }, [allocations, selectedClassKey]);
+
   const [selectedSlot, setSelectedSlot] = useState<{ day: string; slotId: string; time: string; slotName: string } | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
@@ -939,7 +950,7 @@ export default function Timetable() {
                   <tr key={day} className="odd:bg-white even:bg-slate-50">
                     <td className="p-2 border border-slate-200 font-bold text-slate-900 bg-slate-100">{day}</td>
                     {LESSON_SLOTS.map(slot => {
-                      const slotKey = `${day}-${slot.time}`;
+                      const slotKey = `${day}-${slot.id}`;
                       const slotData = classTimetable[slotKey];
                       const isBreak = slot.type === 'break' || slot.type === 'assembly' || slot.type === 'lunch';
                       return (
