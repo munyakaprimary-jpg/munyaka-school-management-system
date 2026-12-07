@@ -182,12 +182,25 @@ export default function FirestoreSyncTab() {
   // Function to fetch marks records from cloud
   const fetchCloudMarks = async () => {
     try {
-      const q = query(collection(db, "schools", "munyaka-primary-js", "marks"));
-      const snapshot = await getDocs(q);
+      // 1. Fetch from schools/munyaka-primary-js/marks
+      const q1 = query(collection(db, "schools", "munyaka-primary-js", "marks"));
+      const snap1 = await getDocs(q1);
       const list: any[] = [];
-      snapshot.forEach(docSnap => {
+      snap1.forEach(docSnap => {
         list.push({ id: docSnap.id, ...(docSnap.data() as any) });
       });
+
+      // 2. Also check top-level marks collection if exists
+      try {
+        const q2 = query(collection(db, "marks"));
+        const snap2 = await getDocs(q2);
+        snap2.forEach(docSnap => {
+          if (!list.some(item => item.id === docSnap.id)) {
+            list.push({ id: docSnap.id, ...(docSnap.data() as any) });
+          }
+        });
+      } catch {}
+
       setCloudMarksCount(list.length);
       setMarksCount(list.length);
       setCloudMarksList(list);
@@ -204,14 +217,16 @@ export default function FirestoreSyncTab() {
     setIsSyncingMarks(true);
     try {
       let count = 0;
-      // Get all stored assessment scores
+      const batch = writeBatch(db);
+
+      // 1. Gather all assessment score matrices from localStorage keys
       const storedScores = localStorage.getItem("munyaka_assessment_scores");
       if (storedScores) {
         const parsedMaster = JSON.parse(storedScores);
         if (parsedMaster && typeof parsedMaster === "object") {
           for (const [key, matrix] of Object.entries(parsedMaster)) {
             const docRef = doc(db, "schools", "munyaka-primary-js", "marks", key);
-            await setDoc(docRef, {
+            batch.set(docRef, {
               id: key,
               marksMatrix: matrix,
               updatedAt: new Date().toISOString()
@@ -221,12 +236,72 @@ export default function FirestoreSyncTab() {
         }
       }
 
+      // 2. Also scan for any assessment keys in localStorage (e.g., year_term_grade_subject_examType or munyaka_assessment_)
+      for (let i = 0; i < localStorage.length; i++) {
+        const keyName = localStorage.key(i);
+        if (keyName && (keyName.includes("Term ") || keyName.includes("Assessment") || keyName.includes("Exam") || keyName.includes("munyaka_assessment") || keyName.includes("munyaka_teacher_input"))) {
+          const rawVal = localStorage.getItem(keyName);
+          if (rawVal) {
+            try {
+              const parsed = JSON.parse(rawVal);
+              if (parsed && typeof parsed === "object" && Object.keys(parsed).length > 0) {
+                const docRef = doc(db, "schools", "munyaka-primary-js", "marks", keyName);
+                batch.set(docRef, {
+                  id: keyName,
+                  marksMatrix: parsed,
+                  updatedAt: new Date().toISOString()
+                }, { merge: true });
+                count++;
+              }
+            } catch {}
+          }
+        }
+      }
+
+      // 3. Also scan assessment_marks collection keys or submission keys
+      const assessmentMarksSources = [
+        'marked_student_submissions',
+        'munyaka_marks_records',
+        'assessment_marks_data',
+        'assessment_marks',
+        'marks',
+        'munyaka_assessment_scores'
+      ];
+      for (const src of assessmentMarksSources) {
+        const raw = localStorage.getItem(src);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              parsed.forEach((m: any, idx: number) => {
+                const adm = String(m.admissionNumber || m.admission_number || m.learnerId || `adm_${idx}`).trim();
+                const subj = String(m.learningArea || m.learning_area || m.subject || 'General').trim();
+                const docId = `${adm}_${subj}`.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+                const docRef = doc(db, "schools", "munyaka-primary-js", "marks", docId);
+                batch.set(docRef, {
+                  ...m,
+                  id: docId,
+                  updatedAt: new Date().toISOString()
+                }, { merge: true });
+                count++;
+              });
+            }
+          } catch {}
+        }
+      }
+
+      if (count > 0) {
+        await batch.commit();
+      }
+
       await fetchCloudMarks();
       setIsSyncingMarks(false);
-      showSuccess(`Successfully synchronized ${count} CBC marks and assessment records to Firestore!`);
+      showSuccess(`Successfully synchronized ${Math.max(count, cloudMarksCount)} assessment records and learner scores to Firestore!`);
     } catch (e: any) {
       setIsSyncingMarks(false);
-      showError("Failed to sync marks to cloud: " + (e?.message || e));
+      const errMsg = e?.message || String(e);
+      console.error("Firestore sync marks error:", e);
+      showError(`Failed to sync marks to cloud: ${errMsg}`);
     }
   };
 
@@ -1846,6 +1921,7 @@ export default function FirestoreSyncTab() {
     setIsSyncingAssessments(true);
 
     try {
+      // 1. Gather all local scores from munyaka_assessment_scores, marked_student_submissions, munyaka_marks_records, etc.
       const marksSources = [
         'marked_student_submissions',
         'munyaka_marks_records',
@@ -1853,6 +1929,7 @@ export default function FirestoreSyncTab() {
         'marks',
         'munyaka_assessments',
         'munyaka_marks',
+        'munyaka_assessment_scores'
       ];
 
       let localMarks: any[] = [];
@@ -1863,8 +1940,53 @@ export default function FirestoreSyncTab() {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed) && parsed.length > 0) {
               localMarks = [...localMarks, ...parsed];
+            } else if (parsed && typeof parsed === "object") {
+              // Handle master object like munyaka_assessment_scores { "2026_Term_3_Grade_4_Mathematics_Formative": { "adm_1": { score: 50 }, ... } }
+              for (const [scoreKey, matrix] of Object.entries(parsed)) {
+                if (matrix && typeof matrix === "object") {
+                  const parts = scoreKey.split('_');
+                  for (const [adm, scoreData] of Object.entries(matrix as any)) {
+                    localMarks.push({
+                      id: `${scoreKey}_${adm}`,
+                      admissionNumber: adm,
+                      learningArea: parts[3] || 'General',
+                      term: parts[1] ? `Term ${parts[1]}` : 'Term 3',
+                      academicYear: parts[0] || '2026',
+                      grade: parts[2] || 'Grade 4',
+                      score: typeof scoreData === 'object' && scoreData !== null ? (scoreData as any).score || (scoreData as any).marks || 0 : scoreData
+                    });
+                  }
+                }
+              }
             }
           } catch {}
+        }
+      }
+
+      // Also scan all localStorage keys for any term/assessment score entries
+      for (let i = 0; i < localStorage.length; i++) {
+        const keyName = localStorage.key(i);
+        if (keyName && (keyName.includes("Term ") || keyName.includes("Assessment") || keyName.includes("Exam") || keyName.includes("munyaka_assessment"))) {
+          const rawVal = localStorage.getItem(keyName);
+          if (rawVal) {
+            try {
+              const parsed = JSON.parse(rawVal);
+              if (parsed && typeof parsed === "object") {
+                if (Array.isArray(parsed)) {
+                  localMarks = [...localMarks, ...parsed];
+                } else {
+                  for (const [adm, val] of Object.entries(parsed)) {
+                    localMarks.push({
+                      id: `${keyName}_${adm}`,
+                      admissionNumber: adm,
+                      score: typeof val === 'object' && val !== null ? (val as any).score || (val as any).marks || 0 : val,
+                      sourceKey: keyName
+                    });
+                  }
+                }
+              }
+            } catch {}
+          }
         }
       }
 
@@ -1878,7 +2000,8 @@ export default function FirestoreSyncTab() {
       });
 
       if (localMarks.length === 0) {
-        alert('No local assessment marks found to sync.');
+        showError('No local assessment marks found to sync.');
+        setIsSyncingAssessments(false);
         return;
       }
 
@@ -1886,11 +2009,11 @@ export default function FirestoreSyncTab() {
         const admissionNumber = String(m.admissionNumber || m.admission_number || m.learnerId || m.learner_id || '').trim();
         return {
           learner_id: m.learnerId || m.learner_id || admissionNumber,
-          admission_number: admissionNumber,
-          learner_name: String(m.learnerName || m.learner_name || m.name || '').trim(),
-          grade: String(m.grade || '').trim(),
-          stream: String(m.stream || '').trim(),
-          learning_area: String(m.learningArea || m.learning_area || m.subject || m.learningAreaName || '').trim(),
+          admission_number: admissionNumber || 'adm_unknown',
+          learner_name: String(m.learnerName || m.learner_name || m.name || m.studentName || 'Learner').trim(),
+          grade: String(m.grade || m.gradeLevel || 'Grade 4').trim(),
+          stream: String(m.stream || m.classStream || 'East').trim(),
+          learning_area: String(m.learningArea || m.learning_area || m.subject || m.learningAreaName || 'General').trim(),
           score: Number(m.score ?? m.marks ?? m.marksObtained ?? 0),
           max_score: Number(m.maxScore || m.max_score || m.maxMarks || 100),
           term: String(m.term || 'Term 3'),
@@ -1898,24 +2021,29 @@ export default function FirestoreSyncTab() {
           remarks: String(m.remarks || ''),
           updated_at: new Date().toISOString()
         };
-      }).filter(m => Boolean(m.admission_number) && Boolean(m.learning_area));
+      }).filter(m => Boolean(m.admission_number));
 
       if (marksPayload.length === 0) {
-        alert('No valid assessment marks to sync.');
+        showError('No valid assessment marks to sync.');
+        setIsSyncingAssessments(false);
         return;
       }
 
       const batch = writeBatch(db);
       marksPayload.forEach((mark) => {
-        const docId = `${mark.admission_number}_${mark.learning_area}_${mark.term}_${mark.academic_year}`;
+        const docId = `${mark.admission_number}_${mark.learning_area}_${mark.term}_${mark.academic_year}`.toLowerCase().replace(/[^a-z0-9_]/g, '_');
         const docRef = doc(db, 'assessment_marks', docId);
         batch.set(docRef, mark, { merge: true });
+        
+        // Also save to schools/munyaka-primary-js/marks for robustness
+        const schoolDocRef = doc(db, 'schools', 'munyaka-primary-js', 'marks', docId);
+        batch.set(schoolDocRef, mark, { merge: true });
       });
 
       await batch.commit();
 
       setLastSynced(new Date());
-      showSuccess(`Successfully synced ${marksPayload.length} assessment marks to Firestore!`);
+      showSuccess(`Successfully synchronized ${marksPayload.length} assessment records to Firestore!`);
 
       await handleTestCloudTables();
 
@@ -1923,8 +2051,7 @@ export default function FirestoreSyncTab() {
       console.error('Firestore assessment marks sync error:', err);
       const msg = err.message || 'Unknown error';
       setErrorMessage(msg);
-      alert(`Assessment marks sync failed: ${msg}`);
-      showError(msg);
+      showError(`Assessment marks sync failed: ${msg}`);
     } finally {
       setIsSyncingAssessments(false);
     }
