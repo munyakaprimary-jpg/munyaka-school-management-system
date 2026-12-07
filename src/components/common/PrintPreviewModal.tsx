@@ -45,7 +45,8 @@ export function PrintPreviewModal({
         html2canvas: { scale: 2, useCORS: true, letterRendering: true },
         jsPDF: { unit: 'mm', format: paperSize, orientation: orientation }
       };
-      await html2pdf().from(contentRef.current).set(opt).save();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (html2pdf() as any).set(opt).from(contentRef.current).save();
     } catch (err) {
       console.error('PDF generation error:', err);
       window.print();

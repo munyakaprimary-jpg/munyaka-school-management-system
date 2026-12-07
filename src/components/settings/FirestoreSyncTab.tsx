@@ -136,6 +136,10 @@ export default function FirestoreSyncTab() {
   const [isSyncingLibrary, setIsSyncingLibrary] = useState(false);
 
   const [isSyncingExams, setIsSyncingExams] = useState(false);
+  const [cloudExamsCount, setCloudExamsCount] = useState(0);
+  const [cloudExamsList, setCloudExamsList] = useState<any[]>([]);
+  const [cloudExamsCount, setCloudExamsCount] = useState(0);
+  const [cloudExamsList, setCloudExamsList] = useState<any[]>([]);
 
   const [isSyncingIctLab, setIsSyncingIctLab] = useState(false);
   const [cloudIctLabCount, setCloudIctLabCount] = useState(0);
@@ -497,10 +501,11 @@ export default function FirestoreSyncTab() {
       const attendanceDocs = (attendanceSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudAttendanceList(attendanceDocs);
 
-      // Exam Creator Records Collection
+  // Exam Creator Records Collection
       const examsSnap = await getDocs(collection(db, 'exam_creator_records')).catch(() => ({ size: 0, docs: [] }));
       setCloudExamsCount(examsSnap?.size || 0);
       const examsDocs = (examsSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
+      setCloudExamsList(examsDocs);
       setCloudExamsList(examsDocs);
 
       // Games Hub Collection

@@ -935,7 +935,7 @@ export default function Timetable() {
                   {LESSON_SLOTS.map(slot => (
                     <th key={slot.id} className="p-2 border border-emerald-800 text-center">
                       <div className="font-bold">{slot.name}</div>
-                      <div className="text-[10px] text-emerald-200">{slot.startTime} - {slot.endTime}</div>
+                      <div className="text-[10px] text-emerald-200">{(slot as any).startTime} - {(slot as any).endTime}</div>
                     </th>
                   ))}
                 </tr>
@@ -947,7 +947,7 @@ export default function Timetable() {
                     {LESSON_SLOTS.map(slot => {
                       const slotKey = `${day}-${slot.id}`;
                       const slotData = classTimetable[slotKey];
-                      const isBreak = slot.type === 'break' || slot.type === 'assembly' || slot.type === 'lunch';
+                      const isBreak = (slot as any).type === 'break' || (slot as any).type === 'assembly' || (slot as any).type === 'lunch';
                       return (
                         <td key={slot.id} className="p-2 border border-slate-200 align-top h-20 text-center">
                           {isBreak ? (

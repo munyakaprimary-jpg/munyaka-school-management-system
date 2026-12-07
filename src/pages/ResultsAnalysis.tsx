@@ -251,8 +251,8 @@ const ResultsAnalysis = () => {
     return () => unsubscribe();
   }, []);
 
-  // ====== Unified file-download state for CSV export ======
-  const resultsExport = useFileDownload();
+  const [grade, setGrade] = useState('Grade 6');
+  const [stream, setStream] = useState('East');
 
   // Real-time Firestore subscription to granular marks under schools/munyaka-primary-js/marks
   useEffect(() => {

@@ -206,14 +206,8 @@ async function handleDownloadScriptPDF(submission: StudentSubmission): Promise<v
   };
 
   try {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-    html2pdf()
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-      .set(opt)
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call
-      .from(element)
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call
-      .save();
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-explicit-any
+    await (html2pdf() as any).from(element).set(opt).save();
     showSuccess("Marked script PDF generated.");
   } catch (err) {
     console.error("[MarkedScriptsList] PDF generation failed:", err);
