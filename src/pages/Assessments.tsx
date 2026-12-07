@@ -909,6 +909,7 @@ const Assessments = () => {
         }, 0);
 
         setIsSaving(false);
+        setIsEditingMarks(false);
         showSuccess("All marks successfully saved & locked in Read-Only mode!");
       } catch (e) {
         setIsSaving(false);
