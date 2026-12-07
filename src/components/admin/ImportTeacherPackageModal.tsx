@@ -139,7 +139,7 @@ export function ImportTeacherPackageModal({ isOpen, onClose, onImportComplete }:
   };
 
   return (
-    <Dialog open={isOpen} onClose={onClose}>
+    <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="sm:max-w-md rounded-3xl p-6 bg-white shadow-xl">
         <DialogHeader>
           <DialogTitle className="text-xl font-bold text-slate-900 flex items-center gap-2">
