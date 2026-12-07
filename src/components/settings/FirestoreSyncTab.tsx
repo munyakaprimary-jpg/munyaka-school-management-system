@@ -582,9 +582,22 @@ export default function FirestoreSyncTab() {
 
       const assessmentDocs = (assessmentSnap?.docs || []).map((doc: any) => {
         const d = doc.data() || {};
-        const rawAdm = String(d.admission_number || d.admissionNumber || d.learner_id || doc.id.split('_')[0] || '').trim();
+        const docId = doc.id;
+        let rawAdm = String(d.admission_number || d.admissionNumber || d.learner_id || '').trim();
+        let subject = String(d.learning_area || d.learningArea || d.subject || '').trim();
+
+        // If data fields were stored inverted or in docId
+        if (!rawAdm || rawAdm.includes('&') || rawAdm.length > 30 || rawAdm.includes(' ')) {
+          const parts = docId.split('_');
+          if (parts.length >= 2) {
+            rawAdm = parts[0];
+            if (!subject) subject = parts[1];
+          }
+        }
+        if (!rawAdm) rawAdm = docId.split('_')[0] || '';
+        if (!subject) subject = 'General';
+
         const cleanAdm = rawAdm.replace(/^learner-/i, '');
-        const subject = String(d.learning_area || d.learningArea || d.subject || 'General').trim();
         const termRaw = d.term || 'Term 3';
         const term = termRaw.toLowerCase().startsWith('term') ? termRaw : `Term ${termRaw}`;
 
@@ -592,7 +605,7 @@ export default function FirestoreSyncTab() {
         const resolvedName = learnerNameMap.get(cleanAdm.toLowerCase()) || learnerNameMap.get(rawAdm.toLowerCase()) || d.learner_name || d.learnerName || d.name || `Learner ${cleanAdm || rawAdm}`;
 
         return {
-          id: doc.id,
+          id: docId,
           admission_number: cleanAdm || rawAdm,
           learner_name: resolvedName,
           learning_area: subject,
