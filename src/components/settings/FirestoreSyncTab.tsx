@@ -646,9 +646,20 @@ export default function FirestoreSyncTab() {
         const term = termRaw.toLowerCase().startsWith('term') ? termRaw : `Term ${termRaw}`;
 
         // Look up real name
+        const cleanAdm = rawAdm.replace(/^learner-/i, '').trim();
         let resolvedName = learnerNameMap.get(cleanAdm.toLowerCase()) || learnerNameMap.get(rawAdm.toLowerCase()) || d.learner_name || d.learnerName || d.name || '';
         if (!resolvedName || resolvedName.toLowerCase().startsWith('learner') || resolvedName === cleanAdm || isSubj(resolvedName)) {
-          resolvedName = cleanAdm;
+          // Try finding in allLearners directly
+          const found = allLearners.find(l => {
+            const lAdm = String(l.admissionNumber || l.admNo || l.admission_number || l.id || '').replace(/^learner-/i, '').trim();
+            return lAdm.toLowerCase() === cleanAdm.toLowerCase();
+          });
+          if (found) {
+            resolvedName = String(found.name || found.fullName || found.studentName || found.learnerName || [found.firstName, found.lastName].filter(Boolean).join(' ') || '').trim();
+          }
+        }
+        if (!resolvedName || resolvedName.toLowerCase().startsWith('learner') || resolvedName === cleanAdm || isSubj(resolvedName)) {
+          resolvedName = '';
         }
 
         return {
@@ -3654,12 +3665,23 @@ export default function FirestoreSyncTab() {
               // Group marks by admissionNumber / learner
               const groupedMap = new Map<string, { admNo: string; learnerName: string; term: string; subjects: { name: string; score: number; maxScore: number }[] }>();
               cloudAssessmentMarks.forEach((m: any) => {
-                const adm = String(m.admission_number || m.admissionNumber || '').trim();
+                let adm = String(m.admission_number || m.admissionNumber || '').trim();
+                adm = adm.replace(/^learner-/i, '').trim();
                 if (!adm) return;
                 if (!groupedMap.has(adm)) {
                   let lName = String(m.learner_name || m.learnerName || '').trim();
-                  if (!lName || lName.toLowerCase().startsWith('learner') || lName === adm) {
-                    lName = '—';
+                  if (!lName || lName.toLowerCase().startsWith('learner') || lName === adm || isSubj(lName)) {
+                    // Try lookup in learners list
+                    const found = cloudLearnersList.find((l: any) => {
+                      const lAdm = String(l.admissionNumber || l.admNo || l.admission_number || l.id || '').replace(/^learner-/i, '').trim();
+                      return lAdm.toLowerCase() === adm.toLowerCase();
+                    });
+                    if (found) {
+                      lName = String(found.name || found.fullName || found.studentName || found.learnerName || [found.firstName, found.lastName].filter(Boolean).join(' ') || '').trim();
+                    }
+                  }
+                  if (!lName || lName.toLowerCase().startsWith('learner') || lName === adm || isSubj(lName)) {
+                    lName = '';
                   }
                   groupedMap.set(adm, {
                     admNo: adm,
@@ -3669,10 +3691,12 @@ export default function FirestoreSyncTab() {
                   });
                 }
                 const group = groupedMap.get(adm)!;
+                if (!group.learnerName && m.learner_name && !String(m.learner_name).toLowerCase().startsWith('learner')) {
+                  group.learnerName = String(m.learner_name);
+                }
                 const subjName = String(m.learning_area || m.learningArea || 'General').trim();
                 const score = Number(m.score ?? m.marks ?? 0);
                 const maxScore = Number(m.max_score || m.maxScore || 100);
-                // Avoid duplicate subjects per learner if any
                 if (!group.subjects.some(s => s.name.toLowerCase() === subjName.toLowerCase())) {
                   group.subjects.push({ name: subjName, score, maxScore });
                 }
@@ -3704,7 +3728,7 @@ export default function FirestoreSyncTab() {
                       {groupedList.map((g, idx) => (
                         <TableRow key={g.admNo || idx} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-mono text-xs font-semibold">{g.admNo}</TableCell>
-                          <TableCell className="p-2 font-medium text-slate-900">{g.learnerName !== '—' ? g.learnerName : <span className="text-muted-foreground italic">—</span>}</TableCell>
+                          <TableCell className="p-2 font-medium text-slate-900">{g.learnerName ? g.learnerName : <span className="text-muted-foreground italic">—</span>}</TableCell>
                           <TableCell className="p-2 text-xs">
                             <div className="flex flex-wrap gap-1.5">
                               {g.subjects.map((sub, sIdx) => (
