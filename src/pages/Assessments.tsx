@@ -862,7 +862,7 @@ const Assessments = () => {
       try {
         localStorage.setItem(targetKey, JSON.stringify(marksMatrix));
         notifyDataChanged(targetKey);
-  
+
         const existingMasterStr = localStorage.getItem("munyaka_assessment_scores");
         let masterObj: Record<string, any> = {};
         if (existingMasterStr) {
@@ -875,7 +875,7 @@ const Assessments = () => {
         masterObj[targetKey] = marksMatrix;
         localStorage.setItem("munyaka_assessment_scores", JSON.stringify(masterObj));
         notifyDataChanged("munyaka_assessment_scores");
-  
+
         // Bulk write AssessmentResult records for every entered mark without synchronous thread lock
         setTimeout(() => {
           try {
@@ -910,7 +910,7 @@ const Assessments = () => {
             console.error("Background assessment result sync error:", err);
           }
         }, 0);
-  
+
         // Asynchronously queue Firestore sync without blocking UI AND write directly to shared Firestore granular marks subcollection
         import("@/services/firestoreSync")
           .then(({ saveMarks: saveFirestoreMarks, saveGranularMarks: saveGranular }) => {
@@ -954,7 +954,7 @@ const Assessments = () => {
                       term: activeTerm,
                       exam: activeExamType,
                       grade: currentGrade,
-                      stream: currentStream || 'East',
+                      stream: stream || 'East',
                       subject: subj,
                       scores: subjectScores,
                       teacherName: 'Teacher',
@@ -967,7 +967,7 @@ const Assessments = () => {
             }
           })
           .catch(() => {});
-  
+
         setIsSaving(false);
         setIsEditingMarks(false); // Automatically lock into Read-Only mode after saving
         showSuccess("All marks successfully saved & locked in Read-Only mode!");
