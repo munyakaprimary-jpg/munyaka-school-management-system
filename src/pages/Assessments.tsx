@@ -910,7 +910,11 @@ const Assessments = () => {
 
         setIsSaving(false);
         setIsEditingMarks(false);
-        showSuccess("All marks successfully saved & locked in Read-Only mode!");
+        try {
+          showSuccess("All marks successfully saved & locked in Read-Only mode!");
+        } catch (toastErr) {
+          console.error("Toast notification error:", toastErr);
+        }
       } catch (e) {
         setIsSaving(false);
         showError("Error saving marks: " + (e instanceof Error ? e.message : String(e)));
