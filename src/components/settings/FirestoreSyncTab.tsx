@@ -646,7 +646,6 @@ export default function FirestoreSyncTab() {
         const term = termRaw.toLowerCase().startsWith('term') ? termRaw : `Term ${termRaw}`;
 
         // Look up real name
-        const cleanAdm = rawAdm.replace(/^learner-/i, '').trim();
         let resolvedName = learnerNameMap.get(cleanAdm.toLowerCase()) || learnerNameMap.get(rawAdm.toLowerCase()) || d.learner_name || d.learnerName || d.name || '';
         if (!resolvedName || resolvedName.toLowerCase().startsWith('learner') || resolvedName === cleanAdm || isSubj(resolvedName)) {
           // Try finding in allLearners directly
