@@ -142,6 +142,62 @@ export default function FirestoreSyncTab() {
     }
   };
 
+  const handleSyncAllModulesToFirestore = async () => {
+    setIsSyncingAllModules(true);
+    setAllModulesStatusMessage('Reading offline local storage modules...');
+
+    const modules = [
+      { key: 'munyaka_library_inventory', collection: 'library' },
+      { key: 'munyaka_science_lab_inventory', collection: 'science_lab' },
+      { key: 'munyaka_fees_finance', collection: 'finance' },
+      { key: 'munyaka_students', collection: 'students' },
+      { key: 'munyaka_staff', collection: 'staff' },
+    ];
+
+    let totalRecordsSynced = 0;
+
+    try {
+      for (const mod of modules) {
+        setAllModulesStatusMessage(`Pushing ${mod.collection.toUpperCase()} records to Firestore...`);
+        const rawData = localStorage.getItem(mod.key);
+
+        if (rawData) {
+          const parsed = JSON.parse(rawData);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            const batch = writeBatch(db);
+
+            parsed.forEach((item: any, idx: number) => {
+              const documentId = item.id || item.admNo || `doc_${idx}_${Date.now()}`;
+              const docRef = doc(db, mod.collection, String(documentId));
+              batch.set(docRef, {
+                ...item,
+                syncedAt: new Date().toISOString(),
+                source: 'Cloud DB Sync',
+              }, { merge: true });
+              totalRecordsSynced++;
+            });
+
+            await batch.commit();
+          }
+        }
+      }
+
+      setLastSyncInfo({
+        count: totalRecordsSynced,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      });
+      setAllModulesStatusMessage(`Sync complete! ${totalRecordsSynced} records pushed to Firestore.`);
+      showSuccess(`Successfully synchronized ${totalRecordsSynced} records across all modules to Firestore!`);
+      handleTestCloudTables();
+    } catch (err: any) {
+      console.error('Firestore sync error:', err);
+      setAllModulesStatusMessage('Sync failed. Please check internet connectivity or Firestore rules.');
+      showError('Firestore universal batch sync failed');
+    } finally {
+      setIsSyncingAllModules(false);
+    }
+  };
+
   // Cloud counts state
   const [cloudLearnersCount, setCloudLearnersCount] = useState(0);
   const [cloudAssessmentCount, setCloudAssessmentCount] = useState(0);
