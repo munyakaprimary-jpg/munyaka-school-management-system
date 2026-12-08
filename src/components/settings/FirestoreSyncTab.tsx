@@ -3780,8 +3780,28 @@ export default function FirestoreSyncTab() {
                   learnerName = '';
                 }
 
-                const subject = String(m.learning_area || m.learningArea || m.subject || 'General').trim();
-                const score = Number(m.score ?? m.marks ?? 0);
+                const rawSubject = String(m.learning_area || m.learningArea || m.subject || 'General').trim();
+                let subject = rawSubject;
+                const subLower = rawSubject.toLowerCase();
+                if (subLower.includes('creative') || subLower.includes('arts') || subLower.includes('art & craft')) {
+                  subject = 'Creative Arts';
+                } else if (subLower.includes('religious') || subLower.includes('cre') || subLower.includes('ire') || subLower.includes('hre')) {
+                  subject = 'Religious Education (CRE/IRE/HRE)';
+                } else if (subLower.includes('math')) {
+                  subject = 'Mathematics';
+                } else if (subLower.includes('eng')) {
+                  subject = 'English';
+                } else if (subLower.includes('kisw')) {
+                  subject = 'Kiswahili';
+                } else if (subLower.includes('science') && subLower.includes('tech')) {
+                  subject = 'Science & Technology';
+                } else if (subLower.includes('social')) {
+                  subject = 'Social Studies';
+                } else if (subLower.includes('agri') || subLower.includes('nutrition')) {
+                  subject = 'Agriculture & Nutrition';
+                }
+
+                const score = Number(m.score ?? m.marks ?? m.points ?? 0);
                 const maxScore = Number(m.max_score || m.maxScore || 100);
                 const term = String(m.term || 'Term 3');
 
@@ -3791,6 +3811,7 @@ export default function FirestoreSyncTab() {
               // Group strictly by cleanAdm (learner key) — never by subject
               const groupedMap = new Map<string, { admNo: string; learnerName: string; term: string; entries: { subject: string; score: number; maxScore: number }[] }>();
               normMarks.forEach((nm) => {
+                if (!nm.cleanAdm || nm.cleanAdm === '' || nm.cleanAdm === 'undefined') return;
                 if (!groupedMap.has(nm.cleanAdm)) {
                   groupedMap.set(nm.cleanAdm, {
                     admNo: nm.cleanAdm,
@@ -3800,15 +3821,23 @@ export default function FirestoreSyncTab() {
                   });
                 }
                 const group = groupedMap.get(nm.cleanAdm)!;
-                if (!group.entries.some(e => e.subject.toLowerCase() === nm.subject.toLowerCase())) {
+                if (nm.learnerName && !group.learnerName) {
+                  group.learnerName = nm.learnerName;
+                }
+                const existingEntry = group.entries.find(e => e.subject.toLowerCase() === nm.subject.toLowerCase());
+                if (existingEntry) {
+                  if (nm.score > existingEntry.score) {
+                    existingEntry.score = nm.score;
+                    existingEntry.maxScore = nm.maxScore;
+                  }
+                } else {
                   group.entries.push({ subject: nm.subject, score: nm.score, maxScore: nm.maxScore });
                 }
-                // Keep the most recent non-empty term
                 if (nm.term && nm.term !== 'Term 3') {
                   group.term = nm.term;
                 }
               });
-              const groupedList = Array.from(groupedMap.values());
+              const groupedList = Array.from(groupedMap.values()).filter(g => g.admNo && g.admNo !== '' && g.learnerName && g.learnerName !== '' && !g.learnerName.toLowerCase().startsWith('learner'));
 
               return (
               <div className="mt-6 border-t border-border pt-4">
