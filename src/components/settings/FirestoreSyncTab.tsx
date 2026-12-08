@@ -3696,11 +3696,23 @@ export default function FirestoreSyncTab() {
               // Filter out orphaned / unregistered mark IDs (e.g. MUN-8663-2026, MUN-9068-2026) that are not in learnerNameByAdm
               const registeredAdmSet = new Set(Array.from(learnerNameByAdm.keys()).map(k => k.replace(/^learner-/i, '').trim().toLowerCase()));
 
-              // Detect unregistered mark IDs in cloud data for auditing & warning
+              // Detect unregistered mark IDs in cloud data for auditing & warning (excluding known subject names)
+              const knownSubjects = [
+                'english','kiswahili','mathematic','mathematics','science','social studies',
+                'agriculture','creative arts','creative','religious education','cre','ire','hre',
+                'arabic','french','german','mandarin','music','art & craft','physical education',
+                'pe','business','computer science'
+              ];
               const unregisteredMarkIds = new Set<string>();
+              const malformedSubjectDocs: string[] = [];
+
               cloudAssessmentMarks.forEach((m: any) => {
                 let cleanAdm = String(m.admission_number || m.admissionNumber || m.learner_id || '').trim().replace(/^learner-/i, '').toLowerCase();
-                if (cleanAdm && registeredAdmSet.size > 0 && !registeredAdmSet.has(cleanAdm)) {
+                if (!cleanAdm) return;
+                const isSubject = knownSubjects.some(subj => cleanAdm.includes(subj));
+                if (isSubject) {
+                  malformedSubjectDocs.push(m.id || cleanAdm);
+                } else if (registeredAdmSet.size > 0 && !registeredAdmSet.has(cleanAdm)) {
                   unregisteredMarkIds.add(cleanAdm);
                 }
               });
@@ -3719,7 +3731,7 @@ export default function FirestoreSyncTab() {
                   return; // Skip unregistered / orphaned mark IDs
                 }
 
-                // If cleanAdm looks like a subject name (not a learner id), try to recover the real adm from other fields
+                // If cleanAdm looks like a subject name (not a learner id), skip it
                 const lowerAdm = cleanAdm.toLowerCase();
                 const looksLikeSubject = [
                   'english','kiswahili','mathematic','mathematics','science','social studies',
@@ -3728,14 +3740,7 @@ export default function FirestoreSyncTab() {
                   'pe','business','computer science'
                 ].some(s => lowerAdm.includes(s));
                 if (looksLikeSubject) {
-                  // Try learning_area or other fields for the real adm
-                  const altAdm = String(m.learning_area || m.learningArea || m.admission_number || m.admissionNumber || '').trim().replace(/^learner-/i, '');
-                  if (altAdm && !looksLikeSubject) {
-                    cleanAdm = altAdm.trim();
-                  } else {
-                    // Cannot determine a learner id; skip rather than grouping by subject
-                    return;
-                  }
+                  return;
                 }
 
                 // Resolve learner name from the learners directory or mark record itself
@@ -3782,13 +3787,47 @@ export default function FirestoreSyncTab() {
 
               return (
               <div className="mt-6 border-t border-border pt-4">
-                <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
+                <h4 className="text-sm font-semibold mb-3 flex items-center justify-between flex-wrap gap-2">
                   <span>Synced Assessment Marks Preview ({normMarks.length} valid mark records across {groupedList.length} registered learners)</span>
                   <div className="flex items-center gap-2">
                     {unregisteredMarkIds.size > 0 && (
                       <span className="text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
-                        {unregisteredMarkIds.size} orphaned ID(s) filtered out ({Array.from(unregisteredMarkIds).join(', ')})
+                        {unregisteredMarkIds.size} orphaned learner ID(s): {Array.from(unregisteredMarkIds).join(', ')}
                       </span>
+                    )}
+                    {malformedSubjectDocs.length > 0 && (
+                      <span className="text-xs px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-medium">
+                        {malformedSubjectDocs.length} legacy subject document(s)
+                      </span>
+                    )}
+                    {(unregisteredMarkIds.size > 0 || malformedSubjectDocs.length > 0) && (
+                      <button
+                        onClick={async () => {
+                          if (!confirm(`Are you sure you want to purge ${unregisteredMarkIds.size} orphaned learner mark(s) and ${malformedSubjectDocs.length} legacy subject document(s) from Firestore?`)) return;
+                          try {
+                            const { collection, getDocs, deleteDoc, doc } = await import('firebase/firestore');
+                            const marksColRef = collection(db, "schools", schoolId, "marks");
+                            const snap = await getDocs(marksColRef);
+                            let deletedCount = 0;
+                            for (const dSnap of snap.docs) {
+                              const data = dSnap.data();
+                              const adm = String(data.admission_number || data.admissionNumber || data.learner_id || '').trim().replace(/^learner-/i, '').toLowerCase();
+                              if (unregisteredMarkIds.has(adm) || malformedSubjectDocs.includes(dSnap.id) || malformedSubjectDocs.some(s => adm.includes(s))) {
+                                await deleteDoc(doc(db, "schools", schoolId, "marks", dSnap.id));
+                                deletedCount++;
+                              }
+                            }
+                            showSuccess(`Successfully purged ${deletedCount} orphaned/legacy mark document(s) from Firestore.`);
+                            handleTestCloudTables();
+                          } catch (e: any) {
+                            console.error("Error purging orphaned marks:", e);
+                            showError("Failed to purge orphaned marks: " + e.message);
+                          }
+                        }}
+                        className="text-xs bg-red-600 hover:bg-red-700 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
+                      >
+                        Purge Orphaned / Legacy Marks
+                      </button>
                     )}
                     <button
                       onClick={handleTestCloudTables}
