@@ -114,6 +114,31 @@ export default function FirestoreSyncTab() {
   const [cloudLibraryList, setCloudLibraryList] = useState<any[]>([]);
   const [cloudLibraryCount, setCloudLibraryCount] = useState(0);
 
+  // Filter out circulation logs or non-book items from the library book/e-resource preview
+  const validCloudLibraryList = cloudLibraryList.filter(item => {
+    const isLog = item.collection_source === 'borrowing_log' || item.type === 'borrowing_log' || item.borrowerName || item.bookTitle || (item.status && (item.status === 'borrowed' || item.status === 'returned'));
+    const isMalformedLogDoc = item.id && (item.id.startsWith('loan-') || item.id.includes('9780143127741') || item.isbn === '9780143127741');
+    return !isLog && !isMalformedLogDoc;
+  });
+
+  const handleClearCloudLibrary = async () => {
+    if (!confirm("Are you sure you want to delete all cloud library records from Firestore? This will remove stale or leftover test records.")) return;
+    try {
+      const { collection, getDocs, deleteDoc, doc } = await import('firebase/firestore');
+      const snap = await getDocs(collection(db, 'library_records'));
+      let deleted = 0;
+      for (const d of snap.docs) {
+        await deleteDoc(doc(db, 'library_records', d.id));
+        deleted++;
+      }
+      showSuccess(`Successfully cleared ${deleted} library record(s) from Firestore.`);
+      handleTestCloudTables();
+    } catch (e: any) {
+      console.error("Error clearing cloud library records:", e);
+      showError("Failed to clear cloud library records: " + e.message);
+    }
+  };
+
   const [isSyncingGrades, setIsSyncingGrades] = useState(false);
   const [isSyncingStreams, setIsSyncingStreams] = useState(false);
   const [isSyncingAttendance, setIsSyncingAttendance] = useState(false);
@@ -3896,13 +3921,21 @@ export default function FirestoreSyncTab() {
             {cloudLibraryList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
-                  <span>Synced Library &amp; E-Resources Preview ({cloudLibraryList.length})</span>
-                  <button
-                    onClick={handleTestCloudTables}
-                    className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
-                  >
-                    <RefreshCw size={12} /> Refresh Library
-                  </button>
+                  <span>Synced Library &amp; E-Resources Preview ({validCloudLibraryList.length} books / {cloudLibraryList.length} total records)</span>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={handleClearCloudLibrary}
+                      className="text-xs bg-red-600 hover:bg-red-700 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
+                    >
+                      Clear Cloud Library
+                    </button>
+                    <button
+                      onClick={handleTestCloudTables}
+                      className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
+                    >
+                      <RefreshCw size={12} /> Refresh Library
+                    </button>
+                  </div>
                 </h4>
                 <div className="max-h-60 overflow-y-auto border border-border rounded-lg">
                   <Table>
@@ -3915,18 +3948,26 @@ export default function FirestoreSyncTab() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {cloudLibraryList.map((lib, idx) => (
-                        <TableRow key={lib.id || idx} className="hover:bg-muted/20">
-                          <TableCell className="p-2 font-semibold text-slate-900">{lib.title || lib.name || '—'}</TableCell>
-                          <TableCell className="p-2 text-xs">
-                            <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200">
-                              {lib.category || lib.type || 'Book'}
-                            </Badge>
+                      {validCloudLibraryList.length > 0 ? (
+                        validCloudLibraryList.map((lib, idx) => (
+                          <TableRow key={lib.id || idx} className="hover:bg-muted/20">
+                            <TableCell className="p-2 font-semibold text-slate-900">{lib.title || lib.name || lib.bookTitle || '—'}</TableCell>
+                            <TableCell className="p-2 text-xs">
+                              <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200">
+                                {lib.category || lib.type || 'Book'}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="p-2 text-xs text-muted-foreground">{lib.author || lib.isbn || lib.borrowerName || '—'}</TableCell>
+                            <TableCell className="p-2 text-xs font-semibold">{lib.copies || lib.stock || 1}</TableCell>
+                          </TableRow>
+                        ))
+                      ) : (
+                        <TableRow>
+                          <TableCell colSpan={4} className="p-4 text-center text-xs text-muted-foreground italic">
+                            No active library book/e-resource records in cloud (borrowing logs / legacy records are filtered out).
                           </TableCell>
-                          <TableCell className="p-2 text-xs text-muted-foreground">{lib.author || lib.isbn || '—'}</TableCell>
-                          <TableCell className="p-2 text-xs font-semibold">{lib.copies || lib.stock || 1}</TableCell>
                         </TableRow>
-                      ))}
+                      )}
                     </TableBody>
                   </Table>
                 </div>
