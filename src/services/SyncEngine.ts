@@ -1,8 +1,8 @@
 /**
- * SyncEngine for Firestore cloud synchronization.
+ * SyncEngine for Firestore cloud synchronization with debounced auto-sync, offline queueing, and reconnect listeners.
  */
 import { db } from '@/lib/firebaseClient';
-import { collection, doc, setDoc, getDocs, writeBatch } from 'firebase/firestore';
+import { collection, doc, setDoc, getDocs, writeBatch, deleteDoc, getFirestore } from 'firebase/firestore';
 
 export interface ConnectionStatus {
   isOnline: boolean;
@@ -12,32 +12,187 @@ export interface ConnectionStatus {
   serverUrl: string | null;
 }
 
-export const startAutoSync = (_syncInterval = 30000, _heartbeatInterval = 60000) => {};
-export const stopAutoSync = () => {};
-export const setupAutoSyncOnReconnect = () => () => {};
-export const subscribeToConnectionStatus = (callback: (status: ConnectionStatus) => void) => {
-  callback({
-    isOnline: navigator.onLine,
-    serverReachable: false,
-    latency: null,
-    lastChecked: new Date(),
-    serverUrl: null,
-  });
-  return () => {};
+interface PendingMutation {
+  id: string;
+  module: 'learners' | 'transfers' | 'assessments' | 'library' | 'fees' | 'communication' | 'events' | 'timetables' | 'users';
+  action: 'set' | 'delete';
+  docId: string;
+  data?: any;
+  timestamp: number;
+}
+
+const PENDING_MUTATIONS_KEY = 'munyaka_offline_pending_mutations';
+const LAST_SYNC_STATUS_KEY = 'munyaka_last_sync_status';
+
+export const getPendingMutations = (): PendingMutation[] => {
+  try {
+    const raw = localStorage.getItem(PENDING_MUTATIONS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
 };
+
+export const savePendingMutations = (mutations: PendingMutation[]) => {
+  try {
+    localStorage.setItem(PENDING_MUTATIONS_KEY, JSON.stringify(mutations));
+    window.dispatchEvent(new CustomEvent('munyaka:pending-mutations-updated', { detail: { count: mutations.length } }));
+  } catch (err) {
+    console.error('Failed to save pending mutations:', err);
+  }
+};
+
+export const queueMutation = (mutation: Omit<PendingMutation, 'id' | 'timestamp'>) => {
+  const mutations = getPendingMutations();
+  const newMut: PendingMutation = {
+    ...mutation,
+    id: `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+    timestamp: Date.now()
+  };
+  mutations.push(newMut);
+  savePendingMutations(mutations);
+
+  // Trigger debounced auto-sync if online
+  if (navigator.onLine) {
+    triggerDebouncedAutoSync();
+  }
+};
+
+let debounceTimer: any = null;
+
+export const triggerDebouncedAutoSync = () => {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+  }
+  debounceTimer = setTimeout(async () => {
+    await flushOfflineQueue();
+  }, 2000); // 2 second debounce
+};
+
+export const flushOfflineQueue = async (): Promise<{ successCount: number; failedCount: number }> => {
+  if (!navigator.onLine) {
+    return { successCount: 0, failedCount: 0 };
+  }
+
+  const mutations = getPendingMutations();
+  if (mutations.length === 0) {
+    return { successCount: 0, failedCount: 0 };
+  }
+
+  let successCount = 0;
+  let failedCount = 0;
+  const remainingMutations: PendingMutation[] = [];
+
+  const dbInstance = db || getFirestore();
+
+  for (const mut of mutations) {
+    try {
+      let colName = mut.module;
+      if (mut.module === 'learners') colName = 'learners' as any;
+      if (mut.module === 'transfers') colName = 'transfers' as any;
+      if (mut.module === 'assessments') colName = 'assessment_marks' as any;
+      if (mut.module === 'library') colName = 'library_books' as any;
+      if (mut.module === 'fees') colName = 'fees' as any;
+      if (mut.module === 'communication') colName = 'communications' as any;
+      if (mut.module === 'events') colName = 'events_notices' as any;
+      if (mut.module === 'timetables') colName = 'timetables' as any;
+      if (mut.module === 'users') colName = 'users' as any;
+
+      const docRef = doc(dbInstance, colName, mut.docId);
+
+      if (mut.action === 'delete') {
+        await deleteDoc(docRef);
+      } else if (mut.action === 'set' && mut.data) {
+        await setDoc(docRef, { ...mut.data, lastSyncedAt: new Date().toISOString() }, { merge: true });
+      }
+      successCount++;
+    } catch (err) {
+      console.error(`Failed to flush mutation for ${mut.module} (${mut.docId}):`, err);
+      failedCount++;
+      remainingMutations.push(mut);
+    }
+  }
+
+  savePendingMutations(remainingMutations);
+
+  try {
+    localStorage.setItem(LAST_SYNC_STATUS_KEY, JSON.stringify({
+      lastSyncedAt: new Date().toISOString(),
+      successCount,
+      failedCount,
+      pendingCount: remainingMutations.length
+    }));
+    window.dispatchEvent(new CustomEvent('munyaka:sync-status-updated', {
+      detail: { pendingCount: remainingMutations.length, lastSynced: new Date() }
+    }));
+  } catch {}
+
+  return { successCount, failedCount };
+};
+
+// Initialize auto-sync listeners on window load / reconnect
+export const initAutoSyncListeners = () => {
+  if (typeof window === 'undefined') return () => {};
+
+  const handleOnline = () => {
+    console.log('App came online, flushing pending Firestore mutations...');
+    flushOfflineQueue();
+  };
+
+  window.addEventListener('online', handleOnline);
+
+  // Periodic check if there are pending mutations and we are online
+  const interval = setInterval(() => {
+    if (navigator.onLine && getPendingMutations().length > 0) {
+      flushOfflineQueue();
+    }
+  }, 30000);
+
+  return () => {
+    window.removeEventListener('online', handleOnline);
+    clearInterval(interval);
+  };
+};
+
+export const startAutoSync = (_syncInterval = 30000, _heartbeatInterval = 60000) => {
+  return initAutoSyncListeners();
+};
+export const stopAutoSync = () => {};
+export const setupAutoSyncOnReconnect = () => {
+  return initAutoSyncListeners();
+};
+
+export const subscribeToConnectionStatus = (callback: (status: ConnectionStatus) => void) => {
+  const update = () => {
+    callback({
+      isOnline: navigator.onLine,
+      serverReachable: navigator.onLine,
+      latency: null,
+      lastChecked: new Date(),
+      serverUrl: null,
+    });
+  };
+  update();
+  window.addEventListener('online', update);
+  window.addEventListener('offline', update);
+  return () => {
+    window.removeEventListener('online', update);
+    window.removeEventListener('offline', update);
+  };
+};
+
 export const registerDevice = async (_deviceName: string) => true;
 
 export const checkServerConnection = async (): Promise<ConnectionStatus> => ({
   isOnline: navigator.onLine,
-  serverReachable: false,
+  serverReachable: navigator.onLine,
   latency: null,
   lastChecked: new Date(),
   serverUrl: null,
 });
 
 /**
- * Syncs user accounts, system roles, assigned default email domains (@munyaka.sc.ke), and access permissions
- * to Firestore cloud collection `users` with composite document ID pattern `MUN-XXXX` (e.g. MUN-0001).
+ * Syncs user accounts to Firestore cloud collection `users`.
  */
 export const syncUsersToCloud = async (): Promise<{ success: boolean; count: number; error?: string }> => {
   try {
@@ -49,11 +204,7 @@ export const syncUsersToCloud = async (): Promise<{ success: boolean; count: num
       '[]';
     
     let staffList = JSON.parse(rawStaffData);
-
-    // 2. Automatic Default Staff Fallback Seeding - REMOVED to prevent ghost record auto-seeding
-    // This section has been eliminated to ensure clean staff directory management without hardcoded fallback data
-    // Users must manually add staff members through the proper registration process
-    if (!Array.isArray(staffList) || staffList.length === 0) {
+    if (!Array.isArray(staffList)) {
       staffList = [];
     }
 
@@ -80,21 +231,18 @@ export const syncUsersToCloud = async (): Promise<{ success: boolean; count: num
     localStorage.setItem('munyaka_users', JSON.stringify(recordsToSync));
 
     try {
-      const { collection, doc, setDoc, getDocs, deleteDoc, getFirestore } = await import('firebase/firestore');
-      const dbInstance = getFirestore();
+      const dbInstance = db || getFirestore();
       if (dbInstance) {
-        // Upsert each user object into Firestore users collection using setDoc(doc(db, 'users', docId), authUser)
         for (const authUser of recordsToSync) {
           const docRef = doc(dbInstance, 'users', authUser.id);
           await setDoc(docRef, authUser, { merge: true });
         }
       }
     } catch (fbErr) {
-      console.warn('Firestore sync for users offline/unavailable, saved locally to munyaka_users:', fbErr);
+      console.warn('Firestore sync for users offline/unavailable:', fbErr);
     }
 
     localStorage.setItem('cloud_users', JSON.stringify(recordsToSync));
-
     return { success: true, count: recordsToSync.length };
   } catch (err: any) {
     return { success: false, count: 0, error: err?.message || 'Users sync failed' };
@@ -102,8 +250,7 @@ export const syncUsersToCloud = async (): Promise<{ success: boolean; count: num
 };
 
 /**
- * Syncs school events and notices to Firestore cloud collection `events_notices`
- * with composite document ID pattern `event_{date}_{category}` (lowercase, spaces replaced by underscores).
+ * Syncs school events and notices to Firestore cloud collection `events_notices`.
  */
 export const syncEventsNoticesToCloud = async (): Promise<{ success: boolean; count: number; error?: string }> => {
   try {
@@ -113,17 +260,8 @@ export const syncEventsNoticesToCloud = async (): Promise<{ success: boolean; co
     let eventsList: any[] = [];
     let noticesList: any[] = [];
     
-    try {
-      eventsList = JSON.parse(rawEvents);
-    } catch {
-      eventsList = [];
-    }
-
-    try {
-      noticesList = JSON.parse(rawNotices);
-    } catch {
-      noticesList = [];
-    }
+    try { eventsList = JSON.parse(rawEvents); } catch { eventsList = []; }
+    try { noticesList = JSON.parse(rawNotices); } catch { noticesList = []; }
 
     const combinedMap = new Map<string, any>();
 
@@ -134,14 +272,7 @@ export const syncEventsNoticesToCloud = async (): Promise<{ success: boolean; co
       const date = String(e?.date || e?.eventDate || new Date().toISOString().split('T')[0]).trim();
       const key = `${date}_${title}`.toLowerCase();
       if (!combinedMap.has(key)) {
-        combinedMap.set(key, {
-          ...e,
-          id: e?.id || `evt_${idx + 1}`,
-          title,
-          category,
-          date,
-          type: 'event'
-        });
+        combinedMap.set(key, { ...e, id: e?.id || `evt_${idx + 1}`, title, category, date, type: 'event' });
       }
     });
 
@@ -152,20 +283,14 @@ export const syncEventsNoticesToCloud = async (): Promise<{ success: boolean; co
       const date = String(n?.date || n?.createdAt || new Date().toISOString().split('T')[0]).trim();
       const key = `${date}_${title}_notice`.toLowerCase();
       if (!combinedMap.has(key)) {
-        combinedMap.set(key, {
-          ...n,
-          id: n?.id || `not_${idx + 1}`,
-          title,
-          category,
-          date,
-          type: 'notice'
-        });
+        combinedMap.set(key, { ...n, id: n?.id || `not_${idx + 1}`, title, category, date, type: 'notice' });
       }
     });
 
     const recordsToSync = Array.from(combinedMap.values());
+    const dbInstance = db || getFirestore();
+    const batch = writeBatch(dbInstance);
 
-    const batch = writeBatch(db);
     recordsToSync.forEach((item, idx) => {
       const dateStr = String(item?.date || '2025-05-02').toLowerCase();
       const catStr = String(item?.category || 'general').toLowerCase();
@@ -173,11 +298,8 @@ export const syncEventsNoticesToCloud = async (): Promise<{ success: boolean; co
       const cleanCat = catStr.replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
       const docId = `event_${cleanDate}_${cleanCat}_${idx}`;
 
-      const docRef = doc(db, 'events_notices', docId);
-      batch.set(docRef, {
-        ...item,
-        syncedAt: new Date().toISOString()
-      }, { merge: true });
+      const docRef = doc(dbInstance, 'events_notices', docId);
+      batch.set(docRef, { ...item, syncedAt: new Date().toISOString() }, { merge: true });
     });
 
     if (recordsToSync.length > 0) {
@@ -185,18 +307,12 @@ export const syncEventsNoticesToCloud = async (): Promise<{ success: boolean; co
     }
 
     localStorage.setItem('cloud_events_notices', JSON.stringify(recordsToSync));
-
     return { success: true, count: recordsToSync.length };
   } catch (err: any) {
     return { success: false, count: 0, error: err?.message || 'Events & Notices sync failed' };
   }
 };
 
-/**
- * Builds a stable Firestore document id from a timetable grade key.
- * "Grade 4 Green" -> "grade_4_green". Slashes are stripped because Firestore
- * document ids cannot contain "/".
- */
 const timetableDocId = (gradeKey: string): string => {
   const slug = String(gradeKey || '')
     .trim()
@@ -207,11 +323,6 @@ const timetableDocId = (gradeKey: string): string => {
   return `grade_${withoutPrefix || 'unknown'}`;
 };
 
-/**
- * Syncs local timetable schedules (per grade) to Firestore cloud collection `timetables`.
- * Each grade becomes one document keyed by its grade slug (e.g. `grade_4_green`);
- * the whole grade record (timeSlots + entries) is upserted.
- */
 export const syncTimetablesToCloud = async (): Promise<{ success: boolean; count: number; error?: string }> => {
   try {
     const raw = localStorage.getItem('school-timetable-data') || localStorage.getItem('munyaka_timetable') || '{}';
@@ -234,9 +345,10 @@ export const syncTimetablesToCloud = async (): Promise<{ success: boolean; count
       return { success: true, count: 0 };
     }
 
-    const batch = writeBatch(db);
+    const dbInstance = db || getFirestore();
+    const batch = writeBatch(dbInstance);
     records.forEach(({ docId, payload }) => {
-      batch.set(doc(db, 'timetables', docId), payload, { merge: true });
+      batch.set(doc(dbInstance, 'timetables', docId), payload, { merge: true });
     });
 
     await batch.commit();
@@ -246,12 +358,10 @@ export const syncTimetablesToCloud = async (): Promise<{ success: boolean; count
   }
 };
 
-/**
- * Fetches all timetable documents from the Firestore `timetables` collection.
- */
 export const fetchTimetablesFromCloud = async (): Promise<{ success: boolean; count: number; data?: any[]; error?: string }> => {
   try {
-    const snap = await getDocs(collection(db, 'timetables')).catch(() => ({ docs: [] }));
+    const dbInstance = db || getFirestore();
+    const snap = await getDocs(collection(dbInstance, 'timetables')).catch(() => ({ docs: [] }));
     const docs = (snap?.docs || []).map((doc: any) => ({ id: doc.id, ...doc.data() }));
     return { success: true, count: docs.length, data: docs };
   } catch (err: any) {

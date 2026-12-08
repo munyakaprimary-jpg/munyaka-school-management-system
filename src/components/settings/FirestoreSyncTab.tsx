@@ -38,6 +38,44 @@ export default function FirestoreSyncTab() {
   const [testStatus, setTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Pending unsynced changes count state
+  const [pendingCount, setPendingCount] = useState<number>(0);
+  const [isFlushingQueue, setIsFlushingQueue] = useState<boolean>(false);
+
+  useEffect(() => {
+    const updatePending = () => {
+      try {
+        const { getPendingMutations } = require('@/services/SyncEngine');
+        const mutations = getPendingMutations();
+        setPendingCount(mutations.length);
+      } catch {
+        setPendingCount(0);
+      }
+    };
+    updatePending();
+    window.addEventListener('munyaka:pending-mutations-updated', updatePending as any);
+    window.addEventListener('munyaka:sync-status-updated', updatePending as any);
+    return () => {
+      window.removeEventListener('munyaka:pending-mutations-updated', updatePending as any);
+      window.removeEventListener('munyaka:sync-status-updated', updatePending as any);
+    };
+  }, []);
+
+  const handleManualFlushQueue = async () => {
+    setIsFlushingQueue(true);
+    try {
+      const { flushOfflineQueue } = await import('@/services/SyncEngine');
+      const res = await flushOfflineQueue();
+      showSuccess(`Successfully flushed ${res.successCount} pending offline changes to Firestore!`);
+      const { getPendingMutations } = await import('@/services/SyncEngine');
+      setPendingCount(getPendingMutations().length);
+    } catch (e: any) {
+      showError(`Flush failed: ${e?.message || 'Unknown error'}`);
+    } finally {
+      setIsFlushingQueue(false);
+    }
+  };
+
   // CloudDBSyncCard state
   const [isSyncingAllModules, setIsSyncingAllModules] = useState(false);
   const [allModulesStatusMessage, setAllModulesStatusMessage] = useState('');
