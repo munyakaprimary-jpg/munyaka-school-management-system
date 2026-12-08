@@ -72,6 +72,14 @@ import { cn } from '@/lib/utils';
 import { getActiveAdminPassword } from '@/services/adminCredentials';
 import { readGradesAndStreams } from '@/services/gradesStreamsConfig';
 
+// Helper to format grade cleanly without double prefixing
+const formatGradeLabel = (g: any): string => {
+  const str = String(g || '').trim();
+  if (!str) return 'Grade 1';
+  const clean = str.replace(/^grade\s*/i, '').trim();
+  return `Grade ${clean}`;
+};
+
 type YearFilter = number | 'ALL';
 
 const TransferredLearnersArchive: React.FC = () => {
@@ -696,7 +704,7 @@ const TransferredLearnersArchive: React.FC = () => {
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap align-middle">
                       <span className="inline-flex items-center gap-1.5 bg-indigo-50 text-indigo-700 font-bold text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap">
-                        <span>Grade {r.grade}</span>
+                        <span>{formatGradeLabel(r.grade)}</span>
                         <span className="opacity-60">•</span>
                         <span>{r.stream}</span>
                       </span>
@@ -837,7 +845,7 @@ const TransferredLearnersArchive: React.FC = () => {
                       <option value="">Select Grade</option>
                       {gradesConfig.grades.map((g) => (
                         <option key={g} value={g}>
-                          Grade {g}
+                          {formatGradeLabel(g)}
                         </option>
                       ))}
                     </select>
@@ -1026,7 +1034,7 @@ const ExitProfileModal: React.FC<ExitProfileModalProps> = ({
             </h3>
             <div className="grid grid-cols-2 gap-3">
               <DetailItem icon={Hash} label="Admission / NEMIS" value={record.admNo} />
-              <DetailItem icon={GraduationCap} label="Last Grade" value={`Grade ${record.grade} • ${record.stream}`} />
+              <DetailItem icon={GraduationCap} label="Last Grade" value={`${formatGradeLabel(record.grade)} • ${record.stream}`} />
               <DetailItem icon={Calendar} label="Date of Admission" value={record.dateOfAdmission || '—'} />
               <DetailItem icon={Calendar} label="Date of Birth" value={record.dob || '—'} />
             </div>
@@ -1311,7 +1319,7 @@ const RestoreAuthorizationModal: React.FC<RestoreAuthorizationModalProps> = ({
                 Last Grade (Exit)
               </p>
               <p className="font-bold text-slate-800 text-sm">
-                Grade {record.grade} • {record.stream}
+                {formatGradeLabel(record.grade)} {record.stream ? `• ${record.stream}` : ''}
               </p>
             </div>
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
@@ -1357,7 +1365,7 @@ const RestoreAuthorizationModal: React.FC<RestoreAuthorizationModalProps> = ({
                 >
                   {grades.map((g) => (
                     <option key={g} value={g}>
-                      Grade {g}
+                      {formatGradeLabel(g)}
                     </option>
                   ))}
                 </select>
