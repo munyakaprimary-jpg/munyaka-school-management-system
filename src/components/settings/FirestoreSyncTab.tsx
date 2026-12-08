@@ -3803,6 +3803,7 @@ export default function FirestoreSyncTab() {
                     {(unregisteredMarkIds.size > 0 || malformedSubjectDocs.length > 0) && (
                       <button
                         onClick={async () => {
+                          const schoolId = "munyaka-primary-js";
                           if (!confirm(`Are you sure you want to purge ${unregisteredMarkIds.size} orphaned learner mark(s) and ${malformedSubjectDocs.length} legacy subject document(s) from Firestore?`)) return;
                           try {
                             const { collection, getDocs, deleteDoc, doc } = await import('firebase/firestore');
