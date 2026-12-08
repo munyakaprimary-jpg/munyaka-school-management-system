@@ -4910,16 +4910,25 @@ export default function FirestoreSyncTab() {
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">Live view of records synchronized in Firebase Firestore</p>
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleTestCloudTables}
-                disabled={isCheckingCollections}
-                className="text-amber-700 border-amber-300 bg-amber-50/50 hover:bg-amber-100 font-semibold"
-              >
-                <RefreshCw size={14} className={`mr-1.5 ${isCheckingCollections ? 'animate-spin' : ''}`} />
-                Refresh Cloud Preview
-              </Button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => handleClearCloudCollection('learners', 'Learners', cloudLearnersList.length, () => setCloudLearnersList([]), setCloudLearnersCount)}
+                  disabled={cloudLearnersList.length === 0}
+                  className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1.5 rounded-md font-medium flex items-center gap-1 shadow-sm transition-colors"
+                >
+                  Clear Cloud Learners
+                </button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleTestCloudTables}
+                  disabled={isCheckingCollections}
+                  className="text-amber-700 border-amber-300 bg-amber-50/50 hover:bg-amber-100 font-semibold"
+                >
+                  <RefreshCw size={14} className={`mr-1.5 ${isCheckingCollections ? 'animate-spin' : ''}`} />
+                  Refresh Cloud Preview
+                </Button>
+              </div>
             </div>
 
             <ScrollArea className="h-[320px] rounded-xl border">
