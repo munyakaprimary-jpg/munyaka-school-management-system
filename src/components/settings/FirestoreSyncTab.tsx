@@ -564,22 +564,36 @@ export default function FirestoreSyncTab() {
       // Assessment Marks Collection
       const assessmentSnap = await getDocs(collection(db, 'assessment_marks')).catch(() => ({ size: 0, docs: [] }));
       
-      // Also fetch learners to ensure accurate name lookup
-      let allLearners: any[] = [];
+      // Also fetch learners to ensure accurate name lookup — merge Firestore + localStorage (deduplicated)
+      const cloudLearners: any[] = [];
       try {
         const learnersSnap = await getDocs(collection(db, 'learners')).catch(() => ({ docs: [] }));
-        allLearners = learnersSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+        cloudLearners.push(...learnersSnap.docs.map(d => ({ id: d.id, ...d.data() })));
       } catch {}
-      if (allLearners.length === 0) {
-        try {
-          const rawL = localStorage.getItem('munyaka_learners_v2') || localStorage.getItem('munyaka_learners') || localStorage.getItem('students');
-          if (rawL) allLearners = JSON.parse(rawL);
-        } catch {}
+      const localLearnersArr = gatherAllLocalLearners();
+      const seenLearnerKeys = new Set<string>();
+      let allLearners: any[] = [];
+      for (const l of [...cloudLearners, ...localLearnersArr]) {
+        if (!l) continue;
+        const adm = String(l.admissionNumber || l.admissionNo || l.admNo || l.admission_number || l.id || '').trim();
+        const key = adm ? `adm_${adm.toLowerCase()}` : `id_${String(l.id || '').toLowerCase()}`;
+        if (!seenLearnerKeys.has(key)) {
+          seenLearnerKeys.add(key);
+          allLearners.push(l);
+        }
       }
 
       const learnerNameMap = new Map<string, string>();
       allLearners.forEach((l: any) => {
-        const name = String(l.name || l.fullName || l.studentName || l.learnerName || '').trim();
+        const name = String(
+          l.name ||
+          l.fullName ||
+          l.studentName ||
+          l.learnerName ||
+          l.otherNames ||
+          [l.firstName, l.lastName].filter(Boolean).join(' ') ||
+          ''
+        ).trim();
         const adms = [
           l.admissionNumber, l.admissionNo, l.admNo, l.admission_number, l.id, l.learnerId
         ].filter(Boolean);
@@ -3667,12 +3681,16 @@ export default function FirestoreSyncTab() {
             {cloudAssessmentMarks.length > 0 && (() => {
               // Build a lookup map from learners list: normalized adm -> learner name
               const learnerNameByAdm = new Map<string, string>();
-              cloudLearnersList.forEach((l: any) => {
+              const allLocalL = gatherAllLocalLearners();
+              const combinedLearnersForPreview = [...(cloudLearnersList || []), ...allLocalL];
+              combinedLearnersForPreview.forEach((l: any) => {
                 const rawAdm = String(l.admissionNumber || l.admission_number || l.admNo || l.admission_no || l.id || '').replace(/^learner-/i, '').trim();
                 if (!rawAdm) return;
-                const name = String(l.name || l.fullName || l.studentName || l.learnerName || [l.firstName, l.lastName].filter(Boolean).join(' ') || '').trim();
-                if (name) learnerNameByAdm.set(rawAdm.toLowerCase(), name);
-                learnerNameByAdm.set(`learner-${rawAdm}`.toLowerCase(), name);
+                const name = String(l.name || l.fullName || l.studentName || l.learnerName || l.otherNames || [l.firstName, l.lastName].filter(Boolean).join(' ') || '').trim();
+                if (name) {
+                  learnerNameByAdm.set(rawAdm.toLowerCase(), name);
+                  learnerNameByAdm.set(`learner-${rawAdm}`.toLowerCase(), name);
+                }
               });
 
               // Normalize each mark into { cleanAdm, learnerName, subject, score, maxScore, term }
@@ -3702,10 +3720,13 @@ export default function FirestoreSyncTab() {
                   }
                 }
 
-                // Resolve learner name from the learners directory
-                let learnerName = String(m.learner_name || m.learnerName || m.name || '').trim();
+                // Resolve learner name from the learners directory or mark record itself
+                let learnerName = String(m.learner_name || m.learnerName || m.studentName || m.name || '').trim();
                 if (!learnerName || learnerName.toLowerCase().startsWith('learner') || learnerName === cleanAdm) {
                   learnerName = learnerNameByAdm.get(cleanAdm.toLowerCase()) || learnerNameByAdm.get(`learner-${cleanAdm}`.toLowerCase()) || '';
+                }
+                if (!learnerName || learnerName.toLowerCase().startsWith('learner') || learnerName === cleanAdm) {
+                  learnerName = String(m.learnerName || m.studentName || m.name || '').trim();
                 }
                 if (!learnerName || learnerName.toLowerCase().startsWith('learner') || learnerName === cleanAdm) {
                   learnerName = '';
