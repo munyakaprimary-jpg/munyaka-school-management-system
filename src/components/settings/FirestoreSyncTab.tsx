@@ -3665,55 +3665,78 @@ export default function FirestoreSyncTab() {
             </Button>
 
             {cloudAssessmentMarks.length > 0 && (() => {
-              const knownSubjects = new Set([
-                'english', 'kiswahili', 'mathematic', 'mathematics', 'science', 'science & technology',
-                'social studies', 'agriculture', 'agriculture & nutrition', 'creative arts', 'creative',
-                'religious education', 'cre', 'ire', 'hre', 'arabic', 'french', 'german', 'mandarin',
-                'music', 'art & craft', 'physical education', 'pe', 'business', 'computer science'
-              ]);
-              const isSubj = (val: string) => {
-                if (!val) return false;
-                const lower = val.toLowerCase().trim();
-                if (lower.startsWith('learner') || lower.includes('mun-')) return false;
-                return Array.from(knownSubjects).some(s => lower.includes(s));
-              };
-              // Group marks by admissionNumber / learner
-              const groupedMap = new Map<string, { admNo: string; learnerName: string; term: string; subjects: { name: string; score: number; maxScore: number }[] }>();
+              // Build a lookup map from learners list: normalized adm -> learner name
+              const learnerNameByAdm = new Map<string, string>();
+              cloudLearnersList.forEach((l: any) => {
+                const rawAdm = String(l.admissionNumber || l.admission_number || l.admNo || l.admission_no || l.id || '').replace(/^learner-/i, '').trim();
+                if (!rawAdm) return;
+                const name = String(l.name || l.fullName || l.studentName || l.learnerName || [l.firstName, l.lastName].filter(Boolean).join(' ') || '').trim();
+                if (name) learnerNameByAdm.set(rawAdm.toLowerCase(), name);
+                learnerNameByAdm.set(`learner-${rawAdm}`.toLowerCase(), name);
+              });
+
+              // Normalize each mark into { cleanAdm, learnerName, subject, score, maxScore, term }
+              type NormMark = { cleanAdm: string; learnerName: string; subject: string; score: number; maxScore: number; term: string };
+              const normMarks: NormMark[] = [];
               cloudAssessmentMarks.forEach((m: any) => {
-                let adm = String(m.admission_number || m.admissionNumber || '').trim();
-                adm = adm.replace(/^learner-/i, '').trim();
-                if (!adm) return;
-                if (!groupedMap.has(adm)) {
-                  let lName = String(m.learner_name || m.learnerName || '').trim();
-                  if (!lName || lName.toLowerCase().startsWith('learner') || lName === adm || isSubj(lName)) {
-                    // Try lookup in learners list
-                    const found = cloudLearnersList.find((l: any) => {
-                      const lAdm = String(l.admissionNumber || l.admNo || l.admission_number || l.id || '').replace(/^learner-/i, '').trim();
-                      return lAdm.toLowerCase() === adm.toLowerCase();
-                    });
-                    if (found) {
-                      lName = String(found.name || found.fullName || found.studentName || found.learnerName || [found.firstName, found.lastName].filter(Boolean).join(' ') || '').trim();
-                    }
+                let cleanAdm = String(m.admission_number || m.admissionNumber || m.learner_id || '').trim();
+                cleanAdm = cleanAdm.replace(/^learner-/i, '').trim();
+                if (!cleanAdm) return;
+
+                // If cleanAdm looks like a subject name (not a learner id), try to recover the real adm from other fields
+                const lowerAdm = cleanAdm.toLowerCase();
+                const looksLikeSubject = [
+                  'english','kiswahili','mathematic','mathematics','science','social studies',
+                  'agriculture','creative arts','creative','religious education','cre','ire','hre',
+                  'arabic','french','german','mandarin','music','art & craft','physical education',
+                  'pe','business','computer science'
+                ].some(s => lowerAdm.includes(s));
+                if (looksLikeSubject) {
+                  // Try learning_area or other fields for the real adm
+                  const altAdm = String(m.learning_area || m.learningArea || m.admission_number || m.admissionNumber || '').trim().replace(/^learner-/i, '');
+                  if (altAdm && !looksLikeSubject) {
+                    cleanAdm = altAdm.trim();
+                  } else {
+                    // Cannot determine a learner id; skip rather than grouping by subject
+                    return;
                   }
-                  if (!lName || lName.toLowerCase().startsWith('learner') || lName === adm || isSubj(lName)) {
-                    lName = '';
-                  }
-                  groupedMap.set(adm, {
-                    admNo: adm,
-                    learnerName: lName,
-                    term: String(m.term || 'Term 3'),
-                    subjects: []
-                  });
                 }
-                const group = groupedMap.get(adm)!;
-                if (!group.learnerName && m.learner_name && !String(m.learner_name).toLowerCase().startsWith('learner')) {
-                  group.learnerName = String(m.learner_name);
+
+                // Resolve learner name from the learners directory
+                let learnerName = String(m.learner_name || m.learnerName || m.name || '').trim();
+                if (!learnerName || learnerName.toLowerCase().startsWith('learner') || learnerName === cleanAdm) {
+                  learnerName = learnerNameByAdm.get(cleanAdm.toLowerCase()) || learnerNameByAdm.get(`learner-${cleanAdm}`.toLowerCase()) || '';
                 }
-                const subjName = String(m.learning_area || m.learningArea || 'General').trim();
+                if (!learnerName || learnerName.toLowerCase().startsWith('learner') || learnerName === cleanAdm) {
+                  learnerName = '';
+                }
+
+                const subject = String(m.learning_area || m.learningArea || m.subject || 'General').trim();
                 const score = Number(m.score ?? m.marks ?? 0);
                 const maxScore = Number(m.max_score || m.maxScore || 100);
-                if (!group.subjects.some(s => s.name.toLowerCase() === subjName.toLowerCase())) {
-                  group.subjects.push({ name: subjName, score, maxScore });
+                const term = String(m.term || 'Term 3');
+
+                normMarks.push({ cleanAdm, learnerName, subject, score, maxScore, term });
+              });
+
+              // Group strictly by cleanAdm (learner key) — never by subject
+              const groupedMap = new Map<string, { admNo: string; learnerName: string; term: string; entries: { subject: string; score: number; maxScore: number }[] }>();
+              normMarks.forEach((nm) => {
+                if (!groupedMap.has(nm.cleanAdm)) {
+                  groupedMap.set(nm.cleanAdm, {
+                    admNo: nm.cleanAdm,
+                    learnerName: nm.learnerName,
+                    term: nm.term,
+                    entries: []
+                  });
+                }
+                const group = groupedMap.get(nm.cleanAdm)!;
+                if (!group.entries.some(e => e.subject.toLowerCase() === nm.subject.toLowerCase())) {
+                  group.entries.push({ subject: nm.subject, score: nm.score, maxScore: nm.maxScore });
+                }
+                // Keep the most recent non-empty term
+                if (nm.term && nm.term !== 'Term 3') {
+                  group.term = nm.term;
                 }
               });
               const groupedList = Array.from(groupedMap.values());
@@ -3721,7 +3744,7 @@ export default function FirestoreSyncTab() {
               return (
               <div className="mt-6 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
-                  <span>Synced Assessment Marks Preview ({cloudAssessmentMarks.length} mark records across {groupedList.length} learners)</span>
+                  <span>Synced Assessment Marks Preview ({normMarks.length} mark records across {groupedList.length} learners)</span>
                   <button
                     onClick={handleTestCloudTables}
                     className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
@@ -3746,9 +3769,9 @@ export default function FirestoreSyncTab() {
                           <TableCell className="p-2 font-medium text-slate-900">{g.learnerName ? g.learnerName : <span className="text-muted-foreground italic">—</span>}</TableCell>
                           <TableCell className="p-2 text-xs">
                             <div className="flex flex-wrap gap-1.5">
-                              {g.subjects.map((sub, sIdx) => (
-                                <span key={sIdx} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                  {sub.name}: <strong className="ml-1 font-semibold">{sub.score}/{sub.maxScore}</strong>
+                              {g.entries.map((e, eIdx) => (
+                                <span key={eIdx} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  {e.subject}: <strong className="ml-1 font-semibold">{e.score}/{e.maxScore}</strong>
                                 </span>
                               ))}
                             </div>
