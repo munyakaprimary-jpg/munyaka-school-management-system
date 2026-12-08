@@ -2375,21 +2375,45 @@ export default function FirestoreSyncTab() {
         return;
       }
 
-      const marksPayload = localMarks.map((m: any) => ({
-        learner_id: m.admissionNumber,
-        admission_number: m.admissionNumber,
-        learner_name: m.learnerName,
-        grade: m.grade,
-        stream: m.stream,
-        learning_area: m.learningArea,
-        score: m.score,
-        max_score: m.maxScore,
-        term: m.term,
-        academic_year: m.academicYear,
-        exam_type: m.examType,
-        remarks: m.remarks || '',
-        updated_at: new Date().toISOString()
-      }));
+      const marksPayload = localMarks.map((m: any) => {
+        let rawSubj = String(m.learningArea || m.learning_area || m.subject || 'General').trim();
+        let normalizedSubj = rawSubj;
+        const subL = rawSubj.toLowerCase();
+        if (subL.includes('creative') || subL.includes('arts') || subL.includes('art & craft')) {
+          normalizedSubj = 'Creative Arts';
+        } else if (subL.includes('religious') || subL.includes('cre') || subL.includes('ire') || subL.includes('hre') || subL.includes('religious education')) {
+          normalizedSubj = 'Religious Education (CRE/IRE/HRE)';
+        } else if (subL.includes('math')) {
+          normalizedSubj = 'Mathematics';
+        } else if (subL.includes('eng')) {
+          normalizedSubj = 'English';
+        } else if (subL.includes('kisw')) {
+          normalizedSubj = 'Kiswahili';
+        } else if (subL.includes('science') && subL.includes('tech')) {
+          normalizedSubj = 'Science & Technology';
+        } else if (subL.includes('social')) {
+          normalizedSubj = 'Social Studies';
+        } else if (subL.includes('agri') || subL.includes('nutrition')) {
+          normalizedSubj = 'Agriculture & Nutrition';
+        }
+
+        return {
+          learner_id: m.admissionNumber,
+          admission_number: m.admissionNumber,
+          learner_name: m.learnerName,
+          grade: m.grade,
+          stream: m.stream,
+          subject: normalizedSubj,
+          learning_area: normalizedSubj,
+          score: Number(m.score || 0),
+          max_score: Number(m.maxScore || 100),
+          term: m.term || 'Term 3',
+          academic_year: m.academicYear || '2026',
+          exam_type: m.examType || 'Formative Assessment',
+          remarks: m.remarks || '',
+          updated_at: new Date().toISOString()
+        };
+      });
 
       const batch = writeBatch(db);
       marksPayload.forEach((mark) => {
