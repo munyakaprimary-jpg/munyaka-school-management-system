@@ -573,8 +573,8 @@ const Assessments = () => {
   const activeGrade = historyMode ? historyGrade : grade;
 
   const targetKey = useMemo(() => {
-    return `${activeYear}_${activeTerm}_${activeGrade}_${subject}_${activeExamType}`;
-  }, [activeYear, activeTerm, activeGrade, subject, activeExamType]);
+    return `${activeYear}_${activeTerm}_${activeGrade}_AllSubjects_${activeExamType}`;
+  }, [activeYear, activeTerm, activeGrade, activeExamType]);
 
   // ============================================
   // FILTERED STUDENTS - ROBUST GRADE & STREAM MATCHER
@@ -640,6 +640,20 @@ const Assessments = () => {
           loadedData = { ...loadedData, ...parsedDirect };
         }
       }
+
+          // Also check direct key stored with specific subject
+          const specificTargetKey = `${activeYear}_${activeTerm}_${activeGrade}_${subject}_${activeExamType}`;
+          const directStoredSpecific = localStorage.getItem(specificTargetKey);
+          if (directStoredSpecific) {
+            try {
+              const parsedSpecific = JSON.parse(directStoredSpecific);
+              if (parsedSpecific && typeof parsedSpecific === "object") {
+                Object.entries(parsedSpecific).forEach(([sId, sMarks]) => {
+                  loadedData[sId] = { ...(loadedData[sId] || {}), ...(sMarks as any) };
+                });
+              }
+            } catch (e) {}
+          }
 
       // 3. Ensure ALL filtered students have entries (blank if no saved marks)
       const completeData: Record<string, Record<string, string>> = {};
@@ -709,6 +723,10 @@ const Assessments = () => {
           localStorage.setItem(targetKey, JSON.stringify(updated));
           notifyDataChanged(targetKey);
 
+          const specificTargetKey = `${activeYear}_${activeTerm}_${activeGrade}_${subj}_${activeExamType}`;
+          localStorage.setItem(specificTargetKey, JSON.stringify(updated));
+          notifyDataChanged(specificTargetKey);
+
           const existingMasterStr = localStorage.getItem("munyaka_assessment_scores");
           let masterObj: Record<string, any> = {};
           if (existingMasterStr) {
@@ -719,6 +737,7 @@ const Assessments = () => {
             }
           }
           masterObj[targetKey] = updated;
+          masterObj[specificTargetKey] = updated;
           localStorage.setItem("munyaka_assessment_scores", JSON.stringify(masterObj));
           notifyDataChanged("munyaka_assessment_scores");
 
