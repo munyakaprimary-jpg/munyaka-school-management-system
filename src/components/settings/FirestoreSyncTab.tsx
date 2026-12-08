@@ -3785,7 +3785,7 @@ export default function FirestoreSyncTab() {
                 const subLower = rawSubject.toLowerCase();
                 if (subLower.includes('creative') || subLower.includes('arts') || subLower.includes('art & craft')) {
                   subject = 'Creative Arts';
-                } else if (subLower.includes('religious') || subLower.includes('cre') || subLower.includes('ire') || subLower.includes('hre')) {
+                } else if (subLower.includes('religious') || subLower.includes('cre') || subLower.includes('ire') || subLower.includes('hre') || subLower.includes('religious education')) {
                   subject = 'Religious Education (CRE/IRE/HRE)';
                 } else if (subLower.includes('math')) {
                   subject = 'Mathematics';
