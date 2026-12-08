@@ -36,21 +36,57 @@ interface Learner {
 // Helper to safely load learners from all possible storage keys including munyaka_central_db and munyaka_master_state without data loss
 const getStoredLearnersList = (): Learner[] => {
   try {
+    // Gather set of archived/transferred learner IDs or admission numbers from munyaka_transferred_archive
+    const archivedIds = new Set<string>();
+    const archivedAdmNos = new Set<string>();
+    try {
+      const archiveRaw = localStorage.getItem('munyaka_transferred_archive');
+      if (archiveRaw) {
+        const parsedArchive = JSON.parse(archiveRaw);
+        if (Array.isArray(parsedArchive)) {
+          parsedArchive.forEach((r: any) => {
+            if (r.id) archivedIds.add(String(r.id).trim().toLowerCase());
+            if (r.admNo) archivedAdmNos.add(String(r.admNo).trim().toLowerCase());
+            if (r.admissionNumber) archivedAdmNos.add(String(r.admissionNumber).trim().toLowerCase());
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    const filterActiveList = (list: any[]): Learner[] => {
+      if (!Array.isArray(list)) return [];
+      return list.filter((l: any) => {
+        if (!l) return false;
+        const idStr = String(l.id || '').trim().toLowerCase();
+        const admStr = String(l.admNo || l.admissionNumber || '').trim().toLowerCase();
+        if (archivedIds.has(idStr) || (admStr && archivedAdmNos.has(admStr))) {
+          return false;
+        }
+        const st = String(l.status || '').toLowerCase();
+        if (st === 'transferred' || st === 'transferred_out' || st === 'archived' || l.archived) {
+          return false;
+        }
+        return true;
+      });
+    };
+
     // 1. Check munyaka_central_db (e.g. .learners or direct array)
     const centralDbRaw = localStorage.getItem('munyaka_central_db');
     if (centralDbRaw) {
       const parsedDb = JSON.parse(centralDbRaw);
-      if (Array.isArray(parsedDb) && parsedDb.length > 0) return parsedDb;
-      if (parsedDb && Array.isArray(parsedDb.learners) && parsedDb.learners.length > 0) return parsedDb.learners;
-      if (parsedDb && parsedDb.data && Array.isArray(parsedDb.data.learners) && parsedDb.data.learners.length > 0) return parsedDb.data.learners;
+      if (Array.isArray(parsedDb) && parsedDb.length > 0) return filterActiveList(parsedDb);
+      if (parsedDb && Array.isArray(parsedDb.learners) && parsedDb.learners.length > 0) return filterActiveList(parsedDb.learners);
+      if (parsedDb && parsedDb.data && Array.isArray(parsedDb.data.learners) && parsedDb.data.learners.length > 0) return filterActiveList(parsedDb.data.learners);
     }
 
     // 2. Check munyaka_master_state
     const masterStateRaw = localStorage.getItem('munyaka_master_state');
     if (masterStateRaw) {
       const parsedMaster = JSON.parse(masterStateRaw);
-      if (Array.isArray(parsedMaster.learners) && parsedMaster.learners.length > 0) return parsedMaster.learners;
-      if (Array.isArray(parsedMaster.students) && parsedMaster.students.length > 0) return parsedMaster.students;
+      if (Array.isArray(parsedMaster.learners) && parsedMaster.learners.length > 0) return filterActiveList(parsedMaster.learners);
+      if (Array.isArray(parsedMaster.students) && parsedMaster.students.length > 0) return filterActiveList(parsedMaster.students);
     }
 
     const keys = ['munyaka_learners', 'learners', 'school_students', 'munyaka_learners_directory', 'school_learners_data', 'munyaka_students'];
@@ -59,10 +95,10 @@ const getStoredLearnersList = (): Learner[] => {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.filter((l: any) => {
-            const st = String(l.status || '').toLowerCase();
-            return st !== 'transferred' && st !== 'transferred_out' && st !== 'archived' && !l.archived;
-          });
+          const filtered = filterActiveList(parsed);
+          if (filtered.length > 0 || parsed.length === 0) {
+            return filtered;
+          }
         }
       }
     }
