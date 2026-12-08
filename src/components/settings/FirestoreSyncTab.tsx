@@ -434,18 +434,45 @@ export default function FirestoreSyncTab() {
 
   const UNIFIED_STORAGE_KEY = 'munyaka_learners';
 
-  const getUnifiedLocalCount = (): number => {
-    try {
-      for (const k of [UNIFIED_STORAGE_KEY, 'munyaka_learners_v2', 'munyaka_learners_directory', 'learners', 'school_students']) {
-        const raw = localStorage.getItem(k);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed.length;
+  const gatherAllLocalLearners = (): any[] => {
+    const learnerStorageKeys = [
+      UNIFIED_STORAGE_KEY,
+      'munyaka_learners_v2',
+      'munyaka_learners_directory',
+      'learners',
+      'school_students',
+      'munyaka_students',
+      'students',
+    ];
+    const seen = new Set<string>();
+    const allLearners: any[] = [];
+  
+    for (const key of learnerStorageKeys) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          for (const item of parsed) {
+            if (!item) continue;
+            const adm = String(item.admissionNumber || item.admissionNo || item.admNo || item.admission_no || '').trim();
+            const id = String(item.id || '').trim();
+            const dedupeKey = adm ? `adm_${adm.toLowerCase()}` : (id && id.length > 3 ? `id_${id.toLowerCase()}` : `name_${String(item.fullName || item.name || '').toLowerCase()}`);
+            if (!seen.has(dedupeKey)) {
+              seen.add(dedupeKey);
+              allLearners.push(item);
+            }
           }
         }
-      }
-      return 0;
+      } catch {}
+    }
+    return allLearners;
+  };
+  
+  const getUnifiedLocalCount = (): number => {
+    try {
+      const learners = gatherAllLocalLearners();
+      return learners.length;
     } catch {
       return 0;
     }
@@ -474,22 +501,7 @@ export default function FirestoreSyncTab() {
     };
   }, []);
 
-  const localLearners = (() => {
-    try {
-      for (const k of [UNIFIED_STORAGE_KEY, 'munyaka_learners_v2', 'munyaka_learners_directory', 'learners', 'school_students']) {
-        const raw = localStorage.getItem(k);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed;
-          }
-        }
-      }
-      return [];
-    } catch {
-      return [];
-    }
-  })();
+  const localLearners = gatherAllLocalLearners();
 
   const localExamsList = (() => {
     try {
@@ -2672,70 +2684,63 @@ export default function FirestoreSyncTab() {
         await signInAnonymously(authInstance).catch(() => {});
       }
 
-      // Discover learners across all possible local sources & localStorage keys
-      let localRecords: any[] = [];
-      const keysToScan = ['munyaka_learners', 'munyaka_learners_v2', 'munyaka_learners_directory', 'learners', 'school_students', 'munyaka_students', 'students'];
-      for (const k of keysToScan) {
-        const raw = localStorage.getItem(k);
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              localRecords = parsed;
-              console.log(`Discovered ${parsed.length} learners from localStorage key: ${k}`);
-              break;
-            }
-          } catch {}
-        }
-      }
-      if (localRecords.length === 0) {
-        localRecords = HarmonizedLearnerService.getLearners() || [];
-        console.log(`Discovered ${localRecords.length} learners from HarmonizedLearnerService`);
-      }
+      // Gather ALL local learners across every storage key (no break-after-first)
+      const localRecords = gatherAllLocalLearners();
 
       if (localRecords.length === 0) {
-        // Also check if any other key in localStorage contains array of learners
-        for (let i = 0; i < localStorage.length; i++) {
-          const keyName = localStorage.key(i);
-          if (keyName && (keyName.includes('learner') || keyName.includes('student') || keyName.includes('munyaka'))) {
-            try {
-              const val = JSON.parse(localStorage.getItem(keyName) || '');
-              if (Array.isArray(val) && val.length > 0 && val[0] && (val[0].name || val[0].admissionNo || val[0].admission_number)) {
-                localRecords = val;
-                console.log(`Discovered ${val.length} learners from wildcard storage key: ${keyName}`);
-                break;
-              }
-            } catch {}
-          }
-        }
+        alert('No local learners found to sync.');
+        setIsSyncing(false);
+        return;
       }
 
       console.log(`Total local learners found to sync: ${localRecords.length}`);
 
-      // Push all local records to Firestore
-      const batch = writeBatch(db);
-      localRecords.forEach((record: any, idx: number) => {
-        const rawId = record.id || record.admissionNo || record.admission_number || record.admNo || `learner_${idx + 1}`;
-        const docId = String(rawId).startsWith('learner-') ? String(rawId) : `learner-${rawId}`;
-        const normalizedRecord = {
+      // Build unique document IDs for each learner based on admission number (primary) or id (fallback)
+      // This prevents document ID collisions that would overwrite records in Firestore
+      const seenDocIds = new Set<string>();
+      const normalizedRecords = localRecords.map((record: any, idx: number) => {
+        if (!record) return null;
+
+        const adm = String(record.admissionNumber || record.admission_number || record.admission_no || record.admissionNo || record.admNo || '').trim();
+        const rawId = String(record.id || '').trim();
+        const name = String(record.name || record.fullName || `${record.firstName || ''} ${record.lastName || ''}`).trim() || 'Learner';
+
+        let baseKey = adm || rawId || `learner_${idx + 1}`;
+        baseKey = baseKey.replace(/^learner-/i, '');
+
+        let docId = `learner-${baseKey}`;
+        let counter = 1;
+        while (seenDocIds.has(docId)) {
+          docId = `learner-${baseKey}_${counter}`;
+          counter++;
+        }
+        seenDocIds.add(docId);
+
+        return {
           ...record,
           id: docId,
-          admission_number: String(record.admissionNumber || record.admission_number || record.admission_no || record.admissionNo || record.admNo || docId).trim(),
-          name: String(record.name || `${record.firstName || ''} ${record.lastName || ''}`).trim() || 'Learner',
+          admission_number: adm || docId,
+          name,
           grade: String(record.grade || record.gradeLevel || 'Grade 1').trim(),
           stream: String(record.stream || '').trim(),
           parent_phone: String(record.parentPhone || record.guardianPhone || record.parent_phone || record.phone || '').trim(),
           updated_at: new Date().toISOString()
         };
-        const docRef = doc(db, "learners", docId);
-        batch.set(docRef, normalizedRecord, { merge: true });
+      }).filter(Boolean);
+
+      // Push all normalized local records to Firestore with unique document IDs
+      const batch = writeBatch(db);
+      normalizedRecords.forEach((record: any) => {
+        const docRef = doc(db, "learners", record.id);
+        batch.set(docRef, record, { merge: true });
       });
 
       await batch.commit();
 
-      // Save standardized list back to local storage
-      localStorage.setItem('munyaka_learners_v2', JSON.stringify(localRecords));
-      localStorage.setItem('munyaka_learners', JSON.stringify(localRecords));
+      // Save standardized list back to local storage so all keys stay consistent
+      localStorage.setItem('munyaka_learners_v2', JSON.stringify(normalizedRecords));
+      localStorage.setItem('munyaka_learners', JSON.stringify(normalizedRecords));
+      localStorage.setItem('munyaka_learners_directory', JSON.stringify(normalizedRecords));
 
       // Fetch updated clean snapshot back from Cloud
       const snapshot = await getDocs(collection(db, "learners"));
@@ -2768,23 +2773,8 @@ export default function FirestoreSyncTab() {
         await signInAnonymously(authInstance).catch(() => {});
       }
 
-      const keysToTry = ['munyaka_learners', 'munyaka_learners_v2', 'munyaka_learners_directory', 'learners', 'school_students'];
-      let localLearnersList: any[] = [];
-      for (const k of keysToTry) {
-        const raw = localStorage.getItem(k);
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              localLearnersList = parsed;
-              break;
-            }
-          } catch {}
-        }
-      }
-      if (localLearnersList.length === 0) {
-        localLearnersList = HarmonizedLearnerService.getLearners() || [];
-      }
+      // Gather ALL local learners across every storage key (no break-after-first)
+      const localLearnersList = gatherAllLocalLearners();
 
       if (localLearnersList.length === 0) {
         alert('No local learners found to sync.');
@@ -2792,23 +2782,34 @@ export default function FirestoreSyncTab() {
         return;
       }
 
-      // Standardize helper
-      const standardizeLearnerId = (rawId: any) => {
-        const strId = String(rawId || '').trim();
-        if (!strId) return `learner-${Date.now()}`;
-        return strId.startsWith('learner-') ? strId : `learner-${strId}`;
-      };
-
-      // Normalize local records IDs in place and save back to storage
-      localLearnersList = localLearnersList.map((l: any, idx: number) => {
+      // Build a unique document ID for each learner based on admission number (primary) or id (fallback)
+      // This prevents document ID collisions that would overwrite records in Firestore
+      const seenDocIds = new Set<string>();
+      const normalizedLearners = localLearnersList.map((l: any, idx: number) => {
         if (!l) return null;
-        const rawKey = l.id || l.admissionNumber || l.admission_number || l.admission_no || l.admissionNo || `learner_${idx + 1}`;
-        const standardizedId = standardizeLearnerId(rawKey);
+
+        const adm = String(l.admissionNumber || l.admission_number || l.admission_no || l.admissionNo || l.admNo || '').trim();
+        const rawId = String(l.id || '').trim();
+        const name = String(l.name || l.fullName || `${l.firstName || ''} ${l.lastName || ''}`).trim() || 'Learner';
+
+        // Prefer admission number as the unique key; fall back to id; then to a generated key
+        let baseKey = adm || rawId || `learner_${idx + 1}`;
+        baseKey = baseKey.replace(/^learner-/i, '');
+
+        // Ensure uniqueness: if this docId was already used, append a suffix
+        let docId = `learner-${baseKey}`;
+        let counter = 1;
+        while (seenDocIds.has(docId)) {
+          docId = `learner-${baseKey}_${counter}`;
+          counter++;
+        }
+        seenDocIds.add(docId);
+
         return {
           ...l,
-          id: standardizedId,
-          admission_number: String(l.admissionNumber || l.admission_number || l.admission_no || l.admissionNo || l.admNo || standardizedId).trim(),
-          name: String(l.name || `${l.firstName || ''} ${l.lastName || ''}`).trim() || 'Learner',
+          id: docId,
+          admission_number: adm || docId,
+          name,
           grade: String(l.grade || l.gradeLevel || 'Grade 1').trim(),
           stream: String(l.stream || '').trim(),
           gender: String(l.gender || 'Unknown').trim(),
@@ -2817,12 +2818,14 @@ export default function FirestoreSyncTab() {
         };
       }).filter(Boolean);
 
-      localStorage.setItem('munyaka_learners', JSON.stringify(localLearnersList));
-      localStorage.setItem('munyaka_learners_v2', JSON.stringify(localLearnersList));
+      // Persist the normalized, de-duplicated list back to local storage so all keys stay consistent
+      localStorage.setItem('munyaka_learners', JSON.stringify(normalizedLearners));
+      localStorage.setItem('munyaka_learners_v2', JSON.stringify(normalizedLearners));
+      localStorage.setItem('munyaka_learners_directory', JSON.stringify(normalizedLearners));
 
-      // Push active standardized local records to Firestore
+      // Push all normalized local records to Firestore with unique document IDs
       const batch = writeBatch(db);
-      localLearnersList.forEach((learner: any) => {
+      normalizedLearners.forEach((learner: any) => {
         const docRef = doc(db, "learners", learner.id);
         batch.set(docRef, learner, { merge: true });
       });
@@ -2831,13 +2834,14 @@ export default function FirestoreSyncTab() {
 
       setLastSynced(new Date());
 
+      // Refresh cloud count and list from Firestore (no artificial limits or filters)
       const snapshot = await getDocs(collection(db, "learners"));
       setCloudLearnersCount(snapshot.size);
       setCloudLearnersList(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
       setCloudCount(snapshot.size);
 
-      alert(`Successfully synced ${localLearnersList.length} learners to Firestore!`);
-      showSuccess(`Successfully synced ${localLearnersList.length} learners to Firestore!`);
+      alert(`Successfully synced ${normalizedLearners.length} learners to Firestore!`);
+      showSuccess(`Successfully synced ${normalizedLearners.length} learners to Firestore!`);
 
       window.dispatchEvent(new Event('learners_updated'));
       handleTestCloudTables().catch(console.error);
@@ -3661,6 +3665,18 @@ export default function FirestoreSyncTab() {
             </Button>
 
             {cloudAssessmentMarks.length > 0 && (() => {
+              const knownSubjects = new Set([
+                'english', 'kiswahili', 'mathematic', 'mathematics', 'science', 'science & technology',
+                'social studies', 'agriculture', 'agriculture & nutrition', 'creative arts', 'creative',
+                'religious education', 'cre', 'ire', 'hre', 'arabic', 'french', 'german', 'mandarin',
+                'music', 'art & craft', 'physical education', 'pe', 'business', 'computer science'
+              ]);
+              const isSubj = (val: string) => {
+                if (!val) return false;
+                const lower = val.toLowerCase().trim();
+                if (lower.startsWith('learner') || lower.includes('mun-')) return false;
+                return Array.from(knownSubjects).some(s => lower.includes(s));
+              };
               // Group marks by admissionNumber / learner
               const groupedMap = new Map<string, { admNo: string; learnerName: string; term: string; subjects: { name: string; score: number; maxScore: number }[] }>();
               cloudAssessmentMarks.forEach((m: any) => {
