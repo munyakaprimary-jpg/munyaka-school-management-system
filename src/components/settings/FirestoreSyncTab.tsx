@@ -81,56 +81,62 @@ export default function FirestoreSyncTab() {
   const [allModulesStatusMessage, setAllModulesStatusMessage] = useState('');
   const [lastSyncInfo, setLastSyncInfo] = useState<{ count: number; time: string } | null>(null);
 
-  const handleSyncAllModulesToFirestore = async () => {
+  const handleClearAllCloudModules = async () => {
+    if (!confirm("⚠️ Are you sure you want to delete ALL cloud records across ALL modules from Firestore? This will clear library, science lab, fees, students, staff, assessment marks, and all synced collections.")) return;
     setIsSyncingAllModules(true);
-    setAllModulesStatusMessage('Reading offline local storage modules...');
-
-    const modules = [
-      { key: 'munyaka_library_inventory', collection: 'library' },
-      { key: 'munyaka_science_lab_inventory', collection: 'science_lab' },
-      { key: 'munyaka_fees_finance', collection: 'finance' },
-      { key: 'munyaka_students', collection: 'students' },
-      { key: 'munyaka_staff', collection: 'staff' },
-    ];
-
-    let totalRecordsSynced = 0;
-
+    setAllModulesStatusMessage('Clearing all cloud collections from Firestore...');
     try {
-      for (const mod of modules) {
-        setAllModulesStatusMessage(`Pushing ${mod.collection.toUpperCase()} records to Firestore...`);
-        const rawData = localStorage.getItem(mod.key);
+      const { collection, getDocs, deleteDoc, doc } = await import('firebase/firestore');
+      const collectionsToClear = [
+        'library',
+        'library_records',
+        'science_lab',
+        'finance',
+        'fees',
+        'students',
+        'learners',
+        'staff',
+        'marks',
+        'assessment_marks',
+        'report_cards',
+        'events_notices',
+        'timetables',
+        'exam_types',
+        'communications',
+        'learning_areas',
+        'store',
+        'ict_lab',
+        'users',
+        'games'
+      ];
 
-        if (rawData) {
-          const parsed = JSON.parse(rawData);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            const batch = writeBatch(db);
-
-            parsed.forEach((item: any, idx: number) => {
-              const documentId = item.id || item.admNo || `doc_${idx}_${Date.now()}`;
-              const docRef = doc(db, mod.collection, String(documentId));
-              batch.set(docRef, {
-                ...item,
-                syncedAt: new Date().toISOString(),
-                source: 'Cloud DB Sync',
-              }, { merge: true });
-              totalRecordsSynced++;
-            });
-
-            await batch.commit();
+      let totalDeleted = 0;
+      for (const colName of collectionsToClear) {
+        try {
+          const snap = await getDocs(collection(db, colName));
+          for (const d of snap.docs) {
+            await deleteDoc(doc(db, colName, d.id));
+            totalDeleted++;
           }
-        }
+        } catch {}
+
+        try {
+          const subSnap = await getDocs(collection(db, 'schools', 'munyaka-primary-js', colName));
+          for (const d of subSnap.docs) {
+            await deleteDoc(doc(db, 'schools', 'munyaka-primary-js', colName, d.id));
+            totalDeleted++;
+          }
+        } catch {}
       }
 
-      setLastSyncInfo({
-        count: totalRecordsSynced,
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      });
-      setAllModulesStatusMessage(`Sync complete! ${totalRecordsSynced} records pushed to Firestore.`);
-      showSuccess(`Successfully synchronized ${totalRecordsSynced} records across all modules to Firestore!`);
-    } catch (err: any) {
-      console.error('Firestore sync error:', err);
-      setAllModulesStatusMessage('Sync failed. Please check internet connectivity or Firestore rules.');
-      showError('Firestore universal batch sync failed');
+      showSuccess(`Successfully cleared ${totalDeleted} total cloud records across all modules!`);
+      setAllModulesStatusMessage(`Cleared ${totalDeleted} records from Firestore.`);
+      setLastSyncInfo(null);
+      handleTestCloudTables();
+    } catch (e: any) {
+      console.error('Error clearing all cloud modules:', e);
+      showError('Failed to clear all cloud modules: ' + e.message);
+      setAllModulesStatusMessage('Clear all modules failed.');
     } finally {
       setIsSyncingAllModules(false);
     }
@@ -3126,28 +3132,46 @@ export default function FirestoreSyncTab() {
               )}
             </div>
 
-            <Button
-              onClick={handleSyncAllModulesToFirestore}
-              disabled={isSyncingAllModules}
-              className={`w-full sm:w-auto px-6 py-3 rounded-xl font-bold text-sm text-white transition-all shadow-md flex items-center justify-center space-x-2 ${
-                isSyncingAllModules ? 'bg-gray-400 cursor-not-allowed' : 'bg-emerald-600 hover:bg-emerald-700 active:scale-95'
-              }`}
-            >
-              {isSyncingAllModules ? (
-                <>
-                  <svg className="animate-spin h-4 w-4 text-white mr-2" viewBox="0 0 24 24" fill="none">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                  </svg>
-                  <span>Syncing All Modules...</span>
-                </>
-              ) : (
-                <>
-                  <span className="mr-1">🔥</span>
-                  <span>Sync All Modules to Firestore</span>
-                </>
-              )}
-            </Button>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                onClick={handleSyncAllModulesToFirestore}
+                disabled={isSyncingAllModules}
+                className={`flex-1 sm:flex-initial px-6 py-3 rounded-xl font-bold text-sm text-white transition-all shadow-md flex items-center justify-center space-x-2 ${
+                  isSyncingAllModules ? 'bg-gray-400 cursor-not-allowed' : 'bg-emerald-600 hover:bg-emerald-700 active:scale-95'
+                }`}
+              >
+                {isSyncingAllModules ? (
+                  <>
+                    <svg className="animate-spin h-4 w-4 text-white mr-2" viewBox="0 0 24 24" fill="none">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                    </svg>
+                    <span>Syncing All Modules...</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="mr-1">🔥</span>
+                    <span>Sync All Modules to Firestore</span>
+                  </>
+                )}
+              </Button>
+
+              <Button
+                onClick={handleClearAllCloudModules}
+                disabled={isSyncingAllModules}
+                variant="destructive"
+                className="flex-1 sm:flex-initial px-6 py-3 rounded-xl font-bold text-sm text-white transition-all shadow-md flex items-center justify-center space-x-2 bg-red-600 hover:bg-red-700 active:scale-95"
+              >
+                {isSyncingAllModules ? (
+                  <span>Processing...</span>
+                ) : (
+                  <>
+                    <span className="mr-1">🗑️</span>
+                    <span>Clear All Cloud Modules</span>
+                  </>
+                )}
+              </Button>
+            </div>
 
             {allModulesStatusMessage && (
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700">
