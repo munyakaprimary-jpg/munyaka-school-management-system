@@ -160,7 +160,7 @@ export default function FirestoreSyncTab() {
   });
 
   const handleClearCloudLibrary = async () => {
-    if (!confirm("Are you sure you want to delete all cloud library records from Firestore? This will remove stale or leftover test records.")) return;
+    if (!confirm(`Are you sure you want to delete all ${validCloudLibraryList.length} cloud library records from Firestore?`)) return;
     try {
       const { collection, getDocs, deleteDoc, doc } = await import('firebase/firestore');
       const snap = await getDocs(collection(db, 'library_records'));
@@ -170,10 +170,32 @@ export default function FirestoreSyncTab() {
         deleted++;
       }
       showSuccess(`Successfully cleared ${deleted} library record(s) from Firestore.`);
+      setCloudLibraryList([]);
+      setCloudLibraryCount(0);
       handleTestCloudTables();
     } catch (e: any) {
       console.error("Error clearing cloud library records:", e);
       showError("Failed to clear cloud library records: " + e.message);
+    }
+  };
+
+  const handleClearCloudCollection = async (collectionName: string, displayName: string, count: number, resetListFn?: () => void, resetCountFn?: (n: number) => void) => {
+    if (!confirm(`Are you sure you want to delete all ${count} cloud ${displayName} records from Firestore?`)) return;
+    try {
+      const { collection, getDocs, deleteDoc, doc } = await import('firebase/firestore');
+      const snap = await getDocs(collection(db, collectionName));
+      let deleted = 0;
+      for (const d of snap.docs) {
+        await deleteDoc(doc(db, collectionName, d.id));
+        deleted++;
+      }
+      showSuccess(`Successfully cleared ${deleted} ${displayName} record(s) from Firestore.`);
+      if (resetListFn) resetListFn();
+      if (resetCountFn) resetCountFn(0);
+      handleTestCloudTables();
+    } catch (e: any) {
+      console.error(`Error clearing cloud ${displayName}:`, e);
+      showError(`Failed to clear cloud ${displayName}: ` + e.message);
     }
   };
 
@@ -3445,12 +3467,21 @@ export default function FirestoreSyncTab() {
               <div className="mt-6 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Fees &amp; Finance Preview ({cloudFeesList.length})</span>
-                  <button
-                    onClick={handleTestCloudTables}
-                    className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
-                  >
-                    <RefreshCw size={12} /> Refresh Fees
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => handleClearCloudCollection('fees', 'Fees', cloudFeesCount, () => setCloudFeesList([]), setCloudFeesCount)}
+                      disabled={cloudFeesCount === 0}
+                      className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
+                    >
+                      Clear Cloud Fees
+                    </button>
+                    <button
+                      onClick={handleTestCloudTables}
+                      className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
+                    >
+                      <RefreshCw size={12} /> Refresh Fees
+                    </button>
+                  </div>
                 </h4>
                 <div className="w-full overflow-x-auto min-w-0 scrollbar-thin max-h-60 border border-border rounded-lg">
                   <Table className="w-full text-left border-collapse min-w-[600px]">
@@ -4052,8 +4083,9 @@ export default function FirestoreSyncTab() {
                   <span>Synced Library &amp; E-Resources Preview ({validCloudLibraryList.length} books / {cloudLibraryList.length} total records)</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={handleClearCloudLibrary}
-                      className="text-xs bg-red-600 hover:bg-red-700 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
+                      onClick={() => handleClearCloudCollection('library_records', 'Library', cloudLibraryCount, () => setCloudLibraryList([]), setCloudLibraryCount)}
+                      disabled={cloudLibraryCount === 0}
+                      className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
                     >
                       Clear Cloud Library
                     </button>
@@ -4127,12 +4159,21 @@ export default function FirestoreSyncTab() {
               <div className="mt-6 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Staff Registry Preview ({cloudStaffList.length})</span>
-                  <button
-                    onClick={handleTestCloudTables}
-                    className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
-                  >
-                    <RefreshCw size={12} /> Refresh Staff
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => handleClearCloudCollection('staff', 'Staff Registry', cloudStaffCount, () => setCloudStaffList([]), setCloudStaffCount)}
+                      disabled={cloudStaffCount === 0}
+                      className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
+                    >
+                      Clear Cloud Staff
+                    </button>
+                    <button
+                      onClick={handleTestCloudTables}
+                      className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
+                    >
+                      <RefreshCw size={12} /> Refresh Staff
+                    </button>
+                  </div>
                 </h4>
                 <div className="max-h-60 overflow-y-auto border border-border rounded-lg">
                   <Table>
@@ -4188,12 +4229,21 @@ export default function FirestoreSyncTab() {
               <div className="mt-6 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Report Cards Preview ({cloudReportCardsList.length})</span>
-                  <button
-                    onClick={handleTestCloudTables}
-                    className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
-                  >
-                    <RefreshCw size={12} /> Refresh Report Cards
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => handleClearCloudCollection('report_cards', 'Report Cards', cloudReportCardsCount, () => setCloudReportCardsList([]), setCloudReportCardsCount)}
+                      disabled={cloudReportCardsCount === 0}
+                      className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
+                    >
+                      Clear Cloud Report Cards
+                    </button>
+                    <button
+                      onClick={handleTestCloudTables}
+                      className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
+                    >
+                      <RefreshCw size={12} /> Refresh Report Cards
+                    </button>
+                  </div>
                 </h4>
                 <div className="max-h-60 overflow-y-auto border border-border rounded-lg">
                   <Table>
@@ -4255,12 +4305,21 @@ export default function FirestoreSyncTab() {
               <div className="mt-6 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Events &amp; Notices Preview ({cloudEventsNoticesList.length})</span>
-                  <button
-                    onClick={handleTestCloudTables}
-                    className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
-                  >
-                    <RefreshCw size={12} /> Refresh Events &amp; Notices
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => handleClearCloudCollection('events_notices', 'Events & Notices', cloudEventsNoticesCount, () => setCloudEventsNoticesList([]), setCloudEventsNoticesCount)}
+                      disabled={cloudEventsNoticesCount === 0}
+                      className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
+                    >
+                      Clear Cloud Events & Notices
+                    </button>
+                    <button
+                      onClick={handleTestCloudTables}
+                      className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
+                    >
+                      <RefreshCw size={12} /> Refresh Events &amp; Notices
+                    </button>
+                  </div>
                 </h4>
                 <div className="max-h-60 overflow-y-auto border border-border rounded-lg">
                   <Table>
@@ -4389,12 +4448,21 @@ export default function FirestoreSyncTab() {
               <div className="mt-6 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Exam Types Preview ({cloudExamTypesList.length})</span>
-                  <button
-                    onClick={handleTestCloudTables}
-                    className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
-                  >
-                    <RefreshCw size={12} /> Refresh Exam Types
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => handleClearCloudCollection('exam_types', 'Exam Types', cloudExamTypesCount, () => setCloudExamTypesList([]), setCloudExamTypesCount)}
+                      disabled={cloudExamTypesCount === 0}
+                      className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
+                    >
+                      Clear Cloud Exam Types
+                    </button>
+                    <button
+                      onClick={handleTestCloudTables}
+                      className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
+                    >
+                      <RefreshCw size={12} /> Refresh Exam Types
+                    </button>
+                  </div>
                 </h4>
                 <div className="max-h-60 overflow-y-auto border border-border rounded-lg">
                   <Table>
@@ -4458,12 +4526,21 @@ export default function FirestoreSyncTab() {
               <div className="mt-6 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Communication Preview ({cloudCommunicationList.length})</span>
-                  <button
-                    onClick={handleTestCloudTables}
-                    className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
-                  >
-                    <RefreshCw size={12} /> Refresh Communications
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => handleClearCloudCollection('communications', 'Communications', cloudCommunicationCount, () => setCloudCommunicationList([]), setCloudCommunicationCount)}
+                      disabled={cloudCommunicationCount === 0}
+                      className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
+                    >
+                      Clear Cloud Communications
+                    </button>
+                    <button
+                      onClick={handleTestCloudTables}
+                      className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
+                    >
+                      <RefreshCw size={12} /> Refresh Communications
+                    </button>
+                  </div>
                 </h4>
                 <div className="max-h-60 overflow-y-auto border border-border rounded-lg">
                   <Table>
