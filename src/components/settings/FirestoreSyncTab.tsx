@@ -3811,15 +3811,33 @@ export default function FirestoreSyncTab() {
                   return;
                 }
 
-                // Resolve learner name from the learners directory or mark record itself
-                let learnerName = String(m.learner_name || m.learnerName || m.studentName || m.name || '').trim();
-                if (!learnerName || learnerName.toLowerCase().startsWith('learner') || learnerName === cleanAdm) {
-                  learnerName = learnerNameByAdm.get(cleanAdm.toLowerCase()) || learnerNameByAdm.get(`learner-${cleanAdm}`.toLowerCase()) || '';
+                // Resolve learner name strictly prioritizing learners directory (learnerNameByAdm) by normalized cleanAdm
+                const lookupKey = cleanAdm.toLowerCase();
+                let learnerName = learnerNameByAdm.get(lookupKey) || learnerNameByAdm.get(`mun-${lookupKey}`.toLowerCase()) || learnerNameByAdm.get(`learner-${lookupKey}`.toLowerCase()) || '';
+
+                if (!learnerName) {
+                  const rawName = String(m.learner_name || m.learnerName || m.studentName || m.name || '').trim();
+                  const isRawNameSubject = [
+                    'english','kiswahili','mathematic','mathematics','science','social studies',
+                    'agriculture','creative arts','creative','religious education','cre','ire','hre',
+                    'arabic','french','german','mandarin','music','art & craft','physical education',
+                    'pe','business','computer science'
+                  ].some(s => rawName.toLowerCase().includes(s));
+
+                  if (!isRawNameSubject && rawName && !rawName.toLowerCase().startsWith('learner') && rawName !== cleanAdm) {
+                    learnerName = rawName;
+                  }
                 }
-                if (!learnerName || learnerName.toLowerCase().startsWith('learner') || learnerName === cleanAdm) {
-                  learnerName = String(m.learnerName || m.studentName || m.name || '').trim();
-                }
-                if (!learnerName || learnerName.toLowerCase().startsWith('learner') || learnerName === cleanAdm) {
+
+                // Final guard: never allow subject names to be used as learner name
+                const isLearnerNameASubject = [
+                  'english','kiswahili','mathematic','mathematics','science','social studies',
+                  'agriculture','creative arts','creative','religious education','cre','ire','hre',
+                  'arabic','french','german','mandarin','music','art & craft','physical education',
+                  'pe','business','computer science'
+                ].some(s => learnerName.toLowerCase().includes(s));
+
+                if (isLearnerNameASubject) {
                   learnerName = '';
                 }
 
