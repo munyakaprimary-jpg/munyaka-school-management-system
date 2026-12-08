@@ -36,6 +36,26 @@ export const normalizeLearnerRecord = (l: any) => {
 export const mergeStoredLearners = (): any[] => {
   const mergedMap = new Map<string, any>();
 
+  // Gather set of archived/transferred learner IDs or admission numbers from munyaka_transferred_archive
+  const archivedIds = new Set<string>();
+  const archivedAdmNos = new Set<string>();
+  try {
+    const archiveRaw = localStorage.getItem('munyaka_transferred_archive');
+    if (archiveRaw) {
+      const parsedArchive = JSON.parse(archiveRaw);
+      if (Array.isArray(parsedArchive)) {
+        parsedArchive.forEach((r: any) => {
+          if (r.id) archivedIds.add(String(r.id).trim().toLowerCase());
+          if (r.admNo) archivedAdmNos.add(String(r.admNo).trim().toLowerCase());
+          if (r.admissionNumber) archivedAdmNos.add(String(r.admissionNumber).trim().toLowerCase());
+          if (r.fullName) archivedAdmNos.add(`name_${String(r.fullName).trim().toLowerCase()}`);
+        });
+      }
+    }
+  } catch {
+    // ignore
+  }
+
   for (const key of LEARNER_STORAGE_KEYS) {
     try {
       const raw = localStorage.getItem(key);
@@ -56,13 +76,26 @@ export const mergeStoredLearners = (): any[] => {
         const normalized = normalizeLearnerRecord(item);
         if (!normalized) continue;
 
-        // Create a robust uniqueness key (AdmissionNo first, then ID, then AssessmentNo, then Name)
-        const adm = normalized.admissionNo;
-        const assess = normalized.assessmentNo;
-        const lid = normalized.id;
-        const nameKey = normalized.fullName.toLowerCase();
+        // Check if learner is in transferred archive or has transferred status
+        const lid = String(normalized.id || '').trim().toLowerCase();
+        const adm = String(normalized.admissionNo || normalized.admissionNumber || normalized.admNo || '').trim().toLowerCase();
+        const nameKey = `name_${normalized.fullName.toLowerCase()}`;
+        const st = String(normalized.status || normalized.enrollmentStatus || '').toLowerCase();
 
-        const uniqueKey = adm ? `adm_${adm}` : (assess ? `assess_${assess}` : (lid && lid.length > 3 ? `id_${lid}` : `name_${nameKey}`));
+        if (
+          archivedIds.has(lid) ||
+          (adm && archivedAdmNos.has(adm)) ||
+          archivedAdmNos.has(nameKey) ||
+          st === 'transferred' ||
+          st === 'transferred_out' ||
+          st === 'archived' ||
+          normalized.archived
+        ) {
+          continue; // Skip transferred/archived learners entirely from the active merge list
+        }
+
+        // Create a robust uniqueness key (AdmissionNo first, then ID, then AssessmentNo, then Name)
+        const uniqueKey = adm ? `adm_${adm}` : (normalized.assessmentNo ? `assess_${normalized.assessmentNo}` : (lid && lid.length > 3 ? `id_${lid}` : nameKey));
 
         // If we already have this record, merge properties (keeping non-empty fields)
         if (mergedMap.has(uniqueKey)) {
