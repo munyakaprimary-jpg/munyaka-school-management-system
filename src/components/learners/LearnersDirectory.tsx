@@ -53,13 +53,16 @@ const getStoredLearnersList = (): Learner[] => {
       if (Array.isArray(parsedMaster.students) && parsedMaster.students.length > 0) return parsedMaster.students;
     }
 
-    const keys = ['munyaka_learners', 'learners', 'school_students', 'munyaka_learners_directory'];
+    const keys = ['munyaka_learners', 'learners', 'school_students', 'munyaka_learners_directory', 'school_learners_data', 'munyaka_students'];
     for (const key of keys) {
       const saved = localStorage.getItem(key);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
+          return parsed.filter((l: any) => {
+            const st = String(l.status || '').toLowerCase();
+            return st !== 'transferred' && st !== 'transferred_out' && st !== 'archived' && !l.archived;
+          });
         }
       }
     }
