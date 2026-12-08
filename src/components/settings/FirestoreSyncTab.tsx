@@ -3693,6 +3693,18 @@ export default function FirestoreSyncTab() {
                 }
               });
 
+              // Filter out orphaned / unregistered mark IDs (e.g. MUN-8663-2026, MUN-9068-2026) that are not in learnerNameByAdm
+              const registeredAdmSet = new Set(Array.from(learnerNameByAdm.keys()).map(k => k.replace(/^learner-/i, '').trim().toLowerCase()));
+
+              // Detect unregistered mark IDs in cloud data for auditing & warning
+              const unregisteredMarkIds = new Set<string>();
+              cloudAssessmentMarks.forEach((m: any) => {
+                let cleanAdm = String(m.admission_number || m.admissionNumber || m.learner_id || '').trim().replace(/^learner-/i, '').toLowerCase();
+                if (cleanAdm && registeredAdmSet.size > 0 && !registeredAdmSet.has(cleanAdm)) {
+                  unregisteredMarkIds.add(cleanAdm);
+                }
+              });
+
               // Normalize each mark into { cleanAdm, learnerName, subject, score, maxScore, term }
               type NormMark = { cleanAdm: string; learnerName: string; subject: string; score: number; maxScore: number; term: string };
               const normMarks: NormMark[] = [];
@@ -3700,6 +3712,12 @@ export default function FirestoreSyncTab() {
                 let cleanAdm = String(m.admission_number || m.admissionNumber || m.learner_id || '').trim();
                 cleanAdm = cleanAdm.replace(/^learner-/i, '').trim();
                 if (!cleanAdm) return;
+
+                // Check against registered learners (if any learners exist, drop unregistered ones)
+                const checkKey = cleanAdm.toLowerCase();
+                if (registeredAdmSet.size > 0 && !registeredAdmSet.has(checkKey) && !registeredAdmSet.has(`mun-${checkKey}`)) {
+                  return; // Skip unregistered / orphaned mark IDs
+                }
 
                 // If cleanAdm looks like a subject name (not a learner id), try to recover the real adm from other fields
                 const lowerAdm = cleanAdm.toLowerCase();
@@ -3765,13 +3783,20 @@ export default function FirestoreSyncTab() {
               return (
               <div className="mt-6 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
-                  <span>Synced Assessment Marks Preview ({normMarks.length} mark records across {groupedList.length} learners)</span>
-                  <button
-                    onClick={handleTestCloudTables}
-                    className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
-                  >
-                    <RefreshCw size={12} /> Refresh Marks
-                  </button>
+                  <span>Synced Assessment Marks Preview ({normMarks.length} valid mark records across {groupedList.length} registered learners)</span>
+                  <div className="flex items-center gap-2">
+                    {unregisteredMarkIds.size > 0 && (
+                      <span className="text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">
+                        {unregisteredMarkIds.size} orphaned ID(s) filtered out ({Array.from(unregisteredMarkIds).join(', ')})
+                      </span>
+                    )}
+                    <button
+                      onClick={handleTestCloudTables}
+                      className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
+                    >
+                      <RefreshCw size={12} /> Refresh Marks
+                    </button>
+                  </div>
                 </h4>
                 <div className="max-h-60 overflow-y-auto border border-border rounded-lg">
                   <Table>
