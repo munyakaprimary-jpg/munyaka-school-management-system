@@ -76,14 +76,15 @@ export default function FirestoreSyncTab() {
     }
   };
 
-  // CloudDBSyncCard state
+  // CloudDBSyncCard state - Independent Loading States
   const [isSyncingAllModules, setIsSyncingAllModules] = useState(false);
-  const [allModulesStatusMessage, setAllModulesStatusMessage] = useState('');
+  const [isClearingAllCloudModules, setIsClearingAllCloudModules] = useState(false);
+  const [allModulesStatusMessage, setAllModulesStatusMessage] = useState<string | null>(null);
   const [lastSyncInfo, setLastSyncInfo] = useState<{ count: number; time: string } | null>(null);
 
   const handleClearAllCloudModules = async () => {
     if (!confirm("⚠️ Are you sure you want to delete ALL cloud records across ALL modules from Firestore? This will clear library, science lab, fees, students, staff, assessment marks, and all synced collections.")) return;
-    setIsSyncingAllModules(true);
+    setIsClearingAllCloudModules(true);
     setAllModulesStatusMessage('Clearing all cloud collections from Firestore...');
     try {
       const { collection, getDocs, deleteDoc, doc } = await import('firebase/firestore');
@@ -130,15 +131,15 @@ export default function FirestoreSyncTab() {
       }
 
       showSuccess(`Successfully cleared ${totalDeleted} total cloud records across all modules!`);
-      setAllModulesStatusMessage(`Cleared ${totalDeleted} records from Firestore.`);
+      setAllModulesStatusMessage(`Successfully cleared ${totalDeleted} cloud records from Firestore.`);
       setLastSyncInfo(null);
       handleTestCloudTables();
     } catch (e: any) {
       console.error('Error clearing all cloud modules:', e);
       showError('Failed to clear all cloud modules: ' + e.message);
-      setAllModulesStatusMessage('Clear all modules failed.');
+      setAllModulesStatusMessage('Clear all modules failed: ' + (e.message || 'Unknown error'));
     } finally {
-      setIsSyncingAllModules(false);
+      setIsClearingAllCloudModules(false);
     }
   };
 
@@ -3191,7 +3192,7 @@ export default function FirestoreSyncTab() {
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 onClick={handleSyncAllModulesToFirestore}
-                disabled={isSyncingAllModules}
+                disabled={isSyncingAllModules || isClearingAllCloudModules}
                 className={`flex-1 sm:flex-initial px-6 py-3 rounded-xl font-bold text-sm text-white transition-all shadow-md flex items-center justify-center space-x-2 ${
                   isSyncingAllModules ? 'bg-gray-400 cursor-not-allowed' : 'bg-emerald-600 hover:bg-emerald-700 active:scale-95'
                 }`}
@@ -3214,12 +3215,20 @@ export default function FirestoreSyncTab() {
 
               <Button
                 onClick={handleClearAllCloudModules}
-                disabled={isSyncingAllModules}
+                disabled={isSyncingAllModules || isClearingAllCloudModules}
                 variant="destructive"
-                className="flex-1 sm:flex-initial px-6 py-3 rounded-xl font-bold text-sm text-white transition-all shadow-md flex items-center justify-center space-x-2 bg-red-600 hover:bg-red-700 active:scale-95"
+                className={`flex-1 sm:flex-initial px-6 py-3 rounded-xl font-bold text-sm text-white transition-all shadow-md flex items-center justify-center space-x-2 ${
+                  isClearingAllCloudModules ? 'bg-gray-400 cursor-not-allowed' : 'bg-red-600 hover:bg-red-700 active:scale-95'
+                }`}
               >
-                {isSyncingAllModules ? (
-                  <span>Processing...</span>
+                {isClearingAllCloudModules ? (
+                  <>
+                    <svg className="animate-spin h-4 w-4 text-white mr-2" viewBox="0 0 24 24" fill="none">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                    </svg>
+                    <span>Clearing All Cloud...</span>
+                  </>
                 ) : (
                   <>
                     <span className="mr-1">🗑️</span>
