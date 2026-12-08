@@ -2397,12 +2397,15 @@ export default function FirestoreSyncTab() {
           normalizedSubj = 'Agriculture & Nutrition';
         }
 
+        const admNo = String(m.admissionNumber || m.admission_number || m.learner_id || '').trim();
+        const learnerName = String(m.learnerName || m.learner_name || m.name || '').trim();
+
         return {
-          learner_id: m.admissionNumber,
-          admission_number: m.admissionNumber,
-          learner_name: m.learnerName,
-          grade: m.grade,
-          stream: m.stream,
+          learner_id: admNo,
+          admission_number: admNo,
+          learner_name: learnerName,
+          grade: m.grade || '',
+          stream: m.stream || '',
           subject: normalizedSubj,
           learning_area: normalizedSubj,
           score: Number(m.score || 0),
@@ -3771,6 +3774,22 @@ export default function FirestoreSyncTab() {
               const normMarks: NormMark[] = [];
               cloudAssessmentMarks.forEach((m: any) => {
                 let cleanAdm = String(m.admission_number || m.admissionNumber || m.learner_id || '').trim();
+                let subName = String(m.learning_area || m.learningArea || m.subject || 'General').trim();
+
+                // Detect and fix swapped fields where admission_number is actually a subject name
+                const isAdmSubject = [
+                  'english','kiswahili','mathematic','mathematics','science','social studies',
+                  'agriculture','creative arts','creative','religious education','cre','ire','hre',
+                  'arabic','french','german','mandarin','music','art & craft','physical education',
+                  'pe','business','computer science'
+                ].some(s => cleanAdm.toLowerCase().includes(s));
+
+                if (isAdmSubject && !subName.toLowerCase().includes('creative') && !subName.toLowerCase().includes('religious')) {
+                  const temp = cleanAdm;
+                  cleanAdm = subName;
+                  subName = temp;
+                }
+
                 cleanAdm = cleanAdm.replace(/^learner-/i, '').trim();
                 if (!cleanAdm) return;
 
@@ -3804,7 +3823,7 @@ export default function FirestoreSyncTab() {
                   learnerName = '';
                 }
 
-                const rawSubject = String(m.learning_area || m.learningArea || m.subject || 'General').trim();
+                const rawSubject = subName;
                 let subject = rawSubject;
                 const subLower = rawSubject.toLowerCase();
                 if (subLower.includes('creative') || subLower.includes('arts') || subLower.includes('art & craft')) {
