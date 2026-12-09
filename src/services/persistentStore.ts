@@ -158,15 +158,78 @@ export function notifyDataChanged(key?: string): void {
   if (typeof window === 'undefined') return;
   try {
     window.dispatchEvent(new CustomEvent('munyaka:data-changed', { detail: { key } }));
-
-    // Automatic real-time Firestore sync on module mutations. The realtime
-    // engine intercepts localStorage writes directly; this call covers
-    // writes that only flow through writeStorage/notifyDataChanged.
-    if (key) {
-      import('@/services/realtimeSyncEngine')
-        .then(({ notifyStorageWrite }) => notifyStorageWrite(key))
-        .catch(() => {});
-    }
+    
+    // Automatic Background Firestore Auto-Sync on Module Mutations
+    import('@/services/SyncEngine').then(({ queueMutation }) => {
+      if (!key) return;
+      if (key.includes('learner') || key.includes('student')) {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              parsed.forEach((item, idx) => {
+                if (item && (item.id || item.admissionNumber)) {
+                  const docId = String(item.id || item.admissionNumber).replace(/[^a-z0-9_-]/gi, '_');
+                  queueMutation({
+                    module: 'learners',
+                    action: 'set',
+                    docId,
+                    data: item
+                  });
+                }
+              });
+            }
+          } catch {}
+        }
+      } else if (key.includes('assessment') || key.includes('marks') || key.includes('score')) {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            queueMutation({
+              module: 'assessments',
+              action: 'set',
+              docId: `assessment_${key}_${Date.now()}`,
+              data: { key, data: parsed, updatedAt: new Date().toISOString() }
+            });
+          } catch {}
+        }
+      } else if (key.includes('library') || key.includes('book')) {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              parsed.forEach((book, idx) => {
+                if (book && (book.id || book.isbn)) {
+                  const docId = String(book.id || book.isbn).replace(/[^a-z0-9_-]/gi, '_');
+                  queueMutation({
+                    module: 'library',
+                    action: 'set',
+                    docId,
+                    data: book
+                  });
+                }
+              });
+            }
+          } catch {}
+        }
+      } else if (key.includes('fee') || key.includes('payment') || key.includes('transaction')) {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            queueMutation({
+              module: 'fees',
+              action: 'set',
+              docId: `fee_${key}_${Date.now()}`,
+              data: { key, data: parsed, updatedAt: new Date().toISOString() }
+            });
+          } catch {}
+        }
+      }
+    }).catch(() => {});
   } catch {
     /* no-op */
   }

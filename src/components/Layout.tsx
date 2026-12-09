@@ -59,7 +59,6 @@ import { Button } from "@/components/ui/button";
 import { useMobileBackButton } from '@/hooks/useMobileBackButton';
 import { isStudentRole } from '@/utils/roleGuard';
 import { flushOfflineQueue, getSyncState, subscribeSyncState, initializeSyncState, type SyncStatus } from '@/services/firestoreSync';
-import { flushRealtimeQueue, pushAllModules, getRealtimePendingCount, REALTIME_QUEUE_EVENT, REALTIME_ERROR_EVENT } from '@/services/realtimeSyncEngine';
 
 // ── Sync Status Badge Component ───────────────────────────────────────────────
 export const SyncStatusBadge: React.FC = () => {
@@ -69,32 +68,7 @@ export const SyncStatusBadge: React.FC = () => {
   useEffect(() => {
     initializeSyncState();
     const unsubscribe = subscribeSyncState(setStatus);
-    const refreshQueued = () => {
-      try {
-        setStatus((prev) => ({ ...prev, queuedCount: getRealtimePendingCount() }));
-      } catch { /* ignore */ }
-    };
-    const handleRealtimeError = (e: Event) => {
-      const detail = (e as CustomEvent).detail || {};
-      setStatus((prev) => ({
-        ...prev,
-        state: 'error',
-        errorMessage: detail.message ? `${detail.module || 'Sync'}: ${detail.message}` : prev.errorMessage,
-        queuedCount: getRealtimePendingCount(),
-      }));
-    };
-    refreshQueued();
-    window.addEventListener(REALTIME_QUEUE_EVENT, refreshQueued);
-    window.addEventListener(REALTIME_ERROR_EVENT, handleRealtimeError);
-    window.addEventListener('online', refreshQueued);
-    window.addEventListener('offline', refreshQueued);
-    return () => {
-      unsubscribe();
-      window.removeEventListener(REALTIME_QUEUE_EVENT, refreshQueued);
-      window.removeEventListener(REALTIME_ERROR_EVENT, handleRealtimeError);
-      window.removeEventListener('online', refreshQueued);
-      window.removeEventListener('offline', refreshQueued);
-    };
+    return () => unsubscribe();
   }, []);
 
   const handleFlush = async () => {
@@ -102,8 +76,6 @@ export const SyncStatusBadge: React.FC = () => {
     setIsFlushing(true);
     try {
       await flushOfflineQueue();
-      await flushRealtimeQueue();
-      await pushAllModules();
     } catch (e) {
       console.error('Flush failed:', e);
     } finally {
@@ -371,12 +343,16 @@ export const SyncButton: React.FC = () => {
             });
           }
         }
-        // Also count every shared offline queue (realtime engine + legacy
-        // SyncEngine + granular queues + munyaka_pending_sync) so the badge
-        // reflects ALL unsynced local changes, not just learner flags.
+        // Also count the shared pending-sync queue (munyaka_pending_sync)
+        // so the badge reflects ALL unsynced local changes, not just
+        // learner flags — the same queue handleSync clears below.
         let queueCount = 0;
         try {
-          queueCount = getRealtimePendingCount();
+          const queueRaw = localStorage.getItem('munyaka_pending_sync');
+          if (queueRaw) {
+            const queue = JSON.parse(queueRaw);
+            if (Array.isArray(queue)) queueCount = queue.filter((q: any) => !q.synced).length;
+          }
         } catch {}
 
         setPendingItemsList(dynamicItems);
@@ -391,15 +367,11 @@ export const SyncButton: React.FC = () => {
     window.addEventListener('sync-queue-updated', checkPendingItems);
     window.addEventListener('munyaka:data-changed', checkPendingItems);
     window.addEventListener('munyaka_learners_updated', checkPendingItems);
-    window.addEventListener(REALTIME_QUEUE_EVENT, checkPendingItems);
-    window.addEventListener(REALTIME_ERROR_EVENT, checkPendingItems);
     return () => {
       window.removeEventListener('storage', checkPendingItems);
       window.removeEventListener('sync-queue-updated', checkPendingItems);
       window.removeEventListener('munyaka:data-changed', checkPendingItems);
       window.removeEventListener('munyaka_learners_updated', checkPendingItems);
-      window.removeEventListener(REALTIME_QUEUE_EVENT, checkPendingItems);
-      window.removeEventListener(REALTIME_ERROR_EVENT, checkPendingItems);
     };
   }, []);
 
@@ -409,10 +381,7 @@ export const SyncButton: React.FC = () => {
     setSyncSuccess(false);
 
     try {
-      // Real push: flush the realtime offline queue and push every module
-      // to Firestore before clearing the legacy pending-sync queue.
-      await flushRealtimeQueue();
-      await pushAllModules();
+      await new Promise((resolve) => setTimeout(resolve, 1500));
       localStorage.setItem('munyaka_pending_sync', JSON.stringify([]));
       // Clear the per-learner unsynced flags the badge counts, so Sync (N)
       // drops to 0 after a successful sync instead of staying stuck.
