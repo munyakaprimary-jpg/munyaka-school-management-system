@@ -29,13 +29,16 @@
  *    `{ items: [...] }` — Firestore rejects arrays inside arrays, and
  *    wrapping preserves the data instead of flattening it away.
  *  - **Invalid field keys** (empty string, or containing `.` `/` `[` `]`
- *    `*` `~`) are sanitized to a safe key (`_` for empty, offending
- *    characters replaced with `_`) so `setDoc` never rejects the document.
+ *    `*` `~`, reserved `__name__`-style names, or longer than 1500 bytes)
+ *    are sanitized to a safe key (`_` for empty, offending characters
+ *    replaced with `_`) so `setDoc` never rejects the document.
  *  - Circular references are broken (revisited nodes become `null`).
  *  - Strings longer than ~900 KB (oversized base64 blobs) are truncated
- *    with a `console.warn` instead of sending an invalid oversized
- *    payload. Whole documents are also size-checked by
- *    `sanitizeDocument`.
+ *    byte-accurately with a `console.warn` instead of sending an invalid
+ *    oversized payload; lone UTF-16 surrogates (rejected by Firestore)
+ *    are stripped. Whole documents are also size-checked by
+ *    `sanitizeDocument`, which truncates/drops the largest string fields
+ *    at any depth until the document fits the 1 MiB limit.
  *
  * Every sync engine must run payloads through `sanitizeDocument` before
  * calling `setDoc` / `updateDoc`.
@@ -123,24 +126,93 @@ const INVALID_KEY_CHARS = /[.\/\[\]*~]/g;
  */
 function sanitizeKey(key: string): string | null {
   if (key === '') return '_';
-  const cleaned = key.replace(INVALID_KEY_CHARS, '_');
+  let cleaned = key.replace(INVALID_KEY_CHARS, '_');
+  // Reserved `__name__`-style keys: prefix with `field_` so the result no
+  // longer matches `^__.*__$` (a single `_` prefix would still match).
+  if (RESERVED_KEY_PATTERN.test(cleaned)) cleaned = `field_${cleaned}`;
+  if (byteLength(cleaned) > MAX_KEY_BYTES) {
+    cleaned = truncateToBytes(cleaned, MAX_KEY_BYTES);
+  }
   return cleaned === '' ? null : cleaned;
 }
 
 /** True when a key would be rejected by Firestore as-is. */
 function isInvalidKey(key: string): boolean {
-  return key === '' || /[.\/\[\]*~]/.test(key);
+  return (
+    key === '' ||
+    /[.\/\[\]*~]/.test(key) ||
+    RESERVED_KEY_PATTERN.test(key) ||
+    byteLength(key) > MAX_KEY_BYTES
+  );
+}
+
+/** Firestore reserves field names matching `__.*__` (e.g. `__name__`). */
+const RESERVED_KEY_PATTERN = /^__.*__$/;
+
+/** Firestore field-name limit is 1500 bytes. */
+const MAX_KEY_BYTES = 1500;
+
+/**
+ * Truncate a string to at most `maxBytes` UTF-8 bytes without splitting a
+ * multi-byte character (or a surrogate pair).
+ */
+function truncateToBytes(value: string, maxBytes: number): string {
+  if (byteLength(value) <= maxBytes) return value;
+  let bytes = 0;
+  let end = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    let charBytes = 1;
+    let charLen = 1;
+    if (code >= 0x80 && code < 0x800) charBytes = 2;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      charBytes = 4;
+      charLen = 2;
+    } else if (code >= 0x800) charBytes = 3;
+    if (bytes + charBytes > maxBytes) break;
+    bytes += charBytes;
+    end = i + charLen;
+    i += charLen - 1;
+  }
+  return value.slice(0, end);
+}
+
+/**
+ * Strip lone UTF-16 surrogates. Firestore (like protobuf strings) rejects
+ * strings containing unpaired surrogates with `invalid-argument`.
+ */
+function stripLoneSurrogates(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += value[i] + value[i + 1];
+        i++;
+      }
+      // unpaired high surrogate — dropped
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      // unpaired low surrogate — dropped
+    } else {
+      out += value[i];
+    }
+  }
+  return out;
 }
 
 function truncateString(value: string, path: string): string {
-  // ~900 KB guard: oversized base64 blobs would blow the 1 MiB doc limit.
-  if (value.length > FIRESTORE_MAX_FIELD_BYTES) {
+  // Lone surrogates are rejected by Firestore — strip them first.
+  const clean = stripLoneSurrogates(value);
+  // ~900 KB guard (byte-accurate): oversized base64 blobs would blow the
+  // 1 MiB document limit.
+  if (byteLength(clean) > FIRESTORE_MAX_FIELD_BYTES) {
     console.warn(
-      `[firestoreSanitize] Field "${path}" is ${value.length} chars (> ~900 KB) — truncating before Firestore push.`,
+      `[firestoreSanitize] Field "${path}" is ${byteLength(clean)} bytes (> ~900 KB) — truncating before Firestore push.`,
     );
-    return value.slice(0, FIRESTORE_MAX_FIELD_BYTES);
+    return truncateToBytes(clean, FIRESTORE_MAX_FIELD_BYTES);
   }
-  return value;
+  return clean;
 }
 
 function sanitizeValue(value: any, seen: WeakSet<object>, path: string): any {
@@ -175,6 +247,9 @@ function sanitizeValue(value: any, seen: WeakSet<object>, path: string): any {
     return new Date(sentinelMs).toISOString();
   }
   if (isFileLike(value) || isArrayBufferLike(value)) return DROP;
+  // RegExp / Error instances have no Firestore representation — drop them
+  // instead of leaking their (empty) own-key shape into the document.
+  if (value instanceof RegExp || value instanceof Error) return DROP;
 
   if (Array.isArray(value)) {
     if (seen.has(value)) return null;
@@ -242,11 +317,43 @@ export function byteLength(str: string): number {
   return bytes;
 }
 
+/** Collect every string field (at any depth) with a setter for it. */
+function collectStringFields(
+  node: any,
+  path: string,
+  out: Array<{ path: string; get: () => string; set: (v: string) => void }>,
+  seen: WeakSet<object>,
+): void {
+  if (node === null || typeof node !== 'object' || seen.has(node)) return;
+  seen.add(node);
+  if (Array.isArray(node)) {
+    node.forEach((item, i) => {
+      const itemPath = `${path}[${i}]`;
+      if (typeof item === 'string') {
+        out.push({ path: itemPath, get: () => node[i] as string, set: (v) => { node[i] = v; } });
+      } else {
+        collectStringFields(item, itemPath, out, seen);
+      }
+    });
+    return;
+  }
+  for (const k of Object.keys(node)) {
+    const childPath = path ? `${path}.${k}` : k;
+    const v = node[k];
+    if (typeof v === 'string') {
+      out.push({ path: childPath, get: () => node[k] as string, set: (nv) => { node[k] = nv; } });
+    } else {
+      collectStringFields(v, childPath, out, seen);
+    }
+  }
+}
+
 /**
  * Sanitize a document payload and enforce the ~1 MiB Firestore limit.
- * Oversized documents have their largest string fields truncated (with a
- * warning) until they fit; if still oversized, the largest fields are
- * dropped entirely. Always returns a plain object safe for `setDoc`.
+ * Oversized documents have their largest string fields — at ANY depth,
+ * including inside nested objects and arrays — truncated (with a warning)
+ * until they fit; if still oversized, the largest fields are dropped
+ * entirely. Always returns a plain object safe for `setDoc`.
  */
 export function sanitizeDocument(
   payload: Record<string, any>,
@@ -256,47 +363,53 @@ export function sanitizeDocument(
   const docObj: Record<string, any> =
     sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized) ? sanitized : {};
 
-  let json = '';
-  try {
-    json = JSON.stringify(docObj);
-  } catch {
-    return {};
-  }
-  if (byteLength(json) <= FIRESTORE_MAX_DOC_BYTES) return docObj;
+  const measure = (): number => {
+    try {
+      return byteLength(JSON.stringify(docObj));
+    } catch {
+      return Number.POSITIVE_INFINITY;
+    }
+  };
+
+  let size = measure();
+  if (size === Number.POSITIVE_INFINITY) return {};
+  if (size <= FIRESTORE_MAX_DOC_BYTES) return docObj;
 
   console.warn(
-    `[firestoreSanitize] ${context} is ${byteLength(json)} bytes (> 1 MiB Firestore limit) — truncating largest fields.`,
+    `[firestoreSanitize] ${context} is ${size} bytes (> 1 MiB Firestore limit) — truncating largest fields.`,
   );
 
-  // Truncate string fields largest-first until the document fits.
-  const stringKeys = Object.keys(docObj)
-    .filter((k) => typeof docObj[k] === 'string')
-    .sort((a, b) => (docObj[b] as string).length - (docObj[a] as string).length);
+  // Truncate string fields largest-first (any depth) until the doc fits.
+  const fields: Array<{ path: string; get: () => string; set: (v: string) => void }> = [];
+  collectStringFields(docObj, '', fields, new WeakSet());
+  fields.sort((a, b) => byteLength(b.get()) - byteLength(a.get()));
 
-  for (const key of stringKeys) {
-    const overBy = byteLength(JSON.stringify(docObj)) - FIRESTORE_MAX_DOC_BYTES;
-    if (overBy <= 0) break;
-    const current: string = docObj[key];
-    const keep = Math.max(0, current.length - overBy - 64);
+  for (const field of fields) {
+    if (size <= FIRESTORE_MAX_DOC_BYTES) break;
+    const current = field.get();
+    const overBy = size - FIRESTORE_MAX_DOC_BYTES;
+    const keepBytes = Math.max(0, byteLength(current) - overBy - 64);
+    const truncated = truncateToBytes(current, keepBytes);
     console.warn(
-      `[firestoreSanitize] ${context}: truncating field "${key}" from ${current.length} to ${keep} chars to fit Firestore limit.`,
+      `[firestoreSanitize] ${context}: truncating field "${field.path}" from ${byteLength(current)} to ${byteLength(truncated)} bytes to fit Firestore limit.`,
     );
-    docObj[key] = current.slice(0, keep);
+    field.set(truncated);
+    size = measure();
+    if (size === Number.POSITIVE_INFINITY) return {};
   }
 
   // Last resort: drop remaining oversized string fields entirely.
-  try {
-    json = JSON.stringify(docObj);
-  } catch {
-    return {};
-  }
-  if (byteLength(json) > FIRESTORE_MAX_DOC_BYTES) {
-    for (const key of Object.keys(docObj)) {
-      if (typeof docObj[key] === 'string' && (docObj[key] as string).length > 1024) {
+  if (size > FIRESTORE_MAX_DOC_BYTES) {
+    for (const field of fields) {
+      if (size <= FIRESTORE_MAX_DOC_BYTES) break;
+      const current = field.get();
+      if (byteLength(current) > 1024) {
         console.warn(
-          `[firestoreSanitize] ${context}: dropping oversized field "${key}" (${(docObj[key] as string).length} chars) — document still exceeds Firestore limit.`,
+          `[firestoreSanitize] ${context}: dropping oversized field "${field.path}" (${byteLength(current)} bytes) — document still exceeds Firestore limit.`,
         );
-        delete docObj[key];
+        field.set('');
+        size = measure();
+        if (size === Number.POSITIVE_INFINITY) return {};
       }
     }
   }
@@ -316,12 +429,18 @@ export function findInvalidField(value: any, path = '', seen: WeakSet<object> = 
   if (t === 'number' && !Number.isFinite(value)) return path || '(root)';
   if (t === 'function' || t === 'symbol') return path || '(root)';
   if (t === 'string') {
-    return value.length > FIRESTORE_MAX_FIELD_BYTES ? path || '(root)' : null;
+    if (byteLength(value) > FIRESTORE_MAX_FIELD_BYTES) return path || '(root)';
+    // Lone surrogates are rejected by Firestore.
+    if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value)) {
+      return path || '(root)';
+    }
+    return null;
   }
   if (value === null || t !== 'object') return null;
   if (value instanceof Date || isTimestampLike(value)) return null;
   if (deserializedSentinelMillis(value) !== null) return path || '(root)';
   if (isFileLike(value) || isArrayBufferLike(value)) return path || '(root)';
+  if (value instanceof RegExp || value instanceof Error) return path || '(root)';
   if (seen.has(value)) return null;
   seen.add(value);
 

@@ -717,7 +717,8 @@ function recordUpdatedAt(record: any): number {
  * granular sync engine): strips `undefined` properties, converts
  * non-finite numbers to `null`, converts `Date`/`Timestamp` to ISO
  * strings, strips functions/symbols/`File`/`Blob` objects and prototype
- * chains, flattens nested arrays, and guards against oversized fields.
+ * chains, wraps nested arrays as `{ items: [...] }`, sanitizes invalid or
+ * reserved field keys, and guards against oversized fields/documents.
  * `sanitizeDocument` / `sanitizeForFirestore` are imported from there.
  */
 
@@ -882,17 +883,18 @@ let lastSummaryToastAt = 0;
  */
 function reportSyncError(context: string, err: any, item?: QueuedMutation): void {
   const code = errorCodeOf(err);
+  const message = String(err?.message || err || code);
   const offendingField = item?.data ? findInvalidField(item.data) : null;
+  const path = item ? `${item.collectionPath}/${item.docId}` : context;
   console.error(
-    `[UniversalSync] ${context} failed (${code})` +
-      (offendingField ? ` — offending field: ${offendingField}` : '') +
-      (item ? ` — document: ${item.collectionPath}/${item.docId}` : ''),
+    `[RealtimeSync] Push failed: ${path} (${code}) — ${message}` +
+      (offendingField ? ` — offending field: ${offendingField}` : ''),
     err,
   );
   try {
     localStorage.setItem(
       LAST_ERROR_KEY,
-      JSON.stringify({ context, code, at: new Date().toISOString() }),
+      JSON.stringify({ context, code, message, at: new Date().toISOString() }),
     );
   } catch {
     /* ignore */
@@ -900,7 +902,7 @@ function reportSyncError(context: string, err: any, item?: QueuedMutation): void
   try {
     setSyncState({
       state: navigator.onLine ? 'error' : 'offline',
-      errorMessage: `${context} — ${code}`,
+      errorMessage: `${context} — ${code}: ${message}`,
     });
   } catch {
     /* ignore */
@@ -908,7 +910,7 @@ function reportSyncError(context: string, err: any, item?: QueuedMutation): void
 }
 
 /** Show the single consolidated summary toast for a failed flush round. */
-function reportSyncSummary(failures: { context: string; code: string }[]): void {
+function reportSyncSummary(failures: { context: string; code: string; message?: string }[]): void {
   if (failures.length === 0) return;
   // Never toast sync errors before sign-in (public Cover Page).
   if (!syncActivated) return;
@@ -918,10 +920,14 @@ function reportSyncSummary(failures: { context: string; code: string }[]): void 
   const first = failures[0];
   const codes = Array.from(new Set(failures.map((f) => f.code)));
   const codeLabel = codes.length === 1 ? codes[0] : codes.join(', ');
+  // Surface the ACTUAL Firebase error message (not just the code) so the
+  // failure can be diagnosed from the banner alone. Truncated to keep the
+  // toast readable; the full message is in the console + sync state.
+  const detail = first.message ? ` — ${first.message}` : '';
   const message =
     failures.length === 1
-      ? `Cloud sync issue (${first.context}): ${codeLabel}. Changes are saved on this device and will retry automatically.`
-      : `Cloud sync issue: ${failures.length} records failed to sync (${codeLabel}). First: ${first.context}. Changes are saved on this device and will retry automatically.`;
+      ? `Cloud sync issue (${first.context}): ${codeLabel}${detail}. Changes are saved on this device and will retry automatically.`
+      : `Cloud sync issue: ${failures.length} records failed to sync (${codeLabel}). First: ${first.context}${detail}. Changes are saved on this device and will retry automatically.`;
   try {
     showError(message, 6000);
   } catch {
@@ -950,10 +956,41 @@ function collectionPathFor(mod: SyncModule): string {
 /** Paths already logged as rejected — guarantees one log per failed path. */
 const rejectedLogSeen = new Set<string>();
 
+/**
+ * Build a Firestore document reference from a queued mutation, validating
+ * EVERY path segment first. `collectionPath` is the collection path
+ * (e.g. `schools/munyaka-primary-js/learners`); the document id MUST be
+ * appended — `doc()` with an odd segment count (or an empty/undefined
+ * segment) throws `invalid-argument` before `setDoc` is even reached.
+ * Returns `null` when the path is unusable (caller dead-letters instead
+ * of retrying forever).
+ */
+function buildDocRef(mutation: QueuedMutation) {
+  const rawSegments = [...mutation.collectionPath.split('/'), mutation.docId];
+  const segments: string[] = [];
+  for (const seg of rawSegments) {
+    const clean = typeof seg === 'string' ? seg.trim() : '';
+    if (clean === '' || clean === '.' || clean === '..') return null;
+    segments.push(clean);
+  }
+  if (segments.length % 2 !== 0) return null;
+  return doc(db, ...(segments as [string, ...string[]]));
+}
+
 async function pushMutation(mutation: QueuedMutation): Promise<void> {
-  const segments = mutation.collectionPath.split('/');
-  const ref = doc(db, ...(segments as [string, ...string[]]));
   const path = `${mutation.collectionPath}/${mutation.docId}`;
+  const ref = buildDocRef(mutation);
+  if (!ref) {
+    // Invalid document path (empty/undefined segment or odd segment
+    // count) — Firestore would reject this with `invalid-argument`.
+    // Fail fast with a descriptive error so the flush loop dead-letters
+    // the mutation instead of retrying it forever.
+    const err: any = new Error(
+      `Invalid Firestore document path "${path}" — every segment must be a non-empty string and the path must have an even number of segments.`,
+    );
+    err.code = 'invalid-argument';
+    throw err;
+  }
   if (mutation.action === 'delete') {
     await deleteDoc(ref);
     return;
@@ -968,17 +1005,12 @@ async function pushMutation(mutation: QueuedMutation): Promise<void> {
   try {
     await setDoc(ref, { ...cleanData, updatedAt: serverTimestamp() }, { merge: true });
   } catch (err: any) {
-    // Log the exact rejected document ONCE per failed path so the bad
-    // field is visible in DevTools if anything still slips through.
+    // Log the exact Firebase SDK reason + rejected document ONCE per
+    // failed path so the bad field is visible in DevTools if anything
+    // still slips through sanitization.
     if (!rejectedLogSeen.has(path)) {
       rejectedLogSeen.add(path);
-      console.error(
-        '[FirestoreSync] Rejected document:',
-        path,
-        err?.code,
-        err?.message,
-        cleanData,
-      );
+      console.error('[RealtimeSync] Push failed:', path, err?.code, err?.message, cleanData);
     }
     throw err;
   }
@@ -1024,7 +1056,7 @@ export async function flushUniversalQueue(): Promise<{ successCount: number; fai
   let successCount = 0;
   let failedCount = 0;
   const remaining: QueuedMutation[] = [];
-  const failures: { context: string; code: string }[] = [];
+  const failures: { context: string; code: string; message?: string }[] = [];
   const now = Date.now();
   for (const item of queue) {
     // Respect per-item backoff: skip items whose retry time hasn't come.
@@ -1040,7 +1072,7 @@ export async function flushUniversalQueue(): Promise<{ successCount: number; fai
       const context = `Push ${item.moduleKey}/${item.docId}`;
       const code = errorCodeOf(err);
       reportSyncError(context, err, item);
-      failures.push({ context, code });
+      failures.push({ context, code, message: String((err as any)?.message || err || code) });
 
       const attempts = (item.attempts || 0) + 1;
       const nonTransient = isNonTransient(err);
@@ -1050,7 +1082,7 @@ export async function flushUniversalQueue(): Promise<{ successCount: number; fai
         // log the exact offending field/document for repair.
         const offendingField = item.data ? findInvalidField(item.data) : null;
         console.error(
-          `[UniversalSync] Dead-lettering ${item.collectionPath}/${item.docId} after ${attempts} attempt(s) (${code})` +
+          `[RealtimeSync] Quarantining ${item.collectionPath}/${item.docId} after ${attempts} attempt(s) (${code}): ${String((err as any)?.message || err)}` +
             (offendingField ? ` — offending field: ${offendingField}` : ''),
           err,
         );

@@ -106,8 +106,14 @@ export async function installFirebaseMocks(page: Page) {
             const t = typeof value;
             if (t === "number" && !Number.isFinite(value)) return path || "(root)";
             if (t === "function" || t === "symbol") return path || "(root)";
+            if (t === "string") {
+              // Lone surrogates are rejected by Firestore.
+              if (/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/.test(value)) return path || "(root)";
+              return null;
+            }
             if (value === null || t !== "object") return null;
             if (value instanceof Date) return null;
+            if (value instanceof RegExp || value instanceof Error) return path || "(root)";
             if (value && typeof value.toMillis === "function") return null; // Timestamp sentinel
             // Deserialized sentinels (plain objects that used to be a
             // Timestamp/serverTimestamp) are rejected by real Firestore.
@@ -128,8 +134,9 @@ export async function installFirebaseMocks(page: Page) {
             }
             for (const k of Object.keys(value)) {
               const childPath = path ? path + "." + k : k;
-              // Firestore forbids empty keys and keys containing . / [ ] * ~
-              if (k === "" || /[.\\/\\[\\]*~]/.test(k)) return childPath;
+              // Firestore forbids empty keys, keys containing . / [ ] * ~,
+              // reserved __name__-style keys, and keys over 1500 bytes.
+              if (k === "" || /[.\\/\\[\\]*~]/.test(k) || /^__.*__$/.test(k) || k.length > 1500) return childPath;
               const bad = findInvalid(value[k], childPath, seen);
               if (bad) return bad;
             }
@@ -192,6 +199,27 @@ export async function installFirebaseMocks(page: Page) {
           }
 
           export function doc(db, ...pathSegments) {
+            // Enforce real Firestore path rules so tests catch path bugs
+            // (e.g. a missing docId segment): every segment must be a
+            // non-empty string and a document path needs an EVEN number
+            // of segments. The real SDK throws invalid-argument here.
+            for (const seg of pathSegments) {
+              if (typeof seg !== "string" || seg.trim() === "" || seg === "." || seg === "..") {
+                const err = new Error(
+                  "Invalid document reference. Path segments must be non-empty strings."
+                );
+                err.code = "invalid-argument";
+                throw err;
+              }
+            }
+            if (pathSegments.length % 2 !== 0) {
+              const err = new Error(
+                "Invalid document reference. Document references must have an even number of segments, but got " +
+                  pathSegments.length + ": " + pathSegments.join("/")
+              );
+              err.code = "invalid-argument";
+              throw err;
+            }
             const path = pathSegments.join("/");
             const parts = path.split("/");
             return { id: parts[parts.length - 1], path };
