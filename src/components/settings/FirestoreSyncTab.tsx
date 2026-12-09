@@ -567,6 +567,10 @@ export default function FirestoreSyncTab() {
   const [cloudFeesCount, setCloudFeesCount] = useState(0);
   const [cloudSettingsCount, setCloudSettingsCount] = useState(0);
   const [cloudPromoteCount, setCloudPromoteCount] = useState(0);
+  const [cloudSettingsCount, setCloudSettingsCount] = useState(0);
+  const [cloudPromoteCount, setCloudPromoteCount] = useState(0);
+  const [cloudSettingsCount, setCloudSettingsCount] = useState(0);
+  const [cloudPromoteCount, setCloudPromoteCount] = useState(0);
 
   const [cloudLearnersList, setCloudLearnersList] = useState<any[]>([]);
   const [cloudGradesList, setCloudGradesList] = useState<any[]>([]);
