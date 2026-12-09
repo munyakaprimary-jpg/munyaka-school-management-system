@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { showSuccess, showError } from "@/utils/toast";
 import { CentralDataService } from "@/services/centralDataService";
 import SecurityAuthTab from '@/components/settings/SecurityAuthTab';
-import FirestoreSyncTab from '@/components/settings/FirestoreSyncTab';
+import { FirestoreSyncTab } from '@/components/settings/FirestoreSyncTab';
 import Modal from '@/components/ui/Modal';
 import {
   Building,
