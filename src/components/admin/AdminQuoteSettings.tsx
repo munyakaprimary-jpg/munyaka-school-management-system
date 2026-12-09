@@ -84,17 +84,25 @@ export const AdminQuoteSettings = () => {
           theme: selectedColor,
           isFlashing,
         });
-      } catch (e) {}
+      } catch (err: any) {
+        console.error('[SettingsSync] Save failed:', err?.code, err?.message);
+      }
 
-      // Immediate public push (sanitized) — fire-and-forget; the local
-      // save above already succeeded and offline writes flush on login.
-      void pushPublicQuoteToFirestore({
-        text: quoteText,
-        colorId: selectedColor,
-        textTransform: textStyle,
-        isUppercase: textStyle === 'uppercase',
-        isFlashing,
-      });
+      // Immediate public push (sanitized) to the canonical
+      // schools/{schoolId}/settings/login_quote document the Login page
+      // reads. Awaited so failures log via [SettingsSync] right away;
+      // the local save above already succeeded either way.
+      try {
+        await pushPublicQuoteToFirestore({
+          text: quoteText,
+          colorId: selectedColor,
+          textTransform: textStyle,
+          isUppercase: textStyle === 'uppercase',
+          isFlashing,
+        });
+      } catch (err: any) {
+        console.error('[SettingsSync] Save failed:', err?.code, err?.message);
+      }
 
       window.dispatchEvent(new Event('storage'));
       window.dispatchEvent(new Event('munyaka_storage_update'));

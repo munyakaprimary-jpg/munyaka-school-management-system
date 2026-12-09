@@ -770,8 +770,14 @@ export async function saveQuoteSettings(payload: QuoteSettingsPayload): Promise<
     setSyncState({ state: 'syncing', errorMessage: null });
     const ref = doc(db, 'schools', schoolId, 'settings', 'login_quote');
     await setDoc(ref, cleanPayload, { merge: true });
+    console.log(
+      '[SettingsSync] Saved public branding to Firestore:',
+      `schools/${schoolId}/settings/login_quote`,
+      cleanPayload,
+    );
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } catch (e: any) {
+    console.error('[SettingsSync] Save failed:', e?.code, e?.message);
     const queue = getOfflineQueue();
     queue.push({ type: 'quote_settings', data: cleanPayload, timestamp: Date.now() });
     saveOfflineQueue(queue);

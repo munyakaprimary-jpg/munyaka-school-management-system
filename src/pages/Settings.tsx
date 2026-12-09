@@ -323,9 +323,14 @@ export default function Settings() {
       // Auto-push the sanitized branding document to Firestore right away
       // so every phone/browser picks up the new name/motto/logo on its
       // next Cover/Login page load — no manual cloud sync required.
-      // Fire-and-forget: the local save above already succeeded, and the
-      // universal sync queue flushes this on the next login if offline.
-      void pushPublicBrandingToFirestore(liveBranding);
+      // Awaited so a blocked write (e.g. permission-denied) is logged
+      // immediately via [SettingsSync] instead of failing silently; the
+      // local save above already succeeded either way.
+      try {
+        await pushPublicBrandingToFirestore(liveBranding);
+      } catch (err: any) {
+        console.error('[SettingsSync] Save failed:', err?.code, err?.message);
+      }
 
       // Saved locally
       try {

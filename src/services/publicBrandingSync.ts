@@ -20,11 +20,10 @@
  *     Settings, the sanitized settings document is written straight to
  *     Firestore so every phone/browser picks it up on its next page load.
  *
- * Firestore paths (mirroring the existing sync engines):
+ * Canonical Firestore paths — Settings writes EXACTLY these documents
+ * and the Cover/Login hooks read EXACTLY these documents:
  *  - Quote:      schools/{schoolId}/settings/login_quote
- *  - Branding:   schools/{schoolId}/settings/school_profile  (tenant path)
- *                settings/school_profile                     (top-level,
- *                  the collection the Settings → Cloud DB tab writes to)
+ *  - Branding:   schools/{schoolId}/settings/school_profile
  *
  * All writes go through `sanitizeDocument` so a malformed payload can
  * never reject with `invalid-argument`.
@@ -33,10 +32,8 @@
 import { useEffect, useState } from 'react';
 import { db } from '@/config/firebase';
 import {
-  collection,
   doc,
   getDoc,
-  getDocs,
   onSnapshot,
   setDoc,
 } from 'firebase/firestore';
@@ -57,6 +54,56 @@ import {
 export const PUBLIC_QUOTE_DOC_ID = 'login_quote';
 /** Firestore document id for the public institutional profile. */
 export const PUBLIC_PROFILE_DOC_ID = 'school_profile';
+
+/**
+ * Canonical public branding documents. Settings writes EXACTLY these
+ * documents (see `pushPublicBrandingToFirestore` /
+ * `pushPublicQuoteToFirestore`) and the Cover/Login hooks read EXACTLY
+ * these documents — one path, one payload shape, no collection sweeps
+ * that could resurrect stale scalar docs written by other sync engines.
+ *
+ *  - Quote:    schools/{schoolId}/settings/login_quote
+ *  - Branding: schools/{schoolId}/settings/school_profile
+ */
+export function publicQuoteDocPath(schoolId: string): string {
+  return `schools/${schoolId}/settings/${PUBLIC_QUOTE_DOC_ID}`;
+}
+
+export function publicProfileDocPath(schoolId: string): string {
+  return `schools/${schoolId}/settings/${PUBLIC_PROFILE_DOC_ID}`;
+}
+
+/** Exact Firestore rule snippet that unblocks pre-login reads/writes. */
+export const PUBLIC_BRANDING_RULE_SNIPPET = `// Allow the public Cover/Login pages to read (and Settings to write)
+// the institutional branding + login quote before authentication:
+match /schools/{schoolId}/settings/{docId} {
+  allow read: if docId in ['login_quote', 'school_profile'];
+  allow write: if request.auth != null
+               && docId in ['login_quote', 'school_profile'];
+}
+match /settings/{docId} {
+  allow read: if docId in ['login_quote', 'school_profile'];
+  allow write: if request.auth != null
+               && docId in ['login_quote', 'school_profile'];
+}`;
+
+/** Log the permission-denied diagnostic exactly once per session. */
+let permissionDeniedLogged = false;
+
+export function logPublicBrandingPermissionDenied(context: string): void {
+  if (permissionDeniedLogged) return;
+  permissionDeniedLogged = true;
+  console.warn(
+    `[PublicBranding] Firestore read blocked by security rules — allow public read on settings/public branding doc (${context}). ` +
+      'The Cover/Login pages will keep showing the localStorage fallback until the rules below are deployed:',
+  );
+  console.warn(PUBLIC_BRANDING_RULE_SNIPPET);
+}
+
+const isPermissionDenied = (err: unknown): boolean =>
+  !!err &&
+  typeof err === 'object' &&
+  (err as { code?: unknown }).code === 'permission-denied';
 
 /** How long a successful public hydration is considered fresh (ms). */
 const HYDRATION_FRESH_MS = 60_000;
@@ -126,7 +173,8 @@ export async function hydratePublicBranding(
     const schoolId = getActiveSchoolId();
     let applied = false;
 
-    // 1. Login quote — tenant path (schools/{id}/settings/login_quote).
+    // 1. Login quote — the canonical document Settings writes:
+    //    schools/{schoolId}/settings/login_quote
     try {
       const quoteSnap = await getDoc(
         doc(db, 'schools', schoolId, 'settings', PUBLIC_QUOTE_DOC_ID),
@@ -139,53 +187,36 @@ export async function hydratePublicBranding(
         }
       }
     } catch (err) {
-      console.warn('[PublicBranding] Quote hydration skipped:', err);
-    }
-
-    // 2. Institutional profile — tenant path first, then the top-level
-    //    `settings` collection the Settings → Cloud DB tab writes to.
-    const profileRefs = [
-      doc(db, 'schools', schoolId, 'settings', PUBLIC_PROFILE_DOC_ID),
-      doc(db, 'settings', PUBLIC_PROFILE_DOC_ID),
-    ];
-    for (const ref of profileRefs) {
-      try {
-        const snap = await getDoc(ref);
-        if (snap.exists()) {
-          const data = snap.data() as Record<string, any>;
-          if (data && hasBrandingFields(data)) {
-            applyLiveSchoolSettings(extractLiveSchoolSettings(data));
-            applied = true;
-          }
-        }
-      } catch (err) {
-        console.warn('[PublicBranding] Profile hydration skipped:', err);
+      if (isPermissionDenied(err)) {
+        logPublicBrandingPermissionDenied(
+          `getDoc ${publicQuoteDocPath(schoolId)}`,
+        );
+      } else {
+        console.warn('[PublicBranding] Quote hydration skipped:', err);
       }
     }
 
-    // 3. Top-level `settings` collection sweep — mirrors the manual
-    //    "Pull Settings from Cloud" behaviour so any doc written by the
-    //    Settings → Cloud DB tab (keyed by storage key) is picked up.
+    // 2. Institutional profile — the canonical document Settings writes:
+    //    schools/{schoolId}/settings/school_profile
     try {
-      const settingsSnap = await getDocs(collection(db, 'settings'));
-      const mergedBranding: Record<string, any> = {};
-      const mergedQuote: Record<string, any> = {};
-      settingsSnap.docs.forEach((d) => {
-        const data = d.data() as Record<string, any>;
-        if (!data) return;
-        Object.assign(mergedBranding, extractLiveSchoolSettings(data));
-        Object.assign(mergedQuote, extractLiveQuoteSettings(data));
-      });
-      if (Object.keys(mergedBranding).length > 0) {
-        applyLiveSchoolSettings(mergedBranding);
-        applied = true;
-      }
-      if (Object.keys(mergedQuote).length > 0) {
-        applyLiveQuoteSettings(mergedQuote);
-        applied = true;
+      const snap = await getDoc(
+        doc(db, 'schools', schoolId, 'settings', PUBLIC_PROFILE_DOC_ID),
+      );
+      if (snap.exists()) {
+        const data = snap.data() as Record<string, any>;
+        if (data && hasBrandingFields(data)) {
+          applyLiveSchoolSettings(extractLiveSchoolSettings(data));
+          applied = true;
+        }
       }
     } catch (err) {
-      console.warn('[PublicBranding] Settings collection hydration skipped:', err);
+      if (isPermissionDenied(err)) {
+        logPublicBrandingPermissionDenied(
+          `getDoc ${publicProfileDocPath(schoolId)}`,
+        );
+      } else {
+        console.warn('[PublicBranding] Profile hydration skipped:', err);
+      }
     }
 
     if (applied) lastHydrationAt = Date.now();
@@ -240,7 +271,13 @@ export function subscribePublicBranding(
           }
         },
         (err) => {
-          console.warn('[PublicBranding] Snapshot listener warning:', err);
+          if (isPermissionDenied(err)) {
+            logPublicBrandingPermissionDenied(
+              `onSnapshot ${ref.path}`,
+            );
+          } else {
+            console.warn('[PublicBranding] Snapshot listener warning:', err);
+          }
         },
       );
       unsubscribers.push(unsubscribe);
@@ -251,7 +288,6 @@ export function subscribePublicBranding(
 
   watchDoc(doc(db, 'schools', schoolId, 'settings', PUBLIC_QUOTE_DOC_ID), 'quote');
   watchDoc(doc(db, 'schools', schoolId, 'settings', PUBLIC_PROFILE_DOC_ID), 'branding');
-  watchDoc(doc(db, 'settings', PUBLIC_PROFILE_DOC_ID), 'branding');
 
   return () => {
     for (const unsubscribe of unsubscribers) {
@@ -266,12 +302,13 @@ export function subscribePublicBranding(
 
 /**
  * Push the current institutional branding to Firestore immediately.
- * Writes the sanitized profile document to BOTH the tenant path
- * (`schools/{id}/settings/school_profile`) and the top-level `settings`
- * collection so every reader (public hydration, Settings → Cloud DB tab,
- * universal sync) sees the same values. Resolves `false` when offline —
- * the localStorage copy remains and the universal sync queue flushes it
- * on the next login/`online` event.
+ * Writes the sanitized profile document to the canonical path
+ * `schools/{schoolId}/settings/school_profile` — the exact document the
+ * Cover/Login hooks read. Logs `[SettingsSync] Saved public branding to
+ * Firestore:` on success and `[SettingsSync] Save failed:` (code +
+ * message) on failure so a blocked write is visible immediately.
+ * Resolves `false` when offline — the localStorage copy remains and the
+ * universal sync queue flushes it on the next login/`online` event.
  */
 export async function pushPublicBrandingToFirestore(
   partial?: Partial<LiveSchoolSettings>,
@@ -280,6 +317,7 @@ export async function pushPublicBrandingToFirestore(
 
   const schoolId = getActiveSchoolId();
   const branding = partial ?? {};
+  const path = publicProfileDocPath(schoolId);
   const payload = sanitizeDocument(
     {
       ...branding,
@@ -302,7 +340,7 @@ export async function pushPublicBrandingToFirestore(
       updatedAt: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     },
-    `schools/${schoolId}/settings/${PUBLIC_PROFILE_DOC_ID}`,
+    path,
   );
 
   try {
@@ -311,21 +349,25 @@ export async function pushPublicBrandingToFirestore(
       payload,
       { merge: true },
     );
-    await setDoc(doc(db, 'settings', PUBLIC_PROFILE_DOC_ID), payload, {
-      merge: true,
-    });
+    console.log('[SettingsSync] Saved public branding to Firestore:', path, payload);
     return true;
-  } catch (err) {
-    console.warn('[PublicBranding] Branding push failed (saved locally):', err);
+  } catch (err: any) {
+    console.error('[SettingsSync] Save failed:', err?.code, err?.message);
+    if (isPermissionDenied(err)) {
+      logPublicBrandingPermissionDenied(`setDoc ${path}`);
+    }
     return false;
   }
 }
 
 /**
- * Push the current login quote to Firestore immediately (tenant path
- * `schools/{id}/settings/login_quote`). The payload is sanitized and
- * carries both the `quote`/`text` and `accentColor`/`colorId` aliases so
- * every reader shape works. Resolves `false` when offline.
+ * Push the current login quote to Firestore immediately to the canonical
+ * path `schools/{schoolId}/settings/login_quote` — the exact document
+ * the Login/Cover hooks read. The payload is sanitized and carries both
+ * the `quote`/`text` and `accentColor`/`colorId` aliases so every reader
+ * shape works. Logs `[SettingsSync] Saved public branding to Firestore:`
+ * on success and `[SettingsSync] Save failed:` (code + message) on
+ * failure. Resolves `false` when offline.
  */
 export async function pushPublicQuoteToFirestore(
   partial?: Partial<LiveQuoteSettings>,
@@ -333,6 +375,7 @@ export async function pushPublicQuoteToFirestore(
   if (typeof window === 'undefined' || !isOnline()) return false;
 
   const schoolId = getActiveSchoolId();
+  const path = publicQuoteDocPath(schoolId);
   const quote = mergeLiveQuoteSettings(readLiveQuoteSettings(), partial ?? {});
   const payload = sanitizeDocument(
     {
@@ -349,7 +392,7 @@ export async function pushPublicQuoteToFirestore(
       updatedAt: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     },
-    `schools/${schoolId}/settings/${PUBLIC_QUOTE_DOC_ID}`,
+    path,
   );
 
   try {
@@ -358,9 +401,13 @@ export async function pushPublicQuoteToFirestore(
       payload,
       { merge: true },
     );
+    console.log('[SettingsSync] Saved public branding to Firestore:', path, payload);
     return true;
-  } catch (err) {
-    console.warn('[PublicBranding] Quote push failed (saved locally):', err);
+  } catch (err: any) {
+    console.error('[SettingsSync] Save failed:', err?.code, err?.message);
+    if (isPermissionDenied(err)) {
+      logPublicBrandingPermissionDenied(`setDoc ${path}`);
+    }
     return false;
   }
 }
