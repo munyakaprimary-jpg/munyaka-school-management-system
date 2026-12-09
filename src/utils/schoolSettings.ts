@@ -26,6 +26,7 @@ export const SCHOOL_SETTINGS_STORAGE_KEYS = [
 
 export interface LiveSchoolSettings {
   schoolName: string;
+  schoolCode: string;
   yearEstablished: string;
   motto: string;
   logoUrl: string;
@@ -35,9 +36,15 @@ export interface LiveSchoolSettings {
   emailDomain: string;
 }
 
+/** Placeholder previously used as the default school code — never a real value. */
+export const SCHOOL_CODE_PLACEHOLDER = 'MUNYAKA-001';
+/** Real institutional centre code used whenever no valid code is saved. */
+export const DEFAULT_SCHOOL_CODE = '26534178';
+
 /** Clean fallbacks used only when a saved field is empty/missing. */
 export const DEFAULT_LIVE_SCHOOL_SETTINGS: LiveSchoolSettings = {
   schoolName: 'Munyaka Primary & Junior School',
+  schoolCode: DEFAULT_SCHOOL_CODE,
   yearEstablished: '1991',
   motto: 'Knowledge is Power',
   logoUrl: '',
@@ -52,6 +59,140 @@ type SettingsRecord = Record<string, any>;
 const isRecord = (value: unknown): value is SettingsRecord =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/**
+ * Recursively unwrap a settings field value down to a primitive string.
+ *
+ * The universal sync engine stores each settings field as its own
+ * Firestore document (`{ id, key, value }`) and merges those documents
+ * back into localStorage as nested objects (`{ schoolName: { id, key,
+ * value } }`). Spreading such an object into React state renders
+ * `[object Object]` in the inputs. This unwrapper peels every known
+ * wrapper shape — `{ value }`, `{ data }`, `{ text }`, `{ quote }`,
+ * `{ [fieldName]: ... }`, `{ general: { ... } }`, single-key objects,
+ * and arrays — until a string/number/boolean is found. Returns `''`
+ * when nothing unwrappable exists so callers can fall back to defaults.
+ */
+export function unwrapSettingsValue(value: unknown, depth = 0): string {
+  if (depth > 8) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const unwrapped = unwrapSettingsValue(item, depth + 1);
+      if (unwrapped !== '') return unwrapped;
+    }
+    return '';
+  }
+  if (isRecord(value)) {
+    const preferredKeys = [
+      'value',
+      'data',
+      'text',
+      'quote',
+      'general',
+      'settings',
+      'profile',
+      'schoolName',
+      'school_name',
+      'name',
+      'schoolCode',
+      'school_code',
+      'code',
+      'postalAddress',
+      'postal_address',
+      'address',
+      'phone',
+      'phoneNumber',
+      'email',
+      'officialEmail',
+      'official_email',
+      'emailDomain',
+      'email_domain',
+      'yearEstablished',
+      'year_established',
+      'motto',
+      'schoolMotto',
+      'school_motto',
+      'logoUrl',
+      'logo_url',
+      'logo',
+      'crestUrl',
+      'crest_url',
+      'crest',
+    ];
+    for (const key of preferredKeys) {
+      if (key in value) {
+        const unwrapped = unwrapSettingsValue(value[key], depth + 1);
+        if (unwrapped !== '') return unwrapped;
+      }
+    }
+    // Single-key wrapper: `{ anything: <primitive> }`.
+    const keys = Object.keys(value);
+    if (keys.length === 1) {
+      return unwrapSettingsValue(value[keys[0]], depth + 1);
+    }
+    // Last resort: first string/number value among the entries.
+    for (const key of keys) {
+      const unwrapped = unwrapSettingsValue(value[key], depth + 1);
+      if (unwrapped !== '') return unwrapped;
+    }
+  }
+  return '';
+}
+
+/** True when a value is a nested wrapper object rather than a primitive. */
+export function isWrappedSettingsValue(value: unknown): boolean {
+  return isRecord(value) || Array.isArray(value);
+}
+
+/**
+ * Normalize any settings-shaped payload (localStorage blob, Firestore
+ * document, or universal-sync merged object) into a flat record of
+ * primitive strings. Every known field alias is unwrapped recursively;
+ * fields that cannot be unwrapped to a non-empty string are omitted so
+ * callers layer them over clean defaults — `[object Object]` can never
+ * survive normalization.
+ */
+export function normalizeSettings(raw: unknown): Record<string, string> {
+  if (!isRecord(raw)) return {};
+
+  const aliasGroups: Record<string, string[]> = {
+    schoolName: ['schoolName', 'school_name', 'name'],
+    schoolCode: ['schoolCode', 'school_code', 'code', 'centreCode', 'centre_code'],
+    yearEstablished: ['yearEstablished', 'year_established', 'establishedYear', 'established_year', 'estYear'],
+    motto: ['motto', 'schoolMotto', 'school_motto'],
+    logoUrl: ['logoUrl', 'logo_url', 'schoolLogo', 'school_logo', 'crestUrl', 'crest_url', 'logo', 'crest'],
+    address: ['postalAddress', 'postal_address', 'address'],
+    phone: ['phone', 'phoneNumber', 'phone_number', 'telephone', 'tel'],
+    email: ['email', 'officialEmail', 'official_email'],
+    emailDomain: ['emailDomain', 'email_domain', 'domain'],
+  };
+
+  const out: Record<string, string> = {};
+  const sources: SettingsRecord[] = [raw];
+  if (isRecord(raw.general)) sources.push(raw.general);
+  if (isRecord(raw.settings)) sources.push(raw.settings);
+  if (isRecord(raw.profile)) sources.push(raw.profile);
+
+  for (const [field, aliases] of Object.entries(aliasGroups)) {
+    for (const source of sources) {
+      let found = '';
+      for (const alias of aliases) {
+        if (alias in source) {
+          found = unwrapSettingsValue(source[alias]);
+          if (found !== '') break;
+        }
+      }
+      if (found !== '') {
+        out[field] = found;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 /** First non-empty string/number found under any of `keys` (supports dotted paths). */
 function pick(source: SettingsRecord, keys: string[]): string {
   for (const key of keys) {
@@ -64,8 +205,8 @@ function pick(source: SettingsRecord, keys: string[]): string {
       }
       current = current[part];
     }
-    if (typeof current === 'string' && current.trim() !== '') return current.trim();
-    if (typeof current === 'number' && Number.isFinite(current)) return String(current);
+    const unwrapped = unwrapSettingsValue(current);
+    if (unwrapped !== '') return unwrapped;
   }
   return '';
 }
@@ -88,6 +229,16 @@ export function extractLiveSchoolSettings(
       'general.schoolName',
       'general.school_name',
       'general.name',
+    ]),
+    schoolCode: pick(source, [
+      'schoolCode',
+      'school_code',
+      'code',
+      'centreCode',
+      'centre_code',
+      'general.schoolCode',
+      'general.school_code',
+      'general.code',
     ]),
     yearEstablished: pick(source, [
       'yearEstablished',
@@ -187,6 +338,97 @@ function readStorageObject(key: string): SettingsRecord | null {
 }
 
 /**
+ * Detect whether a stored settings blob is corrupted — any known
+ * branding field holds a nested wrapper object/array instead of a
+ * primitive string (the universal-sync merge shape that renders as
+ * `[object Object]` in inputs).
+ */
+export function hasCorruptedSettingsFields(raw: unknown): boolean {
+  if (!isRecord(raw)) return false;
+  const fieldKeys = [
+    'schoolName', 'school_name', 'name',
+    'schoolCode', 'school_code', 'code', 'centreCode', 'centre_code',
+    'yearEstablished', 'year_established', 'establishedYear', 'established_year',
+    'motto', 'schoolMotto', 'school_motto',
+    'logoUrl', 'logo_url', 'schoolLogo', 'school_logo', 'crestUrl', 'crest_url', 'logo', 'crest',
+    'postalAddress', 'postal_address', 'address',
+    'phone', 'phoneNumber', 'phone_number', 'telephone', 'tel',
+    'email', 'officialEmail', 'official_email',
+    'emailDomain', 'email_domain', 'domain',
+  ];
+  const check = (obj: SettingsRecord): boolean =>
+    fieldKeys.some((key) => key in obj && isWrappedSettingsValue(obj[key]));
+  if (check(raw)) return true;
+  if (isRecord(raw.general) && check(raw.general)) return true;
+  if (isRecord(raw.settings) && check(raw.settings)) return true;
+  if (isRecord(raw.profile) && check(raw.profile)) return true;
+  return false;
+}
+
+/**
+ * Auto-repair every known settings key in localStorage: unwrap any
+ * nested per-field wrapper objects back to flat primitive strings and
+ * rewrite the blob in place. Returns true when at least one key was
+ * repaired. Safe to call on every app boot / Settings mount — clean
+ * blobs are left untouched.
+ */
+export function repairCorruptedSettingsStorage(): boolean {
+  let repaired = false;
+  for (const key of SCHOOL_SETTINGS_STORAGE_KEYS) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!isRecord(parsed)) continue;
+      if (!hasCorruptedSettingsFields(parsed)) continue;
+
+      const flat = normalizeSettings(parsed);
+      const cleaned: SettingsRecord = { ...parsed };
+      // Drop nested wrapper fields entirely, then write the unwrapped
+      // primitives back under both camelCase and snake_case aliases.
+      for (const fieldKey of Object.keys(cleaned)) {
+        if (isWrappedSettingsValue(cleaned[fieldKey])) delete cleaned[fieldKey];
+      }
+      if (isRecord(cleaned.general)) {
+        for (const fieldKey of Object.keys(cleaned.general)) {
+          if (isWrappedSettingsValue(cleaned.general[fieldKey])) delete cleaned.general[fieldKey];
+        }
+      }
+      Object.assign(cleaned, flat);
+      if (flat.schoolName) cleaned.school_name = flat.schoolName;
+      if (flat.schoolCode) cleaned.school_code = flat.schoolCode;
+      if (flat.address) {
+        cleaned.postalAddress = flat.address;
+        cleaned.postal_address = flat.address;
+      }
+      if (flat.motto) {
+        cleaned.schoolMotto = flat.motto;
+        cleaned.school_motto = flat.motto;
+      }
+      if (flat.logoUrl) {
+        cleaned.logo_url = flat.logoUrl;
+        cleaned.crestUrl = flat.logoUrl;
+        cleaned.crest_url = flat.logoUrl;
+      }
+      if (flat.yearEstablished) cleaned.year_established = flat.yearEstablished;
+      if (flat.email) cleaned.officialEmail = flat.email;
+      if (flat.emailDomain) cleaned.email_domain = flat.emailDomain;
+      cleaned.updated_at = new Date().toISOString();
+      localStorage.setItem(key, JSON.stringify(cleaned));
+      repaired = true;
+    } catch {
+      /* unreadable blob — leave it; readers fall back to defaults */
+    }
+  }
+  if (repaired) {
+    console.warn(
+      '[SettingsRepair] Repaired corrupted settings blobs in localStorage (unwrapped nested field objects).',
+    );
+  }
+  return repaired;
+}
+
+/**
  * Read the current live school settings from localStorage, merging every
  * known settings key (lowest → highest priority) over clean defaults.
  */
@@ -228,6 +470,8 @@ export function applyLiveSchoolSettings(
   const camelAndSnake: SettingsRecord = {
     schoolName: merged.schoolName,
     school_name: merged.schoolName,
+    schoolCode: merged.schoolCode,
+    school_code: merged.schoolCode,
     yearEstablished: merged.yearEstablished,
     year_established: merged.yearEstablished,
     motto: merged.motto,
@@ -240,6 +484,8 @@ export function applyLiveSchoolSettings(
     postal_address: merged.address,
     phone: merged.phone,
     email: merged.email,
+    officialEmail: merged.email,
+    official_email: merged.email,
     emailDomain: merged.emailDomain,
     email_domain: merged.emailDomain,
     updated_at: new Date().toISOString(),
@@ -248,7 +494,15 @@ export function applyLiveSchoolSettings(
   for (const key of SCHOOL_SETTINGS_STORAGE_KEYS) {
     try {
       const existing = readStorageObject(key) ?? {};
-      localStorage.setItem(key, JSON.stringify({ ...existing, ...camelAndSnake }));
+      // Strip any nested wrapper fields from the existing blob first so a
+      // previously corrupted entry can never resurrect `[object Object]`.
+      const cleanedExisting: SettingsRecord = { ...existing };
+      for (const fieldKey of Object.keys(cleanedExisting)) {
+        if (isWrappedSettingsValue(cleanedExisting[fieldKey])) {
+          delete cleanedExisting[fieldKey];
+        }
+      }
+      localStorage.setItem(key, JSON.stringify({ ...cleanedExisting, ...camelAndSnake }));
     } catch {
       /* quota / unavailable — dispatch below still refreshes listeners */
     }
@@ -325,35 +579,43 @@ export function extractLiveQuoteSettings(
   source: unknown,
 ): Partial<LiveQuoteSettings> {
   if (!isRecord(source)) return {};
+  // Unwrap universal-sync per-field docs ({ text: { value: "..." } }) first.
+  const normalized: SettingsRecord = {};
+  for (const key of Object.keys(source)) {
+    normalized[key] = isWrappedSettingsValue(source[key])
+      ? unwrapSettingsValue(source[key])
+      : source[key];
+  }
+  const record: SettingsRecord = normalized;
 
-  const text = pick(source, ['text', 'quote', 'quoteText', 'value']);
-  const colorId = pick(source, [
+  const text = pick(record, ['text', 'quote', 'quoteText', 'value']);
+  const colorId = pick(record, [
     'colorId',
     'accentColor',
     'accent_color',
     'color',
     'theme',
   ]);
-  const textTransform = pick(source, [
+  const textTransform = pick(record, [
     'textTransform',
     'text_transform',
     'textStyle',
     'text_style',
   ]);
-  const author = pick(source, ['author', 'quoteAuthor', 'quote_author']);
+  const author = pick(record, ['author', 'quoteAuthor', 'quote_author']);
 
   const out: Partial<LiveQuoteSettings> = {};
   if (text) out.text = text;
   if (colorId) out.colorId = colorId;
   if (textTransform) out.textTransform = textTransform;
   if (author) out.author = author;
-  if (typeof source.isUppercase === 'boolean') {
-    out.isUppercase = source.isUppercase;
+  if (typeof record.isUppercase === 'boolean') {
+    out.isUppercase = record.isUppercase;
   } else if (textTransform) {
     out.isUppercase = textTransform === 'uppercase';
   }
-  if (typeof source.isFlashing === 'boolean') {
-    out.isFlashing = source.isFlashing;
+  if (typeof record.isFlashing === 'boolean') {
+    out.isFlashing = record.isFlashing;
   }
   return out;
 }
@@ -466,9 +728,15 @@ export function applyLiveQuoteSettings(
 
   try {
     const existingConfig = readStorageObject(LOGIN_QUOTE_CONFIG_KEY) ?? {};
+    const cleanedConfig: SettingsRecord = { ...existingConfig };
+    for (const fieldKey of Object.keys(cleanedConfig)) {
+      if (isWrappedSettingsValue(cleanedConfig[fieldKey])) {
+        delete cleanedConfig[fieldKey];
+      }
+    }
     localStorage.setItem(
       LOGIN_QUOTE_CONFIG_KEY,
-      JSON.stringify({ ...existingConfig, ...config }),
+      JSON.stringify({ ...cleanedConfig, ...config }),
     );
     localStorage.setItem(LOGIN_QUOTE_TEXT_KEY, merged.text);
     localStorage.setItem(LOGIN_QUOTE_COLOR_KEY, merged.colorId);

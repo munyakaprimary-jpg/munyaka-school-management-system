@@ -44,8 +44,12 @@ import {
   applyLiveSchoolSettings,
   extractLiveQuoteSettings,
   extractLiveSchoolSettings,
+  hasCorruptedSettingsFields,
   mergeLiveQuoteSettings,
+  normalizeSettings,
   readLiveQuoteSettings,
+  repairCorruptedSettingsStorage,
+  unwrapSettingsValue,
   type LiveQuoteSettings,
   type LiveSchoolSettings,
 } from '@/utils/schoolSettings';
@@ -152,6 +156,86 @@ export function applyPublicSettingsDocument(
 }
 
 /**
+ * Build the canonical flat branding payload written to Firestore.
+ * Every field is unwrapped to a primitive string first, so a nested
+ * wrapper object can never be persisted — the document always carries
+ * flat `schoolName`, `schoolCode`, `postalAddress`, `phone`,
+ * `emailDomain`, `yearEstablished`, `officialEmail`, `motto`, and
+ * `logoUrl` strings (plus snake_case aliases).
+ */
+export function buildFlatBrandingPayload(
+  partial?: Partial<LiveSchoolSettings> | Record<string, any>,
+): Record<string, string> {
+  const flat = normalizeSettings(partial ?? {});
+  const pickField = (...keys: string[]): string => {
+    for (const key of keys) {
+      const value = unwrapSettingsValue((partial as Record<string, any> | undefined)?.[key]);
+      if (value !== '') return value;
+    }
+    return '';
+  };
+  const schoolName = flat.schoolName || pickField('schoolName', 'school_name', 'name');
+  const schoolCode = flat.schoolCode || pickField('schoolCode', 'school_code', 'code', 'centreCode');
+  const address = flat.address || pickField('address', 'postalAddress', 'postal_address');
+  const phone = flat.phone || pickField('phone', 'phoneNumber', 'phone_number');
+  const email = flat.email || pickField('email', 'officialEmail', 'official_email');
+  const emailDomain = flat.emailDomain || pickField('emailDomain', 'email_domain', 'domain');
+  const yearEstablished =
+    flat.yearEstablished || pickField('yearEstablished', 'year_established', 'establishedYear');
+  const motto = flat.motto || pickField('motto', 'schoolMotto', 'school_motto');
+  const logoUrl = flat.logoUrl || pickField('logoUrl', 'logo_url', 'crestUrl', 'crest_url', 'logo', 'crest');
+
+  const payload: Record<string, string> = {};
+  if (schoolName) {
+    payload.schoolName = schoolName;
+    payload.school_name = schoolName;
+  }
+  if (schoolCode) {
+    payload.schoolCode = schoolCode;
+    payload.school_code = schoolCode;
+  }
+  if (address) {
+    payload.address = address;
+    payload.postalAddress = address;
+    payload.postal_address = address;
+  }
+  if (phone) payload.phone = phone;
+  if (email) {
+    payload.email = email;
+    payload.officialEmail = email;
+    payload.official_email = email;
+  }
+  if (emailDomain) {
+    payload.emailDomain = emailDomain;
+    payload.email_domain = emailDomain;
+  }
+  if (yearEstablished) {
+    payload.yearEstablished = yearEstablished;
+    payload.year_established = yearEstablished;
+  }
+  if (motto) {
+    payload.motto = motto;
+    payload.schoolMotto = motto;
+    payload.school_motto = motto;
+  }
+  if (logoUrl) {
+    payload.logoUrl = logoUrl;
+    payload.logo_url = logoUrl;
+    payload.crestUrl = logoUrl;
+    payload.crest_url = logoUrl;
+  }
+  return payload;
+}
+
+/**
+ * Detect a malformed (corrupted) branding document — any known field
+ * holds a nested wrapper object instead of a primitive string.
+ */
+export function isMalformedBrandingDocument(data: unknown): boolean {
+  return hasCorruptedSettingsFields(data);
+}
+
+/**
  * Fetch the latest public institutional settings + login quote from
  * Firestore and merge them into localStorage/context. No-op (resolves
  * `false`) when offline — localStorage stays the instant fallback.
@@ -207,6 +291,17 @@ export async function hydratePublicBranding(
         if (data && hasBrandingFields(data)) {
           applyLiveSchoolSettings(extractLiveSchoolSettings(data));
           applied = true;
+          // Auto-repair: a malformed (nested-wrapper) Firestore doc is
+          // overwritten with the normalized flat payload so the
+          // corruption cannot keep spreading to other devices.
+          if (isMalformedBrandingDocument(data)) {
+            console.warn(
+              '[SettingsRepair] Malformed Firestore branding doc detected at',
+              publicProfileDocPath(schoolId),
+              '— overwriting with normalized flat fields.',
+            );
+            void pushPublicBrandingToFirestore(extractLiveSchoolSettings(data));
+          }
         }
       }
     } catch (err) {
@@ -267,6 +362,15 @@ export function subscribePublicBranding(
             if (Object.keys(branding).length > 0) {
               applyLiveSchoolSettings(branding);
               onBranding?.(branding);
+              // Auto-repair a malformed remote doc in place.
+              if (isMalformedBrandingDocument(data)) {
+                console.warn(
+                  '[SettingsRepair] Malformed Firestore branding doc detected at',
+                  ref.path,
+                  '— overwriting with normalized flat fields.',
+                );
+                void pushPublicBrandingToFirestore(branding);
+              }
             }
           }
         },
@@ -311,32 +415,19 @@ export function subscribePublicBranding(
  * universal sync queue flushes it on the next login/`online` event.
  */
 export async function pushPublicBrandingToFirestore(
-  partial?: Partial<LiveSchoolSettings>,
+  partial?: Partial<LiveSchoolSettings> | Record<string, any>,
 ): Promise<boolean> {
   if (typeof window === 'undefined' || !isOnline()) return false;
 
   const schoolId = getActiveSchoolId();
-  const branding = partial ?? {};
   const path = publicProfileDocPath(schoolId);
+  // Flat primitive payload only — every field unwrapped via
+  // normalizeSettings() so nested wrapper objects (the
+  // `[object Object]` corruption shape) can never reach Firestore.
+  const flat = buildFlatBrandingPayload(partial ?? {});
   const payload = sanitizeDocument(
     {
-      ...branding,
-      schoolName: branding.schoolName,
-      school_name: branding.schoolName,
-      yearEstablished: branding.yearEstablished,
-      year_established: branding.yearEstablished,
-      motto: branding.motto,
-      schoolMotto: branding.motto,
-      school_motto: branding.motto,
-      logoUrl: branding.logoUrl,
-      logo_url: branding.logoUrl,
-      address: branding.address,
-      postalAddress: branding.address,
-      postal_address: branding.address,
-      phone: branding.phone,
-      email: branding.email,
-      emailDomain: branding.emailDomain,
-      email_domain: branding.emailDomain,
+      ...flat,
       updatedAt: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     },
@@ -422,6 +513,9 @@ export function usePublicBrandingHydration(): void {
   useEffect(() => {
     let cancelled = false;
 
+    // Repair any corrupted localStorage settings blobs before hydrating
+    // so the Cover/Login pages never render `[object Object]`.
+    repairCorruptedSettingsStorage();
     void hydratePublicBranding();
     const unsubscribe = subscribePublicBranding();
 
@@ -459,6 +553,7 @@ export function useLiveQuoteSettingsFromCloud(): LiveQuoteSettings {
     ];
     events.forEach((eventName) => window.addEventListener(eventName, update));
 
+    repairCorruptedSettingsStorage();
     void hydratePublicBranding();
     const unsubscribe = subscribePublicBranding(undefined, () => update());
 

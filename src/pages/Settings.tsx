@@ -33,8 +33,12 @@ import { exportAllData, parseAndImportBackup } from '@/utils/storage';
 import { AdminQuoteSettings } from '@/components/admin/AdminQuoteSettings';
 import {
   applyLiveSchoolSettings,
+  DEFAULT_SCHOOL_CODE,
   dispatchSchoolSettingsUpdated,
   extractLiveSchoolSettings,
+  normalizeSettings,
+  repairCorruptedSettingsStorage,
+  unwrapSettingsValue,
 } from '@/utils/schoolSettings';
 import { pushPublicBrandingToFirestore } from '@/services/publicBrandingSync';
 
@@ -71,7 +75,7 @@ interface SystemSettings {
 
 const DEFAULT_SETTINGS: SystemSettings = {
   schoolName: "Munyaka Primary and Junior School",
-  schoolCode: "MUNYAKA-001",
+  schoolCode: DEFAULT_SCHOOL_CODE,
   address: "P.O. Box 5239-30100, Eldoret",
   phone: "+254 712 345 678",
   email: "info@munyaka.ac.ke",
@@ -158,8 +162,55 @@ function getRbacMatrix(): Record<string, Record<string, boolean>> {
   return DEFAULT_RBAC_MATRIX;
 }
 
+/**
+ * Build a clean SystemSettings object from any raw settings blob.
+ * Every string field is unwrapped via `unwrapSettingsValue` /
+ * `normalizeSettings` so nested per-field wrapper objects (the
+ * universal-sync merge shape) can never reach React state as
+ * `[object Object]`. Unwrappable fields fall back to clean defaults.
+ */
+function buildSettingsFromRaw(raw: any, base: SystemSettings): SystemSettings {
+  const flat = normalizeSettings(raw);
+  const resolvedIdle =
+    typeof raw?.idleAutoLogoutMinutes === 'number' && !isNaN(raw.idleAutoLogoutMinutes)
+      ? raw.idleAutoLogoutMinutes
+      : base.idleAutoLogoutMinutes;
+  return {
+    ...base,
+    schoolName: flat.schoolName || base.schoolName,
+    schoolCode: flat.schoolCode || base.schoolCode,
+    address: flat.address || base.address,
+    postalAddress: flat.address || (base as any).postalAddress,
+    phone: flat.phone || base.phone,
+    email: flat.email || base.email,
+    emailDomain: flat.emailDomain || (base as any).emailDomain,
+    yearEstablished: flat.yearEstablished || (base as any).yearEstablished,
+    motto: flat.motto || base.motto,
+    logoUrl: flat.logoUrl || base.logoUrl || '',
+    currentTerm: unwrapSettingsValue(raw?.currentTerm) || base.currentTerm,
+    academicYear: unwrapSettingsValue(raw?.academicYear) || base.academicYear,
+    gradingSystem: unwrapSettingsValue(raw?.gradingSystem) || base.gradingSystem,
+    maxUploadSize: unwrapSettingsValue(raw?.maxUploadSize) || base.maxUploadSize,
+    authSessionTimeout: unwrapSettingsValue(raw?.authSessionTimeout) || base.authSessionTimeout,
+    isTermLocked: typeof raw?.isTermLocked === 'boolean' ? raw.isTermLocked : base.isTermLocked,
+    enableCloudSync: typeof raw?.enableCloudSync === 'boolean' ? raw.enableCloudSync : base.enableCloudSync,
+    maintenanceMode: typeof raw?.maintenanceMode === 'boolean' ? raw.maintenanceMode : base.maintenanceMode,
+    autoLockTerms: typeof raw?.autoLockTerms === 'boolean' ? raw.autoLockTerms : base.autoLockTerms,
+    smsNotifications: typeof raw?.smsNotifications === 'boolean' ? raw.smsNotifications : base.smsNotifications,
+    emailAlerts: typeof raw?.emailAlerts === 'boolean' ? raw.emailAlerts : base.emailAlerts,
+    studentPortalAccess: typeof raw?.studentPortalAccess === 'boolean' ? raw.studentPortalAccess : base.studentPortalAccess,
+    teacherPortalAccess: typeof raw?.teacherPortalAccess === 'boolean' ? raw.teacherPortalAccess : base.teacherPortalAccess,
+    encryptionEnabled: typeof raw?.encryptionEnabled === 'boolean' ? raw.encryptionEnabled : base.encryptionEnabled,
+    idleAutoLogoutMinutes: resolvedIdle,
+  };
+}
+
 export default function Settings() {
   const [settings, setSettings] = useState<SystemSettings>(() => {
+    // Auto-repair corrupted localStorage blobs before reading so nested
+    // wrapper objects never reach state as `[object Object]`.
+    repairCorruptedSettingsStorage();
+
     // 1. Check dedicated standalone key first
     try {
       const directIdle = localStorage.getItem('munyaka_idle_auto_logout_minutes');
@@ -175,30 +226,12 @@ export default function Settings() {
     if (cached) {
       try {
         const parsed = JSON.parse(cached);
-        const resolvedIdle = typeof parsed.idleAutoLogoutMinutes === 'number' && !isNaN(parsed.idleAutoLogoutMinutes)
-          ? parsed.idleAutoLogoutMinutes
-          : DEFAULT_SETTINGS.idleAutoLogoutMinutes;
-
-        return {
-          ...DEFAULT_SETTINGS,
-          ...parsed,
-          schoolName: parsed.school_name || parsed.schoolName || DEFAULT_SETTINGS.schoolName,
-          schoolCode: parsed.school_code || parsed.schoolCode || DEFAULT_SETTINGS.schoolCode,
-          address: parsed.postal_address || parsed.address || DEFAULT_SETTINGS.address,
-          postalAddress: parsed.postal_address || parsed.address || (DEFAULT_SETTINGS as any).postalAddress,
-          phone: parsed.phone || DEFAULT_SETTINGS.phone,
-          email: parsed.email || DEFAULT_SETTINGS.email,
-          emailDomain: parsed.email_domain || (DEFAULT_SETTINGS as any).emailDomain,
-          yearEstablished: parsed.year_established || (DEFAULT_SETTINGS as any).yearEstablished,
-          motto: parsed.motto || parsed.schoolMotto || parsed.school_motto || DEFAULT_SETTINGS.motto,
-          logoUrl: parsed.logoUrl || parsed.logo_url || parsed.schoolLogo || parsed.school_logo || parsed.crestUrl || parsed.crest_url || parsed.logo || parsed.crest || DEFAULT_SETTINGS.logoUrl,
-          idleAutoLogoutMinutes: resolvedIdle,
-        };
+        return buildSettingsFromRaw(parsed, DEFAULT_SETTINGS);
       } catch {}
     }
     try {
       const central = CentralDataService.getData<SystemSettings>(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
-      if (central && typeof central === 'object') return { ...DEFAULT_SETTINGS, ...central };
+      if (central && typeof central === 'object') return buildSettingsFromRaw(central, DEFAULT_SETTINGS);
     } catch {}
     return DEFAULT_SETTINGS;
   });
@@ -209,19 +242,23 @@ export default function Settings() {
         const localProf = localStorage.getItem('school_profile');
         if (localProf) {
           const data = JSON.parse(localProf);
-          const mapped = {
-            schoolName: data.school_name || data.schoolName || settings.schoolName,
-            schoolCode: data.school_code || data.schoolCode || settings.schoolCode,
-            address: data.postal_address || data.address || settings.address,
-            postalAddress: data.postal_address || data.address || (settings as any).postalAddress,
-            phone: data.phone || settings.phone,
-            email: data.email || settings.email,
-            emailDomain: data.email_domain || (settings as any).emailDomain,
-            yearEstablished: data.year_established || (settings as any).yearEstablished,
-            motto: data.motto || data.schoolMotto || data.school_motto || settings.motto,
-            logoUrl: data.logoUrl || data.logo_url || data.schoolLogo || data.school_logo || data.crestUrl || data.crest_url || data.logo || data.crest || settings.logoUrl,
-          };
-          setSettings(prev => ({ ...prev, ...mapped }));
+          const flat = normalizeSettings(data);
+          const mapped: Partial<SystemSettings> = {};
+          if (flat.schoolName) mapped.schoolName = flat.schoolName;
+          if (flat.schoolCode) mapped.schoolCode = flat.schoolCode;
+          if (flat.address) {
+            mapped.address = flat.address;
+            mapped.postalAddress = flat.address;
+          }
+          if (flat.phone) mapped.phone = flat.phone;
+          if (flat.email) mapped.email = flat.email;
+          if (flat.emailDomain) mapped.emailDomain = flat.emailDomain;
+          if (flat.yearEstablished) mapped.yearEstablished = flat.yearEstablished;
+          if (flat.motto) mapped.motto = flat.motto;
+          if (flat.logoUrl) mapped.logoUrl = flat.logoUrl;
+          if (Object.keys(mapped).length > 0) {
+            setSettings(prev => ({ ...prev, ...mapped }));
+          }
         }
       } catch (err) {
         console.error('Failed to load profile from local storage', err);
@@ -253,10 +290,13 @@ export default function Settings() {
 
   useEffect(() => {
     try {
-      CentralDataService.setData(SETTINGS_STORAGE_KEY, settings);
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-      if (typeof settings.idleAutoLogoutMinutes === 'number') {
-        localStorage.setItem('munyaka_idle_auto_logout_minutes', String(settings.idleAutoLogoutMinutes));
+      // Persist only flat primitive fields — normalize first so a nested
+      // wrapper object can never be written back to localStorage.
+      const cleanSettings = buildSettingsFromRaw(settings, DEFAULT_SETTINGS);
+      CentralDataService.setData(SETTINGS_STORAGE_KEY, cleanSettings);
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(cleanSettings));
+      if (typeof cleanSettings.idleAutoLogoutMinutes === 'number') {
+        localStorage.setItem('munyaka_idle_auto_logout_minutes', String(cleanSettings.idleAutoLogoutMinutes));
       }
     } catch {}
   }, [settings]);
@@ -281,25 +321,39 @@ export default function Settings() {
   const handleSave = async () => {
     setIsSaving(true);
     try {
-      CentralDataService.setData(SETTINGS_STORAGE_KEY, settings);
+      // Normalize to flat primitive strings first — a nested wrapper
+      // object must never reach localStorage or Firestore.
+      const cleanSettings = buildSettingsFromRaw(settings, DEFAULT_SETTINGS);
+      setSettings(cleanSettings);
+
+      CentralDataService.setData(SETTINGS_STORAGE_KEY, cleanSettings);
       CentralDataService.setData(RBAC_STORAGE_KEY, rbacMatrix);
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(cleanSettings));
       localStorage.setItem(RBAC_STORAGE_KEY, JSON.stringify(rbacMatrix));
-      localStorage.setItem('munyaka_system_settings', JSON.stringify(settings));
-      localStorage.setItem('munyaka_idle_auto_logout_minutes', String(settings.idleAutoLogoutMinutes));
+      localStorage.setItem('munyaka_system_settings', JSON.stringify(cleanSettings));
+      localStorage.setItem('munyaka_idle_auto_logout_minutes', String(cleanSettings.idleAutoLogoutMinutes));
 
       const profilePayload = {
-        school_name: settings.schoolName,
-        school_code: settings.schoolCode,
-        postal_address: settings.address,
-        phone: settings.phone,
-        email: settings.email,
-        email_domain: (settings as any).emailDomain,
-        year_established: (settings as any).yearEstablished,
-        motto: (settings as any).motto,
-        school_motto: (settings as any).motto,
-        logo_url: (settings as any).logoUrl,
-        logoUrl: (settings as any).logoUrl,
+        schoolName: cleanSettings.schoolName,
+        school_name: cleanSettings.schoolName,
+        schoolCode: cleanSettings.schoolCode,
+        school_code: cleanSettings.schoolCode,
+        postal_address: cleanSettings.address,
+        postalAddress: cleanSettings.address,
+        address: cleanSettings.address,
+        phone: cleanSettings.phone,
+        email: cleanSettings.email,
+        officialEmail: cleanSettings.email,
+        official_email: cleanSettings.email,
+        email_domain: cleanSettings.emailDomain,
+        emailDomain: cleanSettings.emailDomain,
+        year_established: cleanSettings.yearEstablished,
+        yearEstablished: cleanSettings.yearEstablished,
+        motto: cleanSettings.motto,
+        school_motto: cleanSettings.motto,
+        schoolMotto: cleanSettings.motto,
+        logo_url: cleanSettings.logoUrl,
+        logoUrl: cleanSettings.logoUrl,
         updated_at: new Date().toISOString()
       };
 
@@ -309,14 +363,15 @@ export default function Settings() {
       // broadcast immediately so the Cover Page (and any other listener)
       // reflects the save without a manual reload.
       const liveBranding = {
-        schoolName: settings.schoolName,
-        yearEstablished: (settings as any).yearEstablished,
-        motto: (settings as any).motto,
-        logoUrl: (settings as any).logoUrl,
-        address: settings.address,
-        phone: settings.phone,
-        email: settings.email,
-        emailDomain: (settings as any).emailDomain,
+        schoolName: cleanSettings.schoolName,
+        schoolCode: cleanSettings.schoolCode,
+        yearEstablished: cleanSettings.yearEstablished,
+        motto: cleanSettings.motto,
+        logoUrl: cleanSettings.logoUrl,
+        address: cleanSettings.address,
+        phone: cleanSettings.phone,
+        email: cleanSettings.email,
+        emailDomain: cleanSettings.emailDomain,
       };
       applyLiveSchoolSettings(liveBranding);
 
@@ -339,24 +394,25 @@ export default function Settings() {
         console.warn("Saved locally:", dbErr);
       }
 
-      if (settings.currentTerm) {
-        localStorage.setItem('munyaka_active_term', settings.currentTerm);
-        localStorage.setItem('activeTerm', settings.currentTerm);
+      if (cleanSettings.currentTerm) {
+        localStorage.setItem('munyaka_active_term', cleanSettings.currentTerm);
+        localStorage.setItem('activeTerm', cleanSettings.currentTerm);
       }
-      localStorage.setItem('munyaka_term_locked', String(settings.isTermLocked));
+      localStorage.setItem('munyaka_term_locked', String(cleanSettings.isTermLocked));
       // Persist the idle auto-logout timeout under its own key and inside system settings
-      localStorage.setItem('munyaka_idle_auto_logout_minutes', String(settings.idleAutoLogoutMinutes));
-      localStorage.setItem('munyaka_system_settings', JSON.stringify(settings));
+      localStorage.setItem('munyaka_idle_auto_logout_minutes', String(cleanSettings.idleAutoLogoutMinutes));
+      localStorage.setItem('munyaka_system_settings', JSON.stringify(cleanSettings));
       dispatchSchoolSettingsUpdated(
         extractLiveSchoolSettings({
-          schoolName: settings.schoolName,
-          yearEstablished: (settings as any).yearEstablished,
-          motto: (settings as any).motto,
-          logoUrl: (settings as any).logoUrl,
-          address: settings.address,
-          phone: settings.phone,
-          email: settings.email,
-          emailDomain: (settings as any).emailDomain,
+          schoolName: cleanSettings.schoolName,
+          schoolCode: cleanSettings.schoolCode,
+          yearEstablished: cleanSettings.yearEstablished,
+          motto: cleanSettings.motto,
+          logoUrl: cleanSettings.logoUrl,
+          address: cleanSettings.address,
+          phone: cleanSettings.phone,
+          email: cleanSettings.email,
+          emailDomain: cleanSettings.emailDomain,
         }),
       );
       showSuccess("All system settings and RBAC permissions saved securely!");
@@ -527,39 +583,39 @@ export default function Settings() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>School Name</Label>
-                  <Input value={settings.schoolName} onChange={e => setSettings({...settings, schoolName: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.schoolName)} onChange={e => setSettings({...settings, schoolName: e.target.value})} />
                 </div>
                 <div className="space-y-2">
                   <Label>School Code / Identifier</Label>
-                  <Input value={settings.schoolCode} onChange={e => setSettings({...settings, schoolCode: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.schoolCode) || DEFAULT_SCHOOL_CODE} onChange={e => setSettings({...settings, schoolCode: e.target.value})} />
                 </div>
                 <div className="space-y-2">
                   <Label>Postal Address</Label>
-                  <Input value={settings.address} onChange={e => setSettings({...settings, address: e.target.value, postalAddress: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.address)} onChange={e => setSettings({...settings, address: e.target.value, postalAddress: e.target.value})} />
                 </div>
                 <div className="space-y-2">
                   <Label>Phone Contact</Label>
-                  <Input value={settings.phone} onChange={e => setSettings({...settings, phone: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.phone)} onChange={e => setSettings({...settings, phone: e.target.value})} />
                 </div>
                 <div className="space-y-2">
                   <Label>Email Domain</Label>
-                  <Input value={settings.emailDomain || '@munyaka.sc.ke'} onChange={e => setSettings({...settings, emailDomain: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.emailDomain) || '@munyaka.sc.ke'} onChange={e => setSettings({...settings, emailDomain: e.target.value})} />
                 </div>
                 <div className="space-y-2">
                   <Label>Year Established</Label>
-                  <Input value={settings.yearEstablished || '1991'} onChange={e => setSettings({...settings, yearEstablished: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.yearEstablished) || '1991'} onChange={e => setSettings({...settings, yearEstablished: e.target.value})} />
                 </div>
                 <div className="space-y-2 sm:col-span-2">
                   <Label>Official Email Address</Label>
-                  <Input value={settings.email} onChange={e => setSettings({...settings, email: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.email)} onChange={e => setSettings({...settings, email: e.target.value})} />
                 </div>
                 <div className="space-y-2">
                   <Label>School Motto</Label>
-                  <Input value={settings.motto || 'Knowledge is Power'} onChange={e => setSettings({...settings, motto: e.target.value})} placeholder="Knowledge is Power" />
+                  <Input value={unwrapSettingsValue(settings.motto) || 'Knowledge is Power'} onChange={e => setSettings({...settings, motto: e.target.value})} placeholder="Knowledge is Power" />
                 </div>
                 <div className="space-y-2">
                   <Label>School Logo / Crest URL</Label>
-                  <Input value={settings.logoUrl || ''} onChange={e => setSettings({...settings, logoUrl: e.target.value})} placeholder="Leave empty to use the default crest" />
+                  <Input value={unwrapSettingsValue(settings.logoUrl) || ''} onChange={e => setSettings({...settings, logoUrl: e.target.value})} placeholder="Leave empty to use the default crest" />
                   <p className="text-xs text-muted-foreground">Paste an image URL, or upload below. Empty keeps the default crest on the Cover Page.</p>
                 </div>
                 <div className="space-y-2 sm:col-span-2">
@@ -578,9 +634,9 @@ export default function Settings() {
                       reader.readAsDataURL(file);
                     }}
                   />
-                  {settings.logoUrl ? (
+                  {unwrapSettingsValue(settings.logoUrl) ? (
                     <div className="flex items-center gap-3 pt-1">
-                      <img src={settings.logoUrl} alt="School logo preview" className="h-16 w-16 rounded-2xl object-contain bg-slate-50 border p-1" />
+                      <img src={unwrapSettingsValue(settings.logoUrl)} alt="School logo preview" className="h-16 w-16 rounded-2xl object-contain bg-slate-50 border p-1" />
                       <Button
                         type="button"
                         variant="outline"

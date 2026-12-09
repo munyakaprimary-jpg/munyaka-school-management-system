@@ -4,6 +4,7 @@ import {
   SCHOOL_SETTINGS_UPDATED_EVENT,
   extractLiveSchoolSettings,
   readLiveSchoolSettings,
+  repairCorruptedSettingsStorage,
 } from '@/utils/schoolSettings';
 
 interface SchoolContextType {
@@ -30,6 +31,10 @@ interface SchoolContextType {
 const SchoolContext = createContext<SchoolContextType | undefined>(undefined);
 
 export const SchoolProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  // Repair corrupted settings blobs (nested wrapper objects) before the
+  // initial state snapshot so no consumer ever sees `[object Object]`.
+  repairCorruptedSettingsStorage();
+
   const [data, setData] = useState(() => {
     try {
       const saved = localStorage.getItem('munyaka_master_state');
@@ -93,6 +98,9 @@ export const SchoolProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const refreshState = () => {
     try {
+      // Unwrap any nested settings wrappers that landed in localStorage
+      // (e.g. from a remote sync merge) before snapshotting state.
+      repairCorruptedSettingsStorage();
       const fp = storeFingerprint();
       if (fp === lastFingerprintRef.current) return;
       lastFingerprintRef.current = fp;

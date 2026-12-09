@@ -60,6 +60,11 @@ import {
   sanitizeForFirestore,
   findInvalidField,
 } from '@/utils/firestoreSanitize';
+import {
+  hasCorruptedSettingsFields,
+  normalizeSettings,
+  unwrapSettingsValue,
+} from '@/utils/schoolSettings';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -1002,6 +1007,16 @@ async function pushMutation(mutation: QueuedMutation): Promise<void> {
   // Always `setDoc(..., { merge: true })` — never `updateDoc`, which would
   // interpret dots in keys as nested field paths.
   const cleanData = sanitizeDocument(mutation.data || {}, path);
+  // Settings guard (defense in depth): a queued settings mutation must
+  // never carry nested wrapper objects — flatten any that slipped in
+  // (e.g. legacy poison already sitting in the retry queue).
+  if (mutation.moduleKey === 'settings' && hasCorruptedSettingsFields(cleanData)) {
+    const flat = normalizeSettings(cleanData);
+    for (const k of Object.keys(cleanData)) {
+      if (cleanData[k] !== null && typeof cleanData[k] === 'object') delete cleanData[k];
+    }
+    Object.assign(cleanData, flat);
+  }
   try {
     await setDoc(ref, { ...cleanData, updatedAt: serverTimestamp() }, { merge: true });
   } catch (err: any) {
@@ -1190,6 +1205,20 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
       const nextObj = safeParse(nextRaw);
       const prevMap: Record<string, any> = isPlainObject(prevObj) ? prevObj : {};
       const nextMap: Record<string, any> = isPlainObject(nextObj) ? nextObj : {};
+
+      // Settings guard: never push nested per-field wrapper objects
+      // (`{ schoolName: { id, key, value } }`) to Firestore — that shape
+      // is what renders as `[object Object]` on other devices. Unwrap
+      // every field to a primitive string before diffing/pushing.
+      if (mod.key === 'settings') {
+        for (const k of Object.keys(nextMap)) {
+          const v = nextMap[k];
+          if (v !== null && typeof v === 'object') {
+            const unwrapped = unwrapSettingsValue(v);
+            if (unwrapped !== '') nextMap[k] = unwrapped;
+          }
+        }
+      }
 
       const allKeys = new Set([...Object.keys(prevMap), ...Object.keys(nextMap)]);
       for (const k of allKeys) {
@@ -1388,7 +1417,29 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
         const clean = stripCloudMeta(data, mod.stripOnPull);
         // Settings-style docs carry their payload at the root; marks-style
         // docs are the record itself. Either way the doc id is the key.
-        mergedObj[docId] = clean;
+        //
+        // Settings guard: per-field docs (`{ id, key, value }`) must be
+        // unwrapped to their primitive value before merging — merging
+        // the raw doc object is what produced nested
+        // `{ schoolName: { id, key, value } }` blobs that render as
+        // `[object Object]` in the Settings inputs. Whole-profile docs
+        // (school_profile etc.) are flattened via normalizeSettings().
+        if (mod.key === 'settings') {
+          const fieldKey =
+            typeof clean.key === 'string' && clean.key.trim() !== ''
+              ? clean.key
+              : docId;
+          const unwrapped = unwrapSettingsValue(clean.value ?? clean);
+          if (unwrapped !== '') {
+            mergedObj[fieldKey] = unwrapped;
+          } else if (hasCorruptedSettingsFields(clean)) {
+            Object.assign(mergedObj, normalizeSettings(clean));
+          } else {
+            mergedObj[docId] = clean;
+          }
+        } else {
+          mergedObj[docId] = clean;
+        }
         rememberHash(docId, data);
       }
       const serialized = JSON.stringify(mergedObj);

@@ -18,6 +18,7 @@ import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords } from 
 import {
   applyLiveSchoolSettings,
   extractLiveSchoolSettings,
+  normalizeSettings,
 } from '@/utils/schoolSettings';
 import {
   TRANSFERRED_ARCHIVE_COLLECTIONS,
@@ -1141,8 +1142,19 @@ export default function FirestoreSyncTab() {
             const docId = key.toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
             if (seen.has(docId)) continue;
             seen.add(docId);
+            // Flatten nested per-field wrapper objects to primitive
+            // strings before pushing — never persist `[object Object]`
+            // shapes to Firestore.
+            const flat = normalizeSettings(parsed);
+            const cleaned: Record<string, any> = { ...parsed };
+            for (const fieldKey of Object.keys(cleaned)) {
+              if (cleaned[fieldKey] !== null && typeof cleaned[fieldKey] === 'object') {
+                delete cleaned[fieldKey];
+              }
+            }
             recordsToSync.push({
-              ...parsed,
+              ...cleaned,
+              ...flat,
               id: docId,
               recordType: 'settings',
               sourceKey: key,
