@@ -1,8 +1,8 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { Button } from '@/components/ui/button';
 import { ArrowRight, BookOpen, GraduationCap, Wifi, Wallet } from 'lucide-react';
 import { SchoolShieldClock } from '@/components/SchoolShieldClock';
-import { useSchool } from '@/context/SchoolContext';
+import { useSchoolSettings } from '@/utils/schoolSettings';
 
 // ── Feature Tag ────────────────────────────────────────────────────────────────
 interface FeatureTagProps {
@@ -23,11 +23,16 @@ interface CoverPageProps {
 }
 
 const CoverPage: React.FC<CoverPageProps> = ({ onEnter }) => {
-  const { data } = useSchool();
-  const schoolName =
-    data?.settings?.schoolName ||
-    data?.settings?.school_name ||
-    'Munyaka Primary & Junior School';
+  // Live institutional profile from Settings — updates immediately on save
+  // or cloud pull via the settings-updated event (see utils/schoolSettings).
+  const settings = useSchoolSettings();
+  const schoolName = settings.schoolName;
+  const yearEstablished = settings.yearEstablished;
+  const motto = settings.motto;
+  const logoUrl = settings.logoUrl;
+  const footerContacts = [settings.address, settings.phone ? `Tel: ${settings.phone}` : '', settings.email]
+    .filter(Boolean)
+    .join('  ·  ');
 
   return (
     <div className="min-h-screen relative flex flex-col items-center justify-center p-4 overflow-hidden">
@@ -77,7 +82,15 @@ const CoverPage: React.FC<CoverPageProps> = ({ onEnter }) => {
               <div className="absolute w-48 h-48 rounded-full bg-amber-400/20 blur-3xl pointer-events-none" />
 
               <div className="relative">
-                <SchoolShieldClock className="w-40 h-44 md:w-52 md:h-56 drop-shadow-2xl" />
+                {logoUrl ? (
+                  <img
+                    src={logoUrl}
+                    alt={`${schoolName} crest`}
+                    className="w-40 h-44 md:w-52 md:h-56 object-contain drop-shadow-2xl"
+                  />
+                ) : (
+                  <SchoolShieldClock className="w-40 h-44 md:w-52 md:h-56 drop-shadow-2xl" />
+                )}
               </div>
 
               {/* ── School Name ──────────────────────────────────────── */}
@@ -85,11 +98,11 @@ const CoverPage: React.FC<CoverPageProps> = ({ onEnter }) => {
                 {schoolName}
               </h1>
 
-              {/* ── EST. 1991 Badge ──────────────────────────────────── */}
+              {/* ── EST. {yearEstablished} Badge ─────────────────────── */}
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 backdrop-blur-sm">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
                 <span className="text-[11px] font-black tracking-[0.2em] text-white/70 uppercase">
-                  Est. 1991
+                  Est. {yearEstablished}
                 </span>
               </div>
             </div>
@@ -100,7 +113,7 @@ const CoverPage: React.FC<CoverPageProps> = ({ onEnter }) => {
               <div className="absolute inset-0 rounded-full bg-gradient-to-r from-emerald-500/5 to-blue-500/5" />
               <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
               <span className="text-sm font-bold italic tracking-wide text-white relative z-10">
-                "Knowledge is Power"
+                "{motto}"
               </span>
               <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
             </div>
@@ -149,7 +162,7 @@ const CoverPage: React.FC<CoverPageProps> = ({ onEnter }) => {
 
         {/* ── Footer ─────────────────────────────────────────────────── */}
         <p className="text-center text-[10px] text-white/30 font-medium mt-6 tracking-wide">
-          P.O. Box 5239-30100, Eldoret, Kenya &nbsp;·&nbsp; Tel: +254 738 873 359
+          {footerContacts}
         </p>
       </div>
     </div>
