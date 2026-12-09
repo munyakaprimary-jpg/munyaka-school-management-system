@@ -59,6 +59,7 @@ import { Button } from "@/components/ui/button";
 import { useMobileBackButton } from '@/hooks/useMobileBackButton';
 import { isStudentRole } from '@/utils/roleGuard';
 import { flushOfflineQueue, getSyncState, subscribeSyncState, initializeSyncState, type SyncStatus } from '@/services/firestoreSync';
+import { flushUniversalQueue, getUniversalQueueLength } from '@/services/universalFirestoreSync';
 import AppBuildStamp from '@/components/AppBuildStamp';
 
 // ── Sync Status Badge Component ───────────────────────────────────────────────
@@ -77,6 +78,7 @@ export const SyncStatusBadge: React.FC = () => {
     setIsFlushing(true);
     try {
       await flushOfflineQueue();
+      await flushUniversalQueue();
     } catch (e) {
       console.error('Flush failed:', e);
     } finally {
@@ -368,9 +370,20 @@ export const SyncButton: React.FC = () => {
     checkPendingItems();
     window.addEventListener('storage', checkPendingItems);
     window.addEventListener('sync-queue-updated', checkPendingItems);
+    // Live universal-sync queue (every localStorage write across all modules)
+    const handleUniversalQueue = () => {
+      try {
+        setPendingCount(getUniversalQueueLength());
+      } catch {
+        /* ignore */
+      }
+    };
+    window.addEventListener('jamlyan:universal-queue-updated', handleUniversalQueue as EventListener);
+    handleUniversalQueue();
     return () => {
       window.removeEventListener('storage', checkPendingItems);
       window.removeEventListener('sync-queue-updated', checkPendingItems);
+      window.removeEventListener('jamlyan:universal-queue-updated', handleUniversalQueue as EventListener);
     };
   }, []);
 
@@ -380,15 +393,19 @@ export const SyncButton: React.FC = () => {
     setSyncSuccess(false);
 
     try {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      // Flush the real universal offline queue to Firestore (all modules).
+      const res = await flushUniversalQueue();
       localStorage.setItem('munyaka_pending_sync', JSON.stringify([]));
       setIsSyncing(false);
-      setSyncSuccess(true);
-      setShowSyncModal(false);
-      setPendingCount(0);
-      setPendingItemsList([]);
-      setTimeout(() => setSyncSuccess(false), 3000);
+      if (res.failedCount === 0) {
+        setSyncSuccess(true);
+        setShowSyncModal(false);
+        setPendingCount(0);
+        setPendingItemsList([]);
+        setTimeout(() => setSyncSuccess(false), 3000);
+      }
     } catch (error) {
+      console.error('[Layout] Universal sync flush failed:', error);
       setIsSyncing(false);
     }
   };

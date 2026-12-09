@@ -20,6 +20,7 @@ import { mapRoleLabelToRbacKey, getExactStaffRoleTitle } from '@/constants/roles
 import { startHeartbeatService, stopHeartbeatService } from '@/services/deviceHeartbeat';
 import { auth } from '@/config/firebase';
 import { signOut } from 'firebase/auth';
+import { ensureUniversalSyncStarted } from '@/services/universalFirestoreSync';
 
 export type UserRole = 'admin' | 'teacher' | 'accountant' | 'staff' | 'librarian' | 'storekeeper' | 'lab_assistant' | 'ict_technician' | 'student' | 'non_teaching' | 'support' | 'driver' | 'owner' | 'parent' | 'support_staff' | 'jamlyan_analytics';
 
@@ -337,6 +338,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   useEffect(() => {
     let cancelled = false;
+    // Attach live Firestore listeners on app init (all roles share the same
+    // institutional tenant collections).
+    try {
+      ensureUniversalSyncStarted();
+    } catch {}
     try {
       initializeUsersStorage();
     } catch {}
@@ -446,6 +452,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           const serverUrl = localStorage.getItem('lan_server_url') || 'http://10.53.221.196:5000';
           startHeartbeatService(serverUrl, userData as unknown as User);
         } catch {}
+        try { ensureUniversalSyncStarted(); } catch {}
         showSuccess(`Welcome back, ${userData.name}!`);
         return true;
       }
@@ -548,6 +555,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       localStorage.setItem('munyaka_session', JSON.stringify(loggedUser));
       localStorage.setItem('munyaka_current_user', JSON.stringify(loggedUser));
       persistCurrentAuthRole(loggedUser.role);
+      try { ensureUniversalSyncStarted(); } catch {}
       showSuccess(`Welcome back, ${loggedUser.name}!`);
       return true;
     }

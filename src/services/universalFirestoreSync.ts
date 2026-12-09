@@ -1,0 +1,1392 @@
+/**
+ * universalFirestoreSync.ts — Automatic real-time two-way sync between
+ * localStorage and Firebase Firestore across ALL devices and roles.
+ *
+ * How it works
+ * ────────────
+ * 1. AUTO-PUSH: `Storage.prototype.setItem` / `removeItem` are wrapped once.
+ *    Every write to a *shared* school key (learners, staff, marks, fees,
+ *    attendance, timetable, library, ICT/science labs, store, promotions,
+ *    transferred archive, settings, …) is diffed against the previous value
+ *    by record `id` and immediately pushed to Firestore with
+ *    `setDoc(..., { merge: true })` + `updatedAt: serverTimestamp()`
+ *    (deletes use `deleteDoc`). When offline (or the write fails) the
+ *    mutation is queued in localStorage and flushed automatically on the
+ *    `online` event, on window `focus`, and when the tab becomes visible
+ *    again (`visibilitychange`). The top-bar `Sync (N)` counter reads the
+ *    live queue length.
+ *
+ * 2. LIVE PULL: On app init (and on every login) `onSnapshot` listeners are
+ *    attached to every shared collection under the SAME institutional
+ *    tenant path used by the Settings → Cloud DB tab
+ *    (`schools/munyaka-primary-js/...` plus the top-level collections that
+ *    tab already writes to), so ADMIN and STAFF read/write the exact same
+ *    documents. Remote changes are merged by record `id` (cloud wins,
+ *    except records with a still-queued local mutation), written back to
+ *    localStorage under a suppression flag (no infinite write loop), and
+ *    the active screens re-render via the same events the app already
+ *    listens to (`munyaka:data-changed`, `storage`, `archive_updated`, …).
+ *
+ * 3. ERROR SURFACING: Firestore read/write failures are logged with a
+ *    `[UniversalSync]` prefix, recorded in the shared sync state
+ *    (`firestoreSync.setSyncState`) so the top-bar badge tooltip shows
+ *    them, and surfaced as a non-intrusive toast (throttled so a burst of
+ *    failures shows one message, not fifty).
+ *
+ * Loop safety: writes that originate from a remote snapshot are applied
+ * with `applyingRemote` = true, which makes the storage interceptor skip
+ * them. Our own pushes are additionally de-duplicated by a content hash
+ * per document, so re-saving an unchanged array never re-writes Firestore.
+ */
+
+import { db } from '@/config/firebase';
+import {
+  collection,
+  doc,
+  setDoc,
+  deleteDoc,
+  onSnapshot,
+  serverTimestamp,
+  Timestamp,
+} from 'firebase/firestore';
+import { getActiveSchoolId } from '@/services/granularFirestoreSync';
+import { setSyncState } from '@/services/firestoreSync';
+import { showError } from '@/utils/toast';
+
+// ─── Constants ──────────────────────────────────────────────────────────────
+
+const QUEUE_KEY = 'jamlyan_universal_sync_queue_v1';
+const HASH_KEY = 'jamlyan_universal_sync_hashes_v1';
+const LAST_ERROR_KEY = 'jamlyan_universal_sync_last_error_v1';
+
+/** Keys that must never be synced (auth/session/device-local state). */
+const EXCLUDED_KEYS = new Set<string>([
+  'munyaka_session',
+  'munyaka_current_user',
+  'munyaka_auth_user',
+  'munyaka_current_auth_role',
+  'munyaka_auth_state',
+  'munyaka_current_student_session',
+  'munyaka_student_logged_in',
+  'munyaka_portal_user',
+  'active_learner',
+  'active_learner_session',
+  'munyaka_active_learner',
+  'munyaka_selected_learner_id',
+  'munyaka_selected_target_exam',
+  'munyaka_device_id',
+  'munyaka_active_session_id',
+  'munyaka_active_sessions',
+  'munyaka_active_sessions_store',
+  'revoked_munyaka_active_session_id',
+  'munyaka_pending_sync',
+  'munyaka_sync_queue',
+  'munyaka_sync_queue_cleared',
+  'munyaka_sync_state_v1',
+  'munyaka_offline_pending_mutations',
+  'jamlyan_firestore_sync_queue_v1',
+  'jamlyan_granular_firestore_sync_queue_v3',
+  QUEUE_KEY,
+  HASH_KEY,
+  LAST_ERROR_KEY,
+  'munyaka_last_sync_status',
+  'munyaka_last_sync',
+  'munyaka_hydration_done',
+  'munyaka_schema_version',
+  'munyaka_initialized',
+  'munyaka_seed_version',
+  'stored_seed_version',
+  'app_seed_version',
+  'munyaka_legacy_migration_v2_done',
+  'munyaka_fee_sanitizer_v1',
+  'munyaka_learner_purge_v1',
+  'admin_pin',
+  'owner_pin',
+  'munyaka_admin_pin',
+  'munyaka_owner_pin',
+  'munyaka_custom_pin',
+  'munyaka_admin_password',
+  'munyaka_owner_password',
+  'munyaka_sysadmin_pass',
+  'munyaka_owner_pass',
+  'admin_password',
+  'owner_password',
+  'isAuthenticated',
+  'userRole',
+  'user_role',
+  'munyaka_admin_session',
+  'jamlyan_operator_session',
+  'saved_password',
+  'munyaka_saved_password',
+  'munyaka_remembered_user',
+  'munyaka_rbac_permissions',
+  'munyaka_staff_class_overrides',
+  'munyaka_teacher_apps_lock_persistent',
+  'munyaka_global_app_lock',
+  'munyaka_teacher_app_locked',
+  'munyaka_lock_bypass',
+  'isTeacherAppLocked',
+  'munyaka_geofence_locked',
+  'password_updated_at',
+  'lan_server_url',
+  'munyaka_lan_server_url',
+  'munyaka_app_theme',
+  'munyaka_idle_auto_logout_minutes',
+  'munyaka_active_term',
+  'activeTerm',
+  'munyaka_term_locked',
+  'attendance_morning_from',
+  'attendance_morning_cutoff',
+  'attendance_afternoon_from',
+  'attendance_afternoon_cutoff',
+  'manual_morning_lock',
+  'manual_afternoon_lock',
+  'adminScheduleOverride',
+  'session_submitted_data',
+  'munyaka_billing_status',
+  'munyaka_active_tenant_name',
+  'munyaka_active_tenant_code',
+  'munyaka_fee_per_seat',
+  'monthlyLicenseFeePerSeat',
+  'munyaka_payment_due_date',
+  'monthlyPaymentDueDate',
+  'munyaka_billing_due_date',
+  'munyaka_billing_due_day',
+  'billingDueDayOfMonth',
+  'gracePeriodDays',
+  'munyaka_billing_history',
+  'munyaka_billing_invoices',
+  'munyaka_next_billing_date',
+  'school_license_expiry',
+  'monitored_devices',
+  'munyaka_admin_tab',
+  'munyaka_system_tab',
+  'lastAdminTab',
+  'lastSystemTab',
+  'munyaka_portal_mode',
+  'munyaka_active_portal',
+  'munyaka_completed_assessments',
+  'assessment_published_munyaka_selected_target_exam',
+]);
+
+/** Prefixes that are always device-local (per-device game stats, locks…). */
+const EXCLUDED_PREFIXES = ['munyaka:games', 'revoked_', 'submitted_', 'munyaka_checkin_'];
+
+/** Keys whose values are plain strings/numbers — synced as single docs. */
+const SCALAR_KEYS = new Set<string>([
+  'munyaka_login_quote',
+  'munyaka_login_author',
+  'munyaka_login_quote_transform',
+  'munyaka_login_quote_color',
+  'munyaka_login_quote_theme',
+]);
+
+// ─── Module registry ────────────────────────────────────────────────────────
+// Mirrors the Settings → Cloud DB (Firestore) MODULE_REGISTRY exactly, so
+// automatic sync and the manual "Sync All Modules" button always target the
+// same Firestore collections. `schoolScoped: true` means the collection
+// lives under schools/{schoolId}/… (the institutional tenant path).
+
+interface SyncModule {
+  key: string;
+  label: string;
+  /** Firestore collection path segments (without the school prefix). */
+  collection: string;
+  schoolScoped?: boolean;
+  /** localStorage keys holding this module's data. */
+  localKeys: string[];
+  /** How the local value maps to documents. */
+  shape: 'array' | 'object' | 'scalar';
+  /** Extra localStorage keys to mirror remote data into (aliases). */
+  aliases?: string[];
+  /** Events to fire after a remote merge so screens re-render. */
+  events?: string[];
+  /** Strip these fields before writing locally (cloud bookkeeping). */
+  stripOnPull?: string[];
+}
+
+const STRIP_SYNC_META = ['syncedAt', 'synced_at', 'lastSyncedAt', 'lastSynced_at', 'source'];
+
+export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
+  {
+    key: 'learners',
+    label: 'Learners',
+    collection: 'learners',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_learners_directory',
+      'munyaka_learners',
+      'munyaka_learners_v2',
+      'school_learners_data',
+      'munyaka_students',
+      'munyaka_app_learners_v1',
+      'munyaka_master_learner_list',
+      'cached_learners',
+    ],
+    shape: 'array',
+    aliases: ['munyaka_learners_directory', 'munyaka_learners', 'munyaka_learners_v2', 'school_learners_data', 'munyaka_students'],
+    events: ['munyaka:data-changed', 'munyaka_learners_updated', 'learners_updated', 'learners_data_updated', 'students-updated', 'learners-updated', 'storage'],
+  },
+  {
+    key: 'staff',
+    label: 'Staff Registry',
+    collection: 'staff',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_staff_registry',
+      'munyaka_staff',
+      'munyaka_staff_directory',
+      'munyaka_staff_db',
+      'munyaka_staff_v2',
+      'munyaka_master_staff_list',
+      'staff_list',
+      'munyaka_staff_backup',
+    ],
+    shape: 'array',
+    aliases: ['munyaka_staff_registry', 'munyaka_staff', 'munyaka_staff_directory', 'munyaka_staff_db'],
+    events: ['munyaka:data-changed', 'munyaka_staff_updated', 'staff-changed', 'munyaka:staff-directory-changed', 'storage'],
+  },
+  {
+    key: 'users',
+    label: 'User Management & Auth',
+    collection: 'users',
+    schoolScoped: true,
+    localKeys: ['munyaka_user_accounts'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'marks',
+    label: 'Marks & Assessments',
+    collection: 'marks',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_marks',
+      'munyaka_marks_records',
+      'munyaka_assessment_scores',
+      'marked_student_submissions',
+      'assessment_submissions',
+      'student_submissions',
+    ],
+    shape: 'object',
+    events: ['munyaka:data-changed', 'munyaka_learners_updated', 'storage'],
+  },
+  {
+    key: 'reportCards',
+    label: 'Report Cards',
+    collection: 'report_cards',
+    schoolScoped: true,
+    localKeys: ['munyaka_report_cards', 'report_cards', 'term_reports', 'student_reports', 'reportCards'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'examTypes',
+    label: 'Exam Types',
+    collection: 'exam_types',
+    schoolScoped: true,
+    localKeys: ['munyaka_exam_types', 'exam_types', 'examTypes'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'exams',
+    label: 'Exam Creator',
+    collection: 'exam_creator_records',
+    schoolScoped: true,
+    localKeys: ['all_set_exams', 'assessments', 'question_bank', 'munyaka_exams', 'exams'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'attendance',
+    label: 'Attendance',
+    collection: 'attendance_records',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_attendance_records',
+      'roll_call',
+      'roll_call_records',
+      'munyaka_roll_call',
+      'school_attendance_v1',
+      'munyaka_attendance',
+      'attendance_records',
+      'student_attendance',
+      'attendance',
+      'daily_roll_call',
+      'munyaka_teacher_checkins',
+    ],
+    shape: 'object',
+    events: ['munyaka:data-changed', 'munyaka_learners_updated', 'storage'],
+  },
+  {
+    key: 'fees',
+    label: 'Fees & Finance',
+    collection: 'fees',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_fees_records',
+      'munyaka_transactions',
+      'munyaka_fee_payments_db',
+      'munyaka_payments',
+      'munyaka_fee_transactions',
+      'fee_records',
+      'payments',
+      'munyaka_fees',
+      'munyaka_student_fees',
+      'munyaka_payment_records',
+    ],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'feeStructures',
+    label: 'Fee Structures',
+    collection: 'fee_structures',
+    schoolScoped: true,
+    localKeys: ['munyaka_fee_structures', 'munyaka_fee_structures_db', 'fee_structures'],
+    shape: 'object',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'timetable',
+    label: 'Timetable',
+    collection: 'timetables',
+    schoolScoped: true,
+    localKeys: ['school-timetable-data', 'munyaka_timetable'],
+    shape: 'object',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'library',
+    label: 'Library & E-Resources',
+    collection: 'library_records',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_library_inventory',
+      'munyaka_library_books',
+      'munyaka_library_circulation',
+      'munyaka_library_loans',
+      'school_library_inventory_v1',
+      'school_library_logs_v1',
+      'textbook_inventory',
+      'library_inventory',
+      'library_books',
+    ],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'ictLab',
+    label: 'ICT Lab',
+    collection: 'ict_lab_records',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_ict_assets',
+      'munyaka_ict_logs',
+      'munyaka_ict_lab',
+      'ict_hardware_inventory',
+      'munyaka_lab_accessories',
+      'ict_accessories',
+      'munyaka_ict_maintenance',
+      'ict_maintenance_logs',
+      'munyaka_station_allocations',
+      'ict_student_stations',
+      'munyaka_lab_reservations',
+      'munyaka_system_devices',
+      'munyaka_system_users',
+    ],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'scienceLab',
+    label: 'Science Lab',
+    collection: 'science_lab',
+    schoolScoped: true,
+    localKeys: ['munyaka_science_lab_inventory', 'munyaka_science_lab'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'store',
+    label: 'Store & Inventory',
+    collection: 'store_records',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_store',
+      'store_inventory',
+      'munyaka_stationery',
+      'stationery',
+      'munyaka_consumables',
+      'consumables',
+      'munyaka_equipment',
+      'equipment',
+      'munyaka_inventory',
+      'munyaka_asset_logs',
+    ],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'promote',
+    label: 'Promote Learners',
+    collection: 'learner_promotions',
+    schoolScoped: true,
+    localKeys: ['munyaka_promotions', 'promotion_history', 'promotion_logs', 'learner_promotions'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'transferredArchive',
+    label: 'Transferred Archive',
+    collection: 'transferred_learners',
+    schoolScoped: true,
+    localKeys: ['munyaka_transferred_archive'],
+    shape: 'array',
+    aliases: ['munyaka_transferred_archive'],
+    events: ['archive_updated', 'munyaka:data-changed', 'storage'],
+    stripOnPull: STRIP_SYNC_META,
+  },
+  {
+    key: 'settings',
+    label: 'Settings',
+    collection: 'settings',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_system_settings',
+      'munyaka_system_settings_v3',
+      'munyaka_settings',
+      'school_profile',
+      'munyaka_school_profile',
+      'security_auth_settings',
+      'system_settings',
+      'munyaka_login_quote_config',
+      'munyaka_login_quote_settings',
+    ],
+    shape: 'object',
+    events: ['munyaka:data-changed', 'munyaka:school-settings-updated', 'storage'],
+  },
+  {
+    key: 'grades',
+    label: 'Grades',
+    collection: 'grades',
+    schoolScoped: true,
+    localKeys: ['munyaka_grades', 'grades'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'streams',
+    label: 'Streams',
+    collection: 'streams',
+    schoolScoped: true,
+    localKeys: ['configured_streams'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'learningAreas',
+    label: 'Learning Areas',
+    collection: 'learning_areas',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_flat_learning_areas_v2',
+      'munyaka_learning_areas',
+      'learning_areas',
+      'cbc_learning_areas',
+    ],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'communications',
+    label: 'Communications',
+    collection: 'communications',
+    schoolScoped: true,
+    localKeys: ['munyaka_communications', 'communications', 'announcements', 'broadcasts'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'eventsNotices',
+    label: 'Events & Notices',
+    collection: 'events_notices',
+    schoolScoped: true,
+    localKeys: ['munyaka_events_v2', 'munyaka_events', 'munyaka_notices', 'munyaka_notices_v2'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'gamesHub',
+    label: 'Games Hub',
+    collection: 'games_hub',
+    schoolScoped: true,
+    localKeys: ['munyaka_games_v1'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'canteen',
+    label: 'Canteen',
+    collection: 'canteen_records',
+    schoolScoped: true,
+    localKeys: ['munyaka_canteen', 'canteen_records', 'munyaka_cafeteria', 'cafeteria_records'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'visitors',
+    label: 'Visitors (Security Gate)',
+    collection: 'visitors',
+    schoolScoped: true,
+    localKeys: ['munyaka_visitors', 'visitor_logs', 'security_visitor_logs'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'discipline',
+    label: 'Discipline',
+    collection: 'discipline_records',
+    schoolScoped: true,
+    localKeys: ['munyaka_discipline', 'discipline_records', 'munyaka_behavior_records', 'behavior_records'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'subscriptions',
+    label: 'Subscriptions & Billing',
+    collection: 'subscriptions',
+    schoolScoped: true,
+    localKeys: ['munyaka_subscriptions', 'munyaka_billing_settings'],
+    shape: 'object',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'loginQuote',
+    label: 'Login Quote',
+    collection: 'settings',
+    schoolScoped: true,
+    localKeys: ['munyaka_login_quote'],
+    shape: 'scalar',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+];
+
+/** localStorage key → module lookup (built once). */
+const KEY_TO_MODULE = new Map<string, SyncModule>();
+for (const mod of UNIVERSAL_SYNC_MODULES) {
+  for (const key of mod.localKeys) {
+    if (!KEY_TO_MODULE.has(key)) KEY_TO_MODULE.set(key, mod);
+  }
+}
+
+// ─── Small helpers ──────────────────────────────────────────────────────────
+
+function isExcludedKey(key: string): boolean {
+  if (EXCLUDED_KEYS.has(key)) return true;
+  for (const prefix of EXCLUDED_PREFIXES) {
+    if (key.startsWith(prefix)) return true;
+  }
+  // Dynamic per-date / per-class keys (roll_call_2026-…, munyaka_marks_<docKey>,
+  // assessment_<id>, submitted_<date>…) are handled by the granular sync
+  // services already; the universal engine only owns the stable keys above.
+  return false;
+}
+
+function safeParse(raw: string | null): any {
+  if (raw == null) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw; // plain string value
+  }
+}
+
+function isPlainObject(v: any): boolean {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Stable stringify (sorted keys) for content hashing / equality. */
+function stableStringify(value: any): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(',')}}`;
+}
+
+/** FNV-1a hash — cheap change detection without crypto overhead. */
+function hashString(str: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function recordIdOf(record: any, fallbackIndex?: number): string | null {
+  if (!isPlainObject(record)) return null;
+  const raw =
+    record.id ||
+    record.admissionNumber ||
+    record.admission_number ||
+    record.admissionNo ||
+    record.admNo ||
+    record.learnerId ||
+    record.studentId ||
+    record.staffId ||
+    record.tscNumber ||
+    record.nationalId ||
+    record.email ||
+    record.isbn ||
+    record.sku ||
+    record.code ||
+    record.certificateNumber ||
+    record.name ||
+    record.fullName ||
+    (fallbackIndex !== undefined ? `record_${fallbackIndex}` : null);
+  if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+  return String(raw).trim().replace(/[^a-zA-Z0-9_.-]/g, '_');
+}
+
+function recordUpdatedAt(record: any): number {
+  if (!isPlainObject(record)) return 0;
+  const candidates = [
+    record.updatedAt,
+    record.updated_at,
+    record.lastSyncedAt,
+    record.syncedAt,
+    record.synced_at,
+    record.modifiedAt,
+    record.createdAt,
+  ];
+  for (const c of candidates) {
+    if (c == null) continue;
+    if (typeof c === 'number') return c;
+    if (c instanceof Timestamp) return c.toMillis();
+    if (typeof c === 'object' && typeof (c as any).toMillis === 'function') return (c as any).toMillis();
+    const t = Date.parse(String(c));
+    if (!Number.isNaN(t)) return t;
+  }
+  return 0;
+}
+
+/**
+ * Deep-sanitize a payload for Firestore (mirrors the Settings tab rules):
+ * strips undefined/functions, converts non-finite numbers to 0, serializes
+ * arrays nested directly inside arrays, breaks circular references.
+ */
+function sanitizeForFirestore(value: any, seen: WeakSet<object> = new WeakSet()): any {
+  if (value === null || value === undefined) return null;
+  const t = typeof value;
+  if (t === 'string' || t === 'boolean') return value;
+  if (t === 'number') return Number.isFinite(value) ? value : 0;
+  if (t === 'bigint') return Number(value);
+  if (t === 'function' || t === 'symbol') return null;
+  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Timestamp) return new Date(value.toMillis()).toISOString();
+
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return null;
+    seen.add(value);
+    return value.map((item) => {
+      if (Array.isArray(item)) {
+        try {
+          return JSON.stringify(item);
+        } catch {
+          return null;
+        }
+      }
+      const sanitized = sanitizeForFirestore(item, seen);
+      return sanitized === undefined ? null : sanitized;
+    });
+  }
+
+  if (t === 'object') {
+    if (seen.has(value)) return null;
+    seen.add(value);
+    const proto = Object.getPrototypeOf(value);
+    const isPlain = proto === Object.prototype || proto === null;
+    if (!isPlain) {
+      try {
+        const roundTripped = JSON.parse(JSON.stringify(value));
+        return sanitizeForFirestore(roundTripped, seen);
+      } catch {
+        return null;
+      }
+    }
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v === undefined) continue;
+      if (typeof v === 'function' || typeof v === 'symbol') continue;
+      const sanitized = sanitizeForFirestore(v, seen);
+      if (sanitized !== undefined) out[k] = sanitized;
+    }
+    return out;
+  }
+  return null;
+}
+
+function sanitizeDocument(payload: Record<string, any>): Record<string, any> {
+  const sanitized = sanitizeForFirestore(payload);
+  return sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized) ? sanitized : {};
+}
+
+// ─── Offline queue ──────────────────────────────────────────────────────────
+
+interface QueuedMutation {
+  id: string;
+  moduleKey: string;
+  collectionPath: string; // e.g. "schools/munyaka-primary-js/learners"
+  docId: string;
+  action: 'set' | 'delete';
+  data?: Record<string, any>;
+  queuedAt: number;
+}
+
+function readQueue(): QueuedMutation[] {
+  try {
+    const raw = localStorage.getItem(QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeQueue(queue: QueuedMutation[]): void {
+  try {
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+  } catch {
+    /* quota — queue is best-effort */
+  }
+  // Keep the shared sync state (top-bar badge) in real time.
+  try {
+    setSyncState({ queuedCount: queue.length });
+  } catch {
+    /* firestoreSync not ready yet */
+  }
+  try {
+    window.dispatchEvent(new CustomEvent('jamlyan:universal-queue-updated', { detail: { count: queue.length } }));
+  } catch {
+    /* no-op */
+  }
+}
+
+export function getUniversalQueueLength(): number {
+  return readQueue().length;
+}
+
+function enqueueMutation(mutation: Omit<QueuedMutation, 'id' | 'queuedAt'>): void {
+  const queue = readQueue();
+  // Coalesce: latest write for the same document wins.
+  const existingIdx = queue.findIndex(
+    (q) => q.collectionPath === mutation.collectionPath && q.docId === mutation.docId,
+  );
+  const entry: QueuedMutation = {
+    ...mutation,
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    queuedAt: Date.now(),
+  };
+  if (existingIdx >= 0) queue[existingIdx] = entry;
+  else queue.push(entry);
+  writeQueue(queue);
+}
+
+// ─── Document hash cache (loop / duplicate-write guard) ─────────────────────
+
+function readHashes(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(HASH_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return isPlainObject(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeHashes(hashes: Record<string, string>): void {
+  try {
+    localStorage.setItem(HASH_KEY, JSON.stringify(hashes));
+  } catch {
+    /* quota — hashes are an optimisation only */
+  }
+}
+
+// ─── Error surfacing ────────────────────────────────────────────────────────
+
+let lastToastAt = 0;
+let lastToastMessage = '';
+
+function reportSyncError(context: string, err: any): void {
+  const code = err?.code || err?.message || 'Unknown error';
+  const message = `[UniversalSync] ${context}: ${code}`;
+  console.error(message, err);
+  try {
+    localStorage.setItem(
+      LAST_ERROR_KEY,
+      JSON.stringify({ context, code: String(code), at: new Date().toISOString() }),
+    );
+  } catch {
+    /* ignore */
+  }
+  try {
+    setSyncState({
+      state: navigator.onLine ? 'error' : 'offline',
+      errorMessage: `${context} — ${code}`,
+    });
+  } catch {
+    /* ignore */
+  }
+  // Non-intrusive toast, throttled to one per 15s per distinct message.
+  const now = Date.now();
+  if (now - lastToastAt > 15000 || message !== lastToastMessage) {
+    lastToastAt = now;
+    lastToastMessage = message;
+    try {
+      showError(`Cloud sync issue (${context}): ${code}. Changes are saved on this device and will retry automatically.`, 6000);
+    } catch {
+      /* toast unavailable (e.g. before mount) — badge tooltip still shows it */
+    }
+  }
+}
+
+function reportSyncSuccess(): void {
+  try {
+    if (readQueue().length === 0) {
+      setSyncState({ state: navigator.onLine ? 'synced' : 'offline', errorMessage: null, lastSync: new Date().toISOString() });
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+// ─── Push: local → Firestore ────────────────────────────────────────────────
+
+function collectionPathFor(mod: SyncModule): string {
+  return mod.schoolScoped
+    ? `schools/${getActiveSchoolId()}/${mod.collection}`
+    : mod.collection;
+}
+
+async function pushMutation(mutation: QueuedMutation): Promise<void> {
+  const segments = mutation.collectionPath.split('/');
+  const ref = doc(db, ...(segments as [string, ...string[]]));
+  if (mutation.action === 'delete') {
+    await deleteDoc(ref);
+  } else {
+    await setDoc(
+      ref,
+      sanitizeDocument({ ...(mutation.data || {}), updatedAt: serverTimestamp() }),
+      { merge: true },
+    );
+  }
+}
+
+let flushing = false;
+
+export async function flushUniversalQueue(): Promise<{ successCount: number; failedCount: number }> {
+  if (flushing) return { successCount: 0, failedCount: 0 };
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    try {
+      setSyncState({ state: 'offline', errorMessage: null });
+    } catch {
+      /* ignore */
+    }
+    return { successCount: 0, failedCount: 0 };
+  }
+  const queue = readQueue();
+  if (queue.length === 0) {
+    reportSyncSuccess();
+    return { successCount: 0, failedCount: 0 };
+  }
+  flushing = true;
+  try {
+    setSyncState({ state: 'syncing', errorMessage: null });
+  } catch {
+    /* ignore */
+  }
+  let successCount = 0;
+  let failedCount = 0;
+  const remaining: QueuedMutation[] = [];
+  for (const item of queue) {
+    try {
+      await pushMutation(item);
+      successCount++;
+    } catch (err) {
+      failedCount++;
+      remaining.push(item);
+      reportSyncError(`Push ${item.moduleKey}/${item.docId}`, err);
+    }
+  }
+  writeQueue(remaining);
+  flushing = false;
+  if (remaining.length === 0) {
+    reportSyncSuccess();
+  }
+  return { successCount, failedCount };
+}
+
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleFlush(delayMs = 400): void {
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    void flushUniversalQueue();
+  }, delayMs);
+}
+
+/**
+ * Diff a module's previous vs next local value and push the changes.
+ * `prevRaw`/`nextRaw` are the raw localStorage strings (null = absent).
+ */
+function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | null): void {
+  if (prevRaw === nextRaw) return;
+  const collectionPath = collectionPathFor(mod);
+  const hashes = readHashes();
+  let hashesDirty = false;
+
+  const pushSet = (docId: string, data: Record<string, any>) => {
+    const hashKey = `${collectionPath}/${docId}`;
+    const contentHash = hashString(stableStringify(data));
+    if (hashes[hashKey] === contentHash) return; // unchanged — skip duplicate write
+    hashes[hashKey] = contentHash;
+    hashesDirty = true;
+    enqueueMutation({ moduleKey: mod.key, collectionPath, docId, action: 'set', data });
+  };
+
+  const pushDelete = (docId: string) => {
+    const hashKey = `${collectionPath}/${docId}`;
+    if (hashes[hashKey] !== undefined) {
+      delete hashes[hashKey];
+      hashesDirty = true;
+    }
+    enqueueMutation({ moduleKey: mod.key, collectionPath, docId, action: 'delete' });
+  };
+
+  try {
+    if (mod.shape === 'scalar') {
+      const nextVal = nextRaw ?? '';
+      const prevVal = prevRaw ?? '';
+      if (nextVal !== prevVal) {
+        pushSet(mod.localKeys[0], { key: mod.localKeys[0], value: nextVal });
+      }
+    } else if (mod.shape === 'array') {
+      const prevList: any[] = (() => {
+        const p = safeParse(prevRaw);
+        return Array.isArray(p) ? p : [];
+      })();
+      const nextList: any[] = (() => {
+        const p = safeParse(nextRaw);
+        return Array.isArray(p) ? p : [];
+      })();
+      const prevById = new Map<string, any>();
+      prevList.forEach((rec, i) => {
+        const id = recordIdOf(rec, i);
+        if (id) prevById.set(id, rec);
+      });
+      const nextIds = new Set<string>();
+      nextList.forEach((rec, i) => {
+        const id = recordIdOf(rec, i);
+        if (!id || !isPlainObject(rec)) return;
+        nextIds.add(id);
+        const prev = prevById.get(id);
+        if (!prev || stableStringify(prev) !== stableStringify(rec)) {
+          pushSet(id, { ...rec, id });
+        }
+      });
+      // Deletions: ids present before but gone now.
+      for (const id of prevById.keys()) {
+        if (!nextIds.has(id)) pushDelete(id);
+      }
+    } else {
+      // object shape: each top-level entry becomes one document; a nested
+      // object whose values are all records is flattened one level when the
+      // module is marks/attendance-style maps keyed by record id.
+      const prevObj = safeParse(prevRaw);
+      const nextObj = safeParse(nextRaw);
+      const prevMap: Record<string, any> = isPlainObject(prevObj) ? prevObj : {};
+      const nextMap: Record<string, any> = isPlainObject(nextObj) ? nextObj : {};
+
+      const allKeys = new Set([...Object.keys(prevMap), ...Object.keys(nextMap)]);
+      for (const k of allKeys) {
+        const docId = k.replace(/[^a-zA-Z0-9_.-]/g, '_');
+        if (!(k in nextMap)) {
+          pushDelete(docId);
+          continue;
+        }
+        const nextVal = nextMap[k];
+        const prevVal = prevMap[k];
+        if (stableStringify(prevVal) === stableStringify(nextVal)) continue;
+        if (isPlainObject(nextVal)) {
+          pushSet(docId, { ...nextVal, id: docId });
+        } else {
+          pushSet(docId, { id: docId, key: k, value: nextVal });
+        }
+      }
+      // Whole-object modules (settings): also mirror the entire object as a
+      // single document keyed by the storage key so remote devices can
+      // reconstruct the exact local shape.
+      if (mod.key === 'settings' && isPlainObject(nextObj) && Object.keys(nextObj).length > 0) {
+        // handled per-key above via the settings module's object entries
+      }
+    }
+  } catch (err) {
+    reportSyncError(`Diff ${mod.key}`, err);
+  }
+
+  if (hashesDirty) writeHashes(hashes);
+  scheduleFlush();
+}
+
+// ─── Pull: Firestore → localStorage ─────────────────────────────────────────
+
+let applyingRemote = false;
+
+function withRemoteSuppressed(fn: () => void): void {
+  applyingRemote = true;
+  try {
+    fn();
+  } finally {
+    applyingRemote = false;
+  }
+}
+
+function stripCloudMeta(record: any, stripKeys?: string[]): any {
+  if (!isPlainObject(record)) return record;
+  const out: Record<string, any> = { ...record };
+  const keys = stripKeys && stripKeys.length > 0 ? stripKeys : STRIP_SYNC_META;
+  for (const k of keys) delete out[k];
+  // updatedAt may be a Firestore Timestamp on the wire — normalize to ISO.
+  if (out.updatedAt instanceof Timestamp) out.updatedAt = new Date(out.updatedAt.toMillis()).toISOString();
+  else if (out.updatedAt && typeof out.updatedAt === 'object' && typeof out.updatedAt.toMillis === 'function') {
+    out.updatedAt = new Date(out.updatedAt.toMillis()).toISOString();
+  }
+  return out;
+}
+
+function readLocalList(mod: SyncModule): any[] {
+  for (const key of mod.localKeys) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = safeParse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch {
+      /* try next key */
+    }
+  }
+  return [];
+}
+
+function readLocalObject(mod: SyncModule): Record<string, any> {
+  for (const key of mod.localKeys) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = safeParse(raw);
+      if (isPlainObject(parsed) && Object.keys(parsed).length > 0) return parsed;
+    } catch {
+      /* try next key */
+    }
+  }
+  return {};
+}
+
+function queuedDocIdsFor(collectionPath: string): Set<string> {
+  const ids = new Set<string>();
+  for (const q of readQueue()) {
+    if (q.collectionPath === collectionPath) ids.add(q.docId);
+  }
+  return ids;
+}
+
+function fireModuleEvents(mod: SyncModule): void {
+  const events = mod.events && mod.events.length > 0 ? mod.events : ['munyaka:data-changed', 'storage'];
+  for (const name of events) {
+    try {
+      if (name === 'storage') {
+        window.dispatchEvent(new StorageEvent('storage', { key: mod.localKeys[0] }));
+      } else {
+        window.dispatchEvent(new Event(name));
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    window.dispatchEvent(
+      new CustomEvent('jamlyan:firestore-updated', { detail: { type: mod.key, module: mod.key } }),
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Merge a remote collection snapshot into localStorage.
+ * Cloud is authoritative by record id, except records that still have a
+ * queued (not-yet-pushed) local mutation — those keep their local value
+ * until the queue flushes, then the next snapshot reconciles them.
+ */
+function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Record<string, any> }>): void {
+  const collectionPath = collectionPathFor(mod);
+  const pendingIds = queuedDocIdsFor(collectionPath);
+  const hashes = readHashes();
+  let hashesDirty = false;
+
+  const rememberHash = (docId: string, data: Record<string, any>) => {
+    const hashKey = `${collectionPath}/${docId}`;
+    const h = hashString(stableStringify(data));
+    if (hashes[hashKey] !== h) {
+      hashes[hashKey] = h;
+      hashesDirty = true;
+    }
+  };
+
+  withRemoteSuppressed(() => {
+    if (mod.shape === 'array') {
+      const localList = readLocalList(mod);
+      const localById = new Map<string, any>();
+      localList.forEach((rec, i) => {
+        const id = recordIdOf(rec, i);
+        if (id) localById.set(id, rec);
+      });
+
+      const merged = new Map<string, any>();
+      // Start from local (preserves local-only records not yet pushed).
+      for (const [id, rec] of localById) merged.set(id, rec);
+
+      for (const { id: docId, data } of docs) {
+        const recordId = recordIdOf(data) || docId;
+        const clean = stripCloudMeta({ ...data, id: data.id || recordId }, mod.stripOnPull);
+        if (pendingIds.has(docId) || pendingIds.has(recordId)) {
+          // Local edit still queued — keep local value, don't fight it.
+          continue;
+        }
+        const local = merged.get(recordId);
+        if (local) {
+          // Cloud wins only when it is at least as new as the local copy.
+          if (recordUpdatedAt(data) >= recordUpdatedAt(local)) {
+            merged.set(recordId, clean);
+          }
+        } else {
+          merged.set(recordId, clean);
+        }
+        rememberHash(docId, data);
+        if (recordId !== docId) rememberHash(recordId, data);
+      }
+
+      const mergedList = Array.from(merged.values());
+      const serialized = JSON.stringify(mergedList);
+      const targets = mod.aliases && mod.aliases.length > 0 ? mod.aliases : [mod.localKeys[0]];
+      for (const key of targets) {
+        if (localStorage.getItem(key) !== serialized) {
+          localStorage.setItem(key, serialized);
+        }
+      }
+    } else if (mod.shape === 'scalar') {
+      const docEntry = docs.find((d) => d.id === mod.localKeys[0]) || docs[0];
+      if (docEntry) {
+        const value = docEntry.data.value;
+        if (typeof value === 'string' && localStorage.getItem(mod.localKeys[0]) !== value) {
+          if (!pendingIds.has(docEntry.id)) {
+            localStorage.setItem(mod.localKeys[0], value);
+          }
+        }
+        rememberHash(docEntry.id, docEntry.data);
+      }
+    } else {
+      // object shape
+      const localObj = readLocalObject(mod);
+      const mergedObj: Record<string, any> = { ...localObj };
+      for (const { id: docId, data } of docs) {
+        if (pendingIds.has(docId)) continue;
+        const clean = stripCloudMeta(data, mod.stripOnPull);
+        // Settings-style docs carry their payload at the root; marks-style
+        // docs are the record itself. Either way the doc id is the key.
+        mergedObj[docId] = clean;
+        rememberHash(docId, data);
+      }
+      const serialized = JSON.stringify(mergedObj);
+      const targets = mod.aliases && mod.aliases.length > 0 ? mod.aliases : [mod.localKeys[0]];
+      for (const key of targets) {
+        if (localStorage.getItem(key) !== serialized) {
+          localStorage.setItem(key, serialized);
+        }
+      }
+    }
+  });
+
+  if (hashesDirty) writeHashes(hashes);
+  fireModuleEvents(mod);
+}
+
+// ─── Listeners ──────────────────────────────────────────────────────────────
+
+const unsubscribers: Array<() => void> = [];
+let listenersAttached = false;
+let interceptorInstalled = false;
+
+function attachModuleListener(mod: SyncModule): void {
+  const collectionPath = collectionPathFor(mod);
+  const segments = collectionPath.split('/');
+  let colRef: any;
+  try {
+    colRef = collection(db, ...(segments as [string, ...string[]]));
+  } catch (err) {
+    reportSyncError(`Subscribe ${mod.key}`, err);
+    return;
+  }
+  const unsubscribe = onSnapshot(
+    colRef,
+    (snapshot: any) => {
+      const docs: Array<{ id: string; data: Record<string, any> }> = [];
+      snapshot.forEach((d: any) => {
+        docs.push({ id: d.id, data: (d.data() || {}) as Record<string, any> });
+      });
+      try {
+        mergeRemoteSnapshot(mod, docs);
+      } catch (err) {
+        reportSyncError(`Merge ${mod.key}`, err);
+      }
+    },
+    (err: any) => {
+      reportSyncError(`Listener ${mod.key}`, err);
+    },
+  );
+  unsubscribers.push(unsubscribe);
+}
+
+/** Attach onSnapshot listeners for every shared collection (idempotent). */
+export function startUniversalSyncListeners(): void {
+  if (listenersAttached || typeof window === 'undefined') return;
+  listenersAttached = true;
+  for (const mod of UNIVERSAL_SYNC_MODULES) {
+    attachModuleListener(mod);
+  }
+}
+
+export function stopUniversalSyncListeners(): void {
+  for (const unsub of unsubscribers) {
+    try {
+      unsub();
+    } catch {
+      /* ignore */
+    }
+  }
+  unsubscribers.length = 0;
+  listenersAttached = false;
+}
+
+// ─── Storage interceptor (the central persistence wrapper) ──────────────────
+
+function installStorageInterceptor(): void {
+  if (interceptorInstalled || typeof window === 'undefined') return;
+  interceptorInstalled = true;
+
+  const originalSetItem = Storage.prototype.setItem;
+  const originalRemoveItem = Storage.prototype.removeItem;
+
+  Storage.prototype.setItem = function patchedSetItem(key: string, value: string): void {
+    const prevRaw = (() => {
+      try {
+        return this.getItem(key);
+      } catch {
+        return null;
+      }
+    })();
+    originalSetItem.call(this, key, value);
+    if (applyingRemote) return;
+    if (isExcludedKey(key)) return;
+    const mod = KEY_TO_MODULE.get(key);
+    if (!mod) return;
+    // Scalar string keys (login quote text etc.) are handled by the scalar
+    // module; everything else goes through the diff.
+    diffAndPush(mod, prevRaw, value);
+  };
+
+  Storage.prototype.removeItem = function patchedRemoveItem(key: string): void {
+    const prevRaw = (() => {
+      try {
+        return this.getItem(key);
+      } catch {
+        return null;
+      }
+    })();
+    originalRemoveItem.call(this, key);
+    if (applyingRemote) return;
+    if (isExcludedKey(key)) return;
+    const mod = KEY_TO_MODULE.get(key);
+    if (!mod) return;
+    diffAndPush(mod, prevRaw, null);
+  };
+}
+
+// ─── Reconnect / focus flushing ─────────────────────────────────────────────
+
+function installReconnectHandlers(): void {
+  const flush = () => {
+    if (navigator.onLine) void flushUniversalQueue();
+  };
+  window.addEventListener('online', flush);
+  window.addEventListener('focus', flush);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') flush();
+  });
+  window.addEventListener('offline', () => {
+    try {
+      setSyncState({ state: 'offline', errorMessage: null });
+    } catch {
+      /* ignore */
+    }
+  });
+}
+
+// ─── Public lifecycle ───────────────────────────────────────────────────────
+
+/**
+ * Start universal two-way sync. Safe to call multiple times (idempotent).
+ * Call once at app boot; listeners also (re)attach on login via
+ * `ensureUniversalSyncStarted()` from the auth layer.
+ */
+export function startUniversalSync(): void {
+  if (typeof window === 'undefined') return;
+  installStorageInterceptor();
+  installReconnectHandlers();
+  startUniversalSyncListeners();
+  // Reflect the persisted queue in the top-bar counter immediately.
+  try {
+    setSyncState({ queuedCount: readQueue().length });
+  } catch {
+    /* ignore */
+  }
+  // Flush anything queued from a previous session.
+  scheduleFlush(600);
+}
+
+/** Alias used by the auth layer on login (same tenant path for every role). */
+export function ensureUniversalSyncStarted(): void {
+  startUniversalSync();
+}
+
+/** Manual "Sync now" used by the top-bar Sync button. */
+export async function syncNowUniversal(): Promise<{ successCount: number; failedCount: number }> {
+  return flushUniversalQueue();
+}
+
+export function getUniversalSyncQueueLength(): number {
+  return getUniversalQueueLength();
+}
+
+export function getLastUniversalSyncError(): { context: string; code: string; at: string } | null {
+  try {
+    const raw = localStorage.getItem(LAST_ERROR_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
