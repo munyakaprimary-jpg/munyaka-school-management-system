@@ -3559,15 +3559,35 @@ export default function FirestoreSyncTab() {
       const snapshot = await getDocs(collection(db, "learners"));
       const trueLearners = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
-      // 2. Overwrite local storage with TRUE learners only
-      localStorage.setItem('munyaka_learners_v2', JSON.stringify(trueLearners));
+      // 2. Overwrite local storage with TRUE learners only — write EVERY
+      // learner key the dashboard merge reads, so stale copies in other
+      // keys can't resurrect old counts after the pull.
+      const serialized = JSON.stringify(trueLearners);
+      localStorage.setItem('munyaka_learners_v2', serialized);
+      localStorage.setItem('munyaka_learners', serialized);
+      localStorage.setItem('munyaka_learners_directory', serialized);
+      localStorage.setItem('school_learners_data', serialized);
+      localStorage.setItem('munyaka_students', serialized);
+      localStorage.setItem('munyaka_app_learners_v1', serialized);
+      try {
+        const centralRaw = localStorage.getItem('munyaka_central_db');
+        const centralDb = centralRaw ? JSON.parse(centralRaw) : {};
+        centralDb.learners = trueLearners;
+        centralDb.students = trueLearners;
+        centralDb.lastUpdated = new Date().toISOString();
+        localStorage.setItem('munyaka_central_db', JSON.stringify(centralDb));
+      } catch {}
 
       // 3. Clean up legacy keys completely
       localStorage.removeItem('students');
       localStorage.removeItem('cached_learners');
 
-      // 4. Notify UI
+      // 4. Notify UI — every event the Admin Dashboard listens for, so the
+      // metric cards refresh immediately without a reload.
       window.dispatchEvent(new Event('learners_updated'));
+      window.dispatchEvent(new Event('munyaka_learners_updated'));
+      window.dispatchEvent(new CustomEvent('munyaka:data-changed', { detail: { key: 'munyaka_learners_directory' } }));
+      window.dispatchEvent(new Event('storage'));
       // Also refresh any settings-driven UI (e.g. Cover Page) in case the
       // pull rewrote settings keys.
       notifySettingsUpdated();
