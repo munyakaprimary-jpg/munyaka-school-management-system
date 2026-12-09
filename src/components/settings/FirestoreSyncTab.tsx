@@ -297,6 +297,13 @@ export default function FirestoreSyncTab() {
       localKeys: ['munyaka_discipline', 'discipline_records', 'munyaka_behavior_records', 'behavior_records'],
       // No dedicated sync fn — generic normalized push from localKeys.
     },
+    {
+      key: 'settings',
+      label: 'Settings',
+      collections: ['settings_records'],
+      localKeys: ['munyaka_system_settings', 'munyaka_system_settings_v3', 'school_profile', 'munyaka_school_profile', 'munyaka_rbac_matrix', 'security_auth_settings', 'munyaka_app_theme', 'munyaka_active_term', 'activeTerm', 'munyaka_term_locked', 'munyaka_idle_auto_logout_minutes'],
+      sync: async () => { await handleSyncSettings(); },
+    },
   ];
 
   /** Firestore hard limit is 500 writes/batch; stay safely under it. */
@@ -754,6 +761,11 @@ export default function FirestoreSyncTab() {
   const [cloudTimetablesCount, setCloudTimetablesCount] = useState(0);
   const [cloudTimetablesList, setCloudTimetablesList] = useState<any[]>([]);
 
+  // Settings Cloud Sync state
+  const [isSyncingSettings, setIsSyncingSettings] = useState(false);
+  const [cloudSettingsCount, setCloudSettingsCount] = useState(0);
+  const [cloudSettingsList, setCloudSettingsList] = useState<any[]>([]);
+
   // Function to fetch marks records from cloud
   const fetchCloudMarks = async () => {
     try {
@@ -933,6 +945,122 @@ export default function FirestoreSyncTab() {
       showError(`Timetable Sync Error: ${err?.message || 'Unknown error'}`);
     } finally {
       setIsSyncingTimetables(false);
+    }
+  };
+
+  /**
+   * Settings Cloud Sync — pushes the institutional profile, academic setup,
+   * RBAC rules, and system preferences from localStorage to the
+   * 'settings_records' Firestore collection (one document per settings key).
+   *
+   * Core school/tenant identity fields (schoolId, tenantId, campusId,
+   * schoolCode, school_id, tenant_id) are preserved verbatim in every synced
+   * document so a cloud copy can never lose the tenant binding. Protected
+   * collections (schools, school_settings, system_settings, subscriptions,
+   * tenants_campuses, ...) are never written to by this module.
+   */
+  const handleSyncSettings = async () => {
+    if (isSyncingSettings) return;
+    setIsSyncingSettings(true);
+    try {
+      const settingsSources: { key: string; label: string }[] = [
+        { key: 'munyaka_system_settings', label: 'System Settings' },
+        { key: 'munyaka_system_settings_v3', label: 'System Settings (v3)' },
+        { key: 'school_profile', label: 'Institutional Profile' },
+        { key: 'munyaka_school_profile', label: 'Institutional Profile (v2)' },
+        { key: 'munyaka_rbac_matrix', label: 'RBAC Rules' },
+        { key: 'security_auth_settings', label: 'Security & Auth Settings' },
+        { key: 'munyaka_app_theme', label: 'App Theme Preference' },
+        { key: 'munyaka_active_term', label: 'Active Term' },
+        { key: 'activeTerm', label: 'Active Term (legacy)' },
+        { key: 'munyaka_term_locked', label: 'Term Lock State' },
+        { key: 'munyaka_idle_auto_logout_minutes', label: 'Idle Auto-Logout Timeout' },
+      ];
+
+      // Preserve core school/tenant identity so synced docs stay tenant-bound.
+      const readIdentity = (obj: any): Record<string, any> => {
+        if (!obj || typeof obj !== 'object') return {};
+        const identity: Record<string, any> = {};
+        ['schoolId', 'tenantId', 'campusId', 'schoolCode', 'school_id', 'tenant_id', 'campus_id', 'school_code'].forEach((field) => {
+          if (obj[field] !== undefined && obj[field] !== null && obj[field] !== '') {
+            identity[field] = obj[field];
+          }
+        });
+        return identity;
+      };
+
+      const records: { docId: string; payload: Record<string, any> }[] = [];
+      for (const src of settingsSources) {
+        try {
+          const raw = localStorage.getItem(src.key);
+          if (raw === null || raw === undefined || raw === '') continue;
+          let parsed: any = raw;
+          try {
+            parsed = JSON.parse(raw);
+          } catch {
+            parsed = raw; // plain scalar preference (e.g. theme, term)
+          }
+          const isObjectPayload = parsed !== null && typeof parsed === 'object';
+          const identity = isObjectPayload ? readIdentity(parsed) : {};
+          const docId = `settings_${src.key.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+          records.push({
+            docId,
+            payload: sanitizeDocument({
+              id: docId,
+              settingsKey: src.key,
+              label: src.label,
+              ...(isObjectPayload ? parsed : { value: parsed }),
+              ...identity,
+              syncedAt: new Date().toISOString(),
+              source: 'Cloud DB Sync',
+            }),
+          });
+        } catch {}
+      }
+
+      if (records.length === 0) {
+        showError('No local Settings found to sync. Save your settings first, then sync to cloud.');
+        return;
+      }
+
+      for (let i = 0; i < records.length; i += CLEAR_BATCH_SIZE) {
+        const batch = writeBatch(db);
+        records.slice(i, i + CLEAR_BATCH_SIZE).forEach(({ docId, payload }) => {
+          batch.set(doc(db, 'settings_records', docId), payload, { merge: true });
+        });
+        await batch.commit();
+      }
+
+      setCloudSettingsCount(records.length);
+      setLastSynced(new Date());
+      const snap = await getDocs(collection(db, 'settings_records'));
+      setCloudSettingsList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      showSuccess(`Successfully synchronized ${records.length} Settings record(s) to 'settings_records' Firestore collection!`);
+    } catch (err: any) {
+      console.error('Settings Firestore sync error:', err);
+      showError(`Settings Sync Error: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setIsSyncingSettings(false);
+    }
+  };
+
+  /**
+   * Clears ONLY the cloud copies in 'settings_records'. Local workstation
+   * settings are never touched, and core school/tenant identity documents in
+   * protected collections (schools, school_settings, system_settings,
+   * subscriptions, tenants_campuses) are preserved.
+   */
+  const handleClearSettings = async () => {
+    if (!confirm(`⚠️ Are you sure you want to delete all ${cloudSettingsCount} cloud Settings record(s) from the 'settings_records' Firestore collection?\n\nThis only clears the cloud copies of your institutional profile, academic setup, RBAC rules, and system preferences. Core school/tenant identity records are preserved, and local workstation settings will NOT be deleted.`)) return;
+    try {
+      const deleted = await deleteAllInCollectionPath('settings_records');
+      showSuccess(`Successfully cleared ${deleted} cloud Settings record(s) from Firestore.`);
+      setCloudSettingsList([]);
+      setCloudSettingsCount(0);
+      handleTestCloudTables();
+    } catch (e: any) {
+      console.error('Error clearing cloud Settings:', e);
+      showError('Failed to clear cloud Settings: ' + e.message);
     }
   };
 
@@ -1362,6 +1490,12 @@ export default function FirestoreSyncTab() {
       setCloudTimetablesCount(timetablesSnap?.size || 0);
       const timetablesDocs = (timetablesSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudTimetablesList(timetablesDocs);
+
+      // Settings Records Collection (institutional profile, academic setup, RBAC rules, system preferences)
+      const settingsSnap = await getDocs(collection(db, 'settings_records')).catch(() => ({ size: 0, docs: [] }));
+      setCloudSettingsCount(settingsSnap?.size || 0);
+      const settingsDocs = (settingsSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
+      setCloudSettingsList(settingsDocs);
 
       // Users Collection (User Management / Auth)
       const usersSnap = await getDocs(collection(db, 'users')).catch(() => ({ size: 0, docs: [] }));
@@ -3988,7 +4122,7 @@ export default function FirestoreSyncTab() {
                 className="w-full sm:w-auto py-3 px-6 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {isSyncingFees && <RefreshCw className="w-5 h-5 animate-spin"/>}
-                {isSyncingFees ? 'Syncing Fees...' : 'Sync Fees &amp; Finance to Cloud'}
+                {isSyncingFees ? 'Syncing Fees...' : 'Sync Fees & Finance to Cloud'}
               </Button>
               <ClearCloudButton
                 moduleKey="fees"
@@ -5596,6 +5730,75 @@ export default function FirestoreSyncTab() {
             )}
           </div>
           
+          {/* Settings Cloud Sync & Preview Section */}
+          <div className="bg-card p-6 rounded-xl border border-border shadow-sm mt-6">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-lg font-semibold">Settings Cloud Sync</h3>
+              <Badge variant="outline" className="bg-slate-50 text-slate-700 border-slate-300">
+                Cloud Records: {cloudSettingsCount}
+              </Badge>
+            </div>
+            <p className="text-sm text-muted-foreground mb-4">
+              Sync institutional profile, academic setup, RBAC rules, and system preferences to Firebase Firestore.
+            </p>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={handleSyncSettings}
+                disabled={isSyncingSettings}
+                className="w-full sm:flex-1 py-3 px-4 bg-slate-700 hover:bg-slate-800 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingSettings && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingSettings ? 'Syncing Settings...' : 'Sync Settings to Cloud'}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={handleClearSettings}
+                disabled={cloudSettingsCount === 0}
+                className="w-full sm:w-auto py-3 px-6 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                <span aria-hidden="true">🗑️</span>
+                Clear Cloud Settings
+              </Button>
+            </div>
+
+            {cloudSettingsList.length > 0 && (
+              <div className="mt-6 border-t border-border pt-4">
+                <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
+                  <span>Synced Settings Preview ({cloudSettingsList.length})</span>
+                  <button
+                    onClick={handleTestCloudTables}
+                    className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
+                  >
+                    <RefreshCw size={12} /> Refresh Settings
+                  </button>
+                </h4>
+                <div className="max-h-60 overflow-y-auto border border-border rounded-lg">
+                  <Table>
+                    <TableHeader className="bg-muted/50 sticky top-0">
+                      <TableRow>
+                        <TableHead className="p-2 font-medium">Settings Key</TableHead>
+                        <TableHead className="p-2 font-medium">Label</TableHead>
+                        <TableHead className="p-2 font-medium">School / Tenant ID</TableHead>
+                        <TableHead className="p-2 font-medium">Last Synced</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {cloudSettingsList.map((s, idx) => (
+                        <TableRow key={s.id || idx} className="hover:bg-muted/20">
+                          <TableCell className="p-2 font-mono text-xs">{s.settingsKey || s.id || '—'}</TableCell>
+                          <TableCell className="p-2 font-semibold text-slate-900">{s.label || 'Settings'}</TableCell>
+                          <TableCell className="p-2 text-xs font-mono text-slate-700">{s.schoolId || s.school_id || s.tenantId || s.tenant_id || s.schoolCode || s.school_code || '—'}</TableCell>
+                          <TableCell className="p-2 text-xs text-muted-foreground">{s.syncedAt || '—'}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+            )}
+          </div>
+
                     {/* Cloud Learners Preview Table */}
                     <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b">
