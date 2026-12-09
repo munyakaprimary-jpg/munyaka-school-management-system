@@ -303,6 +303,91 @@ export default function FirestoreSyncTab() {
   const CLEAR_BATCH_SIZE = 450;
 
   /**
+   * Deep-sanitizes any payload before it is written to Firestore.
+   *
+   * Firestore rejects documents containing:
+   *   - arrays nested directly inside other arrays ("Property array contains
+   *     an invalid nested entity") — e.g. Exam Creator questions whose
+   *     `options`/`answers` fields are themselves arrays.
+   *   - `undefined` values, functions, symbols, and class instances.
+   *   - non-finite numbers (`NaN`, `Infinity`, `-Infinity`).
+   *
+   * Rules applied recursively:
+   *   - `undefined` object keys are stripped; `undefined` array items → `null`.
+   *   - functions/symbols/bigints are stripped (objects) or → `null` (arrays).
+   *   - non-finite numbers → `0`.
+   *   - an array directly inside an array is JSON-serialized to a string.
+   *   - `Date` → ISO string; non-plain objects (class instances, Firestore
+   *     sentinels like FieldValue) are JSON round-tripped when possible,
+   *     otherwise dropped/`null`.
+   *   - circular references are broken by replacing the repeat with `null`.
+   */
+  const sanitizeForFirestore = (value: any, seen: WeakSet<object> = new WeakSet()): any => {
+    if (value === null || value === undefined) return null;
+
+    const t = typeof value;
+    if (t === 'string' || t === 'boolean') return value;
+    if (t === 'number') return Number.isFinite(value) ? value : 0;
+    if (t === 'bigint') return Number(value);
+    if (t === 'function' || t === 'symbol') return null;
+
+    if (value instanceof Date) return value.toISOString();
+
+    if (Array.isArray(value)) {
+      if (seen.has(value)) return null;
+      seen.add(value);
+      return value.map((item) => {
+        // Firestore forbids arrays directly inside arrays — serialize them.
+        if (Array.isArray(item)) {
+          try {
+            return JSON.stringify(item);
+          } catch {
+            return null;
+          }
+        }
+        const sanitized = sanitizeForFirestore(item, seen);
+        return sanitized === undefined ? null : sanitized;
+      });
+    }
+
+    if (t === 'object') {
+      if (seen.has(value)) return null;
+      seen.add(value);
+
+      const proto = Object.getPrototypeOf(value);
+      const isPlain = proto === Object.prototype || proto === null;
+      if (!isPlain) {
+        // Class instance / Firestore sentinel — try a JSON round-trip.
+        try {
+          const roundTripped = JSON.parse(JSON.stringify(value));
+          return sanitizeForFirestore(roundTripped, seen);
+        } catch {
+          return null;
+        }
+      }
+
+      const out: Record<string, any> = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (v === undefined) continue; // strip undefined keys
+        if (typeof v === 'function' || typeof v === 'symbol') continue;
+        const sanitized = sanitizeForFirestore(v, seen);
+        if (sanitized !== undefined) out[k] = sanitized;
+      }
+      return out;
+    }
+
+    return null;
+  };
+
+  /** Sanitizes a whole document payload and guarantees a plain object result. */
+  const sanitizeDocument = (payload: Record<string, any>): Record<string, any> => {
+    const sanitized = sanitizeForFirestore(payload);
+    return sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized)
+      ? sanitized
+      : {};
+  };
+
+  /**
    * Generic normalized push used for registry modules without a dedicated sync
    * function: reads every localKeys array, normalizes each record (stable doc
    * id + syncedAt/source stamps), and writes it to the module's primary
@@ -334,11 +419,11 @@ export default function FirestoreSyncTab() {
     for (let i = 0; i < records.length; i += CLEAR_BATCH_SIZE) {
       const batch = writeBatch(db);
       records.slice(i, i + CLEAR_BATCH_SIZE).forEach(({ docId, item }) => {
-        batch.set(doc(db, primaryCollection, docId), {
+        batch.set(doc(db, primaryCollection, docId), sanitizeDocument({
           ...item,
           syncedAt: new Date().toISOString(),
           source: 'Cloud DB Sync',
-        }, { merge: true });
+        }), { merge: true });
       });
       await batch.commit();
     }
@@ -716,11 +801,11 @@ export default function FirestoreSyncTab() {
         if (parsedMaster && typeof parsedMaster === "object") {
           for (const [key, matrix] of Object.entries(parsedMaster)) {
             const docRef = doc(db, "schools", "munyaka-primary-js", "marks", key);
-            batch.set(docRef, {
+            batch.set(docRef, sanitizeDocument({
               id: key,
               marksMatrix: matrix,
               updatedAt: new Date().toISOString()
-            }, { merge: true });
+            }), { merge: true });
             count++;
           }
         }
@@ -736,11 +821,11 @@ export default function FirestoreSyncTab() {
               const parsed = JSON.parse(rawVal);
               if (parsed && typeof parsed === "object" && Object.keys(parsed).length > 0) {
                 const docRef = doc(db, "schools", "munyaka-primary-js", "marks", keyName);
-                batch.set(docRef, {
+                batch.set(docRef, sanitizeDocument({
                   id: keyName,
                   marksMatrix: parsed,
                   updatedAt: new Date().toISOString()
-                }, { merge: true });
+                }), { merge: true });
                 count++;
               }
             } catch {}
@@ -768,11 +853,11 @@ export default function FirestoreSyncTab() {
                 const subj = String(m.learningArea || m.learning_area || m.subject || 'General').trim();
                 const docId = `${adm}_${subj}`.toLowerCase().replace(/[^a-z0-9_]/g, '_');
                 const docRef = doc(db, "schools", "munyaka-primary-js", "marks", docId);
-                batch.set(docRef, {
+                batch.set(docRef, sanitizeDocument({
                   ...m,
                   id: docId,
                   updatedAt: new Date().toISOString()
-                }, { merge: true });
+                }), { merge: true });
                 count++;
               });
             }
@@ -879,7 +964,7 @@ export default function FirestoreSyncTab() {
       gamesArray.forEach((game: any) => {
         const docId = String(game.id || game.gameId || `game_${Date.now()}`);
         const docRef = doc(db, "games_hub", docId);
-        batch.set(docRef, { ...game, lastSyncedAt: new Date().toISOString() }, { merge: true });
+        batch.set(docRef, sanitizeDocument({ ...game, lastSyncedAt: new Date().toISOString() }), { merge: true });
       });
       
       await batch.commit();
@@ -1552,7 +1637,7 @@ export default function FirestoreSyncTab() {
         const docId = `comm_${cleanTime}_${cleanChan}`;
 
         const docRef = doc(db, 'communications', docId);
-        batch.set(docRef, {
+        batch.set(docRef, sanitizeDocument({
           id: comm?.id || docId,
           title: comm?.title || '',
           category: comm?.category || '',
@@ -1564,7 +1649,7 @@ export default function FirestoreSyncTab() {
           senderName: comm?.senderName || '',
           timestamp: comm?.timestamp || cleanTime,
           lastSyncedAt: new Date().toISOString()
-        }, { merge: true });
+        }), { merge: true });
 
         countSynced++;
       }
@@ -1699,7 +1784,7 @@ export default function FirestoreSyncTab() {
         const docId = `exam_type_${cleanCode}_${cleanTerm}_${cleanYear}`;
 
         const docRef = doc(db, 'exam_types', docId);
-        batch.set(docRef, {
+        batch.set(docRef, sanitizeDocument({
           id: et?.id || docId,
           name: et?.name,
           code: et?.code,
@@ -1710,7 +1795,7 @@ export default function FirestoreSyncTab() {
           passingScore: Number(et?.passingScore || 50),
           totalMarksBaseline: Number(et?.totalMarksBaseline || 100),
           lastSyncedAt: new Date().toISOString()
-        }, { merge: true });
+        }), { merge: true });
 
         countSynced++;
       }
@@ -1838,7 +1923,7 @@ export default function FirestoreSyncTab() {
         const docId = `learning_area_${cleanGrade}_${cleanCode}`;
 
         const docRef = doc(db, 'learning_areas', docId);
-        batch.set(docRef, {
+        batch.set(docRef, sanitizeDocument({
           id: area?.id || docId,
           subjectName: area?.subjectName || area?.name || '',
           codeOrAbbreviation: area?.codeOrAbbreviation || area?.code || '',
@@ -1851,7 +1936,7 @@ export default function FirestoreSyncTab() {
           type: area?.type || 'Core',
           description: area?.description || '',
           lastSyncedAt: new Date().toISOString()
-        }, { merge: true });
+        }), { merge: true });
 
         countSynced++;
       }
@@ -2004,7 +2089,7 @@ export default function FirestoreSyncTab() {
       const batch = writeBatch(db);
       recordsToSync.forEach((record) => {
         const docRef = doc(db, 'fees', record.id);
-        batch.set(docRef, record, { merge: true });
+        batch.set(docRef, sanitizeDocument(record), { merge: true });
       });
 
       await batch.commit();
@@ -2121,7 +2206,7 @@ export default function FirestoreSyncTab() {
           rawPayload: item
         };
 
-        batch.set(ref, mappedData, { merge: true });
+        batch.set(ref, sanitizeDocument(mappedData), { merge: true });
         countSynced++;
       }
 
@@ -2231,7 +2316,7 @@ export default function FirestoreSyncTab() {
           rawPayload: item
         };
 
-        batch.set(ref, mappedData, { merge: true });
+        batch.set(ref, sanitizeDocument(mappedData), { merge: true });
         countSynced++;
       }
 
@@ -2316,7 +2401,7 @@ export default function FirestoreSyncTab() {
                 syncedAt: flat.updatedAt ?? new Date().toISOString(),
               };
       
-              batch.set(ref, mappedData, { merge: true });
+              batch.set(ref, sanitizeDocument(mappedData), { merge: true });
               countSynced++;
             }
       
@@ -2396,7 +2481,7 @@ export default function FirestoreSyncTab() {
           rawPayload: rep
         };
 
-        batch.set(ref, mappedData, { merge: true });
+        batch.set(ref, sanitizeDocument(mappedData), { merge: true });
         countSynced++;
       }
 
@@ -2451,39 +2536,71 @@ export default function FirestoreSyncTab() {
         }];
       }
 
-      const batch = writeBatch(db);
       let countSynced = 0;
+      const failedExams: string[] = [];
+      let batch = writeBatch(db);
+      let batchOps = 0;
+
+      const flushBatch = async () => {
+        if (batchOps === 0) return;
+        await batch.commit();
+        batch = writeBatch(db);
+        batchOps = 0;
+      };
 
       for (const exam of rawExams) {
-        const subject = String(exam?.subject || exam?.learningArea || exam?.learning_area || 'general').trim().toLowerCase().replace(/\s+/g, '_');
-        const gradeId = String(exam?.gradeId || exam?.grade || 'grade_1').trim().toLowerCase().replace(/\s+/g, '_');
-        const rawTitleId = String(exam?.id || exam?.examId || exam?.title || exam?.examTitle || `exam_${countSynced + 1}`).trim().toLowerCase().replace(/\s+/g, '_');
-        
-        const compositeDocId = `exam_${subject}_${gradeId}_${rawTitleId}`;
+        try {
+          const subject = String(exam?.subject || exam?.learningArea || exam?.learning_area || 'general').trim().toLowerCase().replace(/\s+/g, '_');
+          const gradeId = String(exam?.gradeId || exam?.grade || 'grade_1').trim().toLowerCase().replace(/\s+/g, '_');
+          const rawTitleId = String(exam?.id || exam?.examId || exam?.title || exam?.examTitle || `exam_${countSynced + 1}`).trim().toLowerCase().replace(/\s+/g, '_');
 
-        const payload = {
-          exam_id: String(exam?.id || exam?.examId || ''),
-          title: String(exam?.title || exam?.examTitle || 'Untitled Assessment'),
-          exam_title: String(exam?.examTitle || exam?.title || 'Untitled Assessment'),
-          subject: String(exam?.subject || exam?.learningArea || exam?.learning_area || 'General'),
-          grade_level: String(exam?.grade || exam?.gradeLevel || exam?.gradeId || 'Grade 1'),
-          grade_id: gradeId,
-          total_marks: Number(exam?.totalMarks || exam?.total_marks || 100),
-          total_questions: Number(exam?.totalQuestions || exam?.total_questions || exam?.questionBank?.length || exam?.questions?.length || 0),
-          question_bank: exam?.questionBank || exam?.questions || [],
-          assessment_rubrics: exam?.assessmentRubrics || exam?.assessment_rubrics || exam?.rubric || '',
-          creation_date: String(exam?.createdAt || exam?.date || new Date().toISOString()),
-          synced_at: new Date().toISOString()
-        };
+          const compositeDocId = `exam_${subject}_${gradeId}_${rawTitleId}`;
 
-        const docRef = doc(db, 'exam_creator_records', compositeDocId);
-        batch.set(docRef, payload, { merge: true });
-        countSynced++;
+          // Deep-sanitize: question_bank items often contain nested arrays
+          // (options/answers) which Firestore rejects outright.
+          const rawQuestionBank = exam?.questionBank || exam?.questions || [];
+          const sanitizedQuestionBank = Array.isArray(rawQuestionBank)
+            ? sanitizeForFirestore(rawQuestionBank)
+            : [];
+
+          const payload = sanitizeDocument({
+            exam_id: String(exam?.id || exam?.examId || ''),
+            title: String(exam?.title || exam?.examTitle || 'Untitled Assessment'),
+            exam_title: String(exam?.examTitle || exam?.title || 'Untitled Assessment'),
+            subject: String(exam?.subject || exam?.learningArea || exam?.learning_area || 'General'),
+            grade_level: String(exam?.grade || exam?.gradeLevel || exam?.gradeId || 'Grade 1'),
+            grade_id: gradeId,
+            total_marks: Number(exam?.totalMarks || exam?.total_marks || 100),
+            total_questions: Number(exam?.totalQuestions || exam?.total_questions || exam?.questionBank?.length || exam?.questions?.length || 0),
+            question_bank: sanitizedQuestionBank,
+            assessment_rubrics: exam?.assessmentRubrics || exam?.assessment_rubrics || exam?.rubric || '',
+            creation_date: String(exam?.createdAt || exam?.date || new Date().toISOString()),
+            synced_at: new Date().toISOString()
+          });
+
+          const docRef = doc(db, 'exam_creator_records', compositeDocId);
+          batch.set(docRef, payload, { merge: true });
+          batchOps++;
+          countSynced++;
+
+          if (batchOps >= CLEAR_BATCH_SIZE) {
+            await flushBatch();
+          }
+        } catch (recordErr: any) {
+          // One bad record must never abort the whole Exam Creator sync.
+          const label = String(exam?.title || exam?.examTitle || exam?.id || 'unknown exam');
+          console.error(`Exam Creator: skipped invalid record "${label}":`, recordErr);
+          failedExams.push(label);
+        }
       }
 
-      await batch.commit();
+      await flushBatch();
       setLastSynced(new Date());
-      showSuccess(`Successfully synchronized ${countSynced} Exam Creator records to 'exam_creator_records' Firestore collection!`);
+      if (failedExams.length > 0) {
+        showError(`Exam Creator: synced ${countSynced} record(s); ${failedExams.length} skipped (${failedExams.join(', ')}).`);
+      } else {
+        showSuccess(`Successfully synchronized ${countSynced} Exam Creator records to 'exam_creator_records' Firestore collection!`);
+      }
 
       await handleTestCloudTables();
     } catch (err: any) {
@@ -2829,12 +2946,13 @@ export default function FirestoreSyncTab() {
       const batch = writeBatch(db);
       marksPayload.forEach((mark) => {
         const docId = `${mark.admission_number}_${mark.learning_area}_${mark.term}_${mark.academic_year}`.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+        const sanitizedMark = sanitizeDocument(mark);
         const docRef = doc(db, 'assessment_marks', docId);
-        batch.set(docRef, mark, { merge: true });
+        batch.set(docRef, sanitizedMark, { merge: true });
         
         // Also save to schools/munyaka-primary-js/marks
         const schoolDocRef = doc(db, 'schools', 'munyaka-primary-js', 'marks', docId);
-        batch.set(schoolDocRef, mark, { merge: true });
+        batch.set(schoolDocRef, sanitizedMark, { merge: true });
       });
 
       await batch.commit();
@@ -2904,10 +3022,10 @@ export default function FirestoreSyncTab() {
       const batch = writeBatch(db);
       gradesList.forEach((g) => {
         const docRef = doc(db, 'grades', g.id);
-        batch.set(docRef, {
+        batch.set(docRef, sanitizeDocument({
           ...g,
           updated_at: new Date().toISOString()
-        }, { merge: true });
+        }), { merge: true });
       });
 
       await batch.commit();
@@ -3005,7 +3123,7 @@ export default function FirestoreSyncTab() {
         };
 
         const docRef = doc(db, 'streams', streamDocId);
-        batch.set(docRef, payload, { merge: false }); // Overwrite completely to purge old mock properties
+        batch.set(docRef, sanitizeDocument(payload), { merge: false }); // Overwrite completely to purge old mock properties
       });
 
       // Purge any extraneous legacy docs in cloud streams that aren't part of our pure configuration
@@ -3103,7 +3221,7 @@ export default function FirestoreSyncTab() {
       const batch = writeBatch(db);
       attendancePayload.forEach((record) => {
         const docRef = doc(db, 'attendance_records', record.id);
-        batch.set(docRef, record, { merge: true });
+        batch.set(docRef, sanitizeDocument(record), { merge: true });
       });
 
       await batch.commit();
@@ -3206,7 +3324,7 @@ export default function FirestoreSyncTab() {
       const batch = writeBatch(db);
       normalizedRecords.forEach((record: any) => {
         const docRef = doc(db, "learners", record.id);
-        batch.set(docRef, record, { merge: true });
+        batch.set(docRef, sanitizeDocument(record), { merge: true });
       });
 
       await batch.commit();
@@ -3301,7 +3419,7 @@ export default function FirestoreSyncTab() {
       const batch = writeBatch(db);
       normalizedLearners.forEach((learner: any) => {
         const docRef = doc(db, "learners", learner.id);
-        batch.set(docRef, learner, { merge: true });
+        batch.set(docRef, sanitizeDocument(learner), { merge: true });
       });
 
       await batch.commit();
@@ -3410,7 +3528,7 @@ export default function FirestoreSyncTab() {
       const batch = writeBatch(db);
       recordsToSync.forEach((record) => {
         const docRef = doc(db, 'library_records', record.id);
-        batch.set(docRef, record, { merge: true });
+        batch.set(docRef, sanitizeDocument(record), { merge: true });
       });
 
       await batch.commit();
