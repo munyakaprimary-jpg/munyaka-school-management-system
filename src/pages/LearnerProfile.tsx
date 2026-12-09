@@ -441,7 +441,8 @@ const StudentProfile = () => {
         term?: string;
         amount?: number;
       }
-      const feeStructures = safeRead<FeeStructure[]>(FEE_STRUCTURES_KEY, []);
+      const storedFeeStructures = safeRead<any>(FEE_STRUCTURES_KEY, []);
+      const feeStructures: FeeStructure[] = Array.isArray(storedFeeStructures) ? storedFeeStructures : [];
       const matching = feeStructures.filter((fs) => {
         if (!fs) return false;
         return (fs.gradeName && fs.gradeName === activeLearner.grade) ||

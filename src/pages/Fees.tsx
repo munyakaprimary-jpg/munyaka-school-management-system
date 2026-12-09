@@ -291,18 +291,23 @@ const Fees = () => {
   const [tabGradeFilter, setTabGradeFilter] = useState<string>("ALL");
 
   // Fee structures (managed locally with persistence)
+  // Guard with Array.isArray: a non-array value stored under FEE_STRUCT_KEY
+  // (e.g. an object map written by a sync merge) would crash `.find` calls.
   const [feeStructures, setFeeStructures] = useState<any[]>(() => {
-    return readStorage<any[]>(FEE_STRUCT_KEY, []);
+    const stored = readStorage<any>(FEE_STRUCT_KEY, []);
+    return Array.isArray(stored) ? stored : [];
   });
   
   // Audit logs state
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => {
-    return readStorage<AuditLogEntry[]>(AUDIT_LOGS_KEY, []);
+    const stored = readStorage<any>(AUDIT_LOGS_KEY, []);
+    return Array.isArray(stored) ? stored : [];
   });
 
   // Combined transactions: hook data + localStorage data
   const [localTransactions, setLocalTransactions] = useState<ExtendedTransaction[]>(() => {
-    return readStorage<ExtendedTransaction[]>(TX_KEY, []);
+    const stored = readStorage<any>(TX_KEY, []);
+    return Array.isArray(stored) ? stored : [];
   });
   
   // Merge hook transactions with local transactions (deduplicate by id)
@@ -358,7 +363,8 @@ const Fees = () => {
       const savedTransactions = localStorage.getItem(TX_KEY);
       if (savedTransactions) {
         try {
-          setLocalTransactions(JSON.parse(savedTransactions));
+          const parsed = JSON.parse(savedTransactions);
+          setLocalTransactions(Array.isArray(parsed) ? parsed : []);
         } catch (e) {
           console.error("Failed to refresh transactions:", e);
         }
@@ -368,7 +374,8 @@ const Fees = () => {
       const savedStructures = localStorage.getItem(FEE_STRUCT_KEY);
       if (savedStructures) {
         try {
-          setFeeStructures(JSON.parse(savedStructures));
+          const parsed = JSON.parse(savedStructures);
+          setFeeStructures(Array.isArray(parsed) ? parsed : []);
         } catch (e) {
           console.error("Failed to refresh fee structures:", e);
         }
@@ -378,7 +385,8 @@ const Fees = () => {
       const savedAuditLogs = localStorage.getItem(AUDIT_LOGS_KEY);
       if (savedAuditLogs) {
         try {
-          setAuditLogs(JSON.parse(savedAuditLogs));
+          const parsed = JSON.parse(savedAuditLogs);
+          setAuditLogs(Array.isArray(parsed) ? parsed : []);
         } catch (e) {
           console.error("Failed to refresh audit logs:", e);
         }
@@ -781,7 +789,7 @@ const Fees = () => {
     const targetGrades = isBulk ? allGradeIds : [configGrade];
 
     setFeeStructures(prev => {
-      let updated = [...prev];
+      let updated = Array.isArray(prev) ? [...prev] : [];
       targetGrades.forEach(gradeId => {
         const idx = updated.findIndex(f => f.year === selectedYear && f.term === selectedTerm && f.gradeId === gradeId);
         if (idx > -1) {

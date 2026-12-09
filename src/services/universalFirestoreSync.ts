@@ -358,11 +358,27 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     events: ['munyaka:data-changed', 'storage'],
   },
   {
+    // `munyaka_fee_structures` is an ARRAY of {year, term, gradeId, amount}
+    // records (read by Fees.tsx / LearnerProfile.tsx with .find/.filter).
+    // It must stay array-shaped: declaring it 'object' made remote merges
+    // write a plain object into the key, crashing `.find` callers.
     key: 'feeStructures',
     label: 'Fee Structures',
     collection: 'fee_structures',
     schoolScoped: true,
-    localKeys: ['munyaka_fee_structures', 'munyaka_fee_structures_db', 'fee_structures'],
+    localKeys: ['munyaka_fee_structures', 'fee_structures'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    // `munyaka_fee_structures_db` is a genuine object map:
+    // `${year}_${term}_${gradeId}` -> amount. Synced to the same
+    // fee_structures collection as scalar-valued documents.
+    key: 'feeStructuresDb',
+    label: 'Fee Structures DB',
+    collection: 'fee_structures',
+    schoolScoped: true,
+    localKeys: ['munyaka_fee_structures_db'],
     shape: 'object',
     events: ['munyaka:data-changed', 'storage'],
   },
@@ -663,6 +679,12 @@ function recordIdOf(record: any, fallbackIndex?: number): string | null {
     record.certificateNumber ||
     record.name ||
     record.fullName ||
+    // Fee-structure records ({year, term, gradeId, amount}) have no id;
+    // use the same composite key as the munyaka_fee_structures_db map so
+    // documents stay stable across reordering.
+    (record.year !== undefined && record.term !== undefined && record.gradeId !== undefined
+      ? `${record.year}_${record.term}_${record.gradeId}`
+      : null) ||
     (fallbackIndex !== undefined ? `record_${fallbackIndex}` : null);
   if (raw === null || raw === undefined || String(raw).trim() === '') return null;
   return String(raw).trim().replace(/[^a-zA-Z0-9_.-]/g, '_');
