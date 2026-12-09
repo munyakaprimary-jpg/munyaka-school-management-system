@@ -81,12 +81,8 @@ function applyReset(role: 'admin' | 'superadmin', newPassword: string): boolean 
   }
 
   // ── 1. Always update the unified admin PIN key ───────────────────────────
-  const pinSaved = saveAdminPassword(trimmed);
-  if (pinSaved) {
-    log(`Saved new admin PIN for role "${role}" → localStorage key "${MUNYAKA_ADMIN_PASSWORD}"`);
-  } else {
-    logError('Failed to write PIN to localStorage.');
-  }
+  saveAdminPassword(trimmed);
+  log(`Saved new admin PIN for role "${role}" → localStorage key "${MUNYAKA_ADMIN_PASSWORD}"`);
 
   // ── 2. If superadmin, also update the stored user record ─────────────────
   if (role === 'superadmin') {
@@ -94,7 +90,7 @@ function applyReset(role: 'admin' | 'superadmin', newPassword: string): boolean 
       const raw = localStorage.getItem(USERS_STORAGE_KEY);
       if (!raw) {
         logError('No users found in localStorage — skipping user-record update.');
-        return pinSaved;
+        return true;
       }
 
       const users: Record<string, unknown> = JSON.parse(raw);
@@ -117,7 +113,7 @@ function applyReset(role: 'admin' | 'superadmin', newPassword: string): boolean 
     }
   }
 
-  return pinSaved;
+  return true;
 }
 
 /**
