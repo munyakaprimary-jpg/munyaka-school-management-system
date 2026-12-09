@@ -149,12 +149,6 @@ export const SchoolShieldClock: React.FC<{ className?: string }> = ({ className 
           </text>
         </svg>
       </div>
-
-      {/* School Name Label below */}
-      <div className="mt-2 text-center">
-        <h3 className="text-lg font-bold text-white tracking-wide">Munyaka Primary</h3>
-        <p className="text-sm font-semibold text-emerald-400">& Junior School</p>
-      </div>
     </div>
   );
 };

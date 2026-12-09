@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { ArrowRight, BookOpen, GraduationCap, Wifi, Wallet } from 'lucide-react';
 import { SchoolShieldClock } from '@/components/SchoolShieldClock';
+import { useSchool } from '@/context/SchoolContext';
 
 // ── Feature Tag ────────────────────────────────────────────────────────────────
 interface FeatureTagProps {
@@ -22,6 +23,12 @@ interface CoverPageProps {
 }
 
 const CoverPage: React.FC<CoverPageProps> = ({ onEnter }) => {
+  const { data } = useSchool();
+  const schoolName =
+    data?.settings?.schoolName ||
+    data?.settings?.school_name ||
+    'Munyaka Primary & Junior School';
+
   return (
     <div className="min-h-screen relative flex flex-col items-center justify-center p-4 overflow-hidden">
 
@@ -74,14 +81,9 @@ const CoverPage: React.FC<CoverPageProps> = ({ onEnter }) => {
               </div>
 
               {/* ── School Name ──────────────────────────────────────── */}
-              <div className="space-y-1">
-                <h1 className="text-2xl md:text-[1.75rem] font-black tracking-tight text-white leading-tight">
-                  Munyaka Primary
-                </h1>
-                <h2 className="text-xl md:text-2xl font-black tracking-tight text-emerald-400 leading-tight">
-                  & Junior School
-                </h2>
-              </div>
+              <h1 className="text-2xl md:text-[1.75rem] font-black tracking-tight text-white leading-tight">
+                {schoolName}
+              </h1>
 
               {/* ── EST. 1991 Badge ──────────────────────────────────── */}
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 backdrop-blur-sm">
