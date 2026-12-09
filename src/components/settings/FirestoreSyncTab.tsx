@@ -3,7 +3,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Cloud, CheckCircle2, AlertCircle, RefreshCw, Database, Trash2, ShieldCheck, Download, Upload } from 'lucide-react';
-import { db } from '@/lib/firebase';
+import { db } from '@/config/firebase';
 import { collection, getDocs, doc, writeBatch, deleteDoc, setDoc } from 'firebase/firestore';
 
 export function FirestoreSyncTab() {
