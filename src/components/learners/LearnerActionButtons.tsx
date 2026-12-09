@@ -13,11 +13,26 @@ const LearnerActionButtons = ({ learner }: { learner: StudentTransferInfo }) => 
   const [selectedLearner, setSelectedLearner] = useState(learner);
 
   const handleTransferLearner = (l: StudentTransferInfo) => {
-    setSelectedLearner({
-      ...l as any,
-      assessment_no: (l as any).assessment_no || null,
-      admission_no: (l as any).admission_no || (l as any).admissionNo || (l as any).admNo || null
-    });
+    // Look up full learner record from localStorage to ensure we don't drop assessmentNumber / birthCertNo
+    try {
+      const stored = JSON.parse(
+        localStorage.getItem('registered_learners') ||
+        localStorage.getItem('school_learners_data') ||
+        localStorage.getItem('school_learners') ||
+        '[]'
+      );
+      const full = stored.find((item: any) => item.id === l.id || item.admissionNo === (l as any).admissionNo || item.admissionNumber === (l as any).admissionNumber);
+      if (full) {
+        setSelectedLearner({
+          ...full,
+          ...l,
+        });
+      } else {
+        setSelectedLearner(l);
+      }
+    } catch {
+      setSelectedLearner(l);
+    }
     setIsTransferOpen(true);
   };
 
