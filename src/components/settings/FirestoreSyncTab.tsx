@@ -276,6 +276,11 @@ export default function FirestoreSyncTab() {
       localKeys: ['munyaka_promoted_learners', 'munyaka_promotion_history', 'promotion_history', 'promoted_learners'],
       sync: async () => { await handleSyncPromoteToCloud(); },
     },
+    {
+      key: 'attendance',
+      label: 'Attendance',
+      collections: ['attendance_records'],
+      localKeys: ['munyaka_attendance', 'attendance_records', 'student_attendance', 'attendance', 'daily_roll_call'],
       sync: async () => { await handleSyncAttendance(); },
     },
     {
