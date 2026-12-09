@@ -20,6 +20,7 @@ import { mapRoleLabelToRbacKey, getExactStaffRoleTitle } from '@/constants/roles
 import { startHeartbeatService, stopHeartbeatService } from '@/services/deviceHeartbeat';
 import { auth } from '@/config/firebase';
 import { signOut } from 'firebase/auth';
+import { ensureRealtimeSync } from '@/services/realtimeSyncEngine';
 
 export type UserRole = 'admin' | 'teacher' | 'accountant' | 'staff' | 'librarian' | 'storekeeper' | 'lab_assistant' | 'ict_technician' | 'student' | 'non_teaching' | 'support' | 'driver' | 'owner' | 'parent' | 'support_staff' | 'jamlyan_analytics';
 
@@ -435,6 +436,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         localStorage.setItem('munyaka_current_user', JSON.stringify(userData));
         persistCurrentAuthRole(userData.role);
         setUser(userData as unknown as User);
+        try { ensureRealtimeSync(); } catch { /* best-effort */ }
         try {
           const serverUrl = localStorage.getItem('lan_server_url') || 'http://10.53.221.196:5000';
           startHeartbeatService(serverUrl, userData as unknown as User);
@@ -541,6 +543,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       localStorage.setItem('munyaka_session', JSON.stringify(loggedUser));
       localStorage.setItem('munyaka_current_user', JSON.stringify(loggedUser));
       persistCurrentAuthRole(loggedUser.role);
+      try { ensureRealtimeSync(); } catch { /* best-effort */ }
       showSuccess(`Welcome back, ${loggedUser.name}!`);
       return true;
     }
@@ -586,6 +589,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           localStorage.setItem('munyaka_session', JSON.stringify(userData));
           persistCurrentAuthRole(userData.role);
           setUser(userData);
+          try { ensureRealtimeSync(); } catch { /* best-effort */ }
           return true;
         }
       }
@@ -617,6 +621,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         localStorage.setItem('munyaka_session', JSON.stringify(userData));
         persistCurrentAuthRole(userData.role);
         setUser(userData);
+        try { ensureRealtimeSync(); } catch { /* best-effort */ }
         return true;
       }
     }
