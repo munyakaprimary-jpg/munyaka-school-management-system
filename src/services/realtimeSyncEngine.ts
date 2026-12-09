@@ -21,13 +21,9 @@
  *    localStorage, and the usual data-changed events are dispatched so the
  *    UI re-renders immediately.
  *
- * 3. LOOP PREVENTION: pull writes run under an `isApplyingRemoteSnapshot`
- *    re-entrancy guard (plus a short cooldown and a `skipCloudPush` window
- *    flag honoured by persistentStore), local writes are hash-deduped,
- *    unchanged cloud snapshots are skipped by content hash, snapshots with
- *    `hasPendingWrites` (our own echoes) are ignored, and pushed hashes are
- *    persisted so reloads don't re-push. Startup is deferred until after
- *    first paint so the engine never blocks React mounting.
+ * 3. LOOP PREVENTION: pull writes are flagged suppressed, local writes are
+ *    hash-deduped, snapshots with `hasPendingWrites` (our own echoes) are
+ *    ignored, and pushed hashes are persisted so reloads don't re-push.
  *
  * 4. SAFETY: an empty cloud snapshot never wipes local data, and an empty
  *    local gather never deletes cloud data. Protected collections
@@ -70,13 +66,6 @@ const QUEUE_KEY = 'munyaka_realtime_sync_queue_v1';
 const META_KEY = 'munyaka_realtime_sync_meta_v1';
 const PUSH_DEBOUNCE_MS = 800;
 const BATCH_CHUNK = 400;
-/** How long cloud-push notifications stay suppressed after a remote
- *  snapshot is applied. Covers async notify paths (dynamic imports,
- *  debounced hooks) that resolve after the synchronous write finishes. */
-const REMOTE_APPLY_COOLDOWN_MS = 1500;
-/** Delay before listeners attach / sweeps run, so React mounts and paints
- *  first and the engine never blocks startup synchronously. */
-const START_DELAY_MS = 500;
 
 const SKIP_KEYS = new Set<string>([
   'munyaka_session', 'munyaka_current_user', 'munyaka_auth_user',
@@ -779,22 +768,17 @@ for (const mod of MODULES) {
 // ─── Engine state ───────────────────────────────────────────────────────────
 
 let started = false;
-let startScheduled = false;
-let isApplyingRemoteSnapshot = false;
-let remoteApplyUntil = 0;
+let suppressed = false;
 let flushing = false;
-let pushingAll = false;
 
 const lastLocalHash = new Map<string, string>();
 const lastPushedHashes = new Map<string, Map<string, string>>();
-const lastCloudSnapshotHash = new Map<string, string>();
 const pushTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const listeners: Unsubscribe[] = [];
 const errorThrottle = new Map<string, number>();
 let metaSaveTimer: ReturnType<typeof setTimeout> | null = null;
-let queueEventTimer: ReturnType<typeof setTimeout> | null = null;
 let listenersReady = false;
-const readyModules = new Set<string>();
+let readyCount = 0;
 const readyWaiters: Array<() => void> = [];
 
 const nativeSetItem = Storage.prototype.setItem;
@@ -823,29 +807,15 @@ function saveQueue(queue: QueueOp[]): void {
   try {
     nativeSetItem.call(localStorage, QUEUE_KEY, JSON.stringify(queue));
   } catch { /* ignore */ }
-  // Throttled: a burst of enqueues must not fire a DOM event (and a Layout
-  // re-render) per operation.
-  scheduleQueueEvent(queue.length);
+  try {
+    window.dispatchEvent(new CustomEvent(REALTIME_QUEUE_EVENT, { detail: { count: queue.length } }));
+  } catch { /* ignore */ }
 }
 
-/** Batch-enqueue many ops with a single queue read + write (previously one
- *  full localStorage rewrite per op — O(n²) on large offline bursts). */
-function enqueueOps(ops: Array<Omit<QueueOp, 'id' | 'queuedAt'>>): void {
-  if (ops.length === 0) return;
-  try {
-    const queue = getQueue();
-    for (const op of ops) {
-      const entry: QueueOp = {
-        ...op,
-        id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        queuedAt: Date.now(),
-      };
-      const existingIdx = queue.findIndex((q) => q.moduleKey === op.moduleKey && q.docId === op.docId);
-      if (existingIdx >= 0) queue[existingIdx] = entry;
-      else queue.push(entry);
-    }
-    saveQueue(queue);
-  } catch { /* ignore */ }
+function enqueueOp(op: Omit<QueueOp, 'id' | 'queuedAt'>): void {
+  const queue = getQueue().filter((q) => !(q.moduleKey === op.moduleKey && q.docId === op.docId));
+  queue.push({ ...op, id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, queuedAt: Date.now() });
+  saveQueue(queue);
 }
 
 function loadMeta(): void {
@@ -884,30 +854,6 @@ function moduleHashes(moduleKey: string): Map<string, string> {
   return m;
 }
 
-/** True while a remote snapshot is being applied locally, or during the
- *  short cooldown afterwards. Every cloud-push entry point (storage
- *  interception, persistentStore notify, cross-tab storage events) checks
- *  this so incoming Firestore data can NEVER write back to Firestore. */
-export function isApplyingRemoteSnapshotNow(): boolean {
-  return isApplyingRemoteSnapshot || Date.now() < remoteApplyUntil;
-}
-
-/** persistentStore sets this window flag (via `skipCloudPush` option) when
- *  it writes remote data; the engine honours it in notifyStorageWrite. */
-export function isCloudPushSuppressed(): boolean {
-  return isApplyingRemoteSnapshotNow();
-}
-
-function scheduleQueueEvent(count: number): void {
-  if (queueEventTimer) return;
-  queueEventTimer = setTimeout(() => {
-    queueEventTimer = null;
-    try {
-      window.dispatchEvent(new CustomEvent(REALTIME_QUEUE_EVENT, { detail: { count } }));
-    } catch { /* ignore */ }
-  }, 250);
-}
-
 function surfaceSyncError(label: string, err: any): void {
   const message = err?.code || err?.message || 'Unknown sync error';
   console.error(`[realtimeSync] ${label} sync error:`, err);
@@ -930,9 +876,7 @@ function writeLocalKey(key: string, value: any): void {
   if (typeof value === 'string') {
     try { nativeSetItem.call(localStorage, key, value); } catch { /* ignore */ }
   } else {
-    // Remote-applied writes carry skipCloudPush so persistentStore never
-    // notifies the engine to push this data straight back to Firestore.
-    writeStorage(key, value, { skipCloudPush: isApplyingRemoteSnapshotNow() });
+    writeStorage(key, value);
   }
 }
 
@@ -984,9 +928,6 @@ async function commitOps(
 }
 
 async function pushModule(moduleKey: string): Promise<void> {
-  // Never push while a remote snapshot is being applied (or cooling down):
-  // incoming cloud data must not echo straight back to Firestore.
-  if (isApplyingRemoteSnapshotNow()) return;
   const def = MODULE_BY_KEY.get(moduleKey);
   if (!def) return;
   const schoolId = getActiveSchoolId();
@@ -1011,10 +952,8 @@ async function pushModule(moduleKey: string): Promise<void> {
   if (writes.length === 0 && deletes.length === 0) return;
 
   if (!navigator.onLine) {
-    enqueueOps([
-      ...writes.map((w) => ({ moduleKey, docId: w.docId, action: 'set' as const, payload: w.payload })),
-      ...deletes.map((docId) => ({ moduleKey, docId, action: 'delete' as const })),
-    ]);
+    writes.forEach((w) => enqueueOp({ moduleKey, docId: w.docId, action: 'set', payload: w.payload }));
+    deletes.forEach((docId) => enqueueOp({ moduleKey, docId, action: 'delete' }));
     return;
   }
 
@@ -1028,10 +967,8 @@ async function pushModule(moduleKey: string): Promise<void> {
     persistMetaSoon();
   } catch (err) {
     surfaceSyncError(def.label, err);
-    enqueueOps([
-      ...writes.map((w) => ({ moduleKey, docId: w.docId, action: 'set' as const, payload: w.payload })),
-      ...deletes.map((docId) => ({ moduleKey, docId, action: 'delete' as const })),
-    ]);
+    writes.forEach((w) => enqueueOp({ moduleKey, docId: w.docId, action: 'set', payload: w.payload }));
+    deletes.forEach((docId) => enqueueOp({ moduleKey, docId, action: 'delete' }));
   }
 }
 
@@ -1047,8 +984,8 @@ function schedulePush(moduleKey: string): void {
   }, PUSH_DEBOUNCE_MS));
 }
 
-export function notifyStorageWrite(key: string, opts?: { skipCloudPush?: boolean }): void {
-  if (opts?.skipCloudPush || isApplyingRemoteSnapshotNow() || typeof window === 'undefined') return;
+export function notifyStorageWrite(key: string): void {
+  if (suppressed || typeof window === 'undefined') return;
   if (SKIP_KEYS.has(key)) return;
   const moduleKey = KEY_TO_MODULE.get(key);
   if (!moduleKey) return;
@@ -1108,20 +1045,14 @@ export async function flushRealtimeQueue(): Promise<{ successCount: number; fail
 }
 
 export async function pushAllModules(): Promise<void> {
-  if (pushingAll || isApplyingRemoteSnapshotNow()) return;
-  pushingAll = true;
-  try {
-    for (const def of MODULES) {
-      try {
-        await pushModule(def.key);
-      } catch (err) {
-        surfaceSyncError(def.label, err);
-      }
+  for (const def of MODULES) {
+    try {
+      await pushModule(def.key);
+    } catch (err) {
+      surfaceSyncError(def.label, err);
     }
-    await flushRealtimeQueue();
-  } finally {
-    pushingAll = false;
   }
+  await flushRealtimeQueue();
 }
 
 // ─── Pull (cloud → local) ───────────────────────────────────────────────────
@@ -1170,98 +1101,74 @@ function attachModuleListener(def: SyncModuleDef): void {
     return;
   }
 
-  const markReady = () => {
-    readyModules.add(def.key);
-    if (!listenersReady && readyModules.size >= MODULES.length) {
-      listenersReady = true;
-      readyWaiters.splice(0).forEach((fn) => {
-        try { fn(); } catch { /* ignore */ }
-      });
-    }
-  };
-
   const unsub = onSnapshot(
     colRef,
     (snap) => {
-      // Whole callback is guarded: a Firestore/offline error here must
-      // never crash the React tree.
-      try {
-        markReady();
-        // Ignore echoes of our own writes.
-        if (snap.metadata.hasPendingWrites) return;
-        // Safety: an empty cloud snapshot must never wipe local data.
-        if (snap.docs.length === 0) return;
+      // Count first snapshots per module; the initial push sweep waits
+      // until every listener has delivered at least once (or errored).
+      readyCount++;
+      if (!listenersReady && readyCount >= MODULES.length) {
+        listenersReady = true;
+        readyWaiters.splice(0).forEach((fn) => {
+          try { fn(); } catch { /* ignore */ }
+        });
+      }
+      // Ignore echoes of our own writes.
+      if (snap.metadata.hasPendingWrites) return;
+      // Safety: an empty cloud snapshot must never wipe local data.
+      if (snap.docs.length === 0) return;
 
-        const cloud: RecordsMap = new Map();
-        snap.docs.forEach((d) => cloud.set(d.id, d.data() as Record<string, any>));
+      const cloud: RecordsMap = new Map();
+      snap.docs.forEach((d) => cloud.set(d.id, d.data() as Record<string, any>));
 
-        // Cheap content-hash gate: if this snapshot is byte-identical to
-        // the last one we processed for this module, skip the merge,
-        // the localStorage write, and all events completely. This is what
-        // breaks the onSnapshot ↔ persistentStore echo loop.
-        const cloudHash = hashString(
-          stableStringify(
-            Array.from(cloud.entries())
-              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-              .map(([id, r]) => [id, localizeRecord(r)]),
-          ),
-        );
-        if (lastCloudSnapshotHash.get(def.key) === cloudHash) return;
-        lastCloudSnapshotHash.set(def.key, cloudHash);
+      const local = gatherModule(def);
+      const merged = mergeRecords(def, local, cloud);
 
-        const local = gatherModule(def);
-        const merged = mergeRecords(def, local, cloud);
-
-        // Skip the write when the merge result matches local state.
-        const mergedHash = hashString(stableStringify(Array.from(merged.entries()).map(([id, r]) => [id, localizeRecord(r)])));
-        const localHash = hashString(stableStringify(Array.from(local.entries()).map(([id, r]) => [id, localizeRecord(r)])));
-        if (mergedHash === localHash) {
-          // Still align pushed hashes with cloud state.
-          const hashes = moduleHashes(def.key);
-          cloud.forEach((_rec, docId) => {
-            const localRec = local.get(docId);
-            if (localRec) hashes.set(docId, hashPayload(toCloudPayload(def, localRec)));
-          });
-          persistMetaSoon();
-          return;
-        }
-
-        // Re-entrancy guard: while applying remote data, every cloud-push
-        // entry point (storage interception, persistentStore notify,
-        // cross-tab storage events) is suppressed — and stays suppressed
-        // for a short cooldown so async notify paths that resolve after
-        // this synchronous block cannot re-trigger a push.
-        isApplyingRemoteSnapshot = true;
-        try {
-          if (def.writeLocal) def.writeLocal(merged);
-          else defaultWriteLocal(def, merged);
-        } catch (err) {
-          console.error(`[realtimeSync] Failed to write ${def.label} pull to localStorage:`, err);
-        } finally {
-          isApplyingRemoteSnapshot = false;
-          remoteApplyUntil = Date.now() + REMOTE_APPLY_COOLDOWN_MS;
-        }
-
-        // Align pushed hashes with the representation now stored locally so
-        // the next push sweep doesn't re-upload identical records.
-        const after = gatherModule(def);
+      // Skip the write when nothing actually changed.
+      const mergedHash = hashString(stableStringify(Array.from(merged.entries()).map(([id, r]) => [id, localizeRecord(r)])));
+      const localHash = hashString(stableStringify(Array.from(local.entries()).map(([id, r]) => [id, localizeRecord(r)])));
+      if (mergedHash === localHash) {
+        // Still align pushed hashes with cloud state.
         const hashes = moduleHashes(def.key);
         cloud.forEach((_rec, docId) => {
-          const localRec = after.get(docId);
+          const localRec = local.get(docId);
           if (localRec) hashes.set(docId, hashPayload(toCloudPayload(def, localRec)));
         });
         persistMetaSoon();
-
-        dispatchModuleEvents(def);
-      } catch (err) {
-        surfaceSyncError(def.label, err);
+        return;
       }
+
+      suppressed = true;
+      try {
+        if (def.writeLocal) def.writeLocal(merged);
+        else defaultWriteLocal(def, merged);
+      } catch (err) {
+        console.error(`[realtimeSync] Failed to write ${def.label} pull to localStorage:`, err);
+      } finally {
+        suppressed = false;
+      }
+
+      // Align pushed hashes with the representation now stored locally so
+      // the next push sweep doesn't re-upload identical records.
+      const after = gatherModule(def);
+      const hashes = moduleHashes(def.key);
+      cloud.forEach((_rec, docId) => {
+        const localRec = after.get(docId);
+        if (localRec) hashes.set(docId, hashPayload(toCloudPayload(def, localRec)));
+      });
+      persistMetaSoon();
+
+      dispatchModuleEvents(def);
     },
     (err) => {
-      try {
-        surfaceSyncError(def.label, err);
-        markReady();
-      } catch { /* ignore */ }
+      surfaceSyncError(def.label, err);
+      readyCount++;
+      if (!listenersReady && readyCount >= MODULES.length) {
+        listenersReady = true;
+        readyWaiters.splice(0).forEach((fn) => {
+          try { fn(); } catch { /* ignore */ }
+        });
+      }
     },
   );
   listeners.push(unsub);
@@ -1296,35 +1203,18 @@ function installStorageInterception(): void {
   Storage.prototype.setItem = function (key: string, value: string) {
     nativeSetItem.call(this, key, value);
     try {
-      if (!isApplyingRemoteSnapshotNow() && this === localStorage) notifyStorageWrite(key);
+      if (!suppressed && this === localStorage) notifyStorageWrite(key);
     } catch { /* ignore */ }
   };
   Storage.prototype.removeItem = function (key: string) {
     nativeRemoveItem.call(this, key);
     try {
-      if (!isApplyingRemoteSnapshotNow() && this === localStorage) notifyStorageWrite(key);
+      if (!suppressed && this === localStorage) notifyStorageWrite(key);
     } catch { /* ignore */ }
   };
 }
 
 export function initRealtimeSync(): void {
-  if (started || startScheduled || typeof window === 'undefined') return;
-  // Defer until after first paint: attaching 27 listeners and running the
-  // initial sweep synchronously in main.tsx blocks React mounting and can
-  // freeze the main thread (grey screen). The UI renders first; the engine
-  // starts ~500ms later, after authentication has settled.
-  startScheduled = true;
-  setTimeout(() => {
-    startScheduled = false;
-    try {
-      startRealtimeSyncNow();
-    } catch (err) {
-      console.error('[realtimeSync] Failed to start:', err);
-    }
-  }, START_DELAY_MS);
-}
-
-function startRealtimeSyncNow(): void {
   if (started || typeof window === 'undefined') return;
   started = true;
 
@@ -1383,7 +1273,7 @@ function startRealtimeSyncNow(): void {
     }
   };
   const handleStorageEvent = (e: StorageEvent) => {
-    if (e.key && !isApplyingRemoteSnapshotNow()) notifyStorageWrite(e.key);
+    if (e.key) notifyStorageWrite(e.key);
   };
   window.addEventListener('online', handleOnline);
   window.addEventListener('focus', handleVisible);
@@ -1392,15 +1282,12 @@ function startRealtimeSyncNow(): void {
 }
 
 export function ensureRealtimeSync(): void {
-  try {
-    if (!started) {
-      initRealtimeSync();
-      return;
-    }
-    if (isApplyingRemoteSnapshotNow()) return;
-    flushRealtimeQueue().catch(() => { /* ignore */ });
-    pushAllModules().catch(() => { /* ignore */ });
-  } catch { /* best-effort: sync must never break login */ }
+  if (!started) {
+    initRealtimeSync();
+    return;
+  }
+  flushRealtimeQueue().catch(() => { /* ignore */ });
+  pushAllModules().catch(() => { /* ignore */ });
 }
 
 export function stopRealtimeSync(): void {
@@ -1410,14 +1297,8 @@ export function stopRealtimeSync(): void {
   listeners.length = 0;
   pushTimers.forEach((t) => clearTimeout(t));
   pushTimers.clear();
-  if (queueEventTimer) clearTimeout(queueEventTimer);
-  queueEventTimer = null;
   listenersReady = false;
-  readyModules.clear();
+  readyCount = 0;
   readyWaiters.length = 0;
-  lastCloudSnapshotHash.clear();
-  isApplyingRemoteSnapshot = false;
-  remoteApplyUntil = 0;
-  pushingAll = false;
   started = false;
 }

@@ -16,21 +16,10 @@ registerServiceWorker();
 // (ADMIN, STAFF, STUDENT, JAMLYAN ANALYTICS, …): intercepts storage writes
 // for instant local updates + cloud push, attaches onSnapshot listeners to
 // every module collection, and flushes the offline queue on reconnect.
-//
-// Deferred until AFTER React mounts and paints: running heavy synchronous
-// Firestore pulls / listener attachment here blocked first render and froze
-// the main thread (grey screen). initRealtimeSync itself also defers
-// internally; this extra timeout guarantees the UI is interactive first.
 try {
-  setTimeout(() => {
-    try {
-      initRealtimeSync();
-    } catch (err) {
-      console.error('[realtimeSync] Failed to start on boot:', err);
-    }
-  }, 500);
+  initRealtimeSync();
 } catch (err) {
-  console.error('[realtimeSync] Failed to schedule boot:', err);
+  console.error('[realtimeSync] Failed to start on boot:', err);
 }
 
 // ─── Global Error Boundary Guard ─────────────────────────────────────────────
