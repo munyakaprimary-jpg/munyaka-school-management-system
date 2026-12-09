@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { 
-  Card, CardContent, CardHeader, CardTitle 
+import { getLearnerAssessmentNo } from '@/utils/learnerIdentity';
+import {
+  Card, CardContent, CardHeader, CardTitle
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -522,7 +523,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
         }
 
         if (foundCanonical) {
-          const resolved = String(
+          const resolved = getLearnerAssessmentNo(foundCanonical) ||
             foundCanonical.assessmentNo ||
             foundCanonical.assessmentNumber ||
             foundCanonical.assessment_no ||
@@ -533,8 +534,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
             foundCanonical.birthCertNo ||
             foundCanonical.birth_certificate_no ||
             foundCanonical.birth_cert_no ||
-            ''
-          ).trim();
+            '';
           if (resolved) {
             setAssessmentNo(resolved);
             return;
@@ -544,7 +544,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
         // Fallback search
       }
 
-      const directVal = String(
+      const directVal = getLearnerAssessmentNo(student) ||
         (student as any)?.assessmentNo ||
         (student as any)?.assessmentNumber ||
         (student as any)?.assessment_no ||
@@ -555,8 +555,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
         (student as any)?.birthCertNo ||
         (student as any)?.birth_certificate_no ||
         (student as any)?.birth_cert_no ||
-        ''
-      ).trim();
+        '';
 
       if (directVal && !directVal.startsWith('MUN')) {
         setAssessmentNo(directVal);
@@ -584,7 +583,20 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
     setCertificateNumber(certNum);
     const learnerName = student?.name || '';
     const admissionNo = (student as any)?.admission_no || (student as any)?.admissionNo || (student as any)?.admNo || 'N/A';
-    const assessmentNoValue = assessmentNo && !assessmentNo.startsWith('MUN') ? assessmentNo : (student as any)?.assessmentNo || (student as any)?.assessmentNumber || (student as any)?.assessment_no || (student as any)?.upi || (student as any)?.birthCertificateNo || (student as any)?.birthCertNo || '';
+    const assessmentNoValue = assessmentNo && !assessmentNo.startsWith('MUN')
+      ? assessmentNo
+      : getLearnerAssessmentNo(student) ||
+        (student as any)?.assessmentNo ||
+        (student as any)?.assessmentNumber ||
+        (student as any)?.assessment_no ||
+        (student as any)?.assessmentId ||
+        (student as any)?.assessment_id ||
+        (student as any)?.upi ||
+        (student as any)?.birthCertificateNo ||
+        (student as any)?.birthCertNo ||
+        (student as any)?.birth_certificate_no ||
+        (student as any)?.birth_cert_no ||
+        '—';
     const grade = student?.grade || 'N/A';
     const stream = student?.stream || 'N/A';
     const exitDate = transferData.dateOfExit ? new Date(transferData.dateOfExit).toLocaleDateString('en-GB') : new Date().toLocaleDateString('en-GB');
@@ -857,7 +869,9 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
       const email = schoolProfile.email || 'munyakaprimary@gmail.com/munyakajss@gmail.com';
 
       const studentName = student?.name || 'Learner';
-      const assessmentNoValue = assessmentNo && !assessmentNo.startsWith('MUN') ? assessmentNo : 'B003427929';
+      const assessmentNoValue = assessmentNo && !assessmentNo.startsWith('MUN')
+        ? assessmentNo
+        : getLearnerAssessmentNo(student) || '—';
       const grade = student?.grade || '—';
       const stream = student?.stream || '—';
       const gender = student?.gender === 'M' ? 'Male' : student?.gender === 'F' ? 'Female' : 'Other';

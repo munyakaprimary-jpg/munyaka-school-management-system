@@ -44,14 +44,27 @@ export const getLearnerAdmissionNo = (l: any): string => {
  */
 export const getLearnerAssessmentNo = (l: any): string => {
   if (!l) return '';
-  return normalizeId(
+  const val = String(
     l.assessmentNo ||
     l.assessmentNumber ||
-    l.birthCertNo ||
+    l.assessment_no ||
+    l.assessmentId ||
+    l.assessment_id ||
+    l.knecAssessmentNumber ||
+    l.knecAssessmentNo ||
+    l.knec_assessment_number ||
+    l.knec_assessment_no ||
+    l.assessmentCode ||
+    l.assessment_code ||
+    l.upi ||
     l.birthCertificateNo ||
+    l.birthCertNo ||
+    l.birth_certificate_no ||
     l.birth_cert_no ||
     ''
-  );
+  ).trim();
+  if (!val || val.startsWith('MUN') || val.startsWith('ADM')) return '';
+  return val;
 };
 
 /**
@@ -59,12 +72,16 @@ export const getLearnerAssessmentNo = (l: any): string => {
  */
 export const getLearnerBirthCertNo = (l: any): string => {
   if (!l) return '';
-  return normalizeId(
+  const val = String(
     l.birthCertNo ||
     l.birthCertificateNo ||
     l.birth_cert_no ||
+    l.birth_certificate_no ||
+    l.upi ||
     ''
-  );
+  ).trim();
+  if (!val || val.startsWith('MUN') || val.startsWith('ADM')) return '';
+  return val;
 };
 
 /**
