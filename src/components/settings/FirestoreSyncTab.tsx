@@ -304,13 +304,6 @@ export default function FirestoreSyncTab() {
       localKeys: ['munyaka_system_settings', 'munyaka_system_settings_v3', 'school_profile', 'munyaka_school_profile', 'munyaka_rbac_matrix', 'security_auth_settings', 'munyaka_app_theme', 'munyaka_active_term', 'activeTerm', 'munyaka_term_locked', 'munyaka_idle_auto_logout_minutes'],
       sync: async () => { await handleSyncSettings(); },
     },
-    {
-      key: 'promote',
-      label: 'Promote Learners',
-      collections: ['learner_promotions'],
-      localKeys: ['munyaka_promotions', 'promotions', 'learner_promotions', 'munyaka_learners', 'munyaka_learners_v2', 'munyaka_learners_directory', 'learners', 'school_students', 'munyaka_students', 'students'],
-      sync: async () => { await handleSyncPromoteLearners(); },
-    },
   ];
 
   /** Firestore hard limit is 500 writes/batch; stay safely under it. */
@@ -773,11 +766,6 @@ export default function FirestoreSyncTab() {
   const [cloudSettingsCount, setCloudSettingsCount] = useState(0);
   const [cloudSettingsList, setCloudSettingsList] = useState<any[]>([]);
 
-  // Promote Learners Cloud Sync state
-  const [isSyncingPromote, setIsSyncingPromote] = useState(false);
-  const [cloudPromoteCount, setCloudPromoteCount] = useState(0);
-  const [cloudPromoteList, setCloudPromoteList] = useState<any[]>([]);
-
   // Function to fetch marks records from cloud
   const fetchCloudMarks = async () => {
     try {
@@ -1073,158 +1061,6 @@ export default function FirestoreSyncTab() {
     } catch (e: any) {
       console.error('Error clearing cloud Settings:', e);
       showError('Failed to clear cloud Settings: ' + e.message);
-    }
-  };
-
-  /**
-   * Promote Learners Cloud Sync — pushes learner promotion logs, class
-   * transition history, and promoted/graduated records to the
-   * 'learner_promotions' Firestore collection.
-   *
-   * Sources, in priority order:
-   *  1. Explicit promotion logs (`munyaka_promotions`, `promotions`,
-   *     `learner_promotions`) when present.
-   *  2. Learner records carrying promotion markers (status Graduated, or a
-   *     promotion/transition history field) from the learners directory keys.
-   *  3. Learners whose academicYear/year/enrollmentYear differs from the
-   *     current system-settings year — i.e. records already advanced by the
-   *     Promote Learners page (which persists via CentralDataService).
-   *
-   * Only the cloud copies in 'learner_promotions' are written/cleared; local
-   * learner records and protected collections are never modified.
-   */
-  const handleSyncPromoteLearners = async () => {
-    if (isSyncingPromote) return;
-    setIsSyncingPromote(true);
-    try {
-      const readArray = (key: string): any[] => {
-        try {
-          const raw = localStorage.getItem(key);
-          if (!raw) return [];
-          const parsed = JSON.parse(raw);
-          return Array.isArray(parsed) ? parsed : [];
-        } catch {
-          return [];
-        }
-      };
-
-      const promotionLogs: any[] = [
-        ...readArray('munyaka_promotions'),
-        ...readArray('promotions'),
-        ...readArray('learner_promotions'),
-      ];
-
-      const learnerKeys = ['munyaka_learners', 'munyaka_learners_v2', 'munyaka_learners_directory', 'learners', 'school_students', 'munyaka_students', 'students'];
-      let learners: any[] = [];
-      for (const key of learnerKeys) {
-        const arr = readArray(key);
-        if (arr.length > 0) {
-          learners = arr;
-          break;
-        }
-      }
-
-      let currentYear = '';
-      try {
-        const settingsRaw = localStorage.getItem('munyaka_system_settings') || localStorage.getItem('munyaka_system_settings_v3');
-        if (settingsRaw) {
-          const parsedSettings = JSON.parse(settingsRaw);
-          currentYear = String(parsedSettings?.academicYear || parsedSettings?.currentYear || parsedSettings?.year || '').trim();
-        }
-      } catch {}
-
-      const hasPromotionMarker = (l: any): boolean => {
-        if (!l || typeof l !== 'object') return false;
-        const status = String(l.status || '').trim().toLowerCase();
-        if (status === 'graduated') return true;
-        const history = l.promotionHistory || l.promotions || l.transitionHistory || l.classTransitionHistory;
-        if (Array.isArray(history) && history.length > 0) return true;
-        if (l.promotedAt || l.promotionDate || l.graduatedAt || l.graduationDate) return true;
-        const learnerYear = String(l.academicYear || l.year || l.enrollmentYear || '').trim();
-        if (currentYear && learnerYear && learnerYear !== currentYear) return true;
-        return false;
-      };
-
-      const promotedLearners = learners.filter(hasPromotionMarker);
-
-      const records: { docId: string; payload: Record<string, any> }[] = [];
-      const seen = new Set<string>();
-
-      const pushRecord = (source: any, fallbackIndex: number) => {
-        if (!source || typeof source !== 'object') return;
-        const learnerId = String(
-          source.learnerId || source.studentId || source.id ||
-          source.admissionNumber || source.admissionNo || source.admNo ||
-          source.admission_number || source.admission_no || ''
-        ).trim();
-        const dedupeKey = learnerId || `promotion_${fallbackIndex}`;
-        if (seen.has(dedupeKey)) return;
-        seen.add(dedupeKey);
-        const docId = `promotion_${dedupeKey.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
-        records.push({
-          docId,
-          payload: sanitizeDocument({
-            id: docId,
-            learnerId: learnerId || undefined,
-            admissionNumber: source.admissionNumber || source.admissionNo || source.admNo || source.admission_number || source.admission_no || undefined,
-            learnerName: source.learnerName || source.fullName || source.name || undefined,
-            fromGrade: source.fromGrade || source.previousGrade || source.oldGrade || source.gradeBeforePromotion || undefined,
-            toGrade: source.toGrade || source.newGrade || source.promotedGrade || source.grade || source.currentGrade || undefined,
-            fromStream: source.fromStream || source.previousStream || undefined,
-            toStream: source.toStream || source.newStream || source.stream || source.currentStream || undefined,
-            status: source.status || (String(source.toGrade || '').trim().toLowerCase() === 'graduated' ? 'Graduated' : 'Promoted'),
-            academicYear: source.academicYear || source.year || source.enrollmentYear || source.targetYear || undefined,
-            promotedAt: source.promotedAt || source.promotionDate || source.graduatedAt || source.graduationDate || source.updatedAt || source.updated_at || undefined,
-            syncedAt: new Date().toISOString(),
-            source: 'Cloud DB Sync',
-          }),
-        });
-      };
-
-      promotionLogs.forEach((log, idx) => pushRecord(log, idx));
-      promotedLearners.forEach((learner, idx) => pushRecord(learner, idx));
-
-      if (records.length === 0) {
-        showError('No promotion records found to sync. Promote learners first, then sync to cloud.');
-        return;
-      }
-
-      for (let i = 0; i < records.length; i += CLEAR_BATCH_SIZE) {
-        const batch = writeBatch(db);
-        records.slice(i, i + CLEAR_BATCH_SIZE).forEach(({ docId, payload }) => {
-          batch.set(doc(db, 'learner_promotions', docId), payload, { merge: true });
-        });
-        await batch.commit();
-      }
-
-      setCloudPromoteCount(records.length);
-      setLastSynced(new Date());
-      const snap = await getDocs(collection(db, 'learner_promotions'));
-      setCloudPromoteList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      showSuccess(`Successfully synchronized ${records.length} Promote Learners record(s) to 'learner_promotions' Firestore collection!`);
-    } catch (err: any) {
-      console.error('Promote Learners Firestore sync error:', err);
-      showError(`Promote Learners Sync Error: ${err?.message || 'Unknown error'}`);
-    } finally {
-      setIsSyncingPromote(false);
-    }
-  };
-
-  /**
-   * Clears ONLY the cloud copies in 'learner_promotions'. Local learner
-   * records and promotion logs on this workstation are never deleted.
-   */
-  const handleClearPromoteLearners = async () => {
-    if (!confirm(`⚠️ Are you sure you want to delete all ${cloudPromoteCount} cloud promotion record(s) from the 'learner_promotions' Firestore collection?\n\nThis only clears the cloud copies of learner promotion logs, class transition history, and promoted/graduated records. Local learner records on this workstation will NOT be deleted.`)) return;
-    try {
-      const deleted = await deleteAllInCollectionPath('learner_promotions');
-      showSuccess(`Successfully cleared ${deleted} cloud promotion record(s) from Firestore.`);
-      setCloudPromoteList([]);
-      setCloudPromoteCount(0);
-      handleTestCloudTables();
-    } catch (e: any) {
-      console.error('Error clearing cloud promotions:', e);
-      showError('Failed to clear cloud promotions: ' + e.message);
     }
   };
 
@@ -1660,12 +1496,6 @@ export default function FirestoreSyncTab() {
       setCloudSettingsCount(settingsSnap?.size || 0);
       const settingsDocs = (settingsSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudSettingsList(settingsDocs);
-
-      // Learner Promotions Collection (promotion logs, class transitions, promoted/graduated records)
-      const promotionsSnap = await getDocs(collection(db, 'learner_promotions')).catch(() => ({ size: 0, docs: [] }));
-      setCloudPromoteCount(promotionsSnap?.size || 0);
-      const promotionsDocs = (promotionsSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
-      setCloudPromoteList(promotionsDocs);
 
       // Users Collection (User Management / Auth)
       const usersSnap = await getDocs(collection(db, 'users')).catch(() => ({ size: 0, docs: [] }));
@@ -5960,83 +5790,6 @@ export default function FirestoreSyncTab() {
                           <TableCell className="p-2 font-semibold text-slate-900">{s.label || 'Settings'}</TableCell>
                           <TableCell className="p-2 text-xs font-mono text-slate-700">{s.schoolId || s.school_id || s.tenantId || s.tenant_id || s.schoolCode || s.school_code || '—'}</TableCell>
                           <TableCell className="p-2 text-xs text-muted-foreground">{s.syncedAt || '—'}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Promote Learners Cloud Sync & Preview Section */}
-          <div className="bg-card p-6 rounded-xl border border-border shadow-sm mt-6">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-lg font-semibold">Promote Learners Cloud Sync</h3>
-              <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-300">
-                Cloud Records: {cloudPromoteCount}
-              </Badge>
-            </div>
-            <p className="text-sm text-muted-foreground mb-4">
-              Sync learner promotion logs, class transition history, and promoted/graduated records to Firebase Firestore.
-            </p>
-            <div className="flex flex-col sm:flex-row items-center gap-3">
-              <Button
-                onClick={handleSyncPromoteLearners}
-                disabled={isSyncingPromote}
-                className="w-full sm:flex-1 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {isSyncingPromote && <RefreshCw className="w-5 h-5 animate-spin"/>}
-                {isSyncingPromote ? 'Syncing Promotions...' : 'Sync Promote Learners to Cloud'}
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                onClick={handleClearPromoteLearners}
-                disabled={cloudPromoteCount === 0}
-                className="w-full sm:w-auto py-3 px-6 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                <span aria-hidden="true">🗑️</span>
-                Clear Cloud Promotions
-              </Button>
-            </div>
-
-            {cloudPromoteList.length > 0 && (
-              <div className="mt-6 border-t border-border pt-4">
-                <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
-                  <span>Synced Promotions Preview ({cloudPromoteList.length})</span>
-                  <button
-                    onClick={handleTestCloudTables}
-                    className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
-                  >
-                    <RefreshCw size={12} /> Refresh Promotions
-                  </button>
-                </h4>
-                <div className="max-h-60 overflow-y-auto border border-border rounded-lg">
-                  <Table>
-                    <TableHeader className="bg-muted/50 sticky top-0">
-                      <TableRow>
-                        <TableHead className="p-2 font-medium">Admission No</TableHead>
-                        <TableHead className="p-2 font-medium">Learner Name</TableHead>
-                        <TableHead className="p-2 font-medium">Transition</TableHead>
-                        <TableHead className="p-2 font-medium">Status</TableHead>
-                        <TableHead className="p-2 font-medium">Academic Year</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {cloudPromoteList.map((p, idx) => (
-                        <TableRow key={p.id || idx} className="hover:bg-muted/20">
-                          <TableCell className="p-2 font-mono text-xs">{p.admissionNumber || p.learnerId || p.id || '—'}</TableCell>
-                          <TableCell className="p-2 font-semibold text-slate-900">{p.learnerName || p.name || '—'}</TableCell>
-                          <TableCell className="p-2 text-xs">
-                            <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">
-                              {p.fromGrade ? `${p.fromGrade} → ${p.toGrade || '—'}` : (p.toGrade || '—')}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="p-2 text-xs">
-                            <span className="font-semibold text-emerald-700">{p.status || 'Promoted'}</span>
-                          </TableCell>
-                          <TableCell className="p-2 text-xs text-muted-foreground">{p.academicYear || p.syncedAt || '—'}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
