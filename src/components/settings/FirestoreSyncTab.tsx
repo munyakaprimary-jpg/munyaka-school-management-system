@@ -15,7 +15,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { migrateLegacyLearnerIds } from '@/utils/migrateLegacyLearnerIds';
 import { HarmonizedLearnerService } from '@/services/harmonizedLearnerService';
 import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords } from '@/utils/staffCanonicalUtils';
-import { notifySettingsUpdated } from '@/utils/schoolSettings';
 
 /**
  * Returns true when the learners directory is empty across all known localStorage keys.
@@ -3568,9 +3567,6 @@ export default function FirestoreSyncTab() {
 
       // 4. Notify UI
       window.dispatchEvent(new Event('learners_updated'));
-      // Also refresh any settings-driven UI (e.g. Cover Page) in case the
-      // pull rewrote settings keys.
-      notifySettingsUpdated();
       alert(`Cleaned local storage! Now showing ${trueLearners.length} verified learners.`);
       
       // Update cloud counter and local count state
