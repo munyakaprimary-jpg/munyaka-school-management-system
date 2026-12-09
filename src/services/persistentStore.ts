@@ -105,7 +105,13 @@ export async function idbRead<T>(storeName: string, key: string): Promise<T | un
  * Persist a value to both localStorage and IndexedDB.
  * Always fires `notifyDataChanged` so React hooks re-subscribe correctly.
  */
-export function writeStorage<T>(key: string, value: T): boolean {
+export interface WriteStorageOptions {
+  /** When true, this write must NOT trigger a Firestore push. Used for
+   *  remote snapshot applies so incoming cloud data never echoes back. */
+  skipCloudPush?: boolean;
+}
+
+export function writeStorage<T>(key: string, value: T, opts?: WriteStorageOptions): boolean {
   // Prevent writing null or undefined values to persistent store
   if (value === null || value === undefined) {
     console.warn(`[persistentStore] Attempted to write null/undefined to "${key}". Ignored.`);
@@ -119,6 +125,18 @@ export function writeStorage<T>(key: string, value: T): boolean {
   }
 
   const serialized = JSON.stringify(valueToPersist);
+
+  // Hash-skip: if the serialized payload is identical to what is already
+  // stored, skip the write, the IDB write-through, and all notifications.
+  // This breaks echo loops where a remote snapshot re-writes unchanged
+  // data and re-triggers subscribers (and cloud pushes) recursively.
+  try {
+    const lsNow = getLocalStorage();
+    if (lsNow && lsNow.getItem(key) === serialized) {
+      cacheSet(key, valueToPersist);
+      return true;
+    }
+  } catch { /* fall through to normal write */ }
 
   // 1. localStorage (source of truth for synchronous reads)
   const ls = getLocalStorage();
@@ -145,8 +163,9 @@ export function writeStorage<T>(key: string, value: T): boolean {
     console.debug(`[persistentStore] IDB write-through background task caught error for "${key}":`, err);
   });
 
-  // 4. Notify React subscribers
-  notifyDataChanged(key);
+  // 4. Notify React subscribers (skipCloudPush suppresses the Firestore
+  //    push leg for remote-applied writes)
+  notifyDataChanged(key, opts);
 
   return true;
 }
@@ -154,7 +173,7 @@ export function writeStorage<T>(key: string, value: T): boolean {
 /**
  * Dispatch a custom event so any subscribed hook recomputes.
  */
-export function notifyDataChanged(key?: string): void {
+export function notifyDataChanged(key?: string, opts?: WriteStorageOptions): void {
   if (typeof window === 'undefined') return;
   try {
     window.dispatchEvent(new CustomEvent('munyaka:data-changed', { detail: { key } }));
@@ -162,9 +181,15 @@ export function notifyDataChanged(key?: string): void {
     // Automatic real-time Firestore sync on module mutations. The realtime
     // engine intercepts localStorage writes directly; this call covers
     // writes that only flow through writeStorage/notifyDataChanged.
-    if (key) {
+    // Remote-applied writes pass skipCloudPush (and the engine's own
+    // isApplyingRemoteSnapshot guard + cooldown also blocks them), so
+    // incoming Firestore data can never trigger a write back to Firestore.
+    if (key && !opts?.skipCloudPush) {
       import('@/services/realtimeSyncEngine')
-        .then(({ notifyStorageWrite }) => notifyStorageWrite(key))
+        .then(({ notifyStorageWrite, isApplyingRemoteSnapshotNow }) => {
+          if (isApplyingRemoteSnapshotNow()) return;
+          notifyStorageWrite(key);
+        })
         .catch(() => {});
     }
   } catch {

@@ -22,6 +22,21 @@ import { auth } from '@/config/firebase';
 import { signOut } from 'firebase/auth';
 import { ensureRealtimeSync } from '@/services/realtimeSyncEngine';
 
+/**
+ * Start/flush realtime sync AFTER the login state update has rendered.
+ * Running the engine synchronously inside the login handler attached 27
+ * Firestore listeners + a full push sweep on the login click, blocking the
+ * main thread (grey-screen freeze). Deferred ~500ms so auth settles and
+ * the dashboard paints first; failures are swallowed (best-effort).
+ */
+function scheduleRealtimeSyncAfterLogin(): void {
+  try {
+    setTimeout(() => {
+      try { ensureRealtimeSync(); } catch { /* best-effort */ }
+    }, 500);
+  } catch { /* best-effort */ }
+}
+
 export type UserRole = 'admin' | 'teacher' | 'accountant' | 'staff' | 'librarian' | 'storekeeper' | 'lab_assistant' | 'ict_technician' | 'student' | 'non_teaching' | 'support' | 'driver' | 'owner' | 'parent' | 'support_staff' | 'jamlyan_analytics';
 
 export const OWNER_LEVEL_ROLE: UserRole = 'librarian';
@@ -436,7 +451,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         localStorage.setItem('munyaka_current_user', JSON.stringify(userData));
         persistCurrentAuthRole(userData.role);
         setUser(userData as unknown as User);
-        try { ensureRealtimeSync(); } catch { /* best-effort */ }
+        scheduleRealtimeSyncAfterLogin();
         try {
           const serverUrl = localStorage.getItem('lan_server_url') || 'http://10.53.221.196:5000';
           startHeartbeatService(serverUrl, userData as unknown as User);
@@ -543,7 +558,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       localStorage.setItem('munyaka_session', JSON.stringify(loggedUser));
       localStorage.setItem('munyaka_current_user', JSON.stringify(loggedUser));
       persistCurrentAuthRole(loggedUser.role);
-      try { ensureRealtimeSync(); } catch { /* best-effort */ }
+      scheduleRealtimeSyncAfterLogin();
       showSuccess(`Welcome back, ${loggedUser.name}!`);
       return true;
     }
@@ -589,7 +604,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           localStorage.setItem('munyaka_session', JSON.stringify(userData));
           persistCurrentAuthRole(userData.role);
           setUser(userData);
-          try { ensureRealtimeSync(); } catch { /* best-effort */ }
+          scheduleRealtimeSyncAfterLogin();
           return true;
         }
       }
@@ -621,7 +636,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         localStorage.setItem('munyaka_session', JSON.stringify(userData));
         persistCurrentAuthRole(userData.role);
         setUser(userData);
-        try { ensureRealtimeSync(); } catch { /* best-effort */ }
+        scheduleRealtimeSyncAfterLogin();
         return true;
       }
     }
