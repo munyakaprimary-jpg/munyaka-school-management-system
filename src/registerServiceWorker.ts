@@ -90,6 +90,38 @@ export function registerServiceWorker() {
 }
 
 /**
+ * Hard-refresh helper for the "Check for App Update / Reload" button.
+ *
+ * Clears every Cache Storage bucket (the precache from the previous Vercel
+ * deployment), unregisters the active service worker, then reloads the page
+ * with a cache-busting query so the browser fetches the fresh index.html and
+ * hashed assets. Local app data (localStorage / IndexedDB) is untouched.
+ */
+export async function clearCachesAndReload(): Promise<void> {
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
+    }
+  } catch (err) {
+    console.warn('[SW] Failed to clear caches:', err);
+  }
+
+  try {
+    if (isSupported()) {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(registrations.map((r) => r.unregister()));
+    }
+  } catch (err) {
+    console.warn('[SW] Failed to unregister service worker:', err);
+  }
+
+  const url = new URL(window.location.href);
+  url.searchParams.set('_v', Date.now().toString());
+  window.location.replace(url.toString());
+}
+
+/**
  * Manually re-check the worker script. Returns true when a new deployment was
  * found and the page is reloading.
  */

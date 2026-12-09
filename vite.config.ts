@@ -15,11 +15,18 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
+      // autoUpdate + skipWaiting + clientsClaim: a newly deployed worker
+      // activates and takes control of open pages immediately, so phones
+      // never stay pinned to a stale Vercel build.
       registerType: 'autoUpdate',
       // Registration is handled in src/registerServiceWorker.ts so update
       // detection + forced reload live in one place.
       injectRegister: false,
-      workbox: { maximumFileSizeToCacheInBytes: 8000000 },
+      workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
+        maximumFileSizeToCacheInBytes: 8000000,
+      },
     }),
   ],
   resolve: { alias: { '@': path.resolve(__dirname, './src') } },

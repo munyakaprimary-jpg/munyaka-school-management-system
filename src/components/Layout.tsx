@@ -59,6 +59,7 @@ import { Button } from "@/components/ui/button";
 import { useMobileBackButton } from '@/hooks/useMobileBackButton';
 import { isStudentRole } from '@/utils/roleGuard';
 import { flushOfflineQueue, getSyncState, subscribeSyncState, initializeSyncState, type SyncStatus } from '@/services/firestoreSync';
+import AppBuildStamp from '@/components/AppBuildStamp';
 
 // ── Sync Status Badge Component ───────────────────────────────────────────────
 export const SyncStatusBadge: React.FC = () => {
@@ -712,6 +713,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
 
         {/* Sidebar Footer */}
         <div className="p-4 border-t border-slate-100 dark:border-slate-800 shrink-0">
+          {!isCollapsed && <AppBuildStamp variant="light" className="mb-3" />}
           {!isCollapsed && user && (
             <div className="mb-3 px-3 py-2.5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center gap-3">
               <div className="w-8 h-8 rounded-xl bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-black text-xs flex items-center justify-center shrink-0">

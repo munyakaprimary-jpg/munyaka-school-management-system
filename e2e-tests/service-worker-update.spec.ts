@@ -7,17 +7,27 @@ test.describe("PWA Service Worker & Build Version Update Flow", () => {
     await installAdminSession(page);
     await page.goto("/");
 
-    // Verify the build version string is visible in the sidebar footer
-    const buildInfo = page.getByText(/Build:/);
-    await expect(buildInfo).toBeVisible();
+    // Verify the build version stamp is visible in the sidebar footer
+    const buildStamp = page.getByTestId("app-build-stamp");
+    await expect(buildStamp).toBeVisible();
+    await expect(page.getByTestId("app-build-version")).toContainText(/Build:/);
 
-    // Click the "Check for Updates" button
-    const checkUpdatesBtn = page.getByRole("button", { name: "Check for Updates" });
+    // Click the "Check for App Update / Reload" button
+    const checkUpdatesBtn = page.getByTestId("check-for-app-update");
     await expect(checkUpdatesBtn).toBeVisible();
     await checkUpdatesBtn.click();
 
-    // Verify confirmation toast appears
+    // Verify confirmation toast appears (new build found, or caches cleared)
     const toast = page.getByText(/latest build|New version found/i);
     await expect(toast).toBeVisible();
+  });
+
+  test("login footer shows build stamp and update button", async ({ page }) => {
+    await page.goto("/#/login");
+
+    await expect(page.getByTestId("app-build-version")).toContainText(/Build:/);
+    await expect(
+      page.getByRole("button", { name: "Check for App Update / Reload" }),
+    ).toBeVisible();
   });
 });

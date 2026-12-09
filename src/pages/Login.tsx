@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
 import { subscribeQuoteSettings } from '@/services/firestoreSync';
+import AppBuildStamp from '@/components/AppBuildStamp';
 
 // Helper function to safely read quote configuration from localStorage
 const getStoredQuoteConfig = () => {
@@ -1142,7 +1143,7 @@ const Login: React.FC = () => {
           </Tabs>
 
           {/* Footer */}
-                    <div className="text-center pt-2 space-y-1">
+                    <div className="text-center pt-2 space-y-3">
                       <p className="text-xs text-slate-500 font-medium">
                         Having trouble accessing your account?
                       </p>
@@ -1153,6 +1154,7 @@ const Login: React.FC = () => {
                       >
                         Forgot Password / Locked Out?
                       </button>
+                      <AppBuildStamp variant="dark" className="pt-1" />
                     </div>
                   </div>
       </div>
