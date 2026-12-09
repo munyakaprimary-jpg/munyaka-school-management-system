@@ -56,6 +56,8 @@ interface SystemSettings {
   teacherPortalAccess: boolean;
   maxUploadSize: string;
   authSessionTimeout: string;
+  /** Idle auto-logout timeout in minutes. 0 = Disabled / Off. */
+  idleAutoLogoutMinutes: number;
   encryptionEnabled: boolean;
 }
 
@@ -78,6 +80,7 @@ const DEFAULT_SETTINGS: SystemSettings = {
   teacherPortalAccess: true,
   maxUploadSize: "50 MB",
   authSessionTimeout: "30 minutes",
+  idleAutoLogoutMinutes: 15,
   encryptionEnabled: true,
 };
 
@@ -161,6 +164,10 @@ export default function Settings() {
           email: parsed.email || DEFAULT_SETTINGS.email,
           emailDomain: parsed.email_domain || (DEFAULT_SETTINGS as any).emailDomain,
           yearEstablished: parsed.year_established || (DEFAULT_SETTINGS as any).yearEstablished,
+          idleAutoLogoutMinutes:
+            typeof parsed.idleAutoLogoutMinutes === 'number'
+              ? parsed.idleAutoLogoutMinutes
+              : DEFAULT_SETTINGS.idleAutoLogoutMinutes,
         };
       } catch {}
     }
@@ -274,6 +281,9 @@ export default function Settings() {
         localStorage.setItem('activeTerm', settings.currentTerm);
       }
       localStorage.setItem('munyaka_term_locked', String(settings.isTermLocked));
+      // Persist the idle auto-logout timeout under its own key so the
+      // inactivity tracker can read it without parsing the full settings blob.
+      localStorage.setItem('munyaka_idle_auto_logout_minutes', String(settings.idleAutoLogoutMinutes));
       showSuccess("All system settings and RBAC permissions saved securely!");
     } catch (e) {
       showError("Failed to save settings.");
@@ -614,6 +624,68 @@ export default function Settings() {
 
         {/* 4. Security & Auth */}
         <TabsContent value="security" className="space-y-6">
+          {/* Idle Auto-Logout */}
+          <Card className="border-none shadow-sm rounded-3xl bg-white p-6 sm:p-8">
+            <CardHeader className="px-0 pt-0 pb-6 border-b">
+              <CardTitle className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                <Shield className="text-indigo-600" size={22} /> Idle Auto-Logout
+              </CardTitle>
+              <CardDescription>
+                Automatically sign the user out and return to the Cover page after a period of inactivity.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="px-0 pt-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="idle-auto-logout">Idle Auto-Logout Timeout</Label>
+                  <Select
+                    value={String(settings.idleAutoLogoutMinutes)}
+                    onValueChange={(val) =>
+                      setSettings({ ...settings, idleAutoLogoutMinutes: parseInt(val, 10) })
+                    }
+                  >
+                    <SelectTrigger id="idle-auto-logout" className="h-11">
+                      <SelectValue placeholder="Select idle timeout..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">Disabled / Off</SelectItem>
+                      <SelectItem value="5">5 minutes</SelectItem>
+                      <SelectItem value="15">15 minutes</SelectItem>
+                      <SelectItem value="30">30 minutes</SelectItem>
+                      <SelectItem value="60">60 minutes</SelectItem>
+                      <SelectItem value="custom">Custom minutes…</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {![0, 5, 15, 30, 60].includes(settings.idleAutoLogoutMinutes) && (
+                  <div className="space-y-2">
+                    <Label htmlFor="idle-auto-logout-custom">Custom Timeout (minutes)</Label>
+                    <Input
+                      id="idle-auto-logout-custom"
+                      type="number"
+                      min={1}
+                      max={1440}
+                      value={settings.idleAutoLogoutMinutes}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          idleAutoLogoutMinutes: Math.max(0, parseInt(e.target.value, 10) || 0),
+                        })
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+
+              <p className="text-xs text-muted-foreground">
+                {settings.idleAutoLogoutMinutes > 0
+                  ? `Signed-in users will be logged out after ${settings.idleAutoLogoutMinutes} minute${settings.idleAutoLogoutMinutes === 1 ? '' : 's'} of inactivity and returned to the Cover page.`
+                  : 'Idle auto-logout is disabled — sessions stay signed in until manually logged out.'}
+              </p>
+            </CardContent>
+          </Card>
+
           <SecurityAuthTab />
         </TabsContent>
 
