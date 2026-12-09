@@ -343,20 +343,8 @@ export const SyncButton: React.FC = () => {
             });
           }
         }
-        // Also count the shared pending-sync queue (munyaka_pending_sync)
-        // so the badge reflects ALL unsynced local changes, not just
-        // learner flags — the same queue handleSync clears below.
-        let queueCount = 0;
-        try {
-          const queueRaw = localStorage.getItem('munyaka_pending_sync');
-          if (queueRaw) {
-            const queue = JSON.parse(queueRaw);
-            if (Array.isArray(queue)) queueCount = queue.filter((q: any) => !q.synced).length;
-          }
-        } catch {}
-
         setPendingItemsList(dynamicItems);
-        setPendingCount(dynamicItems.length + queueCount);
+        setPendingCount(dynamicItems.length);
       } catch (e) {
         setPendingCount(0);
         setPendingItemsList([]);
@@ -365,13 +353,9 @@ export const SyncButton: React.FC = () => {
     checkPendingItems();
     window.addEventListener('storage', checkPendingItems);
     window.addEventListener('sync-queue-updated', checkPendingItems);
-    window.addEventListener('munyaka:data-changed', checkPendingItems);
-    window.addEventListener('munyaka_learners_updated', checkPendingItems);
     return () => {
       window.removeEventListener('storage', checkPendingItems);
       window.removeEventListener('sync-queue-updated', checkPendingItems);
-      window.removeEventListener('munyaka:data-changed', checkPendingItems);
-      window.removeEventListener('munyaka_learners_updated', checkPendingItems);
     };
   }, []);
 
@@ -383,29 +367,6 @@ export const SyncButton: React.FC = () => {
     try {
       await new Promise((resolve) => setTimeout(resolve, 1500));
       localStorage.setItem('munyaka_pending_sync', JSON.stringify([]));
-      // Clear the per-learner unsynced flags the badge counts, so Sync (N)
-      // drops to 0 after a successful sync instead of staying stuck.
-      try {
-        const rawLearners = localStorage.getItem('munyaka_learners_directory');
-        if (rawLearners) {
-          const learners = JSON.parse(rawLearners);
-          if (Array.isArray(learners)) {
-            const cleaned = learners.map((l: any) => ({
-              ...l,
-              synced: true,
-              pendingSync: false,
-              isLocalOnly: false,
-              syncedToFirestore: true,
-              firestoreSynced: true,
-            }));
-            const serialized = JSON.stringify(cleaned);
-            localStorage.setItem('munyaka_learners_directory', serialized);
-            localStorage.setItem('munyaka_learners', serialized);
-            localStorage.setItem('munyaka_learners_v2', serialized);
-          }
-        }
-      } catch {}
-      window.dispatchEvent(new Event('storage'));
       setIsSyncing(false);
       setSyncSuccess(true);
       setShowSyncModal(false);

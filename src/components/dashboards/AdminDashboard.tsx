@@ -91,29 +91,30 @@ export const AdminDashboardComponent: React.FC = () => {
     return true;
   });
 
-  // ── Single source of truth for learner counts ──────────────────────────
-  // TOTAL, PRIMARY and JUNIOR all derive from ONE active-learner list so
-  // PRIMARY + JUNIOR always reconciles with TOTAL. A learner is active
-  // unless their status marks them transferred/archived/deleted/left (or
-  // graduated). PP1/PP2 count toward Primary; Grades 7–9 (or any grade
-  // containing "junior") count toward Junior School.
-  const INACTIVE_STATUSES = ['transferred', 'transferred_out', 'archived', 'deleted', 'left', 'graduated'];
-  const isActiveLearner = (l: any) => {
-    const status = String(l.status || l.enrollmentStatus || 'active').trim().toLowerCase();
-    return !INACTIVE_STATUSES.includes(status) && !l.archived;
-  };
-  const isJuniorGrade = (l: any) => {
-    const grade = String(l.grade || l.class || l.gradeLevel || '').trim().toLowerCase();
-    return grade.includes('junior') || grade.includes('grade 7') || grade.includes('grade 8') || grade.includes('grade 9');
-  };
+  const primary = learners.filter((l: any) => {
+    const status = String(l.status || l.enrollmentStatus || 'active').toLowerCase();
+    if (status === 'transferred' || status === 'archived' || status === 'deleted' || status === 'left') return false;
+    const grade = String(l.grade || l.class || '').toLowerCase();
+    return !grade.includes('junior') && !grade.includes('grade 7') && !grade.includes('grade 8') && !grade.includes('grade 9');
+  });
 
-  const activeLearnersList = learners.filter(isActiveLearner);
-  const primaryCount = activeLearnersList.filter((l: any) => !isJuniorGrade(l)).length;
-  const juniorCount = activeLearnersList.filter(isJuniorGrade).length;
+  const junior = learners.filter((l: any) => {
+    const status = String(l.status || l.enrollmentStatus || 'active').toLowerCase();
+    if (status === 'transferred' || status === 'archived' || status === 'deleted' || status === 'left') return false;
+    const grade = String(l.grade || l.class || '').toLowerCase();
+    return grade.includes('junior') || grade.includes('grade 7') || grade.includes('grade 8') || grade.includes('grade 9');
+  }).length;
+
+  const activeLearnersList = learners.filter((l: any) => {
+    const status = String(l.status || l.enrollmentStatus || 'active').toLowerCase();
+    return status !== 'transferred' && status !== 'archived' && status !== 'deleted' && status !== 'left';
+  });
 
   const totalStudents = activeLearnersList.length;
   const teachingStaffCount = teaching.length;
   const nonTeachingStaffCount = nonTeaching.length;
+  const primaryCount = primary.length;
+  const juniorCount = junior;
 
   const [selectedYear, setSelectedYear] = useState('2026');
 
