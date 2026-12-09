@@ -37,7 +37,6 @@ import {
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
 import { subscribeQuoteSettings } from '@/services/firestoreSync';
 import { LiveDigitalClock } from '@/components/LiveDigitalClock';
-import { AppVersionStamp } from '@/components/AppVersionStamp';
 
 // Helper function to safely read quote configuration from localStorage
 const getStoredQuoteConfig = () => {
@@ -1153,9 +1152,6 @@ const Login: React.FC = () => {
                       >
                         Forgot Password / Locked Out?
                       </button>
-                      {/* Build stamp + hard-refresh helper — verify the latest
-                          Vercel deployment is loaded, especially on phones. */}
-                      <AppVersionStamp className="pt-3" />
                     </div>
                   </div>
       </div>
