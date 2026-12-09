@@ -19,7 +19,14 @@ export default defineConfig({
       // Registration is handled in src/registerServiceWorker.ts so update
       // detection + forced reload live in one place.
       injectRegister: false,
-      workbox: { maximumFileSizeToCacheInBytes: 8000000 },
+      workbox: {
+        maximumFileSizeToCacheInBytes: 8000000,
+        // New deployments take over immediately: the waiting worker skips
+        // the waiting phase and claims open clients without requiring the
+        // user to close tabs or clear caches manually.
+        skipWaiting: true,
+        clientsClaim: true,
+      },
     }),
   ],
   resolve: { alias: { '@': path.resolve(__dirname, './src') } },

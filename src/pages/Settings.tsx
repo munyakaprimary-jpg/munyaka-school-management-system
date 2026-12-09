@@ -32,6 +32,7 @@ import {
 import { exportAllData, parseAndImportBackup } from '@/utils/storage';
 import { notifySettingsUpdated } from '@/utils/schoolSettings';
 import { AdminQuoteSettings } from '@/components/admin/AdminQuoteSettings';
+import { AppVersionStamp } from '@/components/AppVersionStamp';
 
 const SETTINGS_STORAGE_KEY = 'munyaka_system_settings';
 
@@ -339,6 +340,12 @@ export default function Settings() {
           {isSaving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
           Save All Changes
         </Button>
+      </div>
+
+      {/* Build stamp + hard-refresh helper — verify the latest Vercel
+          deployment is loaded, especially on phones. */}
+      <div className="flex justify-center -mt-4">
+        <AppVersionStamp />
       </div>
 
       <Tabs defaultValue="profile" className="w-full">
