@@ -56,17 +56,19 @@ const readIdleTimeoutMinutes = (): number => {
   if (typeof window === "undefined") return DEFAULT_IDLE_MINUTES;
   try {
     const direct = window.localStorage.getItem(IDLE_AUTO_LOGOUT_KEY);
-    if (direct !== null) {
+    if (direct !== null && direct !== undefined && direct !== '') {
       const parsed = parseInt(direct, 10);
-      if (!Number.isNaN(parsed)) return parsed; // Allow 0 for disabled/off without Math.max forcing 15
+      if (!Number.isNaN(parsed)) return parsed;
     }
 
-    const blob = window.localStorage.getItem(SYSTEM_SETTINGS_KEY);
-    if (blob) {
-      const parsed = JSON.parse(blob);
-      const value = parsed?.idleAutoLogoutMinutes;
-      if (typeof value === "number" && !Number.isNaN(value)) {
-        return value;
+    for (const storageKey of [SYSTEM_SETTINGS_KEY, 'munyaka_system_settings', 'school_profile']) {
+      const blob = window.localStorage.getItem(storageKey);
+      if (blob) {
+        const parsed = JSON.parse(blob);
+        const value = parsed?.idleAutoLogoutMinutes;
+        if (typeof value === "number" && !Number.isNaN(value)) {
+          return value;
+        }
       }
     }
   } catch {

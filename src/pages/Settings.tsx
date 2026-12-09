@@ -149,10 +149,25 @@ function getRbacMatrix(): Record<string, Record<string, boolean>> {
 
 export default function Settings() {
   const [settings, setSettings] = useState<SystemSettings>(() => {
-    const cached = localStorage.getItem('school_profile') || localStorage.getItem(SETTINGS_STORAGE_KEY);
+    // 1. Check dedicated standalone key first
+    try {
+      const directIdle = localStorage.getItem('munyaka_idle_auto_logout_minutes');
+      if (directIdle !== null && directIdle !== undefined && directIdle !== '') {
+        const parsedNum = parseInt(directIdle, 10);
+        if (!isNaN(parsedNum)) {
+          DEFAULT_SETTINGS.idleAutoLogoutMinutes = parsedNum;
+        }
+      }
+    } catch {}
+
+    const cached = localStorage.getItem('school_profile') || localStorage.getItem(SETTINGS_STORAGE_KEY) || localStorage.getItem('munyaka_system_settings');
     if (cached) {
       try {
         const parsed = JSON.parse(cached);
+        const resolvedIdle = typeof parsed.idleAutoLogoutMinutes === 'number' && !isNaN(parsed.idleAutoLogoutMinutes)
+          ? parsed.idleAutoLogoutMinutes
+          : DEFAULT_SETTINGS.idleAutoLogoutMinutes;
+
         return {
           ...DEFAULT_SETTINGS,
           ...parsed,
@@ -164,10 +179,7 @@ export default function Settings() {
           email: parsed.email || DEFAULT_SETTINGS.email,
           emailDomain: parsed.email_domain || (DEFAULT_SETTINGS as any).emailDomain,
           yearEstablished: parsed.year_established || (DEFAULT_SETTINGS as any).yearEstablished,
-          idleAutoLogoutMinutes:
-            typeof parsed.idleAutoLogoutMinutes === 'number'
-              ? parsed.idleAutoLogoutMinutes
-              : DEFAULT_SETTINGS.idleAutoLogoutMinutes,
+          idleAutoLogoutMinutes: resolvedIdle,
         };
       } catch {}
     }
@@ -228,6 +240,9 @@ export default function Settings() {
     try {
       CentralDataService.setData(SETTINGS_STORAGE_KEY, settings);
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+      if (typeof settings.idleAutoLogoutMinutes === 'number') {
+        localStorage.setItem('munyaka_idle_auto_logout_minutes', String(settings.idleAutoLogoutMinutes));
+      }
     } catch {}
   }, [settings]);
 
@@ -255,6 +270,8 @@ export default function Settings() {
       CentralDataService.setData(RBAC_STORAGE_KEY, rbacMatrix);
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
       localStorage.setItem(RBAC_STORAGE_KEY, JSON.stringify(rbacMatrix));
+      localStorage.setItem('munyaka_system_settings', JSON.stringify(settings));
+      localStorage.setItem('munyaka_idle_auto_logout_minutes', String(settings.idleAutoLogoutMinutes));
 
       const profilePayload = {
         school_name: settings.schoolName,
