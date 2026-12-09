@@ -71,6 +71,7 @@ import {
 import { cn } from '@/lib/utils';
 import { getActiveAdminPassword } from '@/services/adminCredentials';
 import { readGradesAndStreams } from '@/services/gradesStreamsConfig';
+import { pullAndHydrateTransferredArchive } from '@/utils/transferredArchiveCloud';
 
 // Helper to format grade cleanly without double prefixing
 const formatGradeLabel = (g: any): string => {
@@ -104,6 +105,8 @@ const TransferredLearnersArchive: React.FC = () => {
   const [isBatchRestoring, setIsBatchRestoring] = useState(false);
   const [batchRestoreResult, setBatchRestoreResult] = useState<BatchRestoreResult | null>(null);
   const [showPassword, setShowPassword] = useState(false);
+  // True while an empty local archive is being hydrated from Firestore.
+  const [isHydratingFromCloud, setIsHydratingFromCloud] = useState(false);
 
   // Direct back handler — always navigates to the active Learners page.
   const handleBack = useCallback(() => {
@@ -117,6 +120,29 @@ const TransferredLearnersArchive: React.FC = () => {
     } catch {
       return { grades: [], streams: [], gradeStreamMap: {} };
     }
+  }, []);
+
+  // ── Cloud hydration ────────────────────────────────────────────────────
+  // The archive is localStorage-backed, so a fresh environment (e.g. the
+  // Vercel build) starts empty even when records were synced to Firestore
+  // from another workstation. When the local archive is empty, pull the
+  // synced records from Firestore once; hydration writes them to
+  // localStorage and dispatches `archive_updated`, which the load effect
+  // below already listens for.
+  useEffect(() => {
+    let cancelled = false;
+    if (getArchive().length > 0) return;
+    setIsHydratingFromCloud(true);
+    pullAndHydrateTransferredArchive()
+      .catch((err) => {
+        console.warn('[TransferredLearnersArchive] Cloud hydration skipped:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setIsHydratingFromCloud(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // ── Load records on mount and whenever localStorage changes ────────────
@@ -654,10 +680,15 @@ const TransferredLearnersArchive: React.FC = () => {
                   >
                     <div className="flex flex-col items-center gap-3">
                       <Archive size={40} className="text-slate-300" />
-                      <p className="font-bold">No transferred learners yet</p>
+                      <p className="font-bold">
+                        {isHydratingFromCloud
+                          ? 'Loading transferred archive from cloud…'
+                          : 'No transferred learners yet'}
+                      </p>
                       <p className="text-xs font-medium">
-                        Archive entries will appear here once a transfer is
-                        executed from the Learners page.
+                        {isHydratingFromCloud
+                          ? 'Pulling synced transferred learner & clearance records from Firestore.'
+                          : 'Archive entries will appear here once a transfer is executed from the Learners page.'}
                       </p>
                     </div>
                   </td>

@@ -34,13 +34,14 @@ test.describe("Firestore Cloud DB Universal Sync Card", () => {
     await expect(page.getByText(/Settings/i).first()).toBeVisible();
 
     // Every module card present in the tab has a matching status tile in the
-    // Firestore Cloud Collections Status grid (20 tiles)
+    // Firestore Cloud Collections Status grid (21 tiles)
     const grid = page.getByTestId("firestore-status-grid");
     await expect(grid).toBeVisible();
-    await expect(grid.locator("> div")).toHaveCount(20);
+    await expect(grid.locator("> div")).toHaveCount(21);
     await expect(page.getByTestId("promote-status-card")).toBeVisible();
     await expect(page.getByTestId("settings-status-card")).toBeVisible();
     await expect(page.getByTestId("timetable-status-card")).toBeVisible();
+    await expect(page.getByTestId("transferred-archive-status-card")).toBeVisible();
   });
 
   test("Clear All Cloud Modules resets badges and shows the dynamic step counter", async ({ page }) => {
@@ -72,5 +73,7 @@ test.describe("Firestore Cloud DB Universal Sync Card", () => {
     await expect(promoteCard.getByText(/Cloud Records:\s*0/)).toBeVisible();
     const settingsCard = page.getByTestId("settings-cloud-sync-card");
     await expect(settingsCard.getByText(/Cloud Records:/)).toBeVisible();
+    const archiveCard = page.getByTestId("transferred-archive-cloud-sync-card");
+    await expect(archiveCard.getByText(/Cloud Records:\s*0/)).toBeVisible();
   });
 });

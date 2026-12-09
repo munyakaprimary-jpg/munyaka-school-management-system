@@ -37,6 +37,6 @@ test.describe("Firestore Status Panel Layout", () => {
     await expect(grid).toHaveComputedStyle({
       gridTemplateColumns: "repeat(1, minmax(0, 1fr))",
     });
-    await expect(grid.locator("> div")).toHaveCount(20);
+    await expect(grid.locator("> div")).toHaveCount(21);
   });
 });
