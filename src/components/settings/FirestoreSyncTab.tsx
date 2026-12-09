@@ -4846,14 +4846,6 @@ export default function FirestoreSyncTab() {
                   <span>Synced Report Cards Preview ({cloudReportCardsList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={() => handleClearCloudCollection('report_cards', 'Report Cards', cloudReportCardsCount, () => setCloudReportCardsList([]), setCloudReportCardsCount, 'reportCards')}
-                      disabled={cloudReportCardsCount === 0 || clearingModule !== null}
-                      className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
-                    >
-                      {clearingModule === 'reportCards' ? <RefreshCw size={12} className="animate-spin" /> : null}
-                      {clearingModule === 'reportCards' ? 'Clearing...' : 'Clear Cloud Report Cards'}
-                    </button>
-                    <button
                       onClick={handleTestCloudTables}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
@@ -4934,14 +4926,6 @@ export default function FirestoreSyncTab() {
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Events &amp; Notices Preview ({cloudEventsNoticesList.length})</span>
                   <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => handleClearCloudCollection('events_notices', 'Events & Notices', cloudEventsNoticesCount, () => setCloudEventsNoticesList([]), setCloudEventsNoticesCount, 'eventsNotices')}
-                      disabled={cloudEventsNoticesCount === 0 || clearingModule !== null}
-                      className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
-                    >
-                      {clearingModule === 'eventsNotices' ? <RefreshCw size={12} className="animate-spin" /> : null}
-                      {clearingModule === 'eventsNotices' ? 'Clearing...' : 'Clear Cloud Events & Notices'}
-                    </button>
                     <button
                       onClick={handleTestCloudTables}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
@@ -5103,14 +5087,6 @@ export default function FirestoreSyncTab() {
                   <span>Synced Exam Types Preview ({cloudExamTypesList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={() => handleClearCloudCollection('exam_types', 'Exam Types', cloudExamTypesCount, () => setCloudExamTypesList([]), setCloudExamTypesCount, 'examTypes')}
-                      disabled={cloudExamTypesCount === 0 || clearingModule !== null}
-                      className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
-                    >
-                      {clearingModule === 'examTypes' ? <RefreshCw size={12} className="animate-spin" /> : null}
-                      {clearingModule === 'examTypes' ? 'Clearing...' : 'Clear Cloud Exam Types'}
-                    </button>
-                    <button
                       onClick={handleTestCloudTables}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
@@ -5193,14 +5169,6 @@ export default function FirestoreSyncTab() {
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Communication Preview ({cloudCommunicationList.length})</span>
                   <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => handleClearCloudCollection('communications', 'Communications', cloudCommunicationCount, () => setCloudCommunicationList([]), setCloudCommunicationCount, 'communications')}
-                      disabled={cloudCommunicationCount === 0 || clearingModule !== null}
-                      className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
-                    >
-                      {clearingModule === 'communications' ? <RefreshCw size={12} className="animate-spin" /> : null}
-                      {clearingModule === 'communications' ? 'Clearing...' : 'Clear Cloud Communications'}
-                    </button>
                     <button
                       onClick={handleTestCloudTables}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
@@ -5637,15 +5605,7 @@ export default function FirestoreSyncTab() {
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">Live view of records synchronized in Firebase Firestore</p>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => handleClearCloudCollection('learners', 'Learners', cloudLearnersList.length, () => setCloudLearnersList([]), setCloudLearnersCount, 'learners')}
-                  disabled={cloudLearnersList.length === 0 || clearingModule !== null}
-                  className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1.5 rounded-md font-medium flex items-center gap-1 shadow-sm transition-colors"
-                >
-                  {clearingModule === 'learners' ? <RefreshCw size={12} className="animate-spin" /> : null}
-                  {clearingModule === 'learners' ? 'Clearing...' : 'Clear Cloud Learners'}
-                </button>
+            <div className="flex items-center gap-2">
                 <Button
                   variant="outline"
                   size="sm"
