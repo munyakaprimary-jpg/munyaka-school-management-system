@@ -155,11 +155,12 @@ const EXCLUDED_KEYS = new Set<string>([
   'password_updated_at',
   'lan_server_url',
   'munyaka_lan_server_url',
-  'munyaka_app_theme',
-  'munyaka_idle_auto_logout_minutes',
-  'munyaka_active_term',
-  'activeTerm',
-  'munyaka_term_locked',
+  // NOTE: `munyaka_app_theme`, `munyaka_idle_auto_logout_minutes`,
+  // `munyaka_active_term`, `activeTerm`, and `munyaka_term_locked` were
+  // previously excluded here, which kept Theme & Appearance, the idle
+  // auto-logout, and Academic Setup term state device-local only. They
+  // are now registered as scalar settings modules below so every System
+  // Settings submenu syncs bidirectionally with Firestore.
   'attendance_morning_from',
   'attendance_morning_cutoff',
   'attendance_afternoon_from',
@@ -204,6 +205,12 @@ const SCALAR_KEYS = new Set<string>([
   'munyaka_login_quote_transform',
   'munyaka_login_quote_color',
   'munyaka_login_quote_theme',
+  // System Settings scalar submenus (Theme, idle logout, Academic Setup).
+  'munyaka_app_theme',
+  'munyaka_idle_auto_logout_minutes',
+  'munyaka_active_term',
+  'activeTerm',
+  'munyaka_term_locked',
 ]);
 
 // ─── Module registry ────────────────────────────────────────────────────────
@@ -504,9 +511,63 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
       'system_settings',
       'munyaka_login_quote_config',
       'munyaka_login_quote_settings',
+      // Security & Auth geofence settings (SecurityAuthTab).
+      'munyaka_security_settings',
     ],
     shape: 'object',
     events: ['munyaka:data-changed', 'munyaka:school-settings-updated', 'storage'],
+  },
+  {
+    // RBAC Roles & Permissions Matrix (Settings → RBAC Roles). Previously
+    // local-only — never registered with the realtime sync engine, so
+    // permission changes never reached Firestore or other devices.
+    key: 'rbacMatrix',
+    label: 'RBAC Roles & Permissions',
+    collection: 'settings',
+    schoolScoped: true,
+    localKeys: ['munyaka_rbac_matrix'],
+    shape: 'object',
+    events: ['munyaka:data-changed', 'munyaka:school-settings-updated', 'storage'],
+  },
+  {
+    // Theme & Appearance selection — scalar doc under the settings
+    // collection (doc id = storage key, same convention as loginQuote).
+    key: 'appTheme',
+    label: 'Theme & Appearance',
+    collection: 'settings',
+    schoolScoped: true,
+    localKeys: ['munyaka_app_theme'],
+    shape: 'scalar',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    // Idle auto-logout timeout (Security & Auth) — scalar minutes string.
+    key: 'idleAutoLogout',
+    label: 'Idle Auto-Logout',
+    collection: 'settings',
+    schoolScoped: true,
+    localKeys: ['munyaka_idle_auto_logout_minutes'],
+    shape: 'scalar',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    // Academic Setup: active term + term-lock flag — scalar docs.
+    key: 'activeTerm',
+    label: 'Active Term',
+    collection: 'settings',
+    schoolScoped: true,
+    localKeys: ['munyaka_active_term', 'activeTerm'],
+    shape: 'scalar',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    key: 'termLocked',
+    label: 'Term Locked',
+    collection: 'settings',
+    schoolScoped: true,
+    localKeys: ['munyaka_term_locked'],
+    shape: 'scalar',
+    events: ['munyaka:data-changed', 'storage'],
   },
   {
     key: 'grades',
@@ -1015,7 +1076,10 @@ async function pushMutation(mutation: QueuedMutation): Promise<void> {
   // Settings guard (defense in depth): a queued settings mutation must
   // never carry nested wrapper objects — flatten any that slipped in
   // (e.g. legacy poison already sitting in the retry queue).
-  if (mutation.moduleKey === 'settings' && hasCorruptedSettingsFields(cleanData)) {
+  if (
+    (mutation.moduleKey === 'settings' || mutation.moduleKey === 'rbacMatrix') &&
+    hasCorruptedSettingsFields(cleanData)
+  ) {
     const flat = normalizeSettings(cleanData);
     for (const k of Object.keys(cleanData)) {
       if (cleanData[k] !== null && typeof cleanData[k] === 'object') delete cleanData[k];
@@ -1176,7 +1240,14 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
       // neighbouring settings field ends up rendered as the Login quote
       // on every other device. The canonical `loginQuote` field only
       // ever carries a real quote string.
-      if (nextVal !== prevVal && isValidLoginQuoteText(nextVal)) {
+      if (mod.key === 'loginQuote') {
+        if (nextVal !== prevVal && isValidLoginQuoteText(nextVal)) {
+          pushSet(mod.localKeys[0], { key: mod.localKeys[0], value: nextVal });
+        }
+      } else if (nextVal !== prevVal && nextVal !== '') {
+        // Generic scalar settings (theme, idle minutes, active term,
+        // term lock): push the exact string under the module's primary
+        // key so the pull path can find it by doc id.
         pushSet(mod.localKeys[0], { key: mod.localKeys[0], value: nextVal });
       }
     } else if (mod.shape === 'array') {
@@ -1220,7 +1291,10 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
       // (`{ schoolName: { id, key, value } }`) to Firestore — that shape
       // is what renders as `[object Object]` on other devices. Unwrap
       // every field to a primitive string before diffing/pushing.
-      if (mod.key === 'settings') {
+      // The RBAC matrix module shares the settings collection, so the
+      // same guard applies (its nested per-role objects are legitimate
+      // maps and are preserved by the per-key push below).
+      if (mod.key === 'settings' || mod.key === 'rbacMatrix') {
         for (const k of Object.keys(nextMap)) {
           const v = nextMap[k];
           if (v !== null && typeof v === 'object') {
@@ -1418,25 +1492,34 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
         }
       }
     } else if (mod.shape === 'scalar') {
-      // STRICT explicit-key read: only the doc whose id is the quote's own
-      // storage key (`munyaka_login_quote`) may supply the quote text.
-      // The previous `|| docs[0]` fallback grabbed the FIRST settings
-      // document in the collection (often the postalAddress per-field
-      // doc) and wrote it into `munyaka_login_quote` — the exact mix-up
-      // that rendered "P.O. BOX 5239-30100, ELDORET" in the Login banner.
+      // STRICT explicit-key read: only the doc whose id is the scalar's
+      // own storage key may supply the value. The previous `|| docs[0]`
+      // fallback grabbed the FIRST settings document in the collection
+      // (often the postalAddress per-field doc) and wrote it into
+      // `munyaka_login_quote` — the exact mix-up that rendered
+      // "P.O. BOX 5239-30100, ELDORET" in the Login banner.
       // `isValidLoginQuoteText` also rejects bare year-only values
       // (e.g. "2026" from `academicYear`) so they can never overwrite
       // the configured quote here.
       const docEntry = docs.find((d) => d.id === mod.localKeys[0]);
       if (docEntry) {
-        const value = docEntry.data.value;
-        if (
-          typeof value === 'string' &&
-          isValidLoginQuoteText(value) &&
-          localStorage.getItem(mod.localKeys[0]) !== value
-        ) {
+        const rawValue = docEntry.data.value;
+        const value =
+          typeof rawValue === 'string'
+            ? rawValue
+            : rawValue === null || rawValue === undefined
+              ? ''
+              : String(rawValue);
+        const isQuoteScalar = mod.key === 'loginQuote';
+        const usable = isQuoteScalar ? isValidLoginQuoteText(value) : value !== '';
+        if (usable && localStorage.getItem(mod.localKeys[0]) !== value) {
           if (!pendingIds.has(docEntry.id)) {
             localStorage.setItem(mod.localKeys[0], value);
+            // Mirror into alias keys (e.g. `activeTerm` alongside
+            // `munyaka_active_term`) so every reader sees the update.
+            for (const alias of mod.localKeys.slice(1)) {
+              localStorage.setItem(alias, value);
+            }
           }
         }
         rememberHash(docEntry.id, docEntry.data);
@@ -1457,7 +1540,7 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
         // `{ schoolName: { id, key, value } }` blobs that render as
         // `[object Object]` in the Settings inputs. Whole-profile docs
         // (school_profile etc.) are flattened via normalizeSettings().
-        if (mod.key === 'settings') {
+        if (mod.key === 'settings' || mod.key === 'rbacMatrix') {
           const fieldKey =
             typeof clean.key === 'string' && clean.key.trim() !== ''
               ? clean.key

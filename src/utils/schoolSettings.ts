@@ -147,6 +147,163 @@ export function isWrappedSettingsValue(value: unknown): boolean {
 }
 
 /**
+ * Deep-normalize any settings-shaped value into a Firestore-safe plain
+ * structure: nested per-field wrapper objects are unwrapped to their
+ * primitive string, `undefined`/functions/symbols are dropped, non-finite
+ * numbers become `null`, `Date`s become ISO strings, and the literal
+ * corruption strings `"[object Object]"` / `"undefined"` / `"null"` are
+ * removed so they can never be persisted or pushed to Firestore. Plain
+ * nested objects that are NOT wrappers (e.g. the RBAC matrix, geofence
+ * settings) are preserved recursively with every leaf normalized.
+ */
+export function normalizeSettingsValue(value: unknown, depth = 0): unknown {
+  if (depth > 12) return undefined;
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
+    return undefined;
+  }
+  if (value === null) return null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === '[object Object]' || trimmed === 'undefined' || trimmed === 'null') {
+      return undefined;
+    }
+    return value;
+  }
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'boolean') return value;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? value.toISOString() : null;
+  }
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    for (const item of value) {
+      const normalized = normalizeSettingsValue(item, depth + 1);
+      out.push(normalized === undefined ? null : normalized);
+    }
+    return out;
+  }
+  if (isRecord(value)) {
+    // Per-field wrapper doc ({ id, key, value }) — unwrap to primitive.
+    const looksLikeWrapper =
+      ('value' in value || 'data' in value) &&
+      ('id' in value || 'key' in value) &&
+      Object.keys(value).length <= 5;
+    if (looksLikeWrapper) {
+      const unwrapped = unwrapSettingsValue(value);
+      return unwrapped === '' ? undefined : unwrapped;
+    }
+    const out: SettingsRecord = {};
+    for (const key of Object.keys(value)) {
+      const normalized = normalizeSettingsValue(value[key], depth + 1);
+      if (normalized !== undefined) out[key] = normalized;
+    }
+    return out;
+  }
+  return undefined;
+}
+
+/**
+ * Normalize a whole settings payload (any submenu shape) into a flat,
+ * Firestore-safe record: every field is deep-normalized via
+ * `normalizeSettingsValue`, wrapper objects are unwrapped, and invalid
+ * values (`undefined`, `"[object Object]"`, …) are dropped. Returns `{}`
+ * for non-object input.
+ */
+export function normalizeSettingsPayload(raw: unknown): Record<string, any> {
+  const normalized = normalizeSettingsValue(raw);
+  return isRecord(normalized) ? normalized : {};
+}
+
+/** localStorage key for the RBAC roles & permissions matrix. */
+export const RBAC_MATRIX_STORAGE_KEY = 'munyaka_rbac_matrix';
+/** localStorage key for Security & Auth geofence settings. */
+export const SECURITY_SETTINGS_STORAGE_KEY = 'munyaka_security_settings';
+/** localStorage key for the Security & Auth audit trail. */
+export const SECURITY_AUDIT_LOGS_STORAGE_KEY = 'munyaka_security_audit_logs';
+/** localStorage key for the Theme & Appearance selection. */
+export const APP_THEME_STORAGE_KEY = 'munyaka_app_theme';
+/** localStorage key for the idle auto-logout timeout (minutes). */
+export const IDLE_AUTO_LOGOUT_STORAGE_KEY = 'munyaka_idle_auto_logout_minutes';
+/** localStorage key for the active term (Academic Setup). */
+export const ACTIVE_TERM_STORAGE_KEY = 'munyaka_active_term';
+/** localStorage key for the term-lock flag (Academic Setup). */
+export const TERM_LOCKED_STORAGE_KEY = 'munyaka_term_locked';
+
+/**
+ * Normalize an RBAC matrix (`{ role: { module: boolean } }`) into a clean
+ * record: only boolean permission values survive, non-object roles are
+ * dropped, and wrapper values are unwrapped. Returns `{}` for bad input.
+ */
+export function normalizeRbacMatrix(raw: unknown): Record<string, Record<string, boolean>> {
+  if (!isRecord(raw)) return {};
+  const out: Record<string, Record<string, boolean>> = {};
+  for (const role of Object.keys(raw)) {
+    const perms = raw[role];
+    if (!isRecord(perms)) continue;
+    const cleanPerms: Record<string, boolean> = {};
+    for (const mod of Object.keys(perms)) {
+      const v = perms[mod];
+      if (typeof v === 'boolean') cleanPerms[mod] = v;
+      else if (v === 'true') cleanPerms[mod] = true;
+      else if (v === 'false') cleanPerms[mod] = false;
+    }
+    out[role] = cleanPerms;
+  }
+  return out;
+}
+
+export interface NormalizedSecuritySettings {
+  enforceGeofence: boolean;
+  latitude: number;
+  longitude: number;
+  geofenceRadiusMeters: number;
+  localhostBypass: boolean;
+}
+
+/** Clean defaults for the Security & Auth geofence settings. */
+export const DEFAULT_SECURITY_SETTINGS: NormalizedSecuritySettings = {
+  enforceGeofence: true,
+  latitude: -0.5143,
+  longitude: 35.2698,
+  geofenceRadiusMeters: 100,
+  localhostBypass: true,
+};
+
+/**
+ * Normalize Security & Auth geofence settings: booleans coerced, numbers
+ * clamped to valid ranges (latitude ±90, longitude ±180, radius 1–100000),
+ * wrapper values unwrapped, missing fields fall back to defaults.
+ */
+export function normalizeSecuritySettings(raw: unknown): NormalizedSecuritySettings {
+  const src: SettingsRecord = isRecord(raw) ? raw : {};
+  const toBool = (v: unknown, fallback: boolean): boolean => {
+    if (typeof v === 'boolean') return v;
+    const s = unwrapSettingsValue(v);
+    if (s === 'true') return true;
+    if (s === 'false') return false;
+    return fallback;
+  };
+  const toNum = (v: unknown, fallback: number): number => {
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    const n = parseFloat(unwrapSettingsValue(v));
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+  return {
+    enforceGeofence: toBool(src.enforceGeofence, DEFAULT_SECURITY_SETTINGS.enforceGeofence),
+    latitude: clamp(toNum(src.latitude, DEFAULT_SECURITY_SETTINGS.latitude), -90, 90),
+    longitude: clamp(toNum(src.longitude, DEFAULT_SECURITY_SETTINGS.longitude), -180, 180),
+    geofenceRadiusMeters: clamp(
+      Math.round(toNum(src.geofenceRadiusMeters, DEFAULT_SECURITY_SETTINGS.geofenceRadiusMeters)),
+      1,
+      100000,
+    ),
+    localhostBypass: toBool(src.localhostBypass, DEFAULT_SECURITY_SETTINGS.localhostBypass),
+  };
+}
+
+/**
  * Explicit keys that may carry the Login-page quote text. The quote is
  * read STRICTLY from these keys — never by array index, `Object.values()`,
  * or a generic `value`/`text` fallback on a whole settings blob — so a

@@ -11,6 +11,8 @@ import { auth, db } from '@/config/firebase';
 import { updatePassword, updateEmail } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
 import { MUNYAKA_ADMIN_PASSWORD, saveAdminPassword, saveOwnerPassword } from '@/services/adminCredentials';
+import { saveSettingsSubmenu } from '@/services/settingsSync';
+import { normalizeSecuritySettings } from '@/utils/schoolSettings';
 import {
   Shield,
   Key,
@@ -137,8 +139,14 @@ export default function SecurityAuthTab() {
 
   const handleLockAndSave = () => {
     try {
-      CentralDataService.setData(SECURITY_SETTINGS_KEY, security);
-      localStorage.setItem(SECURITY_SETTINGS_KEY, JSON.stringify(security));
+      // Normalize first (clamp lat/lng/radius, coerce booleans) so no
+      // invalid Firestore types can reach the cloud, then persist locally
+      // and push the sanitized geofence doc immediately.
+      const cleanSecurity = normalizeSecuritySettings(security);
+      setSecurity(cleanSecurity);
+      CentralDataService.setData(SECURITY_SETTINGS_KEY, cleanSecurity);
+      localStorage.setItem(SECURITY_SETTINGS_KEY, JSON.stringify(cleanSecurity));
+      void saveSettingsSubmenu('security', cleanSecurity);
       const nextLockState = !isSettingsLocked;
       setIsSettingsLocked(nextLockState);
       localStorage.setItem('munyaka_geofence_locked', JSON.stringify(nextLockState));

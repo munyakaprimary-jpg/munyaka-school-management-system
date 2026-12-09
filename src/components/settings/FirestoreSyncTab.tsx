@@ -156,6 +156,13 @@ export default function FirestoreSyncTab() {
     'school_settings',
     'tenant_config',
     'school_identity',
+    'munyaka_rbac_matrix',
+    'munyaka_security_settings',
+    'munyaka_app_theme',
+    'munyaka_idle_auto_logout_minutes',
+    'munyaka_active_term',
+    'munyaka_term_locked',
+    'login_quote',
   ];
 
   const isProtectedSettingsDoc = (docId: string): boolean =>
@@ -341,7 +348,7 @@ export default function FirestoreSyncTab() {
       key: 'settings',
       label: 'Settings',
       collections: ['settings'],
-      localKeys: ['munyaka_system_settings', 'munyaka_system_settings_v3', 'munyaka_settings', 'school_profile', 'munyaka_school_profile', 'security_auth_settings', 'system_settings'],
+      localKeys: ['munyaka_system_settings', 'munyaka_system_settings_v3', 'munyaka_settings', 'school_profile', 'munyaka_school_profile', 'security_auth_settings', 'system_settings', 'munyaka_rbac_matrix', 'munyaka_security_settings', 'munyaka_app_theme', 'munyaka_idle_auto_logout_minutes', 'munyaka_active_term', 'munyaka_term_locked'],
       sync: async () => (await handleSyncSettings()) || 0,
     },
     {
@@ -1132,7 +1139,7 @@ export default function FirestoreSyncTab() {
       const recordsToSync: any[] = [];
       const seen = new Set<string>();
 
-      const settingsSources = ['munyaka_system_settings', 'munyaka_system_settings_v3', 'munyaka_settings', 'school_profile', 'munyaka_school_profile', 'security_auth_settings', 'system_settings'];
+      const settingsSources = ['munyaka_system_settings', 'munyaka_system_settings_v3', 'munyaka_settings', 'school_profile', 'munyaka_school_profile', 'security_auth_settings', 'system_settings', 'munyaka_rbac_matrix', 'munyaka_security_settings', 'munyaka_app_theme', 'munyaka_idle_auto_logout_minutes', 'munyaka_active_term', 'munyaka_term_locked'];
       for (const key of settingsSources) {
         try {
           const raw = localStorage.getItem(key);

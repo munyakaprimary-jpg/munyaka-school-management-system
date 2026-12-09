@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTheme } from 'next-themes';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -41,6 +41,20 @@ import {
   unwrapSettingsValue,
 } from '@/utils/schoolSettings';
 import { pushPublicBrandingToFirestore } from '@/services/publicBrandingSync';
+import {
+  hydrateSettingsFromFirestore,
+  saveAllSettings,
+  saveSettingsSubmenu,
+} from '@/services/settingsSync';
+import {
+  APP_THEME_STORAGE_KEY,
+  RBAC_MATRIX_STORAGE_KEY,
+  SECURITY_SETTINGS_STORAGE_KEY,
+  normalizeRbacMatrix,
+  normalizeSecuritySettings,
+  normalizeSettingsPayload,
+  readLiveQuoteSettings,
+} from '@/utils/schoolSettings';
 
 const SETTINGS_STORAGE_KEY = 'munyaka_system_settings';
 
@@ -133,7 +147,7 @@ const DEFAULT_RBAC_MATRIX: Record<string, Record<string, boolean>> = {
   'Store Master': { dashboard: true, students: false, academics: false, attendance: false, homework: false, timetable: false, fees: false, library: false, ict: false, science_lab: false, stores: true, staff: false, settings: false },
 };
 
-const RBAC_STORAGE_KEY = 'munyaka_rbac_matrix';
+const RBAC_STORAGE_KEY = RBAC_MATRIX_STORAGE_KEY;
 
 const EXACT_RBAC_ROLES = [
   "HOI",
@@ -153,7 +167,9 @@ function getRbacMatrix(): Record<string, Record<string, boolean>> {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        return { ...DEFAULT_RBAC_MATRIX, ...parsed };
+        // Normalize so only boolean permissions survive (wrapper values
+        // from a remote merge can never reach the toggles).
+        return { ...DEFAULT_RBAC_MATRIX, ...normalizeRbacMatrix(parsed) };
       }
     }
   } catch {
@@ -274,13 +290,16 @@ export default function Settings() {
   const [isSaving, setIsSaving] = useState(false);
   const { theme, setTheme } = useTheme();
   const [currentTheme, setCurrentTheme] = useState<string>(() => {
-    return localStorage.getItem('munyaka_app_theme') || theme || 'light';
+    return localStorage.getItem(APP_THEME_STORAGE_KEY) || theme || 'light';
   });
 
   const handleThemeChange = (newTheme: string) => {
     setCurrentTheme(newTheme);
-    localStorage.setItem('munyaka_app_theme', newTheme);
+    localStorage.setItem(APP_THEME_STORAGE_KEY, newTheme);
     setTheme(newTheme === 'emerald' || newTheme === 'purple' || newTheme === 'amber' ? 'dark' : newTheme);
+    // Push the sanitized theme scalar to Firestore immediately (the
+    // realtime engine also queues it via the storage interceptor).
+    void saveSettingsSubmenu('theme', { theme: newTheme });
     showSuccess(`Theme changed to ${newTheme} mode!`);
   };
   const [isResetAuthOpen, setIsResetAuthOpen] = useState(false);
@@ -303,10 +322,93 @@ export default function Settings() {
 
   useEffect(() => {
     try {
-      CentralDataService.setData(RBAC_STORAGE_KEY, rbacMatrix);
-      localStorage.setItem(RBAC_STORAGE_KEY, JSON.stringify(rbacMatrix));
+      const cleanMatrix = normalizeRbacMatrix(rbacMatrix);
+      CentralDataService.setData(RBAC_STORAGE_KEY, cleanMatrix);
+      localStorage.setItem(RBAC_STORAGE_KEY, JSON.stringify(cleanMatrix));
     } catch {}
   }, [rbacMatrix]);
+
+  // ─── Remote hydration (bidirectional sync) ─────────────────────────────
+  // Track fields the user is actively editing so an incoming Firestore
+  // snapshot never overwrites mid-typing values. `dirtyFieldsRef` holds
+  // the settings keys touched since the last save; `lastSavedRef` holds
+  // the serialized snapshot from the last save/hydration so remote
+  // echoes of our own writes are ignored (no write loops).
+  const dirtyFieldsRef = useRef<Set<string>>(new Set());
+  const lastSavedRef = useRef<string>('');
+  const isSavingRef = useRef(false);
+
+  const markDirty = (field: string) => {
+    dirtyFieldsRef.current.add(field);
+  };
+
+  // Wrap setSettings so every edit marks its fields dirty. All existing
+  // call sites use object spreads (`{...settings, field: value}`), so we
+  // diff the next object against the previous one to find touched keys.
+  const updateSettings = (next: SystemSettings | ((prev: SystemSettings) => SystemSettings)) => {
+    setSettings(prev => {
+      const resolved = typeof next === 'function' ? (next as any)(prev) : next;
+      const keys = new Set([...Object.keys(prev), ...Object.keys(resolved)]);
+      for (const k of keys) {
+        if ((prev as any)[k] !== (resolved as any)[k]) dirtyFieldsRef.current.add(k);
+      }
+      return resolved;
+    });
+  };
+
+  // Hydrate from Firestore on mount + whenever the realtime engine pulls
+  // a remote settings update, without clobbering dirty (mid-typing) fields.
+  useEffect(() => {
+    let cancelled = false;
+
+    const applyRemote = (remote: Record<string, any>) => {
+      if (cancelled || isSavingRef.current) return;
+      if (!remote || Object.keys(remote).length === 0) return;
+      setSettings(prev => {
+        const merged = buildSettingsFromRaw({ ...prev, ...remote }, DEFAULT_SETTINGS);
+        // Preserve any field the user is currently editing.
+        for (const field of dirtyFieldsRef.current) {
+          if (field in prev) (merged as any)[field] = (prev as any)[field];
+        }
+        return merged;
+      });
+    };
+
+    const hydrate = async () => {
+      const hydrated = await hydrateSettingsFromFirestore();
+      if (!hydrated || cancelled) return;
+      applyRemote(hydrated.settings);
+      if (hydrated.theme) setCurrentTheme(hydrated.theme);
+      if (Object.keys(hydrated.rbacMatrix).length > 0 && dirtyFieldsRef.current.size === 0) {
+        setRbacMatrix(prev => ({ ...prev, ...normalizeRbacMatrix(hydrated.rbacMatrix) }));
+      }
+    };
+
+    void hydrate();
+
+    const handleRemoteUpdate = () => {
+      if (isSavingRef.current) return;
+      try {
+        const raw =
+          localStorage.getItem(SETTINGS_STORAGE_KEY) ||
+          localStorage.getItem('school_profile');
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        // Ignore echoes of our own last save (loop guard).
+        const serialized = JSON.stringify(normalizeSettingsPayload(parsed));
+        if (serialized === lastSavedRef.current) return;
+        applyRemote(parsed);
+      } catch {}
+    };
+
+    window.addEventListener('munyaka:school-settings-updated', handleRemoteUpdate);
+    window.addEventListener('munyaka:data-changed', handleRemoteUpdate);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('munyaka:school-settings-updated', handleRemoteUpdate);
+      window.removeEventListener('munyaka:data-changed', handleRemoteUpdate);
+    };
+  }, []);
 
   const handlePermissionToggle = (roleId: string, moduleId: string) => {
     setRbacMatrix(prev => ({
@@ -320,16 +422,23 @@ export default function Settings() {
 
   const handleSave = async () => {
     setIsSaving(true);
+    isSavingRef.current = true;
     try {
       // Normalize to flat primitive strings first — a nested wrapper
       // object must never reach localStorage or Firestore.
       const cleanSettings = buildSettingsFromRaw(settings, DEFAULT_SETTINGS);
+      const cleanMatrix = normalizeRbacMatrix(rbacMatrix);
       setSettings(cleanSettings);
+      setRbacMatrix(cleanMatrix);
 
+      // Persist locally through persistentStore (CentralDataService) so
+      // the realtime sync engine's storage interceptor queues every
+      // submenu key for Firestore, then push the sanitized payloads to
+      // their canonical Firestore documents immediately.
       CentralDataService.setData(SETTINGS_STORAGE_KEY, cleanSettings);
-      CentralDataService.setData(RBAC_STORAGE_KEY, rbacMatrix);
+      CentralDataService.setData(RBAC_STORAGE_KEY, cleanMatrix);
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(cleanSettings));
-      localStorage.setItem(RBAC_STORAGE_KEY, JSON.stringify(rbacMatrix));
+      localStorage.setItem(RBAC_STORAGE_KEY, JSON.stringify(cleanMatrix));
       localStorage.setItem('munyaka_system_settings', JSON.stringify(cleanSettings));
       localStorage.setItem('munyaka_idle_auto_logout_minutes', String(cleanSettings.idleAutoLogoutMinutes));
 
@@ -375,25 +484,6 @@ export default function Settings() {
       };
       applyLiveSchoolSettings(liveBranding);
 
-      // Auto-push the sanitized branding document to Firestore right away
-      // so every phone/browser picks up the new name/motto/logo on its
-      // next Cover/Login page load — no manual cloud sync required.
-      // Awaited so a blocked write (e.g. permission-denied) is logged
-      // immediately via [SettingsSync] instead of failing silently; the
-      // local save above already succeeded either way.
-      try {
-        await pushPublicBrandingToFirestore(liveBranding);
-      } catch (err: any) {
-        console.error('[SettingsSync] Save failed:', err?.code, err?.message);
-      }
-
-      // Saved locally
-      try {
-        console.log("Settings saved locally successfully.");
-      } catch (dbErr) {
-        console.warn("Saved locally:", dbErr);
-      }
-
       if (cleanSettings.currentTerm) {
         localStorage.setItem('munyaka_active_term', cleanSettings.currentTerm);
         localStorage.setItem('activeTerm', cleanSettings.currentTerm);
@@ -402,6 +492,39 @@ export default function Settings() {
       // Persist the idle auto-logout timeout under its own key and inside system settings
       localStorage.setItem('munyaka_idle_auto_logout_minutes', String(cleanSettings.idleAutoLogoutMinutes));
       localStorage.setItem('munyaka_system_settings', JSON.stringify(cleanSettings));
+
+      // ── Centralized Save All Changes ─────────────────────────────────
+      // Normalizes every submenu (School Profile, Academic Setup, RBAC,
+      // Theme, Security geofence, idle logout, Login Quote), persists
+      // via persistentStore, and immediately pushes the sanitized
+      // payloads to Firestore. Awaited so failures log via
+      // [SettingsSync]; the local save above already succeeded.
+      let securityPayload: Record<string, any> | undefined;
+      try {
+        const rawSecurity = localStorage.getItem(SECURITY_SETTINGS_STORAGE_KEY);
+        if (rawSecurity) securityPayload = JSON.parse(rawSecurity);
+      } catch {}
+      const quotePayload = readLiveQuoteSettings();
+      const result = await saveAllSettings({
+        settings: cleanSettings as unknown as Record<string, any>,
+        rbacMatrix: cleanMatrix,
+        theme: currentTheme,
+        securitySettings: securityPayload,
+        quoteSettings: quotePayload as unknown as Record<string, any>,
+      });
+      if (result.failedPaths.length > 0) {
+        console.warn(
+          '[SettingsSync] Some settings docs will sync on next login/online:',
+          result.failedPaths,
+        );
+      }
+
+      // Record the saved snapshot so remote echoes of our own writes are
+      // ignored by the hydration listener (no infinite write loops), and
+      // clear the dirty-field set now that everything is persisted.
+      lastSavedRef.current = JSON.stringify(normalizeSettingsPayload(cleanSettings));
+      dirtyFieldsRef.current.clear();
+
       dispatchSchoolSettingsUpdated(
         extractLiveSchoolSettings({
           schoolName: cleanSettings.schoolName,
@@ -420,6 +543,7 @@ export default function Settings() {
       showError("Failed to save settings.");
     }
     setIsSaving(false);
+    isSavingRef.current = false;
   };
 
   return (
@@ -583,39 +707,39 @@ export default function Settings() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>School Name</Label>
-                  <Input value={unwrapSettingsValue(settings.schoolName)} onChange={e => setSettings({...settings, schoolName: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.schoolName)} onChange={e => updateSettings({...settings, schoolName: e.target.value})} />
                 </div>
                 <div className="space-y-2">
                   <Label>School Code / Identifier</Label>
-                  <Input value={unwrapSettingsValue(settings.schoolCode) || DEFAULT_SCHOOL_CODE} onChange={e => setSettings({...settings, schoolCode: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.schoolCode) || DEFAULT_SCHOOL_CODE} onChange={e => updateSettings({...settings, schoolCode: e.target.value})} />
                 </div>
                 <div className="space-y-2">
                   <Label>Postal Address</Label>
-                  <Input value={unwrapSettingsValue(settings.address)} onChange={e => setSettings({...settings, address: e.target.value, postalAddress: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.address)} onChange={e => updateSettings({...settings, address: e.target.value, postalAddress: e.target.value})} />
                 </div>
                 <div className="space-y-2">
                   <Label>Phone Contact</Label>
-                  <Input value={unwrapSettingsValue(settings.phone)} onChange={e => setSettings({...settings, phone: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.phone)} onChange={e => updateSettings({...settings, phone: e.target.value})} />
                 </div>
                 <div className="space-y-2">
                   <Label>Email Domain</Label>
-                  <Input value={unwrapSettingsValue(settings.emailDomain) || '@munyaka.sc.ke'} onChange={e => setSettings({...settings, emailDomain: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.emailDomain) || '@munyaka.sc.ke'} onChange={e => updateSettings({...settings, emailDomain: e.target.value})} />
                 </div>
                 <div className="space-y-2">
                   <Label>Year Established</Label>
-                  <Input value={unwrapSettingsValue(settings.yearEstablished) || '1991'} onChange={e => setSettings({...settings, yearEstablished: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.yearEstablished) || '1991'} onChange={e => updateSettings({...settings, yearEstablished: e.target.value})} />
                 </div>
                 <div className="space-y-2 sm:col-span-2">
                   <Label>Official Email Address</Label>
-                  <Input value={unwrapSettingsValue(settings.email)} onChange={e => setSettings({...settings, email: e.target.value})} />
+                  <Input value={unwrapSettingsValue(settings.email)} onChange={e => updateSettings({...settings, email: e.target.value})} />
                 </div>
                 <div className="space-y-2">
                   <Label>School Motto</Label>
-                  <Input value={unwrapSettingsValue(settings.motto) || 'Knowledge is Power'} onChange={e => setSettings({...settings, motto: e.target.value})} placeholder="Knowledge is Power" />
+                  <Input value={unwrapSettingsValue(settings.motto) || 'Knowledge is Power'} onChange={e => updateSettings({...settings, motto: e.target.value})} placeholder="Knowledge is Power" />
                 </div>
                 <div className="space-y-2">
                   <Label>School Logo / Crest URL</Label>
-                  <Input value={unwrapSettingsValue(settings.logoUrl) || ''} onChange={e => setSettings({...settings, logoUrl: e.target.value})} placeholder="Leave empty to use the default crest" />
+                  <Input value={unwrapSettingsValue(settings.logoUrl) || ''} onChange={e => updateSettings({...settings, logoUrl: e.target.value})} placeholder="Leave empty to use the default crest" />
                   <p className="text-xs text-muted-foreground">Paste an image URL, or upload below. Empty keeps the default crest on the Cover Page.</p>
                 </div>
                 <div className="space-y-2 sm:col-span-2">
@@ -629,7 +753,7 @@ export default function Settings() {
                       const reader = new FileReader();
                       reader.onload = () => {
                         const dataUrl = String(reader.result || '');
-                        setSettings(prev => ({ ...prev, logoUrl: dataUrl }));
+                        updateSettings(prev => ({ ...prev, logoUrl: dataUrl }));
                       };
                       reader.readAsDataURL(file);
                     }}
@@ -641,7 +765,7 @@ export default function Settings() {
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => setSettings(prev => ({ ...prev, logoUrl: '' }))}
+                        onClick={() => updateSettings(prev => ({ ...prev, logoUrl: '' }))}
                       >
                         Remove custom logo
                       </Button>
@@ -673,7 +797,7 @@ export default function Settings() {
                       type="button"
                       onClick={() => {
                         const nextLock = !settings.isTermLocked;
-                        setSettings({...settings, isTermLocked: nextLock});
+                        updateSettings({...settings, isTermLocked: nextLock});
                         localStorage.setItem('munyaka_term_locked', String(nextLock));
                       }}
                       className={`text-xs font-bold px-3 py-1 rounded-full transition-all shadow-sm ${
@@ -685,7 +809,7 @@ export default function Settings() {
                       {settings.isTermLocked ? '🔒 Term Locked' : '🔓 Term Unlocked'}
                     </button>
                   </div>
-                  <Select value={settings.currentTerm} onValueChange={(val) => setSettings({...settings, currentTerm: val})}>
+                  <Select value={settings.currentTerm} onValueChange={(val) => updateSettings({...settings, currentTerm: val})}>
                     <SelectTrigger className="h-11">
                       <SelectValue placeholder="Select active term..." />
                     </SelectTrigger>
@@ -699,7 +823,7 @@ export default function Settings() {
 
                 <div className="space-y-2">
                   <Label>Academic Year</Label>
-                  <Select value={settings.academicYear} onValueChange={(val) => setSettings({...settings, academicYear: val})}>
+                  <Select value={settings.academicYear} onValueChange={(val) => updateSettings({...settings, academicYear: val})}>
                     <SelectTrigger className="h-11">
                       <SelectValue placeholder="Select academic year..." />
                     </SelectTrigger>
@@ -714,7 +838,7 @@ export default function Settings() {
 
                 <div className="space-y-2 sm:col-span-2">
                   <Label>Grading System Framework</Label>
-                  <Select value={settings.gradingSystem} onValueChange={(val) => setSettings({...settings, gradingSystem: val})}>
+                  <Select value={settings.gradingSystem} onValueChange={(val) => updateSettings({...settings, gradingSystem: val})}>
                     <SelectTrigger className="h-11">
                       <SelectValue placeholder="Select grading framework..." />
                     </SelectTrigger>
@@ -733,7 +857,7 @@ export default function Settings() {
                   <h4 className="font-bold text-slate-900">Auto-Lock Past Terms</h4>
                   <p className="text-xs text-muted-foreground mt-0.5">Prevent unauthorized edits to past closed terms.</p>
                 </div>
-                <Switch checked={settings.autoLockTerms} onCheckedChange={(val) => setSettings({...settings, autoLockTerms: val})} />
+                <Switch checked={settings.autoLockTerms} onCheckedChange={(val) => updateSettings({...settings, autoLockTerms: val})} />
               </div>
             </CardContent>
           </Card>
@@ -816,7 +940,7 @@ export default function Settings() {
                       if (val === 'custom') {
                         const customVal = settings.idleAutoLogoutMinutes === 0 || [0, 5, 15, 30, 60].includes(settings.idleAutoLogoutMinutes) ? 10 : settings.idleAutoLogoutMinutes;
                         const nextSettings = { ...settings, idleAutoLogoutMinutes: customVal };
-                        setSettings(nextSettings);
+                        updateSettings(nextSettings);
                         try {
                           localStorage.setItem('munyaka_idle_auto_logout_minutes', String(customVal));
                           localStorage.setItem('munyaka_system_settings', JSON.stringify(nextSettings));
@@ -825,7 +949,7 @@ export default function Settings() {
                         const num = parseInt(val, 10);
                         const updatedMinutes = isNaN(num) ? 15 : num;
                         const nextSettings = { ...settings, idleAutoLogoutMinutes: updatedMinutes };
-                        setSettings(nextSettings);
+                        updateSettings(nextSettings);
                         try {
                           localStorage.setItem('munyaka_idle_auto_logout_minutes', String(updatedMinutes));
                           localStorage.setItem('munyaka_system_settings', JSON.stringify(nextSettings));
@@ -860,7 +984,7 @@ export default function Settings() {
                         const parsed = parseInt(e.target.value, 10);
                         const val = isNaN(parsed) ? 1 : Math.max(1, Math.min(1440, parsed));
                         const nextSettings = { ...settings, idleAutoLogoutMinutes: val };
-                        setSettings(nextSettings);
+                        updateSettings(nextSettings);
                         try {
                           localStorage.setItem('munyaka_idle_auto_logout_minutes', String(val));
                           localStorage.setItem('munyaka_system_settings', JSON.stringify(nextSettings));
@@ -907,7 +1031,7 @@ export default function Settings() {
                   <h4 className="font-bold text-slate-900">Cloud Backup & Central Sync</h4>
                   <p className="text-xs text-muted-foreground mt-0.5">Automatically mirror local permanent storage to secure cloud nodes.</p>
                 </div>
-                <Switch checked={settings.enableCloudSync} onCheckedChange={(val) => setSettings({...settings, enableCloudSync: val})} />
+                <Switch checked={settings.enableCloudSync} onCheckedChange={(val) => updateSettings({...settings, enableCloudSync: val})} />
               </div>
 
               <div className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border">
@@ -915,7 +1039,7 @@ export default function Settings() {
                   <h4 className="font-bold text-slate-900">Maintenance Mode</h4>
                   <p className="text-xs text-muted-foreground mt-0.5">Lock system for scheduled database maintenance.</p>
                 </div>
-                <Switch checked={settings.maintenanceMode} onCheckedChange={(val) => setSettings({...settings, maintenanceMode: val})} />
+                <Switch checked={settings.maintenanceMode} onCheckedChange={(val) => updateSettings({...settings, maintenanceMode: val})} />
               </div>
 
               <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-2xl flex items-center justify-between">
