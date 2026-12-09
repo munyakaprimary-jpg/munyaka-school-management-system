@@ -23,6 +23,37 @@ import {
   parseMarksKey,
   parseCheckInKey,
 } from '@/utils/firestoreKeys';
+import { sanitizeDocument, findInvalidField } from '@/utils/firestoreSanitize';
+
+/**
+ * Firestore codes that will never succeed on retry with the same payload.
+ * Mirrors the universal sync engine: non-transient failures are logged
+ * with the exact offending field and dropped from the retry queue
+ * instead of looping forever.
+ */
+const GRANULAR_NON_TRANSIENT_CODES = new Set([
+  'invalid-argument',
+  'permission-denied',
+  'not-found',
+  'already-exists',
+  'failed-precondition',
+  'out-of-range',
+  'unimplemented',
+  'data-loss',
+]);
+
+function granularErrorCode(err: any): string {
+  const raw = String(err?.code || err?.message || 'unknown');
+  const bare = raw.includes('/') ? raw.split('/').pop() || raw : raw;
+  return bare.toLowerCase();
+}
+
+function isGranularNonTransient(err: any): boolean {
+  return GRANULAR_NON_TRANSIENT_CODES.has(granularErrorCode(err));
+}
+
+/** Max attempts for a queued granular operation before it is dropped. */
+const GRANULAR_MAX_ATTEMPTS = 3;
 
 // Enable offline persistence for Firestore if supported
 try {
@@ -127,23 +158,26 @@ export async function saveGranularAttendance({
     }
   });
 
-  const payload = {
-    schoolId,
-    date,
-    grade,
-    stream,
-    records: recordsMap,
-    locks: locks || { morning: false, afternoon: false },
-    updatedAt: new Date().toISOString(),
-    updatedBy: teacherName || teacherId || 'system',
-  };
+  const payload = sanitizeDocument(
+    {
+      schoolId,
+      date,
+      grade,
+      stream,
+      records: recordsMap,
+      locks: locks || { morning: false, afternoon: false },
+      updatedAt: new Date().toISOString(),
+      updatedBy: teacherName || teacherId || 'system',
+    },
+    `schools/${schoolId}/attendance/${docKey}`,
+  );
 
   try {
     if (!navigator.onLine) throw new Error('Offline');
     const ref = doc(db, 'schools', schoolId, 'attendance', docKey);
     await setDoc(ref, payload, { merge: true });
   } catch (e) {
-    // Queue for offline retry
+    // Queue for offline retry (sanitized payload — never poison the queue)
     queueOfflineOperation({ type: 'attendance', docKey, payload });
     throw e;
   }
@@ -249,17 +283,20 @@ export async function saveGranularMarks({
     }
   });
 
-  const payload = {
-    schoolId,
-    term,
-    exam,
-    grade,
-    stream,
-    subject,
-    scores: scoresMap,
-    updatedAt: new Date().toISOString(),
-    updatedBy: teacherName || teacherId || 'system',
-  };
+  const payload = sanitizeDocument(
+    {
+      schoolId,
+      term,
+      exam,
+      grade,
+      stream,
+      subject,
+      scores: scoresMap,
+      updatedAt: new Date().toISOString(),
+      updatedBy: teacherName || teacherId || 'system',
+    },
+    `schools/${schoolId}/marks/${docKey}`,
+  );
 
   try {
     if (!navigator.onLine) throw new Error('Offline');
@@ -336,15 +373,18 @@ export async function saveStaffCheckIn({
   const schoolId = getActiveSchoolId();
   const docKey = checkInKey(date, staffName || staffId);
 
-  const payload = {
-    schoolId,
-    date,
-    staffId,
-    staffName,
-    checkInTime,
-    checkOutTime: checkOutTime || '',
-    updatedAt: new Date().toISOString(),
-  };
+  const payload = sanitizeDocument(
+    {
+      schoolId,
+      date,
+      staffId,
+      staffName,
+      checkInTime,
+      checkOutTime: checkOutTime || '',
+      updatedAt: new Date().toISOString(),
+    },
+    `schools/${schoolId}/checkins/${docKey}`,
+  );
 
   try {
     if (!navigator.onLine) throw new Error('Offline');
@@ -418,9 +458,27 @@ export async function flushGranularOfflineQueue(): Promise<void> {
     for (const item of queue) {
       try {
         const ref = doc(db, 'schools', schoolId, item.type, item.docKey);
-        await setDoc(ref, item.payload, { merge: true });
-      } catch (e) {
-        remaining.push(item);
+        // Re-sanitize before pushing — cleans payloads queued before the
+        // deep sanitizer existed.
+        const cleanPayload = sanitizeDocument(
+          item.payload || {},
+          `schools/${schoolId}/${item.type}/${item.docKey}`,
+        );
+        await setDoc(ref, cleanPayload, { merge: true });
+      } catch (e: any) {
+        const attempts = (item.attempts || 0) + 1;
+        if (isGranularNonTransient(e) || attempts >= GRANULAR_MAX_ATTEMPTS) {
+          // Permanent failure (or retries exhausted): log the exact
+          // offending field/document and drop it — never loop forever.
+          const offendingField = item.payload ? findInvalidField(item.payload) : null;
+          console.error(
+            `[GranularSync] Dropping ${item.type}/${item.docKey} after ${attempts} attempt(s) (${granularErrorCode(e)})` +
+              (offendingField ? ` — offending field: ${offendingField}` : ''),
+            e,
+          );
+        } else {
+          remaining.push({ ...item, attempts });
+        }
       }
     }
 

@@ -27,11 +27,14 @@
  *    the active screens re-render via the same events the app already
  *    listens to (`munyaka:data-changed`, `storage`, `archive_updated`, …).
  *
- * 3. ERROR SURFACING: Firestore read/write failures are logged with a
- *    `[UniversalSync]` prefix, recorded in the shared sync state
- *    (`firestoreSync.setSyncState`) so the top-bar badge tooltip shows
- *    them, and surfaced as a non-intrusive toast (throttled so a burst of
- *    failures shows one message, not fifty).
+ * 3. ERROR SURFACING: Every outgoing payload is deep-sanitized
+ *    (`@/utils/firestoreSanitize`) before queueing AND again immediately
+ *    before pushing (which also cleans legacy poison already sitting in
+ *    the retry queue). Non-transient failures (`invalid-argument`,
+ *    `permission-denied`, …) are dead-lettered after logging the exact
+ *    offending field/document — never retried in a tight loop — while
+ *    transient failures retry with exponential backoff (capped). All
+ *    failures in a flush round collapse into at most ONE summary toast.
  *
  * Loop safety: writes that originate from a remote snapshot are applied
  * with `applyingRemote` = true, which makes the storage interceptor skip
@@ -52,12 +55,27 @@ import {
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { setSyncState } from '@/services/firestoreSync';
 import { showError } from '@/utils/toast';
+import {
+  sanitizeDocument,
+  sanitizeForFirestore,
+  findInvalidField,
+} from '@/utils/firestoreSanitize';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
 const QUEUE_KEY = 'jamlyan_universal_sync_queue_v1';
 const HASH_KEY = 'jamlyan_universal_sync_hashes_v1';
 const LAST_ERROR_KEY = 'jamlyan_universal_sync_last_error_v1';
+const DEAD_LETTER_KEY = 'jamlyan_universal_sync_dead_letter_v1';
+
+/** Max push attempts per queued mutation before it is dead-lettered. */
+const MAX_PUSH_ATTEMPTS = 3;
+/** Base backoff between retry rounds for transient failures. */
+const RETRY_BASE_DELAY_MS = 5000;
+/** Cap on persisted dead-letter entries (oldest dropped first). */
+const MAX_DEAD_LETTER_ENTRIES = 50;
+/** Minimum gap between summary error toasts. */
+const SUMMARY_TOAST_MIN_GAP_MS = 60000;
 
 /** Keys that must never be synced (auth/session/device-local state). */
 const EXCLUDED_KEYS = new Set<string>([
@@ -673,65 +691,13 @@ function recordUpdatedAt(record: any): number {
 }
 
 /**
- * Deep-sanitize a payload for Firestore (mirrors the Settings tab rules):
- * strips undefined/functions, converts non-finite numbers to 0, serializes
- * arrays nested directly inside arrays, breaks circular references.
+ * Deep-sanitization lives in `@/utils/firestoreSanitize` (shared with the
+ * granular sync engine): strips `undefined` properties, converts
+ * non-finite numbers to `null`, converts `Date`/`Timestamp` to ISO
+ * strings, strips functions/symbols/`File`/`Blob` objects and prototype
+ * chains, flattens nested arrays, and guards against oversized fields.
+ * `sanitizeDocument` / `sanitizeForFirestore` are imported from there.
  */
-function sanitizeForFirestore(value: any, seen: WeakSet<object> = new WeakSet()): any {
-  if (value === null || value === undefined) return null;
-  const t = typeof value;
-  if (t === 'string' || t === 'boolean') return value;
-  if (t === 'number') return Number.isFinite(value) ? value : 0;
-  if (t === 'bigint') return Number(value);
-  if (t === 'function' || t === 'symbol') return null;
-  if (value instanceof Date) return value.toISOString();
-  if (value instanceof Timestamp) return new Date(value.toMillis()).toISOString();
-
-  if (Array.isArray(value)) {
-    if (seen.has(value)) return null;
-    seen.add(value);
-    return value.map((item) => {
-      if (Array.isArray(item)) {
-        try {
-          return JSON.stringify(item);
-        } catch {
-          return null;
-        }
-      }
-      const sanitized = sanitizeForFirestore(item, seen);
-      return sanitized === undefined ? null : sanitized;
-    });
-  }
-
-  if (t === 'object') {
-    if (seen.has(value)) return null;
-    seen.add(value);
-    const proto = Object.getPrototypeOf(value);
-    const isPlain = proto === Object.prototype || proto === null;
-    if (!isPlain) {
-      try {
-        const roundTripped = JSON.parse(JSON.stringify(value));
-        return sanitizeForFirestore(roundTripped, seen);
-      } catch {
-        return null;
-      }
-    }
-    const out: Record<string, any> = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (v === undefined) continue;
-      if (typeof v === 'function' || typeof v === 'symbol') continue;
-      const sanitized = sanitizeForFirestore(v, seen);
-      if (sanitized !== undefined) out[k] = sanitized;
-    }
-    return out;
-  }
-  return null;
-}
-
-function sanitizeDocument(payload: Record<string, any>): Record<string, any> {
-  const sanitized = sanitizeForFirestore(payload);
-  return sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized) ? sanitized : {};
-}
 
 // ─── Offline queue ──────────────────────────────────────────────────────────
 
@@ -743,6 +709,12 @@ interface QueuedMutation {
   action: 'set' | 'delete';
   data?: Record<string, any>;
   queuedAt: number;
+  /** Push attempts so far (persisted so legacy poison items age out). */
+  attempts?: number;
+  /** Earliest time (ms epoch) this item may be retried again. */
+  nextRetryAt?: number;
+  /** Last Firestore error code seen for this item. */
+  lastError?: string;
 }
 
 function readQueue(): QueuedMutation[] {
@@ -785,10 +757,18 @@ function enqueueMutation(mutation: Omit<QueuedMutation, 'id' | 'queuedAt'>): voi
   const existingIdx = queue.findIndex(
     (q) => q.collectionPath === mutation.collectionPath && q.docId === mutation.docId,
   );
+  // Deep-sanitize BEFORE queueing so invalid payloads never enter the
+  // retry queue (the flush path re-sanitizes as a second layer).
+  const cleanData =
+    mutation.action === 'set' && mutation.data
+      ? sanitizeDocument(mutation.data, `${mutation.collectionPath}/${mutation.docId}`)
+      : mutation.data;
   const entry: QueuedMutation = {
     ...mutation,
+    data: cleanData,
     id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     queuedAt: Date.now(),
+    attempts: 0,
   };
   if (existingIdx >= 0) queue[existingIdx] = entry;
   else queue.push(entry);
@@ -818,17 +798,79 @@ function writeHashes(hashes: Record<string, string>): void {
 
 // ─── Error surfacing ────────────────────────────────────────────────────────
 
-let lastToastAt = 0;
-let lastToastMessage = '';
+/**
+ * Firestore error codes that will NEVER succeed on retry with the same
+ * payload — retrying them only floods the UI. Everything else (offline,
+ * unavailable, deadline-exceeded, resource-exhausted, aborted, …) is
+ * treated as transient and retried with backoff.
+ */
+const NON_TRANSIENT_CODES = new Set([
+  'invalid-argument',
+  'permission-denied',
+  'not-found',
+  'already-exists',
+  'failed-precondition',
+  'out-of-range',
+  'unimplemented',
+  'data-loss',
+]);
 
-function reportSyncError(context: string, err: any): void {
-  const code = err?.code || err?.message || 'Unknown error';
-  const message = `[UniversalSync] ${context}: ${code}`;
-  console.error(message, err);
+function errorCodeOf(err: any): string {
+  const raw = String(err?.code || err?.message || 'unknown');
+  // Firestore codes look like "firestore/invalid-argument" or
+  // "invalid-argument" — normalize to the bare code.
+  const bare = raw.includes('/') ? raw.split('/').pop() || raw : raw;
+  return bare.toLowerCase();
+}
+
+function isNonTransient(err: any): boolean {
+  return NON_TRANSIENT_CODES.has(errorCodeOf(err));
+}
+
+/** Persist a permanently-failed mutation for later inspection/repair. */
+function deadLetter(item: QueuedMutation, err: any): void {
+  try {
+    const raw = localStorage.getItem(DEAD_LETTER_KEY);
+    const list: any[] = raw ? JSON.parse(raw) : [];
+    const arr = Array.isArray(list) ? list : [];
+    arr.push({
+      moduleKey: item.moduleKey,
+      collectionPath: item.collectionPath,
+      docId: item.docId,
+      action: item.action,
+      code: errorCodeOf(err),
+      message: String(err?.message || err),
+      attempts: item.attempts ?? 0,
+      deadLetteredAt: new Date().toISOString(),
+    });
+    while (arr.length > MAX_DEAD_LETTER_ENTRIES) arr.shift();
+    localStorage.setItem(DEAD_LETTER_KEY, JSON.stringify(arr));
+  } catch {
+    /* best-effort */
+  }
+}
+
+let lastSummaryToastAt = 0;
+
+/**
+ * Report a failed push WITHOUT toasting per record. Logs the exact
+ * offending document/field to the console, updates the shared sync
+ * state (badge tooltip), and shows at most ONE summary toast per
+ * `SUMMARY_TOAST_MIN_GAP_MS` window — no matter how many records failed.
+ */
+function reportSyncError(context: string, err: any, item?: QueuedMutation): void {
+  const code = errorCodeOf(err);
+  const offendingField = item?.data ? findInvalidField(item.data) : null;
+  console.error(
+    `[UniversalSync] ${context} failed (${code})` +
+      (offendingField ? ` — offending field: ${offendingField}` : '') +
+      (item ? ` — document: ${item.collectionPath}/${item.docId}` : ''),
+    err,
+  );
   try {
     localStorage.setItem(
       LAST_ERROR_KEY,
-      JSON.stringify({ context, code: String(code), at: new Date().toISOString() }),
+      JSON.stringify({ context, code, at: new Date().toISOString() }),
     );
   } catch {
     /* ignore */
@@ -841,16 +883,25 @@ function reportSyncError(context: string, err: any): void {
   } catch {
     /* ignore */
   }
-  // Non-intrusive toast, throttled to one per 15s per distinct message.
+}
+
+/** Show the single consolidated summary toast for a failed flush round. */
+function reportSyncSummary(failures: { context: string; code: string }[]): void {
+  if (failures.length === 0) return;
   const now = Date.now();
-  if (now - lastToastAt > 15000 || message !== lastToastMessage) {
-    lastToastAt = now;
-    lastToastMessage = message;
-    try {
-      showError(`Cloud sync issue (${context}): ${code}. Changes are saved on this device and will retry automatically.`, 6000);
-    } catch {
-      /* toast unavailable (e.g. before mount) — badge tooltip still shows it */
-    }
+  if (now - lastSummaryToastAt < SUMMARY_TOAST_MIN_GAP_MS) return;
+  lastSummaryToastAt = now;
+  const first = failures[0];
+  const codes = Array.from(new Set(failures.map((f) => f.code)));
+  const codeLabel = codes.length === 1 ? codes[0] : codes.join(', ');
+  const message =
+    failures.length === 1
+      ? `Cloud sync issue (${first.context}): ${codeLabel}. Changes are saved on this device and will retry automatically.`
+      : `Cloud sync issue: ${failures.length} records failed to sync (${codeLabel}). First: ${first.context}. Changes are saved on this device and will retry automatically.`;
+  try {
+    showError(message, 6000);
+  } catch {
+    /* toast unavailable (e.g. before mount) — badge tooltip still shows it */
   }
 }
 
@@ -878,11 +929,15 @@ async function pushMutation(mutation: QueuedMutation): Promise<void> {
   if (mutation.action === 'delete') {
     await deleteDoc(ref);
   } else {
-    await setDoc(
-      ref,
-      sanitizeDocument({ ...(mutation.data || {}), updatedAt: serverTimestamp() }),
-      { merge: true },
+    // Re-sanitize immediately before pushing — this also cleans items
+    // that were queued BEFORE the deep sanitizer existed (legacy poison
+    // sitting in the retry queue). `updatedAt` is added after
+    // sanitization so the serverTimestamp sentinel survives intact.
+    const clean = sanitizeDocument(
+      mutation.data || {},
+      `${mutation.collectionPath}/${mutation.docId}`,
     );
+    await setDoc(ref, { ...clean, updatedAt: serverTimestamp() }, { merge: true });
   }
 }
 
@@ -912,18 +967,54 @@ export async function flushUniversalQueue(): Promise<{ successCount: number; fai
   let successCount = 0;
   let failedCount = 0;
   const remaining: QueuedMutation[] = [];
+  const failures: { context: string; code: string }[] = [];
+  const now = Date.now();
   for (const item of queue) {
+    // Respect per-item backoff: skip items whose retry time hasn't come.
+    if (item.nextRetryAt && item.nextRetryAt > now) {
+      remaining.push(item);
+      continue;
+    }
     try {
       await pushMutation(item);
       successCount++;
     } catch (err) {
       failedCount++;
-      remaining.push(item);
-      reportSyncError(`Push ${item.moduleKey}/${item.docId}`, err);
+      const context = `Push ${item.moduleKey}/${item.docId}`;
+      const code = errorCodeOf(err);
+      reportSyncError(context, err, item);
+      failures.push({ context, code });
+
+      const attempts = (item.attempts || 0) + 1;
+      const nonTransient = isNonTransient(err);
+      if (nonTransient || attempts >= MAX_PUSH_ATTEMPTS) {
+        // Permanent failure (or retries exhausted): stop the tight
+        // retry loop, park the mutation in the dead-letter store, and
+        // log the exact offending field/document for repair.
+        const offendingField = item.data ? findInvalidField(item.data) : null;
+        console.error(
+          `[UniversalSync] Dead-lettering ${item.collectionPath}/${item.docId} after ${attempts} attempt(s) (${code})` +
+            (offendingField ? ` — offending field: ${offendingField}` : ''),
+          err,
+        );
+        deadLetter({ ...item, attempts }, err);
+      } else {
+        // Transient failure: exponential backoff, then retry later.
+        const backoffMs = RETRY_BASE_DELAY_MS * Math.pow(2, attempts - 1);
+        remaining.push({
+          ...item,
+          attempts,
+          lastError: code,
+          nextRetryAt: Date.now() + backoffMs,
+        });
+      }
     }
   }
   writeQueue(remaining);
   flushing = false;
+  // ONE consolidated summary toast per flush round (rate-limited) —
+  // never one toast per failed record.
+  reportSyncSummary(failures);
   if (remaining.length === 0) {
     reportSyncSuccess();
   }

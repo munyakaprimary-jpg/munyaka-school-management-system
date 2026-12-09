@@ -17,8 +17,12 @@ const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const auth = getAuth(app);
 
 // Initialize Firestore with offline persistence enabled
-// Uses IndexedDB for local cache and supports multi-tab synchronization
+// Uses IndexedDB for local cache and supports multi-tab synchronization.
+// `ignoreUndefinedProperties` is a second layer of protection: any
+// `undefined` that slips past the deep sanitizer (src/utils/firestoreSanitize.ts)
+// is dropped instead of rejecting the whole write with `invalid-argument`.
 export const db = initializeFirestore(app, {
+  ignoreUndefinedProperties: true,
   localCache: persistentLocalCache({
     tabManager: persistentMultipleTabManager()
   })
