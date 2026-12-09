@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { getLearnerAssessmentNo } from '@/utils/learnerIdentity';
+import { resolveLearnerAssessmentNo } from '@/utils/learnerIdentity';
 import {
   Card, CardContent, CardHeader, CardTitle
 } from "@/components/ui/card";
@@ -73,12 +73,14 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
   const [currentStep, setCurrentStep] = useState<'FORM' | 'CERTIFICATE'>('FORM');
   const [isExecuting, setIsExecuting] = useState(false);
   // Resolve the learner's existing ULI / UPI / NEMIS number for pre-fill.
-  // Check the dedicated uliNumber field first, then fall back to nemisUpi / upi / assessment.
+  // Check the dedicated uliNumber field first, then fall back to nemisUpi / upi.
+  // Deliberately NOT `student.assessment`: that legacy field was previously
+  // populated with the admission number, which must never leak into ULI or
+  // assessment fields.
   const existingUli = String(
     student?.uliNumber ||
     (student as any)?.nemisUpi ||
     (student as any)?.upi ||
-    student?.assessment ||
     ''
   )
     .trim()
@@ -210,6 +212,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
         certificateNumber,
         filename,
         issuedAt: new Date().toISOString(),
+        assessmentNumber: resolveLearnerAssessmentNo(student) || assessmentNo || undefined,
         pdfDataUrl: pdf.output('datauristring'),
       });
 
@@ -336,7 +339,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
 
     const studentDetails: [string, string][] = [
       ['Student Full Name:', student?.name || '—'],
-      ['NEMIS / UPI / Assessment Code:', student?.assessment || '—'],
+      ['Assessment Number:', resolveLearnerAssessmentNo(student) || assessmentNo || 'Not Assigned'],
       ['ULI Number:', transferData.uliNumber || '—'],
       ['Gender:', student?.gender === 'M' ? 'Male' : 'Female'],
       ['Date of Birth:', formatDate(student?.dob || '')],
@@ -479,96 +482,19 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
   // and the transfer has succeeded. This prevents double-generation and ensures
   // the modal only closes after the download is complete.
 
-  const [assessmentNo, setAssessmentNo] = useState<string>('Loading...');
+  const [assessmentNo, setAssessmentNo] = useState<string>('');
 
+  // Re-resolve on every learner selection / modal open so a previously
+  // opened learner's value can never leak into the next transfer. The
+  // resolver looks the learner up in the active learners directory by
+  // id / admission number and reads the ASSESSMENT/BIRTH CERT NO. column.
   useEffect(() => {
-    let isMounted = true;
-    async function getAssessmentNumber() {
-      if (!student) return;
-
-      const adm = String((student as any)?.admission_no || (student as any)?.admissionNo || (student as any)?.admNo || student?.id || '').trim();
-      const studentName = String(student?.name || '').trim().toLowerCase();
-
-      // Look up canonical learner record from active learners directory / localStorage keys
-      try {
-        const storageKeys = [
-          'school_learners_data',
-          'munyaka_learners',
-          'munyaka_learners_v2',
-          'munyaka_students',
-          'school_learners_master',
-          'registered_learners',
-          'school_learners'
-        ];
-        
-        let foundCanonical: any = null;
-        for (const key of storageKeys) {
-          const raw = localStorage.getItem(key);
-          if (raw) {
-            try {
-              const list = JSON.parse(raw);
-              if (Array.isArray(list) && list.length > 0) {
-                const match = list.find((l: any) => {
-                  const lAdm = String(l?.admissionNo || l?.admission_no || l?.admNo || l?.id || '').trim();
-                  const lName = String(l?.name || l?.fullName || '').trim().toLowerCase();
-                  return (adm && lAdm === adm) || (student?.id && l?.id === student.id) || (studentName && lName === studentName);
-                });
-                if (match) {
-                  foundCanonical = match;
-                  break;
-                }
-              }
-            } catch {}
-          }
-        }
-
-        if (foundCanonical) {
-          const resolved = getLearnerAssessmentNo(foundCanonical) ||
-            foundCanonical.assessmentNo ||
-            foundCanonical.assessmentNumber ||
-            foundCanonical.assessment_no ||
-            foundCanonical.assessmentId ||
-            foundCanonical.assessment_id ||
-            foundCanonical.upi ||
-            foundCanonical.birthCertificateNo ||
-            foundCanonical.birthCertNo ||
-            foundCanonical.birth_certificate_no ||
-            foundCanonical.birth_cert_no ||
-            '';
-          if (resolved) {
-            setAssessmentNo(resolved);
-            return;
-          }
-        }
-      } catch {
-        // Fallback search
-      }
-
-      const directVal = getLearnerAssessmentNo(student) ||
-        (student as any)?.assessmentNo ||
-        (student as any)?.assessmentNumber ||
-        (student as any)?.assessment_no ||
-        (student as any)?.assessmentId ||
-        (student as any)?.assessment_id ||
-        (student as any)?.upi ||
-        (student as any)?.birthCertificateNo ||
-        (student as any)?.birthCertNo ||
-        (student as any)?.birth_certificate_no ||
-        (student as any)?.birth_cert_no ||
-        '';
-
-      if (directVal && !directVal.startsWith('MUN')) {
-        setAssessmentNo(directVal);
-      } else if (directVal) {
-        setAssessmentNo(directVal);
-      } else {
-        setAssessmentNo('');
-      }
+    if (!student) {
+      setAssessmentNo('');
+      return;
     }
-
-    getAssessmentNumber();
-    return () => { isMounted = false; };
-  }, [student]);
+    setAssessmentNo(resolveLearnerAssessmentNo(student));
+  }, [student, isOpen]);
 
   const handleExecuteTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -583,20 +509,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
     setCertificateNumber(certNum);
     const learnerName = student?.name || '';
     const admissionNo = (student as any)?.admission_no || (student as any)?.admissionNo || (student as any)?.admNo || 'N/A';
-    const assessmentNoValue = assessmentNo && !assessmentNo.startsWith('MUN')
-      ? assessmentNo
-      : getLearnerAssessmentNo(student) ||
-        (student as any)?.assessmentNo ||
-        (student as any)?.assessmentNumber ||
-        (student as any)?.assessment_no ||
-        (student as any)?.assessmentId ||
-        (student as any)?.assessment_id ||
-        (student as any)?.upi ||
-        (student as any)?.birthCertificateNo ||
-        (student as any)?.birthCertNo ||
-        (student as any)?.birth_certificate_no ||
-        (student as any)?.birth_cert_no ||
-        '—';
+    const assessmentNoValue = resolveLearnerAssessmentNo(student) || assessmentNo || 'Not Assigned';
     const grade = student?.grade || 'N/A';
     const stream = student?.stream || 'N/A';
     const exitDate = transferData.dateOfExit ? new Date(transferData.dateOfExit).toLocaleDateString('en-GB') : new Date().toLocaleDateString('en-GB');
@@ -806,6 +719,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
         dob: student.dob || '',
         dateOfAdmission: student.dateOfAdmission || '',
         birthCertificateNo: (student as any).birthCertificateNo || '',
+        assessmentNumber: assessmentNoValue !== 'Not Assigned' ? assessmentNoValue : '',
         transferDate,
         transferYear: new Date(transferDate).getFullYear(),
         destinationSchool: transferData.destinationSchool || '—',
@@ -869,9 +783,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
       const email = schoolProfile.email || 'munyakaprimary@gmail.com/munyakajss@gmail.com';
 
       const studentName = student?.name || 'Learner';
-      const assessmentNoValue = assessmentNo && !assessmentNo.startsWith('MUN')
-        ? assessmentNo
-        : getLearnerAssessmentNo(student) || '—';
+      const assessmentNoValue = resolveLearnerAssessmentNo(student) || assessmentNo || 'Not Assigned';
       const grade = student?.grade || '—';
       const stream = student?.stream || '—';
       const gender = student?.gender === 'M' ? 'Male' : student?.gender === 'F' ? 'Female' : 'Other';
@@ -1129,7 +1041,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
                   Adm No: {(student as any)?.admission_no || (student as any)?.admissionNo || (student as any)?.admNo || 'N/A'}
                 </Badge>
                 <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 font-medium">
-                  Assessment No: {assessmentNo}
+                  Assessment No: {assessmentNo || 'Not Assigned'}
                 </Badge>
               </div>
             </div>
@@ -1352,7 +1264,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
               </div>
               <div className="detail-row">
                               <span className="detail-label">Assessment UPI Code:</span>
-                              <span className="detail-value font-mono font-bold">{assessmentNo || 'N/A'}</span>
+                              <span className="detail-value font-mono font-bold">{assessmentNo || 'Not Assigned'}</span>
                             </div>
               <div className="detail-row">
                 <span className="detail-label">ULI Number:</span>

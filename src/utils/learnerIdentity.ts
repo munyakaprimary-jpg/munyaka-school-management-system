@@ -38,33 +38,103 @@ export const getLearnerAdmissionNo = (l: any): string => {
 };
 
 /**
+ * Read the `ASSESSMENT/BIRTH CERT NO.` value directly off a single learner
+ * record. The learners directory renders that column from
+ * `assessmentNumber || assessmentNo || birthCertNo` (LearnersDirectory.tsx),
+ * so those keys lead; the remaining variants cover records written by the
+ * various registration/import paths. Never falls back to the admission
+ * number, ULI number, or learner id. Returns "" when truly absent.
+ */
+const readAssessmentBirthCertNo = (target: any): string => {
+  if (!target) return '';
+  const rawVal = String(
+    target.assessmentNumber ||
+    target.assessmentNo ||
+    target.assessment_number ||
+    target.assessment_no ||
+    target.assessmentBirthCertNo ||
+    target.assessment_birth_cert_no ||
+    target.birthCertNo ||
+    target.birth_cert_no ||
+    target.birthCertificateNo ||
+    target.birth_certificate_no ||
+    target.assessmentId ||
+    target.assessment_id ||
+    target.knecAssessmentNumber ||
+    target.knecAssessmentNo ||
+    target.knec_assessment_number ||
+    target.knec_assessment_no ||
+    target.assessmentCode ||
+    target.assessment_code ||
+    ''
+  ).trim();
+  if (!rawVal || rawVal.startsWith('MUN') || rawVal.startsWith('ADM') || rawVal.startsWith('TRANS')) {
+    return '';
+  }
+  return rawVal;
+};
+
+/**
+ * Shared dynamic resolver helper for learner assessment number across the learners directory and transfer workflow.
+ * Looks up the matching learner in learnersDirectory by id or admission number, then reads assessment/birth cert fields.
+ * Never falls back to admission number, ULI number, or learner ID. Returns "" if not found or absent.
+ */
+export const resolveLearnerAssessmentNo = (selectedLearner: any, learnersDirectory?: any[]): string => {
+  if (!selectedLearner) return '';
+
+  const selId = String(selectedLearner.id || '').trim();
+  const selAdm = String(selectedLearner.admissionNo || selectedLearner.admission_no || selectedLearner.admNo || selectedLearner.admissionNumber || selectedLearner.admission_number || '').trim().toLowerCase();
+  const selName = String(selectedLearner.name || selectedLearner.fullName || '').trim().toLowerCase();
+
+  let match: any = null;
+  const directoriesToSearch: any[][] = learnersDirectory && learnersDirectory.length > 0 ? [learnersDirectory] : [];
+
+  if (directoriesToSearch.length === 0 && typeof localStorage !== 'undefined') {
+    const storageKeys = [
+      'school_learners_data',
+      'munyaka_learners',
+      'munyaka_learners_v2',
+      'munyaka_students',
+      'school_learners_master',
+      'munyaka_learners_directory',
+      'registered_learners',
+      'school_learners'
+    ];
+    for (const key of storageKeys) {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        try {
+          const list = JSON.parse(raw);
+          if (Array.isArray(list) && list.length > 0) {
+            directoriesToSearch.push(list);
+          }
+        } catch {}
+      }
+    }
+  }
+
+  for (const list of directoriesToSearch) {
+    match = list.find((l: any) => {
+      const lId = String(l?.id || '').trim();
+      const lAdm = String(l?.admissionNo || l?.admission_no || l?.admNo || l?.admissionNumber || l?.admission_number || '').trim().toLowerCase();
+      const lName = String(l?.name || l?.fullName || '').trim().toLowerCase();
+      return (selId && lId === selId) || (selAdm && lAdm === selAdm) || (selName && lName === selName);
+    });
+    if (match) break;
+  }
+
+  // Prefer the directory record's value; fall back to whatever the selected
+  // learner object itself carries (e.g. a directory row passed straight in).
+  return readAssessmentBirthCertNo(match) || readAssessmentBirthCertNo(selectedLearner);
+};
+
+/**
  * Extract the assessment number from a learner record, checking all possible field names.
  * Normalized (trimmed, uppercased) for consistent comparison.
  * Falls back to birth certificate number if no assessment number found.
  */
 export const getLearnerAssessmentNo = (l: any): string => {
-  if (!l) return '';
-  const val = String(
-    l.assessmentNo ||
-    l.assessmentNumber ||
-    l.assessment_no ||
-    l.assessmentId ||
-    l.assessment_id ||
-    l.knecAssessmentNumber ||
-    l.knecAssessmentNo ||
-    l.knec_assessment_number ||
-    l.knec_assessment_no ||
-    l.assessmentCode ||
-    l.assessment_code ||
-    l.upi ||
-    l.birthCertificateNo ||
-    l.birthCertNo ||
-    l.birth_certificate_no ||
-    l.birth_cert_no ||
-    ''
-  ).trim();
-  if (!val || val.startsWith('MUN') || val.startsWith('ADM')) return '';
-  return val;
+  return readAssessmentBirthCertNo(l);
 };
 
 /**
@@ -77,7 +147,6 @@ export const getLearnerBirthCertNo = (l: any): string => {
     l.birthCertificateNo ||
     l.birth_cert_no ||
     l.birth_certificate_no ||
-    l.upi ||
     ''
   ).trim();
   if (!val || val.startsWith('MUN') || val.startsWith('ADM')) return '';

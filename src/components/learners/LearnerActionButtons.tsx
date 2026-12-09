@@ -15,8 +15,19 @@ const LearnerActionButtons = ({ learner }: { learner: StudentTransferInfo }) => 
   const handleTransferLearner = (l: StudentTransferInfo) => {
     setSelectedLearner({
       ...l as any,
-      assessment_no: (l as any).assessment_no || null,
-      admission_no: (l as any).admission_no || (l as any).admissionNo || (l as any).admNo || null
+      // Carry the ASSESSMENT/BIRTH CERT NO. column variants through verbatim
+      // so TransferWorkflow resolves dynamically for any selected learner.
+      assessmentNumber: (l as any).assessmentNumber ?? (l as any).assessmentNo ?? (l as any).assessment_number ?? (l as any).assessment_no ?? (l as any).assessmentBirthCertNo ?? (l as any).assessment_birth_cert_no ?? (l as any).birthCertNo ?? (l as any).birth_cert_no ?? (l as any).birthCertificateNo ?? (l as any).birth_certificate_no ?? '',
+      assessmentNo: (l as any).assessmentNo ?? (l as any).assessmentNumber ?? (l as any).assessment_number ?? (l as any).assessment_no ?? (l as any).assessmentBirthCertNo ?? (l as any).assessment_birth_cert_no ?? (l as any).birthCertNo ?? (l as any).birth_cert_no ?? (l as any).birthCertificateNo ?? (l as any).birth_certificate_no ?? '',
+      assessment_number: (l as any).assessment_number ?? (l as any).assessmentNumber ?? (l as any).assessmentNo ?? (l as any).assessment_no ?? '',
+      assessment_no: (l as any).assessment_no ?? (l as any).assessmentNumber ?? (l as any).assessmentNo ?? (l as any).assessment_number ?? '',
+      assessmentBirthCertNo: (l as any).assessmentBirthCertNo ?? (l as any).assessment_birth_cert_no ?? (l as any).assessmentNumber ?? (l as any).assessmentNo ?? (l as any).birthCertNo ?? (l as any).birth_cert_no ?? '',
+      assessment_birth_cert_no: (l as any).assessment_birth_cert_no ?? (l as any).assessmentBirthCertNo ?? (l as any).assessmentNumber ?? (l as any).assessmentNo ?? (l as any).birthCertNo ?? (l as any).birth_cert_no ?? '',
+      birthCertNo: (l as any).birthCertNo ?? (l as any).birth_cert_no ?? (l as any).birthCertificateNo ?? (l as any).birth_certificate_no ?? (l as any).assessmentNumber ?? (l as any).assessmentNo ?? '',
+      birth_cert_no: (l as any).birth_cert_no ?? (l as any).birthCertNo ?? (l as any).birthCertificateNo ?? (l as any).birth_certificate_no ?? (l as any).assessmentNumber ?? (l as any).assessmentNo ?? '',
+      birthCertificateNo: (l as any).birthCertificateNo ?? (l as any).birth_certificate_no ?? (l as any).birthCertNo ?? (l as any).birth_cert_no ?? (l as any).assessmentNumber ?? (l as any).assessmentNo ?? '',
+      birth_certificate_no: (l as any).birth_certificate_no ?? (l as any).birthCertificateNo ?? (l as any).birthCertNo ?? (l as any).birth_cert_no ?? (l as any).assessmentNumber ?? (l as any).assessmentNo ?? '',
+      admission_no: (l as any).admission_no || (l as any).admissionNo || (l as any).admissionNumber || (l as any).admission_number || (l as any).admNo || null
     });
     setIsTransferOpen(true);
   };

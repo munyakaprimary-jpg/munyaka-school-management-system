@@ -96,6 +96,8 @@ export interface ClearanceCertificateRef {
   filename: string;
   /** ISO timestamp when the certificate was generated. */
   issuedAt: string;
+  /** Resolved ASSESSMENT/BIRTH CERT NO. stamped onto the certificate at issue time. */
+  assessmentNumber?: string;
   /**
    * A base64-encoded copy of the PDF (data URL). Used as a fallback when
    * the original object URL has been revoked. The original PDF data is

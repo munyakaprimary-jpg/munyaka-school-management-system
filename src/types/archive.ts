@@ -39,6 +39,8 @@ export interface TransferredLearnerArchive {
   email?: string;
   dob?: string;
   birthCertificateNo?: string;
+  /** Resolved ASSESSMENT/BIRTH CERT NO. from the learners directory at transfer time. */
+  assessmentNumber?: string;
   dateOfAdmission?: string;
 
   // ── Transfer exit details ──────────────────────────────────────────────

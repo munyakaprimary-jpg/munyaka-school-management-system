@@ -71,6 +71,16 @@ interface ProfileLearner {
   email?: string;
   dob?: string;
   birthCertificateNo?: string;
+  /** ASSESSMENT/BIRTH CERT NO. column variants from the learners directory. */
+  assessmentNumber?: string;
+  assessmentNo?: string;
+  assessment_number?: string;
+  assessment_no?: string;
+  assessmentBirthCertNo?: string;
+  assessment_birth_cert_no?: string;
+  birthCertNo?: string;
+  birth_cert_no?: string;
+  birth_certificate_no?: string;
   dateOfAdmission?: string;
   feeBalance?: number;
   coCurricularActivities?: string;
@@ -134,7 +144,22 @@ const StudentProfile = () => {
         id: learner.id || learner.admissionNumber || learner.admissionNo || learner.admNo || decodedId,
         name: learner.name ?? learner.fullName ?? learner.studentName ?? 'Unnamed Learner',
         fullName: learner.fullName ?? learner.name ?? learner.studentName ?? 'Unnamed Learner',
-        admNo: learner.admNo ?? learner.admissionNo ?? learner.admissionNumber ?? '—',
+        admNo: learner.admNo ?? learner.admissionNo ?? learner.admissionNumber ?? learner.admission_number ?? '—',
+        admissionNo: learner.admissionNo ?? learner.admNo ?? learner.admissionNumber ?? learner.admission_number ?? '',
+        admissionNumber: learner.admissionNumber ?? learner.admissionNo ?? learner.admNo ?? learner.admission_number ?? '',
+        admission_number: learner.admission_number ?? learner.admissionNumber ?? learner.admissionNo ?? learner.admNo ?? '',
+        // ASSESSMENT/BIRTH CERT NO. — preserve every directory variant verbatim
+        // so the transfer resolver can read the exact column value.
+        assessmentNumber: learner.assessmentNumber ?? learner.assessmentNo ?? learner.assessment_number ?? learner.assessment_no ?? learner.assessmentBirthCertNo ?? learner.assessment_birth_cert_no ?? learner.birthCertNo ?? learner.birth_cert_no ?? learner.birthCertificateNo ?? learner.birth_certificate_no ?? '',
+        assessmentNo: learner.assessmentNo ?? learner.assessmentNumber ?? learner.assessment_number ?? learner.assessment_no ?? learner.assessmentBirthCertNo ?? learner.assessment_birth_cert_no ?? learner.birthCertNo ?? learner.birth_cert_no ?? learner.birthCertificateNo ?? learner.birth_certificate_no ?? '',
+        assessment_number: learner.assessment_number ?? learner.assessmentNumber ?? learner.assessmentNo ?? learner.assessment_no ?? '',
+        assessment_no: learner.assessment_no ?? learner.assessmentNumber ?? learner.assessmentNo ?? learner.assessment_number ?? '',
+        assessmentBirthCertNo: learner.assessmentBirthCertNo ?? learner.assessment_birth_cert_no ?? learner.assessmentNumber ?? learner.assessmentNo ?? learner.birthCertNo ?? learner.birth_cert_no ?? '',
+        assessment_birth_cert_no: learner.assessment_birth_cert_no ?? learner.assessmentBirthCertNo ?? learner.assessmentNumber ?? learner.assessmentNo ?? learner.birthCertNo ?? learner.birth_cert_no ?? '',
+        birthCertNo: learner.birthCertNo ?? learner.birth_cert_no ?? learner.birthCertificateNo ?? learner.birth_certificate_no ?? learner.assessmentNumber ?? learner.assessmentNo ?? '',
+        birth_cert_no: learner.birth_cert_no ?? learner.birthCertNo ?? learner.birthCertificateNo ?? learner.birth_certificate_no ?? learner.assessmentNumber ?? learner.assessmentNo ?? '',
+        birthCertificateNo: learner.birthCertificateNo ?? learner.birth_certificate_no ?? learner.birthCertNo ?? learner.birth_cert_no ?? learner.assessmentNumber ?? learner.assessmentNo ?? '',
+        birth_certificate_no: learner.birth_certificate_no ?? learner.birthCertificateNo ?? learner.birthCertNo ?? learner.birth_cert_no ?? learner.assessmentNumber ?? learner.assessmentNo ?? '',
         grade: learner.grade ?? learner.gradeLevel ?? '—',
         stream: learner.stream ?? '',
         gender: learner.gender ?? 'Female',
@@ -204,8 +229,23 @@ const StudentProfile = () => {
     const transferPayload: StudentTransferInfo = {
       id: activeLearner.id,
       admNo: activeLearner.admNo,
+      admissionNo: (activeLearner as any).admissionNo ?? activeLearner.admNo,
+      admissionNumber: (activeLearner as any).admissionNumber ?? activeLearner.admNo,
+      admission_number: (activeLearner as any).admission_number ?? activeLearner.admNo,
       name: activeLearner.name,
-      assessment: activeLearner.admNo,
+      // ULI/UPI pre-fill only — never the admission number, and never used
+      // as the assessment number (that resolves via resolveLearnerAssessmentNo).
+      assessment: (activeLearner as any).uliNumber ?? (activeLearner as any).nemisUpi ?? (activeLearner as any).upi ?? '',
+      assessmentNumber: (activeLearner as any).assessmentNumber ?? '',
+      assessmentNo: (activeLearner as any).assessmentNo ?? '',
+      assessment_number: (activeLearner as any).assessment_number ?? '',
+      assessment_no: (activeLearner as any).assessment_no ?? '',
+      assessmentBirthCertNo: (activeLearner as any).assessmentBirthCertNo ?? '',
+      assessment_birth_cert_no: (activeLearner as any).assessment_birth_cert_no ?? '',
+      birthCertNo: (activeLearner as any).birthCertNo ?? '',
+      birth_cert_no: (activeLearner as any).birth_cert_no ?? '',
+      birthCertificateNo: (activeLearner as any).birthCertificateNo ?? (activeLearner as any).birth_certificate_no ?? '',
+      birth_certificate_no: (activeLearner as any).birth_certificate_no ?? '',
       grade: activeLearner.grade,
       stream: activeLearner.stream,
       gender: activeLearner.gender,
