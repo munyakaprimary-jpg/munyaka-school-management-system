@@ -103,6 +103,9 @@ import {
   MUNYAKA_ADMIN_PASSWORD,
   DEFAULT_ADMIN_PASSWORD,
   getActiveAdminPassword,
+  getActiveOwnerPassword,
+  getActiveJamlyanPassword,
+  isAdminCredentialsCustomized,
 } from '@/services/adminCredentials';
 import type { LoginFailure, LoginSuccess } from '@/services/mobileAuthService';
 import ForgotPasswordModal from '@/components/ForgotPasswordModal';
@@ -519,7 +522,7 @@ const Login: React.FC = () => {
       const config = ROLE_CONFIGS[selectedAdminRole];
   
       const officialPassword = getActiveAdminPassword();
-      const isCustomized = isAdminCredentialsCustomized();
+      const isCustomized = isAdminCredentialsCustomized() || hasCustomAdminPassword();
       
       let expectedPin = officialPassword;
       if (selectedAdminRole === 'owner') {
