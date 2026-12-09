@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
 import { showSuccess, showError } from "@/utils/toast";
 import { Database, Cloud, RefreshCw, CheckCircle2, ShieldCheck, Server, Table as TableIcon, Wallet } from 'lucide-react';
 import { db } from '@/config/firebase';
@@ -86,6 +88,7 @@ export default function FirestoreSyncTab() {
     if (!confirm("⚠️ Are you sure you want to delete ALL cloud records across ALL modules from Firestore? This will clear library, science lab, fees, students, staff, assessment marks, and all synced collections.")) return;
     setIsClearingAllCloudModules(true);
     setAllModulesStatusMessage('Clearing all cloud collections from Firestore...');
+    setSyncProgressState('clear', 0, 'Initializing...', 'Preparing to clear all cloud collections');
     try {
       const { collection, getDocs, deleteDoc, doc } = await import('firebase/firestore');
       const collectionsToClear = [
@@ -112,7 +115,9 @@ export default function FirestoreSyncTab() {
       ];
 
       let totalDeleted = 0;
-      for (const colName of collectionsToClear) {
+      const totalCollections = collectionsToClear.length;
+      for (let i = 0; i < collectionsToClear.length; i++) {
+        const colName = collectionsToClear[i];
         try {
           const snap = await getDocs(collection(db, colName));
           for (const d of snap.docs) {
@@ -128,8 +133,11 @@ export default function FirestoreSyncTab() {
             totalDeleted++;
           }
         } catch {}
+
+        setSyncProgressState('clear', Math.round(((i + 1) / totalCollections) * 100), colName, `Cleared ${colName} (${totalDeleted} records removed so far)`);
       }
 
+      setSyncProgressState('clear', 100, 'Complete', `Cleared ${totalDeleted} total cloud records`);
       showSuccess(`Successfully cleared ${totalDeleted} total cloud records across all modules!`);
       setAllModulesStatusMessage(`Successfully cleared ${totalDeleted} cloud records from Firestore.`);
       setLastSyncInfo(null);
@@ -140,6 +148,7 @@ export default function FirestoreSyncTab() {
       setAllModulesStatusMessage('Clear all modules failed: ' + (e.message || 'Unknown error'));
     } finally {
       setIsClearingAllCloudModules(false);
+      setSyncProgressState('clear', 0, '', '');
     }
   };
 
@@ -156,10 +165,15 @@ export default function FirestoreSyncTab() {
     ];
 
     let totalRecordsSynced = 0;
+    const totalModules = modules.length;
+
+    setSyncProgressState('sync', 0, 'Initializing...', 'Reading offline local storage modules...');
 
     try {
-      for (const mod of modules) {
+      for (let i = 0; i < modules.length; i++) {
+        const mod = modules[i];
         setAllModulesStatusMessage(`Pushing ${mod.collection.toUpperCase()} records to Firestore...`);
+        setSyncProgressState('sync', Math.round((i / totalModules) * 100), mod.collection, `Pushing ${mod.collection.toUpperCase()} records...`);
         const rawData = localStorage.getItem(mod.key);
 
         if (rawData) {
@@ -181,8 +195,11 @@ export default function FirestoreSyncTab() {
             await batch.commit();
           }
         }
+
+        setSyncProgressState('sync', Math.round(((i + 1) / totalModules) * 100), mod.collection, `${mod.collection.toUpperCase()} synced (${totalRecordsSynced} records total)`);
       }
 
+      setSyncProgressState('sync', 100, 'Complete', `Synced ${totalRecordsSynced} records across all modules`);
       setLastSyncInfo({
         count: totalRecordsSynced,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -196,6 +213,7 @@ export default function FirestoreSyncTab() {
       showError('Firestore universal batch sync failed');
     } finally {
       setIsSyncingAllModules(false);
+      setSyncProgressState('sync', 0, '', '');
     }
   };
 
@@ -1040,6 +1058,23 @@ export default function FirestoreSyncTab() {
 
   const [isSyncingAll, setIsSyncingAll] = useState(false);
   const [syncProgressText, setSyncProgressText] = useState('');
+
+  // Live progress state for the Universal Sync card (Sync All / Clear All)
+  const [syncProgress, setSyncProgress] = useState<{
+    mode: 'sync' | 'clear' | null;
+    percent: number;
+    currentModule: string;
+    detailText: string;
+  }>({ mode: null, percent: 0, currentModule: '', detailText: '' });
+
+  const setSyncProgressState = (mode: 'sync' | 'clear', percent: number, currentModule: string, detailText: string) => {
+    setSyncProgress({
+      mode,
+      percent: Math.min(100, Math.max(0, percent)),
+      currentModule,
+      detailText,
+    });
+  };
 
   const refreshAllCloudCounters = async () => {
     try {
@@ -3241,6 +3276,43 @@ export default function FirestoreSyncTab() {
             {allModulesStatusMessage && (
               <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-700">
                 {allModulesStatusMessage}
+              </div>
+            )}
+
+            {/* Live progress bar for Sync All / Clear All */}
+            {syncProgress.mode && (
+              <div className="mt-3 p-4 rounded-2xl border bg-white/80 backdrop-blur-sm">
+                <div className="flex items-center justify-between mb-2">
+                  <span className={`text-xs font-bold uppercase tracking-wider ${
+                    syncProgress.mode === 'sync' ? 'text-emerald-700' : 'text-rose-700'
+                  }`}>
+                    {syncProgress.mode === 'sync' ? '🔄 Syncing to Firestore' : '🗑️ Clearing Cloud Modules'}
+                  </span>
+                  <span className={`text-xs font-bold ${
+                    syncProgress.mode === 'sync' ? 'text-emerald-600' : 'text-rose-600'
+                  }`}>
+                    {syncProgress.percent}%
+                  </span>
+                </div>
+                <Progress
+                  value={syncProgress.percent}
+                  className={cn(
+                    "h-2",
+                    syncProgress.mode === 'sync'
+                      ? "bg-emerald-100 [&>div]:bg-emerald-600"
+                      : "bg-rose-100 [&>div]:bg-rose-600"
+                  )}
+                />
+                <div className="flex items-center justify-between mt-2 text-xs">
+                  <span className={`font-medium ${
+                    syncProgress.mode === 'sync' ? 'text-emerald-800' : 'text-rose-800'
+                  }`}>
+                    {syncProgress.currentModule}
+                  </span>
+                  <span className="text-slate-500">
+                    {syncProgress.detailText}
+                  </span>
+                </div>
               </div>
             )}
           </div>
