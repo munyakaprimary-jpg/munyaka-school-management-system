@@ -260,24 +260,106 @@ export default function FirestoreSyncTab() {
     }
   };
 
-  const handleClearCloudCollection = async (collectionName: string, displayName: string, count: number, resetListFn?: () => void, resetCountFn?: (n: number) => void) => {
-    if (!confirm(`Are you sure you want to delete all ${count} cloud ${displayName} records from Firestore?`)) return;
+  // Per-module clearing state: only the module currently being cleared shows a busy indicator.
+  const [clearingModule, setClearingModule] = useState<string | null>(null);
+
+  /**
+   * Safely clears a single module's Firestore collection using chunked writeBatch
+   * deletes (400 docs per batch, safely under Firestore's 500-write limit).
+   * Supports top-level collections and school-scoped subcollections
+   * (e.g. "schools/munyaka-primary-js/marks"). Local workstation data is never touched.
+   */
+  const handleClearCloudCollection = async (
+    collectionName: string,
+    displayName: string,
+    count: number,
+    resetListFn?: () => void,
+    resetCountFn?: (n: number) => void,
+    moduleKey?: string,
+    extraCollectionName?: string
+  ) => {
+    const key = moduleKey || collectionName;
+    if (clearingModule) return;
+    if (!confirm(`⚠️ Are you sure you want to delete all ${count} cloud ${displayName} document(s) from the '${collectionName}' Firestore collection?\n\nThis only clears the cloud copy for ${displayName}. Local workstation data will NOT be deleted.`)) return;
+    setClearingModule(key);
     try {
-      const { collection, getDocs, deleteDoc, doc } = await import('firebase/firestore');
-      const snap = await getDocs(collection(db, collectionName));
-      let deleted = 0;
-      for (const d of snap.docs) {
-        await deleteDoc(doc(db, collectionName, d.id));
-        deleted++;
+      const { collection, getDocs, writeBatch } = await import('firebase/firestore');
+      const deleteAllInCollection = async (path: string): Promise<number> => {
+        const segments = path.split('/');
+        const colRef = segments.length > 1
+          ? collection(db, ...(segments as [string, ...string[]]))
+          : collection(db, path);
+        const snap = await getDocs(colRef);
+        const docs = snap.docs;
+        const BATCH_SIZE = 400;
+        for (let i = 0; i < docs.length; i += BATCH_SIZE) {
+          const batch = writeBatch(db);
+          docs.slice(i, i + BATCH_SIZE).forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+        }
+        return docs.length;
+      };
+      let deleted = await deleteAllInCollection(collectionName);
+      if (extraCollectionName) {
+        try {
+          deleted += await deleteAllInCollection(extraCollectionName);
+        } catch {}
       }
       showSuccess(`Successfully cleared ${deleted} ${displayName} record(s) from Firestore.`);
+      // Instant badge/preview reset — no need to wait for a full re-fetch.
       if (resetListFn) resetListFn();
       if (resetCountFn) resetCountFn(0);
       handleTestCloudTables();
     } catch (e: any) {
       console.error(`Error clearing cloud ${displayName}:`, e);
       showError(`Failed to clear cloud ${displayName}: ` + e.message);
+    } finally {
+      setClearingModule(null);
     }
+  };
+
+  /**
+   * Standard "Clear Cloud [Module]" button shown beside each module's sync button.
+   * Disabled automatically when the module's cloud record count is 0, and shows a
+   * busy spinner only while that specific module is being cleared.
+   */
+  const ClearCloudButton = ({
+    moduleKey,
+    label,
+    collectionName,
+    displayName,
+    count,
+    onResetList,
+    onResetCount,
+    className,
+    extraCollectionName,
+  }: {
+    moduleKey: string;
+    label: string;
+    collectionName: string;
+    displayName: string;
+    count: number;
+    onResetList?: () => void;
+    onResetCount?: (n: number) => void;
+    className?: string;
+    extraCollectionName?: string;
+  }) => {
+    const isClearing = clearingModule === moduleKey;
+    return (
+      <Button
+        type="button"
+        variant="destructive"
+        onClick={() => handleClearCloudCollection(collectionName, displayName, count, onResetList, onResetCount, moduleKey, extraCollectionName)}
+        disabled={count === 0 || isClearing || clearingModule !== null}
+        className={cn(
+          "py-3 px-6 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2",
+          className
+        )}
+      >
+        {isClearing ? <RefreshCw className="w-5 h-5 animate-spin" /> : <span aria-hidden="true">🗑️</span>}
+        {isClearing ? `Clearing ${displayName}...` : label}
+      </Button>
+    );
   };
 
   const [isSyncingGrades, setIsSyncingGrades] = useState(false);
@@ -3622,6 +3704,16 @@ export default function FirestoreSyncTab() {
                 {isSyncingFees && <RefreshCw className="w-5 h-5 animate-spin"/>}
                 {isSyncingFees ? 'Syncing Fees...' : 'Sync Fees &amp; Finance to Cloud'}
               </Button>
+              <ClearCloudButton
+                moduleKey="fees"
+                label="Clear Cloud Fees"
+                collectionName="fees"
+                displayName="Fees"
+                count={cloudFeesCount}
+                onResetList={() => setCloudFeesList([])}
+                onResetCount={setCloudFeesCount}
+                className="w-full sm:w-auto"
+              />
             </div>
 
             {cloudFeesList.length > 0 && (
@@ -3630,11 +3722,12 @@ export default function FirestoreSyncTab() {
                   <span>Synced Fees &amp; Finance Preview ({cloudFeesList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={() => handleClearCloudCollection('fees', 'Fees', cloudFeesCount, () => setCloudFeesList([]), setCloudFeesCount)}
-                      disabled={cloudFeesCount === 0}
+                      onClick={() => handleClearCloudCollection('fees', 'Fees', cloudFeesCount, () => setCloudFeesList([]), setCloudFeesCount, 'fees')}
+                      disabled={cloudFeesCount === 0 || clearingModule !== null}
                       className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
                     >
-                      Clear Cloud Fees
+                      {clearingModule === 'fees' ? <RefreshCw size={12} className="animate-spin" /> : null}
+                      {clearingModule === 'fees' ? 'Clearing...' : 'Clear Cloud Fees'}
                     </button>
                     <button
                       onClick={handleTestCloudTables}
@@ -3701,14 +3794,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync daily roll call check-ins and attendance records to Firebase Firestore.
             </p>
-            <button
-              onClick={handleSyncAttendance}
-              disabled={isSyncingAttendance}
-              className="w-full py-3 px-4 bg-primary text-primary-foreground rounded-lg font-medium hover:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingAttendance && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingAttendance ? 'Syncing Attendance...' : 'Sync Attendance Records to Cloud'}
-            </button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <button
+                onClick={handleSyncAttendance}
+                disabled={isSyncingAttendance}
+                className="w-full sm:flex-1 py-3 px-4 bg-primary text-primary-foreground rounded-lg font-medium hover:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingAttendance && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingAttendance ? 'Syncing Attendance...' : 'Sync Attendance Records to Cloud'}
+              </button>
+              <ClearCloudButton
+                moduleKey="attendance"
+                label="Clear Cloud Attendance"
+                collectionName="attendance_records"
+                displayName="Attendance"
+                count={cloudAttendanceCount}
+                onResetList={() => setCloudAttendanceList([])}
+                onResetCount={setCloudAttendanceCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudAttendanceList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -3769,14 +3874,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync exams created in the Exam Creator module to the 'exam_creator_records' Firestore collection.
             </p>
-            <Button
-              onClick={syncExamsToCloud}
-              disabled={isSyncingExams}
-              className="w-full py-3 px-4 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingExams && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingExams ? 'Syncing Exam Records...' : 'Sync Exam Creator Records'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={syncExamsToCloud}
+                disabled={isSyncingExams}
+                className="w-full sm:flex-1 py-3 px-4 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingExams && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingExams ? 'Syncing Exam Records...' : 'Sync Exam Creator Records'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="exams"
+                label="Clear Cloud Exam Creator"
+                collectionName="exam_creator_records"
+                displayName="Exam Creator"
+                count={cloudExamsCount}
+                onResetList={() => setCloudExamsList([])}
+                onResetCount={setCloudExamsCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudExamsList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -3833,14 +3950,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync our 11 main grade levels (PP1 through Grade 9) to the 'grades' collection in Firebase Firestore.
             </p>
-            <Button
-              onClick={handleSyncGrades}
-              disabled={isSyncingGrades}
-              className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingGrades && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingGrades ? 'Syncing Grades...' : 'Sync 11 Grades to Firestore'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={handleSyncGrades}
+                disabled={isSyncingGrades}
+                className="w-full sm:flex-1 py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingGrades && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingGrades ? 'Syncing Grades...' : 'Sync 11 Grades to Firestore'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="grades"
+                label="Clear Cloud Grades"
+                collectionName="grades"
+                displayName="Grades"
+                count={cloudGradesCount}
+                onResetList={() => setCloudGradesList([])}
+                onResetCount={setCloudGradesCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudGradesList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -3892,14 +4021,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync local grades, streams, and class structures to Firebase Firestore.
             </p>
-            <Button
-              onClick={handleSyncStreams}
-              disabled={isSyncingStreams}
-              className="w-full py-3 px-4 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingStreams && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingStreams ? 'Syncing Streams...' : 'Sync Streams & Classes to Cloud'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={handleSyncStreams}
+                disabled={isSyncingStreams}
+                className="w-full sm:flex-1 py-3 px-4 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingStreams && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingStreams ? 'Syncing Streams...' : 'Sync Streams & Classes to Cloud'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="streams"
+                label="Clear Cloud Streams"
+                collectionName="streams"
+                displayName="Streams"
+                count={cloudStreamsCount}
+                onResetList={() => setCloudStreamsList([])}
+                onResetCount={setCloudStreamsCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudStreamsList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -3951,14 +4092,27 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync local CBC assessment scores to Firebase Firestore.
             </p>
-            <Button
-              onClick={handleSyncAssessmentMarks}
-              disabled={isSyncingAssessments}
-              className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingAssessments && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingAssessments ? 'Syncing Assessment Marks...' : 'Sync Assessment Marks to Cloud'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={handleSyncAssessmentMarks}
+                disabled={isSyncingAssessments}
+                className="w-full sm:flex-1 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingAssessments && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingAssessments ? 'Syncing Assessment Marks...' : 'Sync Assessment Marks to Cloud'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="assessmentMarks"
+                label="Clear Cloud Assessment Marks"
+                collectionName="schools/munyaka-primary-js/marks"
+                displayName="Assessment Marks"
+                count={cloudAssessmentCount}
+                onResetList={() => { setCloudAssessmentMarks([]); setCloudMarksList([]); setCloudMarksCount(0); setMarksCount(0); }}
+                onResetCount={setCloudAssessmentCount}
+                className="w-full sm:w-auto"
+                extraCollectionName="marks"
+              />
+            </div>
 
             {cloudAssessmentMarks.length > 0 && (() => {
               // Build a lookup map from learners list: normalized adm -> learner name
@@ -4229,14 +4383,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync book inventories, borrowing logs, and digital learning resources to Firebase Firestore.
             </p>
-            <Button
-              onClick={handleSyncLibraryToCloud}
-              disabled={isSyncingLibrary}
-              className="w-full py-3 px-4 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingLibrary && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingLibrary ? 'Syncing Library Records...' : 'Sync Library Records to Cloud'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={handleSyncLibraryToCloud}
+                disabled={isSyncingLibrary}
+                className="w-full sm:flex-1 py-3 px-4 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingLibrary && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingLibrary ? 'Syncing Library Records...' : 'Sync Library Records to Cloud'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="library"
+                label="Clear Cloud Library"
+                collectionName="library_records"
+                displayName="Library"
+                count={cloudLibraryCount}
+                onResetList={() => setCloudLibraryList([])}
+                onResetCount={setCloudLibraryCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudLibraryList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -4244,11 +4410,12 @@ export default function FirestoreSyncTab() {
                   <span>Synced Library &amp; E-Resources Preview ({validCloudLibraryList.length} books / {cloudLibraryList.length} total records)</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={() => handleClearCloudCollection('library_records', 'Library', cloudLibraryCount, () => setCloudLibraryList([]), setCloudLibraryCount)}
-                      disabled={cloudLibraryCount === 0}
+                      onClick={() => handleClearCloudCollection('library_records', 'Library', cloudLibraryCount, () => setCloudLibraryList([]), setCloudLibraryCount, 'library')}
+                      disabled={cloudLibraryCount === 0 || clearingModule !== null}
                       className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
                     >
-                      Clear Cloud Library
+                      {clearingModule === 'library' ? <RefreshCw size={12} className="animate-spin" /> : null}
+                      {clearingModule === 'library' ? 'Clearing...' : 'Clear Cloud Library'}
                     </button>
                     <button
                       onClick={handleTestCloudTables}
@@ -4307,14 +4474,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync teaching and non-teaching staff records to the 'staff' Firestore collection.
             </p>
-            <Button
-              onClick={syncStaffToCloud}
-              disabled={isSyncingStaff}
-              className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingStaff && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingStaff ? 'Syncing Staff Registry...' : 'Sync Staff Registry'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={syncStaffToCloud}
+                disabled={isSyncingStaff}
+                className="w-full sm:flex-1 py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingStaff && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingStaff ? 'Syncing Staff Registry...' : 'Sync Staff Registry'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="staff"
+                label="Clear Cloud Staff"
+                collectionName="staff"
+                displayName="Staff Registry"
+                count={cloudStaffCount}
+                onResetList={() => setCloudStaffList([])}
+                onResetCount={setCloudStaffCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudStaffList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -4322,11 +4501,12 @@ export default function FirestoreSyncTab() {
                   <span>Synced Staff Registry Preview ({cloudStaffList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={() => handleClearCloudCollection('staff', 'Staff Registry', cloudStaffCount, () => setCloudStaffList([]), setCloudStaffCount)}
-                      disabled={cloudStaffCount === 0}
+                      onClick={() => handleClearCloudCollection('staff', 'Staff Registry', cloudStaffCount, () => setCloudStaffList([]), setCloudStaffCount, 'staff')}
+                      disabled={cloudStaffCount === 0 || clearingModule !== null}
                       className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
                     >
-                      Clear Cloud Staff
+                      {clearingModule === 'staff' ? <RefreshCw size={12} className="animate-spin" /> : null}
+                      {clearingModule === 'staff' ? 'Clearing...' : 'Clear Cloud Staff'}
                     </button>
                     <button
                       onClick={handleTestCloudTables}
@@ -4377,14 +4557,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync generated termly report card data, overall grade averages, and teacher comments to the 'report_cards' Firestore collection.
             </p>
-            <Button
-              onClick={syncReportCardsToCloud}
-              disabled={isSyncingReportCards}
-              className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingReportCards && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingReportCards ? 'Syncing Report Cards...' : 'Sync Report Cards'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={syncReportCardsToCloud}
+                disabled={isSyncingReportCards}
+                className="w-full sm:flex-1 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingReportCards && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingReportCards ? 'Syncing Report Cards...' : 'Sync Report Cards'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="reportCards"
+                label="Clear Cloud Report Cards"
+                collectionName="report_cards"
+                displayName="Report Cards"
+                count={cloudReportCardsCount}
+                onResetList={() => setCloudReportCardsList([])}
+                onResetCount={setCloudReportCardsCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudReportCardsList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -4392,11 +4584,12 @@ export default function FirestoreSyncTab() {
                   <span>Synced Report Cards Preview ({cloudReportCardsList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={() => handleClearCloudCollection('report_cards', 'Report Cards', cloudReportCardsCount, () => setCloudReportCardsList([]), setCloudReportCardsCount)}
-                      disabled={cloudReportCardsCount === 0}
+                      onClick={() => handleClearCloudCollection('report_cards', 'Report Cards', cloudReportCardsCount, () => setCloudReportCardsList([]), setCloudReportCardsCount, 'reportCards')}
+                      disabled={cloudReportCardsCount === 0 || clearingModule !== null}
                       className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
                     >
-                      Clear Cloud Report Cards
+                      {clearingModule === 'reportCards' ? <RefreshCw size={12} className="animate-spin" /> : null}
+                      {clearingModule === 'reportCards' ? 'Clearing...' : 'Clear Cloud Report Cards'}
                     </button>
                     <button
                       onClick={handleTestCloudTables}
@@ -4453,14 +4646,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync school events, term opening/closing dates, staff briefings, and official noticeboard entries to the 'events_notices' Firestore collection.
             </p>
-            <Button
-              onClick={handleSyncEventsNotices}
-              disabled={isSyncingEventsNotices}
-              className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingEventsNotices && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingEventsNotices ? 'Syncing Events & Notices...' : 'Sync Events & Notices'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={handleSyncEventsNotices}
+                disabled={isSyncingEventsNotices}
+                className="w-full sm:flex-1 py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingEventsNotices && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingEventsNotices ? 'Syncing Events & Notices...' : 'Sync Events & Notices'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="eventsNotices"
+                label="Clear Cloud Events & Notices"
+                collectionName="events_notices"
+                displayName="Events & Notices"
+                count={cloudEventsNoticesCount}
+                onResetList={() => setCloudEventsNoticesList([])}
+                onResetCount={setCloudEventsNoticesCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudEventsNoticesList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -4468,11 +4673,12 @@ export default function FirestoreSyncTab() {
                   <span>Synced Events &amp; Notices Preview ({cloudEventsNoticesList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={() => handleClearCloudCollection('events_notices', 'Events & Notices', cloudEventsNoticesCount, () => setCloudEventsNoticesList([]), setCloudEventsNoticesCount)}
-                      disabled={cloudEventsNoticesCount === 0}
+                      onClick={() => handleClearCloudCollection('events_notices', 'Events & Notices', cloudEventsNoticesCount, () => setCloudEventsNoticesList([]), setCloudEventsNoticesCount, 'eventsNotices')}
+                      disabled={cloudEventsNoticesCount === 0 || clearingModule !== null}
                       className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
                     >
-                      Clear Cloud Events & Notices
+                      {clearingModule === 'eventsNotices' ? <RefreshCw size={12} className="animate-spin" /> : null}
+                      {clearingModule === 'eventsNotices' ? 'Clearing...' : 'Clear Cloud Events & Notices'}
                     </button>
                     <button
                       onClick={handleTestCloudTables}
@@ -4533,14 +4739,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync per-grade timetable schedules (time slots and entries) to the 'timetables' Firestore collection.
             </p>
-            <Button
-              onClick={handleSyncTimetables}
-              disabled={isSyncingTimetables}
-              className="w-full py-3 px-4 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingTimetables && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingTimetables ? 'Syncing Timetables...' : 'Sync Timetables to Cloud'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={handleSyncTimetables}
+                disabled={isSyncingTimetables}
+                className="w-full sm:flex-1 py-3 px-4 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingTimetables && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingTimetables ? 'Syncing Timetables...' : 'Sync Timetables to Cloud'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="timetables"
+                label="Clear Cloud Timetable"
+                collectionName="timetables"
+                displayName="Timetable"
+                count={cloudTimetablesCount}
+                onResetList={() => setCloudTimetablesList([])}
+                onResetCount={setCloudTimetablesCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudTimetablesList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -4596,14 +4814,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync school exam types, weighting rules, total mark baselines, and assessment categories to the 'exam_types' Firestore collection.
             </p>
-            <Button
-              onClick={syncExamTypesToCloud}
-              disabled={isSyncingExamTypes}
-              className="w-full py-3 px-4 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingExamTypes && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingExamTypes ? 'Syncing Exam Types...' : 'Sync Exam Types'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={syncExamTypesToCloud}
+                disabled={isSyncingExamTypes}
+                className="w-full sm:flex-1 py-3 px-4 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingExamTypes && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingExamTypes ? 'Syncing Exam Types...' : 'Sync Exam Types'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="examTypes"
+                label="Clear Cloud Exam Types"
+                collectionName="exam_types"
+                displayName="Exam Types"
+                count={cloudExamTypesCount}
+                onResetList={() => setCloudExamTypesList([])}
+                onResetCount={setCloudExamTypesCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudExamTypesList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -4611,11 +4841,12 @@ export default function FirestoreSyncTab() {
                   <span>Synced Exam Types Preview ({cloudExamTypesList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={() => handleClearCloudCollection('exam_types', 'Exam Types', cloudExamTypesCount, () => setCloudExamTypesList([]), setCloudExamTypesCount)}
-                      disabled={cloudExamTypesCount === 0}
+                      onClick={() => handleClearCloudCollection('exam_types', 'Exam Types', cloudExamTypesCount, () => setCloudExamTypesList([]), setCloudExamTypesCount, 'examTypes')}
+                      disabled={cloudExamTypesCount === 0 || clearingModule !== null}
                       className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
                     >
-                      Clear Cloud Exam Types
+                      {clearingModule === 'examTypes' ? <RefreshCw size={12} className="animate-spin" /> : null}
+                      {clearingModule === 'examTypes' ? 'Clearing...' : 'Clear Cloud Exam Types'}
                     </button>
                     <button
                       onClick={handleTestCloudTables}
@@ -4674,14 +4905,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync broad messages, general circulars, parent SMS broadcast logs, and staff announcements to the 'communications' Firestore collection.
             </p>
-            <Button
-              onClick={syncCommunicationToCloud}
-              disabled={isSyncingCommunication}
-              className="w-full py-3 px-4 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingCommunication && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingCommunication ? 'Syncing Communication Records...' : 'Sync Communication Records'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={syncCommunicationToCloud}
+                disabled={isSyncingCommunication}
+                className="w-full sm:flex-1 py-3 px-4 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingCommunication && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingCommunication ? 'Syncing Communication Records...' : 'Sync Communication Records'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="communications"
+                label="Clear Cloud Communications"
+                collectionName="communications"
+                displayName="Communications"
+                count={cloudCommunicationCount}
+                onResetList={() => setCloudCommunicationList([])}
+                onResetCount={setCloudCommunicationCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudCommunicationList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -4689,11 +4932,12 @@ export default function FirestoreSyncTab() {
                   <span>Synced Communication Preview ({cloudCommunicationList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={() => handleClearCloudCollection('communications', 'Communications', cloudCommunicationCount, () => setCloudCommunicationList([]), setCloudCommunicationCount)}
-                      disabled={cloudCommunicationCount === 0}
+                      onClick={() => handleClearCloudCollection('communications', 'Communications', cloudCommunicationCount, () => setCloudCommunicationList([]), setCloudCommunicationCount, 'communications')}
+                      disabled={cloudCommunicationCount === 0 || clearingModule !== null}
                       className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1 rounded font-medium flex items-center gap-1 shadow-sm"
                     >
-                      Clear Cloud Communications
+                      {clearingModule === 'communications' ? <RefreshCw size={12} className="animate-spin" /> : null}
+                      {clearingModule === 'communications' ? 'Clearing...' : 'Clear Cloud Communications'}
                     </button>
                     <button
                       onClick={handleTestCloudTables}
@@ -4751,14 +4995,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync CBC learning areas, subject definitions, grade-level allocations, sub-strand competencies, and assessment rubrics to the 'learning_areas' Firestore collection.
             </p>
-            <Button
-              onClick={syncLearningAreasToCloud}
-              disabled={isSyncingLearningAreas}
-              className="w-full py-3 px-4 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingLearningAreas && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingLearningAreas ? 'Syncing Learning Areas...' : 'Sync Learning Areas'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={syncLearningAreasToCloud}
+                disabled={isSyncingLearningAreas}
+                className="w-full sm:flex-1 py-3 px-4 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingLearningAreas && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingLearningAreas ? 'Syncing Learning Areas...' : 'Sync Learning Areas'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="learningAreas"
+                label="Clear Cloud Learning Areas"
+                collectionName="learning_areas"
+                displayName="Learning Areas"
+                count={cloudLearningAreasCount}
+                onResetList={() => setCloudLearningAreasList([])}
+                onResetCount={setCloudLearningAreasCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudLearningAreasList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -4817,14 +5073,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync tool inventories, stationery, consumables, equipment, and stock logs to the 'store_records' Firestore collection.
             </p>
-            <Button
-              onClick={syncStoreToCloud}
-              disabled={isSyncingStore}
-              className="w-full py-3 px-4 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingStore && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingStore ? 'Syncing Store & Inventory Records...' : 'Sync Store & Inventory Records'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={syncStoreToCloud}
+                disabled={isSyncingStore}
+                className="w-full sm:flex-1 py-3 px-4 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingStore && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingStore ? 'Syncing Store & Inventory Records...' : 'Sync Store & Inventory Records'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="store"
+                label="Clear Cloud Store"
+                collectionName="store_records"
+                displayName="Store & Inventory"
+                count={cloudStoreCount}
+                onResetList={() => setCloudStoreList([])}
+                onResetCount={setCloudStoreCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudStoreList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -4882,14 +5150,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync computers, servers, networking gear, and lab inventory to the 'ict_lab_records' Firestore collection.
             </p>
-            <Button
-              onClick={syncIctLabToCloud}
-              disabled={isSyncingIctLab}
-              className="w-full py-3 px-4 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingIctLab && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingIctLab ? 'Syncing ICT Lab Records...' : 'Sync ICT Lab Records'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={syncIctLabToCloud}
+                disabled={isSyncingIctLab}
+                className="w-full sm:flex-1 py-3 px-4 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingIctLab && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingIctLab ? 'Syncing ICT Lab Records...' : 'Sync ICT Lab Records'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="ictLab"
+                label="Clear Cloud ICT Lab"
+                collectionName="ict_lab_records"
+                displayName="ICT Lab"
+                count={cloudIctLabCount}
+                onResetList={() => setCloudIctLabList([])}
+                onResetCount={setCloudIctLabCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudIctLabList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -4945,14 +5225,26 @@ export default function FirestoreSyncTab() {
                       <p className="text-sm text-muted-foreground mb-4">
                         Sync user accounts, authentication profiles, and access credentials to the 'users' Firestore collection.
                       </p>
-                      <Button
-                        onClick={handleSyncUsers}
-                        disabled={isSyncingUsers}
-                        className="w-full py-3 px-4 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-                      >
-                        {isSyncingUsers && <RefreshCw className="w-5 h-5 animate-spin"/>}
-                        {isSyncingUsers ? 'Syncing User Management...' : 'Sync User Management / Auth'}
-                      </Button>
+                      <div className="flex flex-col sm:flex-row items-center gap-3">
+                        <Button
+                          onClick={handleSyncUsers}
+                          disabled={isSyncingUsers}
+                          className="w-full sm:flex-1 py-3 px-4 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+                        >
+                          {isSyncingUsers && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                          {isSyncingUsers ? 'Syncing User Management...' : 'Sync User Management / Auth'}
+                        </Button>
+                        <ClearCloudButton
+                          moduleKey="users"
+                          label="Clear Cloud Users"
+                          collectionName="users"
+                          displayName="Users"
+                          count={cloudUsersCount}
+                          onResetList={() => setCloudUsersList([])}
+                          onResetCount={setCloudUsersCount}
+                          className="w-full sm:w-auto"
+                        />
+                      </div>
           
                       {cloudUsersList.length > 0 && (
                         <div className="mt-6 border-t border-border pt-4">
@@ -5010,14 +5302,26 @@ export default function FirestoreSyncTab() {
             <p className="text-sm text-muted-foreground mb-4">
               Sync educational games, quizzes, and learner play logs to the 'games_hub' Firestore collection.
             </p>
-            <Button
-              onClick={handleSyncGamesHub}
-              disabled={isSyncingGames}
-              className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isSyncingGames && <RefreshCw className="w-5 h-5 animate-spin"/>}
-              {isSyncingGames ? 'Syncing Games Hub...' : 'Sync Games Hub to Cloud'}
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center gap-3">
+              <Button
+                onClick={handleSyncGamesHub}
+                disabled={isSyncingGames}
+                className="w-full sm:flex-1 py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isSyncingGames && <RefreshCw className="w-5 h-5 animate-spin"/>}
+                {isSyncingGames ? 'Syncing Games Hub...' : 'Sync Games Hub to Cloud'}
+              </Button>
+              <ClearCloudButton
+                moduleKey="games"
+                label="Clear Cloud Games Hub"
+                collectionName="games_hub"
+                displayName="Games Hub"
+                count={cloudGamesCount}
+                onResetList={() => setCloudGamesList([])}
+                onResetCount={setCloudGamesCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
 
             {cloudGamesList.length > 0 && (
               <div className="mt-6 border-t border-border pt-4">
@@ -5073,11 +5377,12 @@ export default function FirestoreSyncTab() {
               </div>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => handleClearCloudCollection('learners', 'Learners', cloudLearnersList.length, () => setCloudLearnersList([]), setCloudLearnersCount)}
-                  disabled={cloudLearnersList.length === 0}
+                  onClick={() => handleClearCloudCollection('learners', 'Learners', cloudLearnersList.length, () => setCloudLearnersList([]), setCloudLearnersCount, 'learners')}
+                  disabled={cloudLearnersList.length === 0 || clearingModule !== null}
                   className="text-xs bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white px-2.5 py-1.5 rounded-md font-medium flex items-center gap-1 shadow-sm transition-colors"
                 >
-                  Clear Cloud Learners
+                  {clearingModule === 'learners' ? <RefreshCw size={12} className="animate-spin" /> : null}
+                  {clearingModule === 'learners' ? 'Clearing...' : 'Clear Cloud Learners'}
                 </button>
                 <Button
                   variant="outline"
@@ -5167,6 +5472,16 @@ export default function FirestoreSyncTab() {
                   </>
                 )}
               </Button>
+              <ClearCloudButton
+                moduleKey="learners"
+                label="Clear Cloud Learners"
+                collectionName="learners"
+                displayName="Learners"
+                count={cloudLearnersCount}
+                onResetList={() => setCloudLearnersList([])}
+                onResetCount={setCloudLearnersCount}
+                className="w-full sm:w-auto rounded-xl font-bold px-6 py-2.5 shadow-md"
+              />
             </div>
           </div>
         </CardContent>
