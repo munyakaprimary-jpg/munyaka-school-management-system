@@ -390,8 +390,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       return true;
     }
 
-    // 2. Owner/Admin login via staff records
-    const isOwnerOrAdminLogin = cleanInput.includes('munyakaprimary') || cleanInput === 'admin' || cleanInput === 'owner';
+    // 2. Owner/Admin login via staff records / fallback
+    const isOwnerOrAdminLogin = cleanInput.includes('munyakaprimary') || cleanInput === 'admin' || cleanInput === 'owner' || cleanInput === 'sysadmin@munyaka.sc.ke';
     
     const activeAdminPin = getActiveAdminPassword();
     const legacyOwnerPass = localStorage.getItem('munyaka_owner_pass');
@@ -400,10 +400,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       const isValidOwnerPass =
         cleanPass === activeAdminPin ||
         cleanPass === DEFAULT_ADMIN_PASSWORD ||
-        cleanPass === 'jemo69' ||
-        (legacyOwnerPass && cleanPass === legacyOwnerPass) ||
+        cleanPass === 'munyaka2026' ||
+        cleanPass === 'admin2026' ||
         cleanPass === 'ownerpass2026' ||
-        cleanPass === 'munyaka2026';
+        cleanPass === 'jemo69' ||
+        (legacyOwnerPass && cleanPass === legacyOwnerPass);
 
       if (isValidOwnerPass) {
         let users: Record<string, StoredUser> = {};
@@ -412,13 +413,17 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           users = usersJson ? JSON.parse(usersJson) : {};
         } catch {}
 
-        let adminUser = Object.values(users).find(u => String(u.role || '').toLowerCase() === 'admin' || String(u.email || '').toLowerCase().includes('munyakaprimary'));
+        let adminUser = Object.values(users).find(u =>
+          String(u.role || '').toLowerCase() === 'admin' ||
+          String(u.email || '').toLowerCase().includes('munyakaprimary') ||
+          String(u.email || '').toLowerCase().includes('sysadmin')
+        );
         
         if (!adminUser) {
           adminUser = {
             id: 'usr-admin-owner',
-            name: 'School Owner',
-            email: 'jamesndiki@gmail.com',
+            name: cleanInput === 'sysadmin@munyaka.sc.ke' ? 'School Administrator' : 'School Owner',
+            email: cleanInput === 'sysadmin@munyaka.sc.ke' ? 'sysadmin@munyaka.sc.ke' : 'jamesndiki@gmail.com',
             phone: '+254 700 000 000',
             role: 'admin',
             isActive: true,
@@ -435,7 +440,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           email: adminUser.email,
           phone: adminUser.phone,
           role: adminUser.role,
-          avatar: adminUser.avatar || 'SO'
+          avatar: adminUser.avatar || 'SA'
         };
 
         localStorage.setItem('munyaka_session', JSON.stringify(userData));
