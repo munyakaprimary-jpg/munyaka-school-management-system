@@ -38,20 +38,12 @@ export const isAdminCredentialsCustomized = (): boolean => {
 export const getActiveAdminPassword = (): string => {
   try {
     if (isAdminCredentialsCustomized()) {
-      // Only the explicitly saved admin credential counts. Fall back to the
-      // owner credential only when no admin credential was ever saved, so a
-      // single unified password still works for both roles.
+      // Return the explicitly saved admin password; if blank, fall back to owner password
       const primary = readTrimmed(MUNYAKA_ADMIN_PASSWORD) || readTrimmed(ADMIN_PIN_KEY);
       if (primary) return primary;
       return readTrimmed(MUNYAKA_OWNER_PASSWORD) || readTrimmed(OWNER_PIN_KEY);
     }
-
-    const stored =
-      readTrimmed(MUNYAKA_ADMIN_PASSWORD) ||
-      readTrimmed(ADMIN_PIN_KEY) ||
-      readTrimmed(OWNER_PIN_KEY) ||
-      readTrimmed(MUNYAKA_OWNER_PASSWORD);
-    return stored || DEFAULT_ADMIN_PASSWORD;
+    return DEFAULT_ADMIN_PASSWORD;
   } catch {
     return DEFAULT_ADMIN_PASSWORD;
   }
@@ -64,13 +56,7 @@ export const getActiveOwnerPassword = (): string => {
       if (primary) return primary;
       return readTrimmed(MUNYAKA_ADMIN_PASSWORD) || readTrimmed(ADMIN_PIN_KEY);
     }
-
-    const stored =
-      readTrimmed(MUNYAKA_OWNER_PASSWORD) ||
-      readTrimmed(OWNER_PIN_KEY) ||
-      readTrimmed(MUNYAKA_ADMIN_PASSWORD) ||
-      readTrimmed(ADMIN_PIN_KEY);
-    return stored || DEFAULT_ADMIN_PASSWORD;
+    return DEFAULT_ADMIN_PASSWORD;
   } catch {
     return DEFAULT_ADMIN_PASSWORD;
   }
@@ -138,9 +124,23 @@ export const saveAdminPassword = (newPass: string) => {
   try {
     localStorage.setItem(MUNYAKA_ADMIN_PASSWORD, trimmed);
     localStorage.setItem(ADMIN_PIN_KEY, trimmed);
+    localStorage.setItem(MUNYAKA_OWNER_PASSWORD, trimmed);
+    localStorage.setItem(OWNER_PIN_KEY, trimmed);
     localStorage.setItem(ADMIN_CREDENTIALS_CUSTOMIZED_FLAG, 'true');
+
+    // Also update legacy/secondary keys so no outdated copy holds 'munyaka' or any old value
+    localStorage.setItem('admin_password', trimmed);
+    localStorage.setItem('munyaka_admin_password', trimmed);
+    localStorage.setItem('admin_pin', trimmed);
+    localStorage.setItem('munyaka_admin_pin', trimmed);
+    localStorage.setItem('owner_password', trimmed);
+    localStorage.setItem('munyaka_owner_password', trimmed);
+    localStorage.setItem('owner_pin', trimmed);
+    localStorage.setItem('munyaka_owner_pin', trimmed);
+
     syncDeletePasswordBlobs(trimmed);
     syncStoredUserPasswords('admin', trimmed);
+    syncStoredUserPasswords('owner', trimmed);
     window.dispatchEvent(new Event('munyaka:admin-credentials-updated'));
   } catch (err) {
     console.error('Failed to save admin password:', err);
@@ -151,9 +151,23 @@ export const saveOwnerPassword = (newPass: string) => {
   const trimmed = String(newPass || '').trim();
   if (!trimmed) return;
   try {
+    localStorage.setItem(MUNYAKA_ADMIN_PASSWORD, trimmed);
+    localStorage.setItem(ADMIN_PIN_KEY, trimmed);
     localStorage.setItem(MUNYAKA_OWNER_PASSWORD, trimmed);
     localStorage.setItem(OWNER_PIN_KEY, trimmed);
     localStorage.setItem(ADMIN_CREDENTIALS_CUSTOMIZED_FLAG, 'true');
+
+    localStorage.setItem('admin_password', trimmed);
+    localStorage.setItem('munyaka_admin_password', trimmed);
+    localStorage.setItem('admin_pin', trimmed);
+    localStorage.setItem('munyaka_admin_pin', trimmed);
+    localStorage.setItem('owner_password', trimmed);
+    localStorage.setItem('munyaka_owner_password', trimmed);
+    localStorage.setItem('owner_pin', trimmed);
+    localStorage.setItem('munyaka_owner_pin', trimmed);
+
+    syncDeletePasswordBlobs(trimmed);
+    syncStoredUserPasswords('admin', trimmed);
     syncStoredUserPasswords('owner', trimmed);
     window.dispatchEvent(new Event('munyaka:admin-credentials-updated'));
   } catch (err) {

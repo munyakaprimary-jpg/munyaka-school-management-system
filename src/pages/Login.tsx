@@ -519,16 +519,25 @@ const Login: React.FC = () => {
       const config = ROLE_CONFIGS[selectedAdminRole];
   
       const officialPassword = getActiveAdminPassword();
-      const savedAdminPin = localStorage.getItem('admin_pin') || localStorage.getItem('munyaka_admin_password') || officialPassword;
-      const savedOwnerPin = localStorage.getItem('owner_pin') || localStorage.getItem('munyaka_owner_password') || officialPassword;
+      const isCustomized = isAdminCredentialsCustomized();
+      
       let expectedPin = officialPassword;
       if (selectedAdminRole === 'owner') {
-        expectedPin = localStorage.getItem('munyaka_owner_password') || officialPassword;
+        expectedPin = getActiveOwnerPassword();
       } else if (selectedAdminRole === 'jamlyan_analytics') {
-        expectedPin = 'munyaka2026';
+        expectedPin = getActiveJamlyanPassword();
       }
 
-      if (entered === expectedPin || entered === officialPassword || entered === 'munyaka' || entered === 'munyaka2026' || entered === savedAdminPin || entered === savedOwnerPin) {
+      let isValid = false;
+      if (isCustomized) {
+        // Strict single-password verification against active saved password (no OR fallback against 'munyaka' or old defaults)
+        isValid = (entered === expectedPin);
+      } else {
+        // Default mode
+        isValid = (entered === expectedPin || entered === officialPassword || entered === 'munyaka' || entered === 'munyaka2026');
+      }
+
+      if (isValid) {
         const userData = {
           id: selectedAdminRole === 'owner' ? 'owner-1' : selectedAdminRole === 'jamlyan_analytics' ? 'jamlyan-1' : 'admin-1',
           name: config.userName,

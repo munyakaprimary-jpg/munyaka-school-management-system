@@ -310,6 +310,7 @@ export default function SecurityAuthTab() {
       localStorage.setItem('admin_email', trimmedEmail);
       localStorage.setItem('munyaka_admin_password', trimmedPass);
       localStorage.setItem('admin_pin', trimmedPass);
+      localStorage.setItem('admin_password', trimmedPass);
 
       // Save deleteAdminPassword in security_auth_settings and system_settings for delete confirmation modals
       const securityAuthPayload = {
@@ -381,10 +382,12 @@ export default function SecurityAuthTab() {
         }
       }
 
+      saveOwnerPassword(trimmedPass);
       localStorage.setItem('munyaka_owner_email', trimmedEmail);
       localStorage.setItem('owner_email', trimmedEmail);
       localStorage.setItem('munyaka_owner_password', trimmedPass);
       localStorage.setItem('owner_pin', trimmedPass);
+      localStorage.setItem('owner_password', trimmedPass);
 
       try {
         const credRef = doc(db, 'school_settings', 'credentials');
