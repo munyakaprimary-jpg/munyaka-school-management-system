@@ -1,58 +1,162 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// Admin credentials — single source of truth.
-//
-// One key, one fallback, one set of helper functions. Every module that
-// reads or writes the System Administrator / Super Admin password
-// imports from this file so the Configuration / Security update screen
-// and the System Administrator login screen stay perfectly in sync.
-// ─────────────────────────────────────────────────────────────────────────────
-
 /**
- * The ONE localStorage key used for the admin password, by every module.
+ * Unified Admin & Owner Credentials Service
+ * Single source of truth for administrative authentication.
  *
- * This supersedes the previous web of role-specific and legacy keys
- * (`munyaka_sysadmin_pass`, `munyaka_owner_pass`, `munyaka_system_pass`,
- * `munyaka_admin_pass`). Existing data in those keys is intentionally
- * ignored — admins will re-set their PIN once under the new key.
+ * Canonical localStorage keys:
+ *   - munyaka_admin_password / admin_pin   → School Administrator password
+ *   - munyaka_owner_password / owner_pin   → School Owner password
+ *   - munyaka_admin_credentials_customized → 'true' once either password has
+ *     been explicitly saved via the UI. While this flag is set, the default
+ *     passwords ('munyaka2026', 'munyaka', ...) are NEVER accepted — only
+ *     the actively saved credentials work.
  */
-export const MUNYAKA_ADMIN_PASSWORD = 'munyaka_admin_password';
 
-/** Hard-coded default — used only as a last-resort fallback. */
+export const MUNYAKA_ADMIN_PASSWORD = 'munyaka_admin_password';
+export const ADMIN_PIN_KEY = 'admin_pin';
+export const OWNER_PIN_KEY = 'owner_pin';
+export const MUNYAKA_OWNER_PASSWORD = 'munyaka_owner_password';
+export const ADMIN_CREDENTIALS_CUSTOMIZED_FLAG = 'munyaka_admin_credentials_customized';
 export const DEFAULT_ADMIN_PASSWORD = 'munyaka2026';
 
+const readTrimmed = (key: string): string => {
+  try {
+    return String(localStorage.getItem(key) || '').trim();
+  } catch {
+    return '';
+  }
+};
 
-/**
- * Read the active admin password. Returns the value stored under
- * `MUNYAKA_ADMIN_PASSWORD` if present (trimmed), otherwise the
- * hard-coded default.
- */
+/** True once an admin/owner password has been explicitly saved via the UI. */
+export const isAdminCredentialsCustomized = (): boolean => {
+  try {
+    return localStorage.getItem(ADMIN_CREDENTIALS_CUSTOMIZED_FLAG) === 'true';
+  } catch {
+    return false;
+  }
+};
+
 export const getActiveAdminPassword = (): string => {
   try {
-    const raw = localStorage.getItem(MUNYAKA_ADMIN_PASSWORD);
-    if (raw != null) {
-          const trimmed = String(raw || '').trim();
-          if (trimmed.length > 0) return trimmed;
-        }
+    if (isAdminCredentialsCustomized()) {
+      // Only the explicitly saved admin credential counts. Fall back to the
+      // owner credential only when no admin credential was ever saved, so a
+      // single unified password still works for both roles.
+      const primary = readTrimmed(MUNYAKA_ADMIN_PASSWORD) || readTrimmed(ADMIN_PIN_KEY);
+      if (primary) return primary;
+      return readTrimmed(MUNYAKA_OWNER_PASSWORD) || readTrimmed(OWNER_PIN_KEY);
+    }
+
+    const stored =
+      readTrimmed(MUNYAKA_ADMIN_PASSWORD) ||
+      readTrimmed(ADMIN_PIN_KEY) ||
+      readTrimmed(OWNER_PIN_KEY) ||
+      readTrimmed(MUNYAKA_OWNER_PASSWORD);
+    return stored || DEFAULT_ADMIN_PASSWORD;
   } catch {
-    /* localStorage unavailable */
+    return DEFAULT_ADMIN_PASSWORD;
   }
-  return DEFAULT_ADMIN_PASSWORD;
+};
+
+export const getActiveOwnerPassword = (): string => {
+  try {
+    if (isAdminCredentialsCustomized()) {
+      const primary = readTrimmed(MUNYAKA_OWNER_PASSWORD) || readTrimmed(OWNER_PIN_KEY);
+      if (primary) return primary;
+      return readTrimmed(MUNYAKA_ADMIN_PASSWORD) || readTrimmed(ADMIN_PIN_KEY);
+    }
+
+    const stored =
+      readTrimmed(MUNYAKA_OWNER_PASSWORD) ||
+      readTrimmed(OWNER_PIN_KEY) ||
+      readTrimmed(MUNYAKA_ADMIN_PASSWORD) ||
+      readTrimmed(ADMIN_PIN_KEY);
+    return stored || DEFAULT_ADMIN_PASSWORD;
+  } catch {
+    return DEFAULT_ADMIN_PASSWORD;
+  }
 };
 
 /**
- * Persist a new admin password. Writes ONLY to the single
- * `MUNYAKA_ADMIN_PASSWORD` key. No-op for null/undefined/empty values
- * so callers don't need a non-null guarantee.
+ * Jamlyan Analytics operator credential. This is a SEPARATE operator role —
+ * school admin/owner passwords must never authenticate it (the login UI
+ * states this explicitly), so it has its own keys and its own default.
  */
-export const saveAdminPassword = (newPin: string | null | undefined): boolean => {
-  if (newPin == null) return false;
-  const trimmed = String(newPin || '').trim();
-  if (!trimmed) return false;
+export const JAMLYAN_PASSWORD_KEY = 'jamlyan_operator_password';
+export const JAMLYAN_PIN_KEY = 'jamlyan_pin';
+
+export const getActiveJamlyanPassword = (): string => {
+  try {
+    const stored = readTrimmed(JAMLYAN_PASSWORD_KEY) || readTrimmed(JAMLYAN_PIN_KEY);
+    return stored || DEFAULT_ADMIN_PASSWORD;
+  } catch {
+    return DEFAULT_ADMIN_PASSWORD;
+  }
+};
+
+/** Keep the delete-confirmation JSON blobs in sync with the active admin PIN. */
+const syncDeletePasswordBlobs = (adminPass: string) => {
+  try {
+    for (const key of ['security_auth_settings', 'system_settings']) {
+      let payload: Record<string, unknown> = {};
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') payload = parsed;
+        }
+      } catch {}
+      payload.deleteAdminPassword = adminPass;
+      payload.adminPassword = adminPass;
+      payload.adminPin = adminPass;
+      payload.updatedAt = new Date().toISOString();
+      localStorage.setItem(key, JSON.stringify(payload));
+    }
+  } catch {}
+};
+
+/** Keep the stored user records in sync so no stale password survives a change. */
+const syncStoredUserPasswords = (role: 'admin' | 'owner', newPass: string) => {
+  try {
+    const raw = localStorage.getItem('munyaka_users');
+    if (!raw) return;
+    const users = JSON.parse(raw) as Record<string, Record<string, unknown>>;
+    let changed = false;
+    for (const record of Object.values(users)) {
+      if (String(record.role || '').toLowerCase() === role) {
+        record.password = newPass;
+        record.alternativePasswords = [newPass];
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem('munyaka_users', JSON.stringify(users));
+  } catch {}
+};
+
+export const saveAdminPassword = (newPass: string) => {
+  const trimmed = String(newPass || '').trim();
+  if (!trimmed) return;
   try {
     localStorage.setItem(MUNYAKA_ADMIN_PASSWORD, trimmed);
-    return true;
-  } catch {
-    /* localStorage quota exceeded or unavailable */
-    return false;
+    localStorage.setItem(ADMIN_PIN_KEY, trimmed);
+    localStorage.setItem(ADMIN_CREDENTIALS_CUSTOMIZED_FLAG, 'true');
+    syncDeletePasswordBlobs(trimmed);
+    syncStoredUserPasswords('admin', trimmed);
+    window.dispatchEvent(new Event('munyaka:admin-credentials-updated'));
+  } catch (err) {
+    console.error('Failed to save admin password:', err);
+  }
+};
+
+export const saveOwnerPassword = (newPass: string) => {
+  const trimmed = String(newPass || '').trim();
+  if (!trimmed) return;
+  try {
+    localStorage.setItem(MUNYAKA_OWNER_PASSWORD, trimmed);
+    localStorage.setItem(OWNER_PIN_KEY, trimmed);
+    localStorage.setItem(ADMIN_CREDENTIALS_CUSTOMIZED_FLAG, 'true');
+    syncStoredUserPasswords('owner', trimmed);
+    window.dispatchEvent(new Event('munyaka:admin-credentials-updated'));
+  } catch (err) {
+    console.error('Failed to save owner password:', err);
   }
 };

@@ -11,6 +11,9 @@ import {
   MUNYAKA_ADMIN_PASSWORD,
   DEFAULT_ADMIN_PASSWORD,
   getActiveAdminPassword,
+  getActiveOwnerPassword,
+  getActiveJamlyanPassword,
+  isAdminCredentialsCustomized,
 } from '@/services/adminCredentials';
 import { getStaffMaster, initializeStaffMaster } from '@/services/staffMasterService';
 import { mapRoleLabelToRbacKey, getExactStaffRoleTitle } from '@/constants/roles';
@@ -176,22 +179,26 @@ const initializeUsersStorage = () => {
   const existingUsersJson = localStorage.getItem(USERS_STORAGE_KEY);
   const users = existingUsersJson ? JSON.parse(existingUsersJson) : {};
 
-  // Ensure default Super Admin (Owner)
+  // Ensure default Super Admin (Owner) — password always mirrors the active
+  // saved credential so a changed password can never leave a stale default
+  // behind in the users store.
+  const activeOwnerPass = getActiveOwnerPassword();
   const ownerEmailKey = normalizeEmail(DEFAULT_ADMIN.email);
   users[ownerEmailKey] = {
     ...DEFAULT_ADMIN.user,
-    password: DEFAULT_ADMIN.password,
-    alternativePasswords: [DEFAULT_ADMIN.password],
+    password: activeOwnerPass,
+    alternativePasswords: [activeOwnerPass],
     isActive: true,
     emailConfirmed: true
   };
 
   // Ensure default System Administrator
+  const activeAdminPass = getActiveAdminPassword();
   const sysAdminEmailKey = normalizeEmail(DEFAULT_SYSTEM_ADMIN.email);
   users[sysAdminEmailKey] = {
     ...DEFAULT_SYSTEM_ADMIN.user,
-    password: DEFAULT_SYSTEM_ADMIN.password,
-    alternativePasswords: [DEFAULT_SYSTEM_ADMIN.password],
+    password: activeAdminPass,
+    alternativePasswords: [activeAdminPass],
     isActive: true,
     emailConfirmed: true
   };
@@ -363,50 +370,29 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     const cleanInput = String(inputEmail || '').trim().toLowerCase();
     const cleanPass = String(inputPass || '').trim();
 
-    // 1. Universal Master Admin Auth Fallback
-    const isMasterAdmin =
-      (cleanInput === 'admin' ||
-       cleanInput === 'admin@munyaka.sc.ke' ||
-       cleanInput === 'jndiki@munyaka.sc.ke' ||
-       cleanInput === 'jndiki' ||
-       cleanInput.includes('munyakaprimary')) &&
-      (cleanPass === 'munyaka2026' || cleanPass === 'admin2026' || cleanPass === 'ownerpass2026');
-
-    if (isMasterAdmin) {
-      const adminUser = {
-        id: 'MUN-0001',
-        name: 'Administrator (James Ndiki)',
-        email: 'admin@munyaka.sc.ke',
-        phone: '+254 700 000 000',
-        role: 'Admin' as UserRole,
-        status: 'Active',
-        avatar: 'AD'
-      } as unknown as User;
-      localStorage.setItem('munyaka_auth_user', JSON.stringify(adminUser));
-      localStorage.setItem('munyaka_session', JSON.stringify(adminUser));
-      persistCurrentAuthRole(adminUser.role);
-      setUser(adminUser);
-      showSuccess('Welcome back, Administrator (James Ndiki)!');
-      return true;
-    }
-
-    // 2. Owner/Admin login via staff records / fallback
-    const isOwnerOrAdminLogin = cleanInput.includes('munyakaprimary') || cleanInput === 'admin' || cleanInput === 'owner' || cleanInput === 'sysadmin@munyaka.sc.ke';
+    // 1. Universal Admin / Owner login via active admin credentials (Single Source of Truth)
+    const isOwnerOrAdminLogin =
+      cleanInput.includes('munyakaprimary') ||
+      cleanInput === 'admin' ||
+      cleanInput === 'owner' ||
+      cleanInput === 'sysadmin@munyaka.sc.ke' ||
+      cleanInput === 'admin@munyaka.sc.ke' ||
+      cleanInput === 'jndiki@munyaka.sc.ke' ||
+      cleanInput === 'jndiki';
     
     const activeAdminPin = getActiveAdminPassword();
-    const legacyOwnerPass = localStorage.getItem('munyaka_owner_pass');
+    const activeOwnerPin = getActiveOwnerPassword();
+    const customFlag = localStorage.getItem('munyaka_admin_credentials_customized') === 'true';
+    const activeAdminEmail = localStorage.getItem('munyaka_admin_email') || localStorage.getItem('admin_email') || DEFAULT_ADMIN.email;
 
     if (isOwnerOrAdminLogin) {
-      const isValidOwnerPass =
+      // If custom credentials are set, do NOT allow hardcoded fallbacks ('munyaka', 'munyaka2026', etc.)
+      const isValidAdminPass =
         cleanPass === activeAdminPin ||
-        cleanPass === DEFAULT_ADMIN_PASSWORD ||
-        cleanPass === 'munyaka2026' ||
-        cleanPass === 'admin2026' ||
-        cleanPass === 'ownerpass2026' ||
-        cleanPass === 'jemo69' ||
-        (legacyOwnerPass && cleanPass === legacyOwnerPass);
+        cleanPass === activeOwnerPin ||
+        (!customFlag && (cleanPass === DEFAULT_ADMIN_PASSWORD || cleanPass === 'munyaka2026' || cleanPass === 'munyaka' || cleanPass === 'admin2026' || cleanPass === 'ownerpass2026'));
 
-      if (isValidOwnerPass) {
+      if (isValidAdminPass) {
         let users: Record<string, StoredUser> = {};
         try {
           const usersJson = localStorage.getItem(USERS_STORAGE_KEY);
@@ -416,19 +402,20 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         let adminUser = Object.values(users).find(u =>
           String(u.role || '').toLowerCase() === 'admin' ||
           String(u.email || '').toLowerCase().includes('munyakaprimary') ||
-          String(u.email || '').toLowerCase().includes('sysadmin')
+          String(u.email || '').toLowerCase().includes('sysadmin') ||
+          String(u.email || '').toLowerCase().includes('jamesndiki')
         );
         
         if (!adminUser) {
           adminUser = {
             id: 'usr-admin-owner',
-            name: cleanInput === 'sysadmin@munyaka.sc.ke' ? 'School Administrator' : 'School Owner',
-            email: cleanInput === 'sysadmin@munyaka.sc.ke' ? 'sysadmin@munyaka.sc.ke' : 'jamesndiki@gmail.com',
+            name: cleanInput.includes('sysadmin') ? 'School Administrator' : 'School Owner',
+            email: activeAdminEmail,
             phone: '+254 700 000 000',
             role: 'admin',
             isActive: true,
             emailConfirmed: true,
-            password: activeAdminPin || DEFAULT_ADMIN_PASSWORD
+            password: activeAdminPin
           };
           users[normalizeEmail(adminUser.email)] = adminUser;
           localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
@@ -436,19 +423,21 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
         const userData = {
           id: adminUser.id,
-          name: adminUser.name,
-          email: adminUser.email,
-          phone: adminUser.phone,
-          role: adminUser.role,
+          name: adminUser.name || 'School Administrator',
+          email: adminUser.email || activeAdminEmail,
+          phone: adminUser.phone || '+254 700 000 000',
+          role: adminUser.role || 'admin',
           avatar: adminUser.avatar || 'SA'
         };
 
+        localStorage.setItem('munyaka_auth_user', JSON.stringify(userData));
         localStorage.setItem('munyaka_session', JSON.stringify(userData));
+        localStorage.setItem('munyaka_current_user', JSON.stringify(userData));
         persistCurrentAuthRole(userData.role);
-        setUser(userData);
+        setUser(userData as unknown as User);
         try {
           const serverUrl = localStorage.getItem('lan_server_url') || 'http://10.53.221.196:5000';
-          startHeartbeatService(serverUrl, userData);
+          startHeartbeatService(serverUrl, userData as unknown as User);
         } catch {}
         showSuccess(`Welcome back, ${userData.name}!`);
         return true;
