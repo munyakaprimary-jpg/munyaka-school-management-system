@@ -1,10 +1,12 @@
 import React, { useEffect } from 'react';
 import { Lock, LogOut, ShieldAlert } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 
 export default function TeacherPortalLockedScreen() {
   const { logout } = useAuth();
+  const navigate = useNavigate();
 
   useEffect(() => {
     console.debug('[LockGuard] TeacherPortalLockedScreen rendered — isTeacherAppLocked is true');
@@ -32,8 +34,10 @@ export default function TeacherPortalLockedScreen() {
             onClick={() => {
               try {
                 logout();
+                // Land on the Cover screen after sign-out (Login shows the cover first).
+                navigate('/login', { replace: true, state: { showCover: true } });
               } catch {
-                window.location.href = '/login';
+                window.location.hash = '#/login';
               }
             }}
             className="w-full h-11 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl gap-2 shadow-lg shadow-red-600/20 transition-all"

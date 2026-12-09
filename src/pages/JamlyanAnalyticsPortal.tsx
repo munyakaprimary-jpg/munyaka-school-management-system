@@ -230,7 +230,8 @@ export default function JamlyanAnalyticsPortal() {
     localStorage.removeItem('userRole');
     sessionStorage.clear();
     showSuccess('Logged out of Jamlyan Analytics operator session.');
-    navigate('/login', { replace: true });
+    // Land on the Cover screen after sign-out (Login shows the cover first).
+    navigate('/login', { replace: true, state: { showCover: true } });
     window.location.hash = '#/login';
     window.location.reload();
   };

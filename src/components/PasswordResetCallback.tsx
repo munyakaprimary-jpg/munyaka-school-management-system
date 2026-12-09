@@ -92,9 +92,9 @@ export const PasswordResetCallback: React.FC = () => {
       showSuccess('Your password has been updated successfully!');
       // Clear the hash to remove tokens from the URL
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      // Navigate to login after a brief moment
+      // Navigate to login after a brief moment (lands on the Cover screen)
       setTimeout(() => {
-        navigate('/login');
+        navigate('/login', { replace: true, state: { showCover: true } });
       }, 1500);
     } catch (err: any) {
       console.error('Password update error:', err);
@@ -125,7 +125,7 @@ export const PasswordResetCallback: React.FC = () => {
           <h2 className="text-xl font-bold text-slate-900 mb-2">Reset Link Invalid</h2>
           <p className="text-sm text-slate-600 mb-6">{errorMsg}</p>
           <button
-            onClick={() => navigate('/login')}
+            onClick={() => navigate('/login', { replace: true, state: { showCover: true } })}
             className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-xl transition-colors"
           >
             Back to Sign In

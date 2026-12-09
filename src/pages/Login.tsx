@@ -273,7 +273,17 @@ const Login: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { login, isAuthenticated, user, setUser, logout } = useAuth();
-  const [showCover, setShowCover] = useState(false);
+  // Land on the Cover screen by default. The sign-in form is only shown after
+  // "Proceed to Portal Sign In" (or when arriving with an explicit
+  // ?screen=signin / #/login?screen=signin deep link).
+  const [showCover, setShowCover] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.hash.split('?')[1] || '');
+      return params.get('screen') !== 'signin';
+    } catch {
+      return true;
+    }
+  });
 
   useEffect(() => {
     const hash = window.location.hash;
@@ -281,6 +291,22 @@ const Login: React.FC = () => {
       setSelectedAdminRole('jamlyan_analytics');
     }
   }, []);
+
+  // React to navigation state: logout / unauthenticated guards send users here
+  // with { showCover: true } so they land on the Cover screen, not the form.
+  // An explicit ?screen=signin deep link (e.g. "Back to Staff Login") skips it.
+  useEffect(() => {
+    const state = location.state as any;
+    if (state?.showCover) {
+      setShowCover(true);
+    }
+    try {
+      const params = new URLSearchParams(window.location.hash.split('?')[1] || '');
+      if (params.get('screen') === 'signin') {
+        setShowCover(false);
+      }
+    } catch {}
+  }, [location.state]);
 
   // Admin state
   const [selectedAdminRole, setSelectedAdminRole] = useState<AdminRole | null>(() => {

@@ -478,7 +478,7 @@ const LoginForm = ({ onLogin, onClose }: { onLogin: (session: PortalSession) => 
         {/* Close Button */}
         <button
           type="button"
-          onClick={() => navigate('/login')}
+          onClick={() => navigate('/login?screen=signin')}
           className="absolute top-4 right-4 z-10 w-10 h-10 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-md flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95"
           title="Back to Staff Login"
         >
@@ -489,7 +489,7 @@ const LoginForm = ({ onLogin, onClose }: { onLogin: (session: PortalSession) => 
           {/* Back button for mobile-friendly navigation */}
           <button
             type="button"
-            onClick={() => navigate('/login')}
+            onClick={() => navigate('/login?screen=signin')}
             className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-xl bg-white/20 hover:bg-white/30 backdrop-blur-md flex items-center justify-center transition-all duration-200 hover:scale-105 active:scale-95"
             title="Back to Staff Login"
           >
@@ -710,7 +710,8 @@ const Dashboard = ({
           <Button
             onClick={() => {
               setMobileMenuOpen(false);
-              navigate('/login');
+              // Explicit staff sign-in shortcut: skip the cover via ?screen=signin.
+              navigate('/login?screen=signin');
             }}
             variant="ghost"
             className="w-full text-indigo-200 hover:text-white hover:bg-white/10 rounded-xl justify-start text-xs font-medium"
@@ -1219,7 +1220,9 @@ export default function ParentPortal() {
     setSession(null);
     setStudent(null);
     showSuccess('You have been logged out successfully.');
-  }, []);
+    // Land on the Cover screen after sign-out (Login shows the cover first).
+    navigate('/login', { replace: true, state: { showCover: true } });
+  }, [navigate]);
 
   if (isLoading) {
     return (
@@ -1230,7 +1233,7 @@ export default function ParentPortal() {
   }
 
   if (!session || !student) {
-    return <LoginForm onLogin={handleLogin} onClose={() => navigate('/login')} />;
+    return <LoginForm onLogin={handleLogin} onClose={() => navigate('/login', { replace: true, state: { showCover: true } })} />;
   }
 
   return <Dashboard session={session} student={student} onLogout={handleLogout} />;

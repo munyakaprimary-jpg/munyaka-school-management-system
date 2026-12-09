@@ -712,7 +712,8 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
           <button
             onClick={() => {
               logout();
-              navigate('/login', { replace: true });
+              // Land on the Cover screen after sign-out (Login shows the cover first).
+              navigate('/login', { replace: true, state: { showCover: true } });
             }}
             className={cn(
               "w-full flex items-center gap-3 px-3.5 py-3 rounded-2xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all font-bold text-sm min-h-[46px]",

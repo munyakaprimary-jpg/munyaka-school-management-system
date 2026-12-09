@@ -16,7 +16,7 @@ interface ProtectedRouteProps {
 /**
  * Full-screen unauthorized screen shown when a STUDENT (or other
  * non-staff) user attempts to open a Teacher Portal route.
- * Signs the user out and returns them to the login screen.
+ * Signs the user out and returns them to the Cover screen.
  */
 const UnauthorizedAccess: React.FC = () => {
   const { logout } = useAuth();
@@ -25,7 +25,7 @@ const UnauthorizedAccess: React.FC = () => {
   useEffect(() => {
     // Sign the student out cleanly so they never land back in a portal session.
     logout();
-    navigate("/login", { replace: true, state: { blocked: "student" } });
+    navigate("/login", { replace: true, state: { blocked: "student", showCover: true } });
   }, [logout, navigate]);
 
   return (
@@ -38,13 +38,13 @@ const UnauthorizedAccess: React.FC = () => {
         </div>
         <h2 className="text-xl font-bold text-slate-800">Access Restricted</h2>
         <p className="text-sm text-slate-600">
-          Student accounts are not permitted to access the Teacher Portal. You have been signed out and returned to the login screen.
+          Student accounts are not permitted to access the Teacher Portal. You have been signed out and returned to the cover screen.
         </p>
         <button
-          onClick={() => navigate("/login", { replace: true })}
+          onClick={() => navigate("/login", { replace: true, state: { showCover: true } })}
           className="mt-2 px-6 py-2 rounded-xl bg-rose-600 text-white font-bold text-sm hover:bg-rose-700 transition-colors"
         >
-          Return to Login
+          Return to Cover
         </button>
       </div>
     </div>
@@ -74,7 +74,9 @@ const ProtectedRoute = ({
   const isAuth = isAuthenticated || localStorage.getItem('isAuthenticated') === 'true';
 
   if (!isAuth || !user) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    // Unauthenticated users land on the Cover screen (Login renders the cover
+    // first); "Proceed to Portal Sign In" then opens the sign-in form.
+    return <Navigate to="/login" state={{ from: location, showCover: true }} replace />;
   }
 
   const rawRole = String(user.role || '').toLowerCase().trim();

@@ -8,11 +8,13 @@ import { Label } from "@/components/ui/label";
 import Modal from '@/components/ui/Modal';
 import BackButton from '@/components/ui/BackButton';
 import { useAuth } from '@/context/AuthContext';
+import { useNavigate } from 'react-router-dom';
 import { Shield, Key, LogOut, Camera, Save, Loader2, Eye, EyeOff } from 'lucide-react';
 import { Camera as CapacitorCamera, CameraResultType, CameraSource } from '@capacitor/camera';
 
 const AdminProfile = () => {
   const { user, updateProfile, updatePassword, logout } = useAuth();
+  const navigate = useNavigate();
   
   // Profile form state
   const [name, setName] = useState(user?.name || "");
@@ -156,10 +158,14 @@ const AdminProfile = () => {
             >
               <Key size={18} /> Change Password
             </Button>
-            <Button 
-              variant="ghost" 
+            <Button
+              variant="ghost"
               className="w-full justify-start gap-3 rounded-xl h-12 font-bold text-red-500 hover:bg-red-50 hover:text-red-600"
-              onClick={logout}
+              onClick={() => {
+                logout();
+                // Land on the Cover screen after sign-out (Login shows the cover first).
+                navigate('/login', { replace: true, state: { showCover: true } });
+              }}
             >
               <LogOut size={18} /> Log Out
             </Button>

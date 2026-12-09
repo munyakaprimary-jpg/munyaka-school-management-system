@@ -72,7 +72,8 @@ const Sidebar = ({ children }: { children: React.ReactNode }) => {
 
   const handleLogout = async () => {
     await logout();
-    navigate('/login');
+    // Land on the Cover screen after sign-out (Login shows the cover first).
+    navigate('/login', { replace: true, state: { showCover: true } });
   };
 
   const [currentStaff, setCurrentStaff] = useState<any>(() => {
