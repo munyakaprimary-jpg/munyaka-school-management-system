@@ -466,7 +466,7 @@ export default function FirestoreSyncTab() {
   };
 
   const handleClearAllCloudModules = async () => {
-    if (!confirm(`⚠️ Are you sure you want to delete ALL cloud records across ALL ${MODULE_REGISTRY.length} synced modules from Firestore?\n\nThis clears every module in the shared sync registry (Learners, Assessment Marks, Library, Science Lab, Fees & Finance, Staff, User Management & Auth, Games Hub, Exam Creator, ICT Lab, Grades, Streams, Attendance, Report Cards, Events & Notices, Timetable, Exam Types, Communications, Learning Areas, Store & Inventory, Inventory & Assets, Canteen, Visitors, Discipline, Settings, Promote Learners).\n\nProtected system/school/license collections are excluded, and core school/tenant identity records in Settings are preserved. Local workstation data will NOT be deleted.`)) return;
+    if (!confirm(`⚠️ Are you sure you want to delete ALL cloud records across ALL ${MODULE_REGISTRY.length} synced modules from Firestore?\n\nThis clears every module in the shared sync registry (Learners, Assessment Marks, Library, Science Lab, Fees, Staff, Games Hub, Exam Creator, ICT Lab, Grades, Streams, Attendance, Canteen, Inventory & Assets, Visitors, Discipline, and more).\n\nProtected system/school/license collections are excluded. Local workstation data will NOT be deleted.`)) return;
     setIsClearingAllCloudModules(true);
     setAllModulesStatusMessage('Clearing all cloud collections from Firestore...');
     setSyncProgressState('clear', 0, 'Initializing...', 'Preparing to clear all cloud collections');
@@ -503,11 +503,7 @@ export default function FirestoreSyncTab() {
       setAllModulesStatusMessage('Clear all modules failed: ' + (e.message || 'Unknown error'));
     } finally {
       setIsClearingAllCloudModules(false);
-      // Keep the completed 100% progress visible briefly so the user sees the
-      // run finish cleanly, then reset for the next batch operation.
-      window.setTimeout(() => {
-        setSyncProgressState('clear', 0, '', '');
-      }, 2500);
+      setSyncProgressState('clear', 0, '', '');
     }
   };
 
@@ -558,11 +554,7 @@ export default function FirestoreSyncTab() {
       showError('Firestore universal batch sync failed');
     } finally {
       setIsSyncingAllModules(false);
-      // Keep the completed 100% progress visible briefly so the user sees the
-      // run finish cleanly, then reset for the next batch operation.
-      window.setTimeout(() => {
-        setSyncProgressState('sync', 0, '', '');
-      }, 2500);
+      setSyncProgressState('sync', 0, '', '');
     }
   };
 
@@ -3894,7 +3886,7 @@ export default function FirestoreSyncTab() {
               <div>
                 <h3 className="text-lg font-bold text-gray-900">🔥 Firestore Cloud DB Universal Sync</h3>
                 <p className="text-xs text-gray-500">
-                  Batch push all local workstation data (Learners, Fees & Finance, Library, Science Lab, ICT Lab, Store & Inventory, Staff, Marks, Report Cards, Exam Types, Attendance, Timetable, Promotions, Settings, and all other modules) to Firestore collections.
+                  Batch push all local workstation data (Library, Science Lab, Fees, Students & Staff) to Firestore collections.
                 </p>
               </div>
               {lastSyncInfo && (
