@@ -4084,8 +4084,6 @@ export default function FirestoreSyncTab() {
               />
             </div>
         </div>
-        {cloudFeesList.length > 0 && (
-          <div className="mt-6 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Fees &amp; Finance Preview ({cloudFeesList.length})</span>
                   <div className="flex items-center gap-3">
@@ -4148,7 +4146,7 @@ export default function FirestoreSyncTab() {
                   </Table>
                 </div>
               </div>
-        )}
+            )}
           </div>
 
           {/* Attendance Records Cloud Sync & Preview Section */}
