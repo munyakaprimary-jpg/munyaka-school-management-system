@@ -4282,6 +4282,17 @@ export default function FirestoreSyncTab() {
                                 {cloudPromoteCount}
                               </p>
                             </div>
+                            <div className="w-full p-3 bg-slate-800/80 rounded-lg flex flex-col justify-between border border-slate-700/50" data-testid="settings-status-card">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <p className="text-xs text-slate-400 min-w-0 break-words">Settings</p>
+                                <span className="text-[10px] whitespace-nowrap shrink-0 bg-slate-500/20 text-slate-300 px-1.5 py-0.5 rounded">
+                                  Cloud: {cloudSettingsCount}
+                                </span>
+                              </div>
+                              <p className="text-2xl font-extrabold text-slate-300 mt-1">
+                                {cloudSettingsCount}
+                              </p>
+                            </div>
                           </div>
                         </div>
 
