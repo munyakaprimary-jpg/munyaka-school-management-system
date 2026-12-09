@@ -528,12 +528,10 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
 
       if (directVal && !directVal.startsWith('MUN')) {
         setAssessmentNo(directVal);
-      } else if (adm === 'MUN-5U8Z-2019' || studentName.includes('tabitha wanjiku')) {
-        setAssessmentNo('A001530908');
       } else if (directVal) {
         setAssessmentNo(directVal);
       } else {
-        setAssessmentNo('A001530908');
+        setAssessmentNo('');
       }
     }
 
@@ -554,7 +552,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
     setCertificateNumber(certNum);
     const learnerName = student?.name || '';
     const admissionNo = (student as any)?.admission_no || (student as any)?.admissionNo || (student as any)?.admNo || 'N/A';
-    const assessmentNoValue = assessmentNo && !assessmentNo.startsWith('MUN') ? assessmentNo : 'B003427929';
+    const assessmentNoValue = assessmentNo && !assessmentNo.startsWith('MUN') ? assessmentNo : '';
     const grade = student?.grade || 'N/A';
     const stream = student?.stream || 'N/A';
     const exitDate = transferData.dateOfExit ? new Date(transferData.dateOfExit).toLocaleDateString('en-GB') : new Date().toLocaleDateString('en-GB');
