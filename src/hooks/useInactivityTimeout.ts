@@ -58,7 +58,7 @@ const readIdleTimeoutMinutes = (): number => {
     const direct = window.localStorage.getItem(IDLE_AUTO_LOGOUT_KEY);
     if (direct !== null) {
       const parsed = parseInt(direct, 10);
-      if (!Number.isNaN(parsed)) return Math.max(0, parsed);
+      if (!Number.isNaN(parsed)) return parsed; // Allow 0 for disabled/off without Math.max forcing 15
     }
 
     const blob = window.localStorage.getItem(SYSTEM_SETTINGS_KEY);
@@ -66,7 +66,7 @@ const readIdleTimeoutMinutes = (): number => {
       const parsed = JSON.parse(blob);
       const value = parsed?.idleAutoLogoutMinutes;
       if (typeof value === "number" && !Number.isNaN(value)) {
-        return Math.max(0, value);
+        return value;
       }
     }
   } catch {

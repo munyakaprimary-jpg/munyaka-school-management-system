@@ -281,9 +281,9 @@ export default function Settings() {
         localStorage.setItem('activeTerm', settings.currentTerm);
       }
       localStorage.setItem('munyaka_term_locked', String(settings.isTermLocked));
-      // Persist the idle auto-logout timeout under its own key so the
-      // inactivity tracker can read it without parsing the full settings blob.
+      // Persist the idle auto-logout timeout under its own key and inside system settings
       localStorage.setItem('munyaka_idle_auto_logout_minutes', String(settings.idleAutoLogoutMinutes));
+      localStorage.setItem('munyaka_system_settings', JSON.stringify(settings));
       showSuccess("All system settings and RBAC permissions saved securely!");
     } catch (e) {
       showError("Failed to save settings.");
@@ -640,9 +640,16 @@ export default function Settings() {
                   <Label htmlFor="idle-auto-logout">Idle Auto-Logout Timeout</Label>
                   <Select
                     value={String(settings.idleAutoLogoutMinutes)}
-                    onValueChange={(val) =>
-                      setSettings({ ...settings, idleAutoLogoutMinutes: parseInt(val, 10) })
-                    }
+                    onValueChange={(val) => {
+                      const num = parseInt(val, 10);
+                      const updatedMinutes = isNaN(num) ? 15 : num;
+                      const nextSettings = { ...settings, idleAutoLogoutMinutes: updatedMinutes };
+                      setSettings(nextSettings);
+                      try {
+                        localStorage.setItem('munyaka_idle_auto_logout_minutes', String(updatedMinutes));
+                        localStorage.setItem('munyaka_system_settings', JSON.stringify(nextSettings));
+                      } catch {}
+                    }}
                   >
                     <SelectTrigger id="idle-auto-logout" className="h-11">
                       <SelectValue placeholder="Select idle timeout..." />
