@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { saveQuoteSettings } from '@/services/firestoreSync';
+import { applyLiveQuoteSettings } from '@/utils/schoolSettings';
+import { pushPublicQuoteToFirestore } from '@/services/publicBrandingSync';
 
 const COLOR_PRESETS = [
   { id: 'indigo', name: 'Indigo', textClass: 'text-indigo-600 dark:text-indigo-400', bgClass: 'from-indigo-50 to-slate-50 dark:from-slate-800 dark:to-slate-800' },
@@ -60,8 +62,17 @@ export const AdminQuoteSettings = () => {
         textTransform: textStyle,
         isFlashing,
       };
-      localStorage.setItem('munyaka_login_quote_config', JSON.stringify(config));
-      localStorage.setItem('munyaka_login_quote', quoteText); // Fallback string
+      // Persist locally through the shared helpers so the config object
+      // and every scalar fallback key stay consistent, then push the
+      // sanitized quote document to Firestore right away so every
+      // phone/browser shows the new quote on its next Login page load.
+      applyLiveQuoteSettings({
+        text: quoteText,
+        colorId: selectedColor,
+        textTransform: textStyle,
+        isUppercase: textStyle === 'uppercase',
+        isFlashing,
+      });
 
       try {
         await saveQuoteSettings({
@@ -71,8 +82,19 @@ export const AdminQuoteSettings = () => {
           colorId: selectedColor,
           textTransform: textStyle,
           theme: selectedColor,
+          isFlashing,
         });
       } catch (e) {}
+
+      // Immediate public push (sanitized) — fire-and-forget; the local
+      // save above already succeeded and offline writes flush on login.
+      void pushPublicQuoteToFirestore({
+        text: quoteText,
+        colorId: selectedColor,
+        textTransform: textStyle,
+        isUppercase: textStyle === 'uppercase',
+        isFlashing,
+      });
 
       window.dispatchEvent(new Event('storage'));
       window.dispatchEvent(new Event('munyaka_storage_update'));

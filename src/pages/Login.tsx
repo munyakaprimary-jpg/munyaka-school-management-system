@@ -35,7 +35,10 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
-import { subscribeQuoteSettings } from '@/services/firestoreSync';
+import {
+  useLiveQuoteSettingsFromCloud,
+  usePublicBrandingHydration,
+} from '@/services/publicBrandingSync';
 import AppBuildStamp from '@/components/AppBuildStamp';
 
 // Helper function to safely read quote configuration from localStorage
@@ -335,35 +338,18 @@ const Login: React.FC = () => {
     const [selectedSupportRole, setSelectedSupportRole] = useState<string | null>(null);
 
   // ── Quote config state ──────────────────────────────────────────────────
-  const [quoteConfig, setQuoteConfig] = useState(getStoredQuoteConfig());
-
-  // Subscribe to live quote settings from Firestore
-  useEffect(() => {
-    const unsubscribe = subscribeQuoteSettings((settings) => {
-      if (settings && (settings.quote || settings.text || settings.accentColor)) {
-        setQuoteConfig({
-          text: String(settings.quote || settings.text || 'Great minds discuss ideas, average minds discuss events, and growing minds learn from everything.'),
-          colorId: String(settings.accentColor || settings.colorId || 'indigo'),
-          isUppercase: Boolean(settings.textTransform === 'uppercase' || settings.isUppercase),
-          isFlashing: Boolean(settings.isFlashing),
-        });
-      }
-    });
-    return () => {
-      if (unsubscribe) unsubscribe();
-    };
-  }, []);
-
-  // Listen for localStorage changes (e.g. from another tab) to refresh the quote config
-  useEffect(() => {
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === 'munyaka_login_quote_config' || e.key === 'munyaka_login_quote') {
-        setQuoteConfig(getStoredQuoteConfig());
-      }
-    };
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
-  }, []);
+  // Public read hydration: fetch the latest institutional quote from
+  // Firestore on mount (when online) and keep it live via subscriptions,
+  // so a quote updated in Settings on another device appears here before
+  // login. localStorage remains the instant offline fallback.
+  usePublicBrandingHydration();
+  const liveQuote = useLiveQuoteSettingsFromCloud();
+  const quoteConfig = {
+    text: liveQuote.text,
+    colorId: liveQuote.colorId,
+    isUppercase: liveQuote.isUppercase,
+    isFlashing: liveQuote.isFlashing,
+  };
 
   // ── Forgot password modal ───────────────────────────────────────────────
     const [forgotModalOpen, setForgotModalOpen] = useState(false);
@@ -762,23 +748,12 @@ const Login: React.FC = () => {
                                       </div>
                                     )}
                           
-                                                {/* Dynamic Quote Banner */}
+                                                {/* Dynamic Quote Banner — renders from live
+                                                    cloud-hydrated state (localStorage is the
+                                                    instant offline fallback). */}
                                             {(() => {
-                                              const getQuoteConfig = () => {
-                                                                        try {
-                                                                          const saved = localStorage.getItem('munyaka_login_quote_config');
-                                                                          if (saved) return JSON.parse(saved);
-                                                                        } catch (e) {}
-                                                                        return {
-                                                                          text: localStorage.getItem('munyaka_login_quote') || 'Even if we lack every thing in life, i pray we never lack the favour of God',
-                                                                          colorId: 'indigo',
-                                                                          isUppercase: false,
-                                                                          isFlashing: false
-                                                                        };
-                                                                      };
-                      
-                                              const config = getQuoteConfig();
-                      
+                                              const config = quoteConfig;
+
                                               // Define explicit color text classes
                                               const colorMap: Record<string, string> = {
                                                 indigo: 'text-amber-400 font-bold',
@@ -786,14 +761,14 @@ const Login: React.FC = () => {
                                                 amber: 'text-amber-600 dark:text-amber-400',
                                                 rose: 'text-rose-400 font-bold',
                                               };
-                      
+
                                               const activeColorClass = colorMap[config.colorId] || colorMap.indigo;
                                               const textToDisplay = config.isUppercase
                                                 ? (config.text || '').toUpperCase()
                                                 : (config.text || '');
-                      
+
                                               return (
-                                                                                                <div className="w-full max-w-lg mx-auto my-4 px-5 py-3 bg-amber-950/80 border border-amber-500/30 text-amber-200 rounded-xl text-center shadow-lg shadow-black/20">
+                                                                                                <div data-testid="login-quote-banner" className="w-full max-w-lg mx-auto my-4 px-5 py-3 bg-amber-950/80 border border-amber-500/30 text-amber-200 rounded-xl text-center shadow-lg shadow-black/20">
                                                                                                   <p
                                                                                                     className={`text-xs sm:text-sm tracking-wide leading-relaxed ${activeColorClass} ${
                                                                                                       config.isFlashing
@@ -804,7 +779,7 @@ const Login: React.FC = () => {
                                                                                                     "{textToDisplay}"
                                                                                                   </p>
                                                                                                 </div>
-                                                                                              ); 
+                                                                                              );
                                             })()}
 
                       {/* Keyframe definition for quote flashing animation */}

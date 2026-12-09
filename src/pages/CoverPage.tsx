@@ -4,6 +4,7 @@ import { ArrowRight, BookOpen, GraduationCap, Wifi, Wallet } from 'lucide-react'
 import { SchoolShieldClock } from '@/components/SchoolShieldClock';
 import { useSchool } from '@/context/SchoolContext';
 import { useLiveSchoolSettings } from '@/utils/schoolSettings';
+import { usePublicBrandingHydration } from '@/services/publicBrandingSync';
 
 // ── Feature Tag ────────────────────────────────────────────────────────────────
 interface FeatureTagProps {
@@ -25,6 +26,11 @@ interface CoverPageProps {
 
 const CoverPage: React.FC<CoverPageProps> = ({ onEnter }) => {
   const { data } = useSchool();
+  // Public read hydration: fetch the latest institutional branding from
+  // Firestore on mount (when online) and keep it live via subscriptions,
+  // so a Settings save on another device appears here before login.
+  // localStorage remains the instant offline fallback.
+  usePublicBrandingHydration();
   // Live institutional profile from Settings (shared context + localStorage).
   // Updates immediately on Settings save / cloud pull — no reload needed.
   const liveSettings = useLiveSchoolSettings(data?.settings);

@@ -1,0 +1,425 @@
+/**
+ * publicBrandingSync.ts — Pre-login (public) institutional branding sync.
+ *
+ * The Cover Page and Login screen are shown BEFORE authentication, so the
+ * universal sync engine (which only attaches listeners after login) can
+ * never refresh them. This module fills that gap:
+ *
+ *  1. PUBLIC READ HYDRATION — on mount of the Cover/Login pages, fetch the
+ *     latest institutional settings + login-quote documents from Firestore
+ *     (only when `navigator.onLine`), merge them into localStorage and the
+ *     Settings context, and update the displayed school name, motto, logo,
+ *     and quote automatically. localStorage remains the instant offline
+ *     fallback, so the pages always render immediately.
+ *
+ *  2. LIVE SUBSCRIPTION — `onSnapshot` listeners on the same public
+ *     documents keep the Cover/Login branding current while the page is
+ *     open, without requiring a reload or a manual sync.
+ *
+ *  3. AUTO-PUSH ON SAVE — whenever branding or the quote is saved in
+ *     Settings, the sanitized settings document is written straight to
+ *     Firestore so every phone/browser picks it up on its next page load.
+ *
+ * Firestore paths (mirroring the existing sync engines):
+ *  - Quote:      schools/{schoolId}/settings/login_quote
+ *  - Branding:   schools/{schoolId}/settings/school_profile  (tenant path)
+ *                settings/school_profile                     (top-level,
+ *                  the collection the Settings → Cloud DB tab writes to)
+ *
+ * All writes go through `sanitizeDocument` so a malformed payload can
+ * never reject with `invalid-argument`.
+ */
+
+import { useEffect, useState } from 'react';
+import { db } from '@/config/firebase';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  setDoc,
+} from 'firebase/firestore';
+import { getActiveSchoolId } from '@/services/granularFirestoreSync';
+import { sanitizeDocument } from '@/utils/firestoreSanitize';
+import {
+  applyLiveQuoteSettings,
+  applyLiveSchoolSettings,
+  extractLiveQuoteSettings,
+  extractLiveSchoolSettings,
+  mergeLiveQuoteSettings,
+  readLiveQuoteSettings,
+  type LiveQuoteSettings,
+  type LiveSchoolSettings,
+} from '@/utils/schoolSettings';
+
+/** Firestore document id for the public login-quote settings. */
+export const PUBLIC_QUOTE_DOC_ID = 'login_quote';
+/** Firestore document id for the public institutional profile. */
+export const PUBLIC_PROFILE_DOC_ID = 'school_profile';
+
+/** How long a successful public hydration is considered fresh (ms). */
+const HYDRATION_FRESH_MS = 60_000;
+
+let lastHydrationAt = 0;
+let hydrationInFlight: Promise<boolean> | null = null;
+
+const isOnline = (): boolean =>
+  typeof navigator === 'undefined' || navigator.onLine;
+
+/** True when a Firestore doc carries any usable branding/quote fields. */
+function hasBrandingFields(data: Record<string, any>): boolean {
+  return Object.keys(extractLiveSchoolSettings(data)).length > 0;
+}
+
+function hasQuoteFields(data: Record<string, any>): boolean {
+  return Object.keys(extractLiveQuoteSettings(data)).length > 0;
+}
+
+/**
+ * Merge one remote settings document into localStorage + context.
+ * Branding fields go through `applyLiveSchoolSettings` (which writes every
+ * shared settings key and broadcasts), quote fields through
+ * `applyLiveQuoteSettings`. Returns true when anything was applied.
+ */
+export function applyPublicSettingsDocument(
+  data: Record<string, any> | null | undefined,
+): boolean {
+  if (!data || typeof data !== 'object') return false;
+
+  let applied = false;
+
+  const branding = extractLiveSchoolSettings(data);
+  if (Object.keys(branding).length > 0) {
+    applyLiveSchoolSettings(branding);
+    applied = true;
+  }
+
+  const quote = extractLiveQuoteSettings(data);
+  if (Object.keys(quote).length > 0) {
+    applyLiveQuoteSettings(quote);
+    applied = true;
+  }
+
+  return applied;
+}
+
+/**
+ * Fetch the latest public institutional settings + login quote from
+ * Firestore and merge them into localStorage/context. No-op (resolves
+ * `false`) when offline — localStorage stays the instant fallback.
+ * Concurrent calls share one in-flight fetch; repeat calls within
+ * `HYDRATION_FRESH_MS` of a successful hydration are skipped.
+ */
+export async function hydratePublicBranding(
+  options?: { force?: boolean },
+): Promise<boolean> {
+  if (typeof window === 'undefined' || !isOnline()) return false;
+
+  const now = Date.now();
+  if (!options?.force && lastHydrationAt > 0 && now - lastHydrationAt < HYDRATION_FRESH_MS) {
+    return true;
+  }
+  if (hydrationInFlight) return hydrationInFlight;
+
+  hydrationInFlight = (async (): Promise<boolean> => {
+    const schoolId = getActiveSchoolId();
+    let applied = false;
+
+    // 1. Login quote — tenant path (schools/{id}/settings/login_quote).
+    try {
+      const quoteSnap = await getDoc(
+        doc(db, 'schools', schoolId, 'settings', PUBLIC_QUOTE_DOC_ID),
+      );
+      if (quoteSnap.exists()) {
+        const data = quoteSnap.data() as Record<string, any>;
+        if (data && hasQuoteFields(data)) {
+          applyLiveQuoteSettings(extractLiveQuoteSettings(data));
+          applied = true;
+        }
+      }
+    } catch (err) {
+      console.warn('[PublicBranding] Quote hydration skipped:', err);
+    }
+
+    // 2. Institutional profile — tenant path first, then the top-level
+    //    `settings` collection the Settings → Cloud DB tab writes to.
+    const profileRefs = [
+      doc(db, 'schools', schoolId, 'settings', PUBLIC_PROFILE_DOC_ID),
+      doc(db, 'settings', PUBLIC_PROFILE_DOC_ID),
+    ];
+    for (const ref of profileRefs) {
+      try {
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          const data = snap.data() as Record<string, any>;
+          if (data && hasBrandingFields(data)) {
+            applyLiveSchoolSettings(extractLiveSchoolSettings(data));
+            applied = true;
+          }
+        }
+      } catch (err) {
+        console.warn('[PublicBranding] Profile hydration skipped:', err);
+      }
+    }
+
+    // 3. Top-level `settings` collection sweep — mirrors the manual
+    //    "Pull Settings from Cloud" behaviour so any doc written by the
+    //    Settings → Cloud DB tab (keyed by storage key) is picked up.
+    try {
+      const settingsSnap = await getDocs(collection(db, 'settings'));
+      const mergedBranding: Record<string, any> = {};
+      const mergedQuote: Record<string, any> = {};
+      settingsSnap.docs.forEach((d) => {
+        const data = d.data() as Record<string, any>;
+        if (!data) return;
+        Object.assign(mergedBranding, extractLiveSchoolSettings(data));
+        Object.assign(mergedQuote, extractLiveQuoteSettings(data));
+      });
+      if (Object.keys(mergedBranding).length > 0) {
+        applyLiveSchoolSettings(mergedBranding);
+        applied = true;
+      }
+      if (Object.keys(mergedQuote).length > 0) {
+        applyLiveQuoteSettings(mergedQuote);
+        applied = true;
+      }
+    } catch (err) {
+      console.warn('[PublicBranding] Settings collection hydration skipped:', err);
+    }
+
+    if (applied) lastHydrationAt = Date.now();
+    return applied;
+  })();
+
+  try {
+    return await hydrationInFlight;
+  } finally {
+    hydrationInFlight = null;
+  }
+}
+
+/**
+ * Subscribe to live public branding/quote documents so the Cover/Login
+ * pages update in place when Settings is saved on another device.
+ * Returns an unsubscribe function. Safe to call while offline — the
+ * listeners simply stay quiet until connectivity returns.
+ */
+export function subscribePublicBranding(
+  onBranding?: (settings: Partial<LiveSchoolSettings>) => void,
+  onQuote?: (quote: Partial<LiveQuoteSettings>) => void,
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+
+  const schoolId = getActiveSchoolId();
+  const unsubscribers: Array<() => void> = [];
+
+  const watchDoc = (
+    ref: ReturnType<typeof doc>,
+    kind: 'branding' | 'quote',
+  ) => {
+    try {
+      const unsubscribe = onSnapshot(
+        ref,
+        (snap) => {
+          if (!snap.exists()) return;
+          const data = snap.data() as Record<string, any>;
+          if (!data) return;
+          if (kind === 'quote') {
+            const quote = extractLiveQuoteSettings(data);
+            if (Object.keys(quote).length > 0) {
+              applyLiveQuoteSettings(quote);
+              onQuote?.(quote);
+            }
+          } else {
+            const branding = extractLiveSchoolSettings(data);
+            if (Object.keys(branding).length > 0) {
+              applyLiveSchoolSettings(branding);
+              onBranding?.(branding);
+            }
+          }
+        },
+        (err) => {
+          console.warn('[PublicBranding] Snapshot listener warning:', err);
+        },
+      );
+      unsubscribers.push(unsubscribe);
+    } catch (err) {
+      console.warn('[PublicBranding] Failed to subscribe:', err);
+    }
+  };
+
+  watchDoc(doc(db, 'schools', schoolId, 'settings', PUBLIC_QUOTE_DOC_ID), 'quote');
+  watchDoc(doc(db, 'schools', schoolId, 'settings', PUBLIC_PROFILE_DOC_ID), 'branding');
+  watchDoc(doc(db, 'settings', PUBLIC_PROFILE_DOC_ID), 'branding');
+
+  return () => {
+    for (const unsubscribe of unsubscribers) {
+      try {
+        unsubscribe();
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+}
+
+/**
+ * Push the current institutional branding to Firestore immediately.
+ * Writes the sanitized profile document to BOTH the tenant path
+ * (`schools/{id}/settings/school_profile`) and the top-level `settings`
+ * collection so every reader (public hydration, Settings → Cloud DB tab,
+ * universal sync) sees the same values. Resolves `false` when offline —
+ * the localStorage copy remains and the universal sync queue flushes it
+ * on the next login/`online` event.
+ */
+export async function pushPublicBrandingToFirestore(
+  partial?: Partial<LiveSchoolSettings>,
+): Promise<boolean> {
+  if (typeof window === 'undefined' || !isOnline()) return false;
+
+  const schoolId = getActiveSchoolId();
+  const branding = partial ?? {};
+  const payload = sanitizeDocument(
+    {
+      ...branding,
+      schoolName: branding.schoolName,
+      school_name: branding.schoolName,
+      yearEstablished: branding.yearEstablished,
+      year_established: branding.yearEstablished,
+      motto: branding.motto,
+      schoolMotto: branding.motto,
+      school_motto: branding.motto,
+      logoUrl: branding.logoUrl,
+      logo_url: branding.logoUrl,
+      address: branding.address,
+      postalAddress: branding.address,
+      postal_address: branding.address,
+      phone: branding.phone,
+      email: branding.email,
+      emailDomain: branding.emailDomain,
+      email_domain: branding.emailDomain,
+      updatedAt: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+    `schools/${schoolId}/settings/${PUBLIC_PROFILE_DOC_ID}`,
+  );
+
+  try {
+    await setDoc(
+      doc(db, 'schools', schoolId, 'settings', PUBLIC_PROFILE_DOC_ID),
+      payload,
+      { merge: true },
+    );
+    await setDoc(doc(db, 'settings', PUBLIC_PROFILE_DOC_ID), payload, {
+      merge: true,
+    });
+    return true;
+  } catch (err) {
+    console.warn('[PublicBranding] Branding push failed (saved locally):', err);
+    return false;
+  }
+}
+
+/**
+ * Push the current login quote to Firestore immediately (tenant path
+ * `schools/{id}/settings/login_quote`). The payload is sanitized and
+ * carries both the `quote`/`text` and `accentColor`/`colorId` aliases so
+ * every reader shape works. Resolves `false` when offline.
+ */
+export async function pushPublicQuoteToFirestore(
+  partial?: Partial<LiveQuoteSettings>,
+): Promise<boolean> {
+  if (typeof window === 'undefined' || !isOnline()) return false;
+
+  const schoolId = getActiveSchoolId();
+  const quote = mergeLiveQuoteSettings(readLiveQuoteSettings(), partial ?? {});
+  const payload = sanitizeDocument(
+    {
+      quote: quote.text,
+      text: quote.text,
+      accentColor: quote.colorId,
+      colorId: quote.colorId,
+      theme: quote.colorId,
+      textTransform: quote.textTransform,
+      textStyle: quote.textTransform,
+      isUppercase: quote.isUppercase,
+      isFlashing: quote.isFlashing,
+      author: quote.author,
+      updatedAt: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+    `schools/${schoolId}/settings/${PUBLIC_QUOTE_DOC_ID}`,
+  );
+
+  try {
+    await setDoc(
+      doc(db, 'schools', schoolId, 'settings', PUBLIC_QUOTE_DOC_ID),
+      payload,
+      { merge: true },
+    );
+    return true;
+  } catch (err) {
+    console.warn('[PublicBranding] Quote push failed (saved locally):', err);
+    return false;
+  }
+}
+
+/**
+ * React hook for the public Cover/Login pages: hydrates branding + quote
+ * from Firestore on mount (when online), keeps live subscriptions while
+ * mounted, and re-hydrates when connectivity returns. localStorage is
+ * the instant fallback, so first paint is never blocked.
+ */
+export function usePublicBrandingHydration(): void {
+  useEffect(() => {
+    let cancelled = false;
+
+    void hydratePublicBranding();
+    const unsubscribe = subscribePublicBranding();
+
+    const handleOnline = () => {
+      if (!cancelled) void hydratePublicBranding({ force: true });
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', handleOnline);
+      unsubscribe();
+    };
+  }, []);
+}
+
+/**
+ * React hook returning the live login-quote settings, hydrated from
+ * Firestore on mount. Combines the localStorage-backed
+ * `useLiveQuoteSettings` behaviour with the public Firestore read so the
+ * Login banner always shows the latest institutional quote.
+ */
+export function useLiveQuoteSettingsFromCloud(): LiveQuoteSettings {
+  const [settings, setSettings] = useState<LiveQuoteSettings>(() =>
+    readLiveQuoteSettings(),
+  );
+
+  useEffect(() => {
+    const update = () => setSettings(readLiveQuoteSettings());
+    const events = [
+      'munyaka:login-quote-updated',
+      'munyaka:data-changed',
+      'storage-updated',
+      'storage',
+    ];
+    events.forEach((eventName) => window.addEventListener(eventName, update));
+
+    void hydratePublicBranding();
+    const unsubscribe = subscribePublicBranding(undefined, () => update());
+
+    return () => {
+      events.forEach((eventName) => window.removeEventListener(eventName, update));
+      unsubscribe();
+    };
+  }, []);
+
+  return settings;
+}

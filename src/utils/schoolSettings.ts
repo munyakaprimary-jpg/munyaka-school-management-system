@@ -258,6 +258,261 @@ export function applyLiveSchoolSettings(
   return merged;
 }
 
+/*────────────────────────────────────────────────────────────────────────────
+  Live login-quote helpers
+ ────────────────────────────────────────────────────────────────────────────
+ The institutional quote shown on the Login screen is persisted under
+ several legacy localStorage keys (a JSON config object plus scalar
+ fallbacks). These helpers are the single place that knows how to read,
+ normalize, and write them so the Login banner, the Settings quote
+ manager, and the Firestore sync layer always agree on the same shape.
+*/
+
+/** localStorage key holding the full login-quote config object. */
+export const LOGIN_QUOTE_CONFIG_KEY = 'munyaka_login_quote_config';
+/** localStorage key holding the plain quote text (scalar fallback). */
+export const LOGIN_QUOTE_TEXT_KEY = 'munyaka_login_quote';
+/** localStorage key holding the quote author (scalar fallback). */
+export const LOGIN_QUOTE_AUTHOR_KEY = 'munyaka_login_author';
+/** localStorage key holding the quote text transform (scalar fallback). */
+export const LOGIN_QUOTE_TRANSFORM_KEY = 'munyaka_login_quote_transform';
+/** localStorage key holding the quote accent color (scalar fallback). */
+export const LOGIN_QUOTE_COLOR_KEY = 'munyaka_login_quote_color';
+/** localStorage key holding the quote theme (scalar fallback). */
+export const LOGIN_QUOTE_THEME_KEY = 'munyaka_login_quote_theme';
+/** localStorage key holding the last synced quote payload (JSON). */
+export const LOGIN_QUOTE_SETTINGS_KEY = 'munyaka_login_quote_settings';
+
+/** Every localStorage key that may hold login-quote data. */
+export const LOGIN_QUOTE_STORAGE_KEYS = [
+  LOGIN_QUOTE_CONFIG_KEY,
+  LOGIN_QUOTE_TEXT_KEY,
+  LOGIN_QUOTE_AUTHOR_KEY,
+  LOGIN_QUOTE_TRANSFORM_KEY,
+  LOGIN_QUOTE_COLOR_KEY,
+  LOGIN_QUOTE_THEME_KEY,
+  LOGIN_QUOTE_SETTINGS_KEY,
+] as const;
+
+export interface LiveQuoteSettings {
+  text: string;
+  colorId: string;
+  textTransform: string;
+  isUppercase: boolean;
+  isFlashing: boolean;
+  author: string;
+}
+
+/** Clean fallback used only when no saved quote exists anywhere. */
+export const DEFAULT_LIVE_QUOTE_SETTINGS: LiveQuoteSettings = {
+  text: 'Even if we lack every thing in life, i pray we never lack the favour of God',
+  colorId: 'indigo',
+  textTransform: 'standard',
+  isUppercase: false,
+  isFlashing: false,
+  author: '',
+};
+
+const asNonEmptyString = (value: unknown): string =>
+  typeof value === 'string' && value.trim() !== '' ? value.trim() : '';
+
+/**
+ * Normalize any quote-shaped object (Firestore doc, localStorage config,
+ * or scalar fallbacks) into a `LiveQuoteSettings`. Only non-empty fields
+ * are returned so callers can layer objects safely.
+ */
+export function extractLiveQuoteSettings(
+  source: unknown,
+): Partial<LiveQuoteSettings> {
+  if (!isRecord(source)) return {};
+
+  const text = pick(source, ['text', 'quote', 'quoteText', 'value']);
+  const colorId = pick(source, [
+    'colorId',
+    'accentColor',
+    'accent_color',
+    'color',
+    'theme',
+  ]);
+  const textTransform = pick(source, [
+    'textTransform',
+    'text_transform',
+    'textStyle',
+    'text_style',
+  ]);
+  const author = pick(source, ['author', 'quoteAuthor', 'quote_author']);
+
+  const out: Partial<LiveQuoteSettings> = {};
+  if (text) out.text = text;
+  if (colorId) out.colorId = colorId;
+  if (textTransform) out.textTransform = textTransform;
+  if (author) out.author = author;
+  if (typeof source.isUppercase === 'boolean') {
+    out.isUppercase = source.isUppercase;
+  } else if (textTransform) {
+    out.isUppercase = textTransform === 'uppercase';
+  }
+  if (typeof source.isFlashing === 'boolean') {
+    out.isFlashing = source.isFlashing;
+  }
+  return out;
+}
+
+/** Merge layers left-to-right; the last non-empty value per field wins. */
+export function mergeLiveQuoteSettings(
+  ...layers: Array<Partial<LiveQuoteSettings> | null | undefined>
+): LiveQuoteSettings {
+  const merged: LiveQuoteSettings = { ...DEFAULT_LIVE_QUOTE_SETTINGS };
+  for (const layer of layers) {
+    if (!layer) continue;
+    if (typeof layer.text === 'string' && layer.text.trim() !== '') {
+      merged.text = layer.text.trim();
+    }
+    if (typeof layer.colorId === 'string' && layer.colorId.trim() !== '') {
+      merged.colorId = layer.colorId.trim();
+    }
+    if (typeof layer.textTransform === 'string' && layer.textTransform.trim() !== '') {
+      merged.textTransform = layer.textTransform.trim();
+    }
+    if (typeof layer.author === 'string' && layer.author.trim() !== '') {
+      merged.author = layer.author.trim();
+    }
+    if (typeof layer.isUppercase === 'boolean') {
+      merged.isUppercase = layer.isUppercase;
+    }
+    if (typeof layer.isFlashing === 'boolean') {
+      merged.isFlashing = layer.isFlashing;
+    }
+  }
+  // Keep the boolean flag and the transform string consistent.
+  if (merged.textTransform === 'uppercase') merged.isUppercase = true;
+  return merged;
+}
+
+/**
+ * Read the current live quote settings from localStorage, merging the
+ * JSON config object over the scalar fallback keys and clean defaults.
+ */
+export function readLiveQuoteSettings(): LiveQuoteSettings {
+  const layers: Array<Partial<LiveQuoteSettings>> = [];
+
+  const configObj = readStorageObject(LOGIN_QUOTE_CONFIG_KEY);
+  if (configObj) layers.push(extractLiveQuoteSettings(configObj));
+
+  const settingsObj = readStorageObject(LOGIN_QUOTE_SETTINGS_KEY);
+  if (settingsObj) layers.push(extractLiveQuoteSettings(settingsObj));
+
+  const scalarLayer: Partial<LiveQuoteSettings> = {};
+  try {
+    const text = asNonEmptyString(localStorage.getItem(LOGIN_QUOTE_TEXT_KEY));
+    if (text) scalarLayer.text = text;
+    const color = asNonEmptyString(localStorage.getItem(LOGIN_QUOTE_COLOR_KEY));
+    if (color) scalarLayer.colorId = color;
+    const transform = asNonEmptyString(
+      localStorage.getItem(LOGIN_QUOTE_TRANSFORM_KEY),
+    );
+    if (transform) {
+      scalarLayer.textTransform = transform;
+      scalarLayer.isUppercase = transform === 'uppercase';
+    }
+    const author = asNonEmptyString(localStorage.getItem(LOGIN_QUOTE_AUTHOR_KEY));
+    if (author) scalarLayer.author = author;
+  } catch {
+    /* localStorage unavailable — defaults below still apply */
+  }
+  layers.push(scalarLayer);
+
+  return mergeLiveQuoteSettings(...layers);
+}
+
+/** Broadcast a quote change to every listener in this tab. */
+export function dispatchQuoteSettingsUpdated(
+  detail?: Partial<LiveQuoteSettings>,
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent('munyaka:login-quote-updated', { detail: detail ?? null }),
+    );
+    window.dispatchEvent(new CustomEvent('munyaka:data-changed'));
+    window.dispatchEvent(new CustomEvent('storage-updated'));
+  } catch {
+    /* no-op */
+  }
+}
+
+/**
+ * Persist quote fields into every known quote key (config object +
+ * scalar fallbacks, preserving unrelated fields already stored) and
+ * broadcast the update so the Login banner refreshes immediately.
+ */
+export function applyLiveQuoteSettings(
+  partial: Partial<LiveQuoteSettings>,
+): LiveQuoteSettings {
+  const merged = mergeLiveQuoteSettings(readLiveQuoteSettings(), partial);
+
+  const config: SettingsRecord = {
+    text: merged.text,
+    quote: merged.text,
+    colorId: merged.colorId,
+    accentColor: merged.colorId,
+    textTransform: merged.textTransform,
+    textStyle: merged.textTransform,
+    isUppercase: merged.isUppercase,
+    isFlashing: merged.isFlashing,
+    author: merged.author,
+    updated_at: new Date().toISOString(),
+  };
+
+  try {
+    const existingConfig = readStorageObject(LOGIN_QUOTE_CONFIG_KEY) ?? {};
+    localStorage.setItem(
+      LOGIN_QUOTE_CONFIG_KEY,
+      JSON.stringify({ ...existingConfig, ...config }),
+    );
+    localStorage.setItem(LOGIN_QUOTE_TEXT_KEY, merged.text);
+    localStorage.setItem(LOGIN_QUOTE_COLOR_KEY, merged.colorId);
+    localStorage.setItem(LOGIN_QUOTE_TRANSFORM_KEY, merged.textTransform);
+    localStorage.setItem(LOGIN_QUOTE_THEME_KEY, merged.colorId);
+    if (merged.author) {
+      localStorage.setItem(LOGIN_QUOTE_AUTHOR_KEY, merged.author);
+    }
+    localStorage.setItem(LOGIN_QUOTE_SETTINGS_KEY, JSON.stringify(config));
+  } catch {
+    /* quota / unavailable — dispatch below still refreshes listeners */
+  }
+
+  dispatchQuoteSettingsUpdated(merged);
+  return merged;
+}
+
+/**
+ * React hook returning the live login-quote settings. Re-reads
+ * localStorage whenever the quote is saved, pulled from the cloud, or
+ * changed in another tab — so the Login banner updates without a reload.
+ */
+export function useLiveQuoteSettings(): LiveQuoteSettings {
+  const [settings, setSettings] = useState<LiveQuoteSettings>(() =>
+    readLiveQuoteSettings(),
+  );
+
+  useEffect(() => {
+    const update = () => setSettings(readLiveQuoteSettings());
+    const events = [
+      'munyaka:login-quote-updated',
+      'munyaka:data-changed',
+      'storage-updated',
+      'storage',
+    ];
+    events.forEach((eventName) => window.addEventListener(eventName, update));
+    return () => {
+      events.forEach((eventName) => window.removeEventListener(eventName, update));
+    };
+  }, []);
+
+  return settings;
+}
+
 /**
  * React hook returning the live school settings. Re-reads localStorage
  * whenever settings are saved (Settings page), pulled from the cloud, or

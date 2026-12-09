@@ -18,6 +18,11 @@ import {
   subscribeStaffCheckIns,
   flushGranularOfflineQueue,
 } from '@/services/granularFirestoreSync';
+import { sanitizeDocument } from '@/utils/firestoreSanitize';
+import {
+  applyLiveQuoteSettings,
+  extractLiveQuoteSettings,
+} from '@/utils/schoolSettings';
 
 export { getActiveSchoolId };
 
@@ -701,17 +706,18 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
       localStorage.setItem(MARKS_KEY, JSON.stringify(marks));
     }
 
-    // Pull quote / styling settings
+    // Pull quote / styling settings — routed through the shared live-quote
+    // helpers so EVERY quote key (config object + scalar fallbacks) stays
+    // consistent and the Login banner updates immediately.
     const quoteRef = doc(db, 'schools', schoolId, 'settings', 'login_quote');
     const quoteSnap = await getDoc(quoteRef);
     if (quoteSnap.exists()) {
       const qData = quoteSnap.data();
       if (qData) {
-        if (qData.quote) localStorage.setItem('munyaka_login_quote', qData.quote);
-        if (qData.author) localStorage.setItem('munyaka_login_author', qData.author);
-        if (qData.textTransform) localStorage.setItem('munyaka_login_quote_transform', qData.textTransform);
-        if (qData.accentColor) localStorage.setItem('munyaka_login_quote_color', qData.accentColor);
-        if (qData.theme) localStorage.setItem('munyaka_login_quote_theme', qData.theme);
+        const extracted = extractLiveQuoteSettings(qData);
+        if (Object.keys(extracted).length > 0) {
+          applyLiveQuoteSettings(extracted);
+        }
       }
     }
   } catch (e) {
@@ -732,15 +738,29 @@ export interface QuoteSettingsPayload {
 export async function saveQuoteSettings(payload: QuoteSettingsPayload): Promise<void> {
   const schoolId = getActiveSchoolId();
 
-  // Save to localStorage cache
-  try {
-    if (payload.quote !== undefined) localStorage.setItem('munyaka_login_quote', payload.quote);
-    if (payload.author !== undefined) localStorage.setItem('munyaka_login_author', payload.author);
-    if (payload.textTransform !== undefined) localStorage.setItem('munyaka_login_quote_transform', payload.textTransform);
-    if (payload.accentColor !== undefined) localStorage.setItem('munyaka_login_quote_color', payload.accentColor);
-    if (payload.theme !== undefined) localStorage.setItem('munyaka_login_quote_theme', payload.theme);
-    localStorage.setItem('munyaka_login_quote_settings', JSON.stringify(payload));
-  } catch (e) {}
+  // Normalize + persist locally through the shared live-quote helpers so
+  // the config object and every scalar fallback key stay consistent.
+  const extracted = extractLiveQuoteSettings(payload);
+  if (Object.keys(extracted).length > 0) {
+    applyLiveQuoteSettings(extracted);
+  }
+
+  // Build the sanitized Firestore document (both alias shapes included so
+  // every reader — Login banner, public hydration, universal sync — agrees).
+  const cleanPayload = sanitizeDocument(
+    {
+      ...payload,
+      quote: extracted.text ?? payload.quote ?? payload.text,
+      text: extracted.text ?? payload.text ?? payload.quote,
+      accentColor: extracted.colorId ?? payload.accentColor ?? payload.colorId,
+      colorId: extracted.colorId ?? payload.colorId ?? payload.accentColor,
+      textTransform: extracted.textTransform ?? payload.textTransform,
+      isUppercase: extracted.isUppercase ?? payload.isUppercase,
+      isFlashing: extracted.isFlashing ?? payload.isFlashing,
+      updatedAt: new Date().toISOString(),
+    },
+    `schools/${schoolId}/settings/login_quote`,
+  );
 
   // Save to Firestore or queue
   try {
@@ -749,11 +769,11 @@ export async function saveQuoteSettings(payload: QuoteSettingsPayload): Promise<
     }
     setSyncState({ state: 'syncing', errorMessage: null });
     const ref = doc(db, 'schools', schoolId, 'settings', 'login_quote');
-    await setDoc(ref, { ...payload, updatedAt: new Date().toISOString() }, { merge: true });
+    await setDoc(ref, cleanPayload, { merge: true });
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } catch (e: any) {
     const queue = getOfflineQueue();
-    queue.push({ type: 'quote_settings', data: payload, timestamp: Date.now() });
+    queue.push({ type: 'quote_settings', data: cleanPayload, timestamp: Date.now() });
     saveOfflineQueue(queue);
     setSyncState({
       state: !navigator.onLine ? 'offline' : 'error',
@@ -787,14 +807,14 @@ export function subscribeQuoteSettings(onUpdate: (payload: QuoteSettingsPayload)
         if (docSnap.exists()) {
           const data = docSnap.data();
           if (data) {
-            try {
-              if (data.quote) localStorage.setItem('munyaka_login_quote', data.quote);
-              if (data.author) localStorage.setItem('munyaka_login_author', data.author);
-              if (data.textTransform) localStorage.setItem('munyaka_login_quote_transform', data.textTransform);
-              if (data.accentColor) localStorage.setItem('munyaka_login_quote_color', data.accentColor);
-              if (data.theme) localStorage.setItem('munyaka_login_quote_theme', data.theme);
-              localStorage.setItem('munyaka_login_quote_settings', JSON.stringify(data));
-            } catch (e) {}
+            // Route through the shared helpers so the config object key
+            // (read by the Login banner) is updated too — previously only
+            // the scalar keys were written, leaving other devices showing
+            // their stale cached quote indefinitely.
+            const extracted = extractLiveQuoteSettings(data);
+            if (Object.keys(extracted).length > 0) {
+              applyLiveQuoteSettings(extracted);
+            }
             onUpdate(data);
           }
         }

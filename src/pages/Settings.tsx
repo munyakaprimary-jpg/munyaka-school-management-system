@@ -36,6 +36,7 @@ import {
   dispatchSchoolSettingsUpdated,
   extractLiveSchoolSettings,
 } from '@/utils/schoolSettings';
+import { pushPublicBrandingToFirestore } from '@/services/publicBrandingSync';
 
 const SETTINGS_STORAGE_KEY = 'munyaka_system_settings';
 
@@ -307,7 +308,7 @@ export default function Settings() {
       // Push the institutional profile into every shared settings key and
       // broadcast immediately so the Cover Page (and any other listener)
       // reflects the save without a manual reload.
-      applyLiveSchoolSettings({
+      const liveBranding = {
         schoolName: settings.schoolName,
         yearEstablished: (settings as any).yearEstablished,
         motto: (settings as any).motto,
@@ -316,7 +317,15 @@ export default function Settings() {
         phone: settings.phone,
         email: settings.email,
         emailDomain: (settings as any).emailDomain,
-      });
+      };
+      applyLiveSchoolSettings(liveBranding);
+
+      // Auto-push the sanitized branding document to Firestore right away
+      // so every phone/browser picks up the new name/motto/logo on its
+      // next Cover/Login page load — no manual cloud sync required.
+      // Fire-and-forget: the local save above already succeeded, and the
+      // universal sync queue flushes this on the next login if offline.
+      void pushPublicBrandingToFirestore(liveBranding);
 
       // Saved locally
       try {
