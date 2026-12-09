@@ -1,5 +1,5 @@
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -23,16 +23,49 @@ export const AdminDashboardComponent: React.FC = () => {
   const navigate = useNavigate();
 
   // ── Centralized LocalStorage DB Sync & Real-Time Listeners ──
+  // Previously this effect depended on `reactiveLearners.length`, so it
+  // tore down and re-added every listener (and re-ran a full merge) on
+  // every length change, and `handleSync` unconditionally setState'd a
+  // fresh array + bumped syncKey on every storage/data-changed event —
+  // the re-render storm behind the post-login freeze. Now: subscribe
+  // once, coalesce bursts into one frame, and only update state when
+  // the merged content actually changed (length + identity fingerprint).
   const [syncKey, setSyncKey] = useState(0);
   const [reactiveLearners, setReactiveLearners] = useState<any[]>(() => mergeStoredLearners());
+  const learnersFingerprintRef = useRef<string>('');
+
+  const learnersFingerprint = useCallback((list: any[]): string => {
+    let fp = `${list.length}|`;
+    for (const l of list) {
+      fp += `${l?.id || ''}:${l?.admissionNo || l?.admissionNumber || ''}:${l?.grade || ''}:${l?.stream || ''}:${l?.status || ''};`;
+    }
+    return fp;
+  }, []);
+
+  const refreshLearners = useCallback(() => {
+    const merged = mergeStoredLearners();
+    const fp = learnersFingerprint(merged);
+    if (fp === learnersFingerprintRef.current) return;
+    learnersFingerprintRef.current = fp;
+    setReactiveLearners(merged);
+  }, [learnersFingerprint]);
 
   useEffect(() => {
+    learnersFingerprintRef.current = learnersFingerprint(reactiveLearners);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    let scheduled = false;
     const handleSync = () => {
-      setReactiveLearners(mergeStoredLearners());
-      setSyncKey(k => k + 1);
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        refreshLearners();
+      });
     };
 
-    handleSync();
     window.addEventListener('storage', handleSync);
     window.addEventListener('munyaka:data-changed', handleSync);
     window.addEventListener('munyaka_learners_updated', handleSync);
@@ -43,10 +76,7 @@ export const AdminDashboardComponent: React.FC = () => {
 
     const intervalId = setInterval(() => {
       // Periodic live data reconciliation check for real-time stream attendance sync
-      const currentLen = mergeStoredLearners().length;
-      if (currentLen !== reactiveLearners.length) {
-        setReactiveLearners(mergeStoredLearners());
-      }
+      refreshLearners();
     }, 3000);
 
     return () => {
@@ -59,144 +89,354 @@ export const AdminDashboardComponent: React.FC = () => {
       window.removeEventListener('attendance_updated', handleSync);
       clearInterval(intervalId);
     };
-  }, [reactiveLearners.length]);
+  }, [refreshLearners]);
 
   const learners = reactiveLearners;
 
-  const staff = (() => {
+  // ── Memoized metrics ──────────────────────────────────────────────────────
+  // All counts below recompute ONLY when the underlying records change,
+  // not on every render (previously every render re-parsed staff from
+  // localStorage and re-filtered every learner list several times).
+  const staff = useMemo(() => {
     try {
       const raw = localStorage.getItem('munyaka_staff') || localStorage.getItem('school_staff_data') || '[]';
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
-  })();
+  }, [syncKey]);
 
-  const teaching = staff.filter((s: any) => {
-    const roleStr = `${s.role || ''} ${s.type || ''} ${s.category || ''} ${s.systemRole || ''} ${s.department || ''}`.toLowerCase();
-    if (roleStr.includes('bursar') || roleStr.includes('librarian') || roleStr.includes('store') || roleStr.includes('accountant') || roleStr.includes('support') || roleStr.includes('secretary') || roleStr.includes('security') || roleStr.includes('catering') || roleStr.includes('ict technician')) {
-      return false;
-    }
-    return roleStr.includes('teach') || roleStr.includes('head_teacher') || roleStr.includes('senior_teacher') || roleStr.includes('class_teacher') || roleStr.includes('subject_teacher') || roleStr.includes('teacher') || roleStr.includes('head teacher') || roleStr.includes('deputy');
-  });
+  const { teachingStaffCount, nonTeachingStaffCount } = useMemo(() => {
+    const isNonTeachingRole = (roleStr: string) =>
+      roleStr.includes('bursar') || roleStr.includes('librarian') || roleStr.includes('store') || roleStr.includes('accountant') || roleStr.includes('support') || roleStr.includes('secretary') || roleStr.includes('security') || roleStr.includes('catering') || roleStr.includes('ict technician');
+    const isTeachingRole = (roleStr: string) =>
+      roleStr.includes('teach') || roleStr.includes('head_teacher') || roleStr.includes('senior_teacher') || roleStr.includes('class_teacher') || roleStr.includes('subject_teacher') || roleStr.includes('teacher') || roleStr.includes('head teacher') || roleStr.includes('deputy');
 
-  const nonTeaching = staff.filter((s: any) => {
-    const roleStr = `${s.role || ''} ${s.type || ''} ${s.category || ''} ${s.systemRole || ''} ${s.department || ''}`.toLowerCase();
-    if (roleStr.includes('teach') || roleStr.includes('head_teacher') || roleStr.includes('senior_teacher') || roleStr.includes('class_teacher') || roleStr.includes('subject_teacher') || roleStr.includes('teacher') || roleStr.includes('head teacher') || roleStr.includes('deputy')) {
-      if (roleStr.includes('bursar') || roleStr.includes('librarian') || roleStr.includes('store') || roleStr.includes('accountant') || roleStr.includes('support') || roleStr.includes('secretary') || roleStr.includes('security') || roleStr.includes('catering') || roleStr.includes('ict technician')) {
-        return true;
+    let teaching = 0;
+    let nonTeaching = 0;
+    for (const s of staff) {
+      const roleStr = `${s.role || ''} ${s.type || ''} ${s.category || ''} ${s.systemRole || ''} ${s.department || ''}`.toLowerCase();
+      if (isTeachingRole(roleStr) && !isNonTeachingRole(roleStr)) {
+        teaching++;
+      } else {
+        nonTeaching++;
       }
-      return false;
     }
-    return true;
-  });
+    return { teachingStaffCount: teaching, nonTeachingStaffCount: nonTeaching };
+  }, [staff]);
 
-  const primary = learners.filter((l: any) => {
-    const status = String(l.status || l.enrollmentStatus || 'active').toLowerCase();
-    if (status === 'transferred' || status === 'archived' || status === 'deleted' || status === 'left') return false;
-    const grade = String(l.grade || l.class || '').toLowerCase();
-    return !grade.includes('junior') && !grade.includes('grade 7') && !grade.includes('grade 8') && !grade.includes('grade 9');
-  });
-
-  const junior = learners.filter((l: any) => {
-    const status = String(l.status || l.enrollmentStatus || 'active').toLowerCase();
-    if (status === 'transferred' || status === 'archived' || status === 'deleted' || status === 'left') return false;
-    const grade = String(l.grade || l.class || '').toLowerCase();
-    return grade.includes('junior') || grade.includes('grade 7') || grade.includes('grade 8') || grade.includes('grade 9');
-  }).length;
-
-  const activeLearnersList = learners.filter((l: any) => {
-    const status = String(l.status || l.enrollmentStatus || 'active').toLowerCase();
-    return status !== 'transferred' && status !== 'archived' && status !== 'deleted' && status !== 'left';
-  });
-
-  const totalStudents = activeLearnersList.length;
-  const teachingStaffCount = teaching.length;
-  const nonTeachingStaffCount = nonTeaching.length;
-  const primaryCount = primary.length;
-  const juniorCount = junior;
+  const { totalStudents, primaryCount, juniorCount } = useMemo(() => {
+    let total = 0;
+    let primary = 0;
+    let junior = 0;
+    for (const l of learners) {
+      const status = String(l.status || l.enrollmentStatus || 'active').toLowerCase();
+      if (status === 'transferred' || status === 'archived' || status === 'deleted' || status === 'left') continue;
+      total++;
+      const grade = String(l.grade || l.class || '').toLowerCase();
+      if (grade.includes('junior') || grade.includes('grade 7') || grade.includes('grade 8') || grade.includes('grade 9')) {
+        junior++;
+      } else {
+        primary++;
+      }
+    }
+    return { totalStudents: total, primaryCount: primary, juniorCount: junior };
+  }, [learners]);
 
   const [selectedYear, setSelectedYear] = useState('2026');
 
   // Compute Enrolment Table Rows with promotion & advancement logic
-  const gradeLevels = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8', 'Grade 9'];
-  const gradeSequence = gradeLevels;
+  const { enrolmentRows, totalsRow } = useMemo(() => {
+    const gradeLevels = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8', 'Grade 9'];
+    const gradeSequence = gradeLevels;
 
-  const currentBaseYear = 2026;
-  const targetYearNum = parseInt(selectedYear, 10) || 2026;
-  const yearDiff = targetYearNum - currentBaseYear;
+    const currentBaseYear = 2026;
+    const targetYearNum = parseInt(selectedYear, 10) || 2026;
+    const yearDiff = targetYearNum - currentBaseYear;
 
-  let sumBoys = 0;
-  let sumGirls = 0;
+    let sumBoys = 0;
+    let sumGirls = 0;
 
-  const enrolmentRows = gradeLevels.map((gradeName, gradeIndex) => {
-    const explicitLearners = learners.filter((l: any) => {
-      const lGrade = String(l.grade || l.class || '').trim();
-      const matchesGrade = lGrade.toLowerCase() === gradeName.toLowerCase() || 
-        (gradeName === 'PP1' && lGrade.toLowerCase().includes('pp1')) ||
-        (gradeName === 'PP2' && lGrade.toLowerCase().includes('pp2')) ||
-        lGrade.toLowerCase().includes(gradeName.toLowerCase());
-      
-      if (!matchesGrade) return false;
+    const rows = gradeLevels.map((gradeName, gradeIndex) => {
+      const explicitLearners = learners.filter((l: any) => {
+        const lGrade = String(l.grade || l.class || '').trim();
+        const matchesGrade = lGrade.toLowerCase() === gradeName.toLowerCase() ||
+          (gradeName === 'PP1' && lGrade.toLowerCase().includes('pp1')) ||
+          (gradeName === 'PP2' && lGrade.toLowerCase().includes('pp2')) ||
+          lGrade.toLowerCase().includes(gradeName.toLowerCase());
 
-      const lYear = String(l.academicYear || l.year || l.enrollmentYear || '2026');
-      return lYear === String(selectedYear);
+        if (!matchesGrade) return false;
+
+        const lYear = String(l.academicYear || l.year || l.enrollmentYear || '2026');
+        return lYear === String(selectedYear);
+      });
+
+      let gradeLearners = explicitLearners;
+
+      if (explicitLearners.length === 0 && yearDiff > 0) {
+        const baseGradeIndex = gradeIndex - yearDiff;
+        if (baseGradeIndex >= 0 && baseGradeIndex < gradeSequence.length) {
+          const baseGradeName = gradeSequence[baseGradeIndex];
+          const baseLearners = learners.filter((l: any) => {
+            const lGrade = String(l.grade || l.class || '').trim();
+            const matchesGrade = lGrade.toLowerCase() === baseGradeName.toLowerCase() ||
+              (baseGradeName === 'PP1' && lGrade.toLowerCase().includes('pp1')) ||
+              (baseGradeName === 'PP2' && lGrade.toLowerCase().includes('pp2')) ||
+              lGrade.toLowerCase().includes(baseGradeName.toLowerCase());
+
+            if (!matchesGrade) return false;
+            const lYear = String(l.academicYear || l.year || l.enrollmentYear || '2026');
+            return lYear === '2026';
+          });
+          gradeLearners = baseLearners;
+        } else {
+          gradeLearners = [];
+        }
+      }
+
+      const boys = gradeLearners.filter((l: any) => {
+        const g = String(l.gender || l.sex || '').trim().toLowerCase();
+        return g.startsWith('m') || g === 'boy';
+      }).length;
+
+      const girls = gradeLearners.filter((l: any) => {
+        const g = String(l.gender || l.sex || '').trim().toLowerCase();
+        return g.startsWith('f') || g === 'girl';
+      }).length;
+
+      const unassigned = gradeLearners.length - (boys + girls);
+      const adjustedBoys = boys + Math.ceil(unassigned / 2);
+      const adjustedGirls = girls + Math.floor(unassigned / 2);
+      const total = adjustedBoys + adjustedGirls;
+
+      sumBoys += adjustedBoys;
+      sumGirls += adjustedGirls;
+
+      return {
+        grade: gradeName,
+        boys: adjustedBoys,
+        girls: adjustedGirls,
+        total
+      };
     });
 
-    let gradeLearners = explicitLearners;
-
-    if (explicitLearners.length === 0 && yearDiff > 0) {
-      const baseGradeIndex = gradeIndex - yearDiff;
-      if (baseGradeIndex >= 0 && baseGradeIndex < gradeSequence.length) {
-        const baseGradeName = gradeSequence[baseGradeIndex];
-        const baseLearners = learners.filter((l: any) => {
-          const lGrade = String(l.grade || l.class || '').trim();
-          const matchesGrade = lGrade.toLowerCase() === baseGradeName.toLowerCase() || 
-            (baseGradeName === 'PP1' && lGrade.toLowerCase().includes('pp1')) ||
-            (baseGradeName === 'PP2' && lGrade.toLowerCase().includes('pp2')) ||
-            lGrade.toLowerCase().includes(baseGradeName.toLowerCase());
-
-          if (!matchesGrade) return false;
-          const lYear = String(l.academicYear || l.year || l.enrollmentYear || '2026');
-          return lYear === '2026';
-        });
-        gradeLearners = baseLearners;
-      } else {
-        gradeLearners = [];
+    return {
+      enrolmentRows: rows,
+      totalsRow: {
+        boys: sumBoys,
+        girls: sumGirls,
+        total: sumBoys + sumGirls
       }
+    };
+  }, [learners, selectedYear]);
+
+  // ── Attendance trends (memoized) ──────────────────────────────────────────
+  // Previously an inline IIFE in the JSX re-read localStorage and
+  // re-aggregated every stream × every attendance log on EVERY render.
+  const attendanceTrendRows = useMemo(() => {
+    let learnersList: any[] = [];
+    let attendanceLogs: Record<string, any> = {};
+    let gradesConfig: any = { grades: [], streams: [], gradeStreamMap: {} };
+    try {
+      gradesConfig = readGradesAndStreams();
+      learnersList = learners;
+      if (learnersList.length === 0) {
+        const rawL = localStorage.getItem('munyaka_students') || localStorage.getItem('school_learners_data') || '[]';
+        learnersList = JSON.parse(rawL);
+      }
+      const rawAtt = localStorage.getItem('roll_call_records') || localStorage.getItem('munyaka_roll_call') || localStorage.getItem('munyaka_attendance_records') || localStorage.getItem('school_attendance_v1') || localStorage.getItem('attendance_records') || '{}';
+      const parsedAtt = JSON.parse(rawAtt);
+      if (parsedAtt && typeof parsedAtt === 'object') {
+        if (Array.isArray(parsedAtt)) {
+          parsedAtt.forEach((item: any) => {
+            if (!item) return;
+            const gKey = String(item.grade || '').trim().toLowerCase();
+            const sKey = String(item.stream || '').trim().toLowerCase();
+            const dKey = String(item.date || '').trim();
+            const sessKey = String(item.session || '').trim().toLowerCase();
+            const k = `${gKey}_${sKey}_${dKey}_${sessKey}`;
+            attendanceLogs[k] = item;
+            attendanceLogs[`${gKey}_${sKey}`] = item;
+          });
+        } else {
+          Object.entries(parsedAtt).forEach(([k, item]: [string, any]) => {
+            if (item) {
+              attendanceLogs[k] = item;
+              const gKey = String(item.grade || '').trim().toLowerCase();
+              const sKey = String(item.stream || '').trim().toLowerCase();
+              if (gKey && sKey) {
+                attendanceLogs[`${gKey}_${sKey}`] = item;
+              }
+            }
+          });
+        }
+      }
+    } catch (e) {
+      learnersList = [];
+      attendanceLogs = {};
     }
 
-    const boys = gradeLearners.filter((l: any) => {
-      const g = String(l.gender || l.sex || '').trim().toLowerCase();
-      return g.startsWith('m') || g === 'boy';
-    }).length;
+    const activeStreamCombinations: Array<{ grade: string; stream: string }> = [];
+    const seenCombinations = new Set<string>();
 
-    const girls = gradeLearners.filter((l: any) => {
-      const g = String(l.gender || l.sex || '').trim().toLowerCase();
-      return g.startsWith('f') || g === 'girl';
-    }).length;
+    if (gradesConfig && gradesConfig.grades && gradesConfig.gradeStreamMap) {
+      gradesConfig.grades.forEach((g: string) => {
+        const matchKey = g.toLowerCase().replace(/\s+/g, '');
+        const streams = gradesConfig.gradeStreamMap[matchKey] || gradesConfig.streams || ['Green'];
+        streams.forEach((s: string) => {
+          const gradeNorm = g.trim();
+          const streamNorm = s.trim();
+          const k = `${gradeNorm.toLowerCase()}__${streamNorm.toLowerCase()}`;
+          if (!seenCombinations.has(k)) {
+            seenCombinations.add(k);
+            activeStreamCombinations.push({ grade: gradeNorm, stream: streamNorm });
+          }
+        });
+      });
+    }
 
-    const unassigned = gradeLearners.length - (boys + girls);
-    const adjustedBoys = boys + Math.ceil(unassigned / 2);
-    const adjustedGirls = girls + Math.floor(unassigned / 2);
-    const total = adjustedBoys + adjustedGirls;
+    learnersList.forEach(l => {
+      const g = String(l.grade || l.classLevel || 'Grade 1').trim();
+      const s = String(l.stream || 'Green').trim();
+      const k = `${g.toLowerCase()}__${s.toLowerCase()}`;
+      if (!seenCombinations.has(k)) {
+        seenCombinations.add(k);
+        activeStreamCombinations.push({ grade: g, stream: s });
+      }
+    });
 
-    sumBoys += adjustedBoys;
-    sumGirls += adjustedGirls;
+    return activeStreamCombinations.map((combo) => {
+      const gradeName = combo.grade;
+      const streamName = combo.stream;
+      const displayStreamLabel = `${gradeName} - ${streamName}`;
 
-    return {
-      grade: gradeName,
-      boys: adjustedBoys,
-      girls: adjustedGirls,
-      total
-    };
-  });
+      const matchingLearners = learnersList.filter(l => {
+        const lGrade = String(l.grade || l.classLevel || '').trim().toLowerCase();
+        const lStream = String(l.stream || '').trim().toLowerCase();
+        return lGrade === gradeName.toLowerCase() && lStream === streamName.toLowerCase();
+      });
 
-  const totalsRow = {
-    boys: sumBoys,
-    girls: sumGirls,
-    total: sumBoys + sumGirls
-  };
+      const enrolled = matchingLearners.length;
+
+      let morningPresent = 0;
+      let afternoonPresent = 0;
+      let morningRecorded = false;
+      let afternoonRecorded = false;
+
+      Object.entries(attendanceLogs).forEach(([logKey, record]: [string, any]) => {
+        if (!record) return;
+        const rGrade = String(record.grade || '').trim().toLowerCase();
+        const rStream = String(record.stream || '').trim().toLowerCase();
+        const logKeyLower = logKey.toLowerCase();
+
+        const matchesStream = (rGrade === gradeName.toLowerCase() && rStream === streamName.toLowerCase()) ||
+                              logKeyLower.includes(gradeName.toLowerCase()) && logKeyLower.includes(streamName.toLowerCase());
+
+        if (matchesStream) {
+          const studentsObj = record.students || record.learners || {};
+          const recSession = String(record.session || '').trim().toLowerCase();
+
+          if (typeof record.morningPresentCount === 'number') {
+            morningRecorded = true;
+            morningPresent = Math.max(morningPresent, record.morningPresentCount);
+          }
+          if (typeof record.afternoonPresentCount === 'number') {
+            afternoonRecorded = true;
+            afternoonPresent = Math.max(afternoonPresent, record.afternoonPresentCount);
+          }
+
+          if (studentsObj && typeof studentsObj === 'object') {
+            Object.values(studentsObj).forEach((st: any) => {
+              if (st) {
+                const mStatus = String(st.morning || st.status || st.morningStatus || '').trim().toUpperCase();
+                const aStatus = String(st.afternoon || st.status || st.afternoonStatus || '').trim().toUpperCase();
+
+                if (recSession === 'morning' || mStatus === 'P' || mStatus === 'PRESENT' || mStatus === 'L' || mStatus === 'LATE' || mStatus === 'A' || mStatus === 'ABSENT' || mStatus === 'E' || mStatus === 'EXCUSED') {
+                  morningRecorded = true;
+                }
+                if (recSession === 'afternoon' || aStatus === 'P' || aStatus === 'PRESENT' || aStatus === 'L' || aStatus === 'LATE' || aStatus === 'A' || aStatus === 'ABSENT' || aStatus === 'E' || aStatus === 'EXCUSED') {
+                  afternoonRecorded = true;
+                }
+
+                if (mStatus === 'P' || mStatus === 'PRESENT' || mStatus === 'L' || mStatus === 'LATE') {
+                  morningPresent++;
+                }
+                if (aStatus === 'P' || aStatus === 'PRESENT' || aStatus === 'L' || aStatus === 'LATE') {
+                  afternoonPresent++;
+                }
+              }
+            });
+          }
+
+          if (Array.isArray(record.attendanceList)) {
+            record.attendanceList.forEach((st: any) => {
+              if (st) {
+                const mStatus = String(st.morning || st.status || '').trim().toUpperCase();
+                const aStatus = String(st.afternoon || st.status || '').trim().toUpperCase();
+                if (mStatus) morningRecorded = true;
+                if (aStatus) afternoonRecorded = true;
+                if (mStatus === 'P' || mStatus === 'PRESENT' || mStatus === 'L' || mStatus === 'LATE') morningPresent++;
+                if (aStatus === 'P' || aStatus === 'PRESENT' || aStatus === 'L' || aStatus === 'LATE') afternoonPresent++;
+              }
+            });
+          }
+        }
+      });
+
+      let morningDisplay = '0 / 0 (0%)';
+      let afternoonDisplay = '0 / 0 (0%)';
+      let morningRate = 0;
+      let afternoonRate = 0;
+      let statusText = 'No Learners';
+      let statusBadgeClass = 'bg-slate-100 text-slate-600';
+
+      if (enrolled === 0) {
+        morningDisplay = '0 / 0 (0%)';
+        afternoonDisplay = '0 / 0 (0%)';
+        statusText = 'No Learners';
+        statusBadgeClass = 'bg-slate-100 text-slate-600';
+      } else {
+        if (!morningRecorded && !afternoonRecorded) {
+          morningDisplay = `0 / ${enrolled} (0%)`;
+          afternoonDisplay = `0 / ${enrolled} (0%)`;
+          statusText = 'Pending Roll Call';
+          statusBadgeClass = 'bg-amber-100 text-amber-800 font-bold';
+        } else {
+          morningRate = Math.min(100, Math.max(0, Math.round((morningPresent / enrolled) * 100)));
+          afternoonRate = Math.min(100, Math.max(0, Math.round((afternoonPresent / enrolled) * 100)));
+
+          morningDisplay = `${morningPresent} / ${enrolled} (${morningRate}%)`;
+          afternoonDisplay = `${afternoonPresent} / ${enrolled} (${afternoonRate}%)`;
+
+          const avgRate = Math.round((morningRate + afternoonRate) / 2);
+          if (avgRate >= 90) {
+            statusText = 'Optimal';
+            statusBadgeClass = 'bg-emerald-100 text-emerald-800 font-bold';
+          } else if (avgRate >= 75) {
+            statusText = 'Good';
+            statusBadgeClass = 'bg-blue-100 text-blue-800 font-bold';
+          } else {
+            statusText = 'Attention';
+            statusBadgeClass = 'bg-rose-100 text-rose-800 font-bold';
+          }
+        }
+      }
+
+      return {
+        displayStreamLabel,
+        enrolled,
+        morningDisplay,
+        afternoonDisplay,
+        morningRate,
+        afternoonRate,
+        morningRecorded,
+        afternoonRecorded,
+        statusText,
+        statusBadgeClass,
+      };
+    });
+  }, [learners, syncKey]);
 
   // QR Scan Modal State for Admin Hub
   const [showScanModal, setShowScanModal] = useState(false);
@@ -327,10 +567,11 @@ export const AdminDashboardComponent: React.FC = () => {
         localStorage.setItem('munyaka_teacher_checkins', JSON.stringify(mergedCheckIns));
       }
 
-      // Trigger sync signal to teacher
+      // Trigger sync signal to teacher + refresh local state directly
+      // (no synthetic storage/data-changed events — see Live DB Sync).
       localStorage.setItem('munyaka_sync_queue_cleared', Date.now().toString());
-      window.dispatchEvent(new Event('storage'));
-      window.dispatchEvent(new Event('munyaka:data-changed'));
+      refreshLearners();
+      setSyncKey(k => k + 1);
 
       const totalCount = attendanceRecords.length + marksRecords.length + checkInRecords.length;
       showSuccess(`Successfully synced ${attendanceCountText(attendanceRecords.length, gradeName, streamName)}!`);
@@ -514,14 +755,12 @@ export const AdminDashboardComponent: React.FC = () => {
           <div className="flex items-center gap-3">
             <button
               onClick={async () => {
-                const toastId = showSuccess("Syncing live Firestore database and roll-call records...");
+                showSuccess("Syncing live Firestore database and roll-call records...");
                 try {
-                  // Simulate or trigger live refresh with anonymous auth / Firestore fetch check
-                  window.dispatchEvent(new Event('storage'));
-                  window.dispatchEvent(new Event('munyaka:data-changed'));
-                  window.dispatchEvent(new Event('learners_updated'));
-                  
-                  // Re-fetch / re-sync state
+                  // Refresh local state directly — do NOT dispatch synthetic
+                  // storage/data-changed events (that re-fires every
+                  // listener in the app and was part of the freeze storm).
+                  refreshLearners();
                   setSyncKey(k => k + 1);
                   setTimeout(() => {
                     showSuccess("Live DB Sync completed successfully! All streams and session records updated.");
@@ -553,249 +792,43 @@ export const AdminDashboardComponent: React.FC = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(() => {
-                let learnersList: any[] = [];
-                let attendanceLogs: Record<string, any> = {};
-                let gradesConfig: any = { grades: [], streams: [], gradeStreamMap: {} };
-                try {
-                  gradesConfig = readGradesAndStreams();
-                  learnersList = mergeStoredLearners();
-                  if (learnersList.length === 0) {
-                    const rawL = localStorage.getItem('munyaka_students') || localStorage.getItem('school_learners_data') || '[]';
-                    learnersList = JSON.parse(rawL);
-                  }
-                  const rawAtt = localStorage.getItem('roll_call_records') || localStorage.getItem('munyaka_roll_call') || localStorage.getItem('munyaka_attendance_records') || localStorage.getItem('school_attendance_v1') || localStorage.getItem('attendance_records') || '{}';
-                  const parsedAtt = JSON.parse(rawAtt);
-                  if (parsedAtt && typeof parsedAtt === 'object') {
-                    if (Array.isArray(parsedAtt)) {
-                      parsedAtt.forEach((item: any) => {
-                        if (!item) return;
-                        const gKey = String(item.grade || '').trim().toLowerCase();
-                        const sKey = String(item.stream || '').trim().toLowerCase();
-                        const dKey = String(item.date || '').trim();
-                        const sessKey = String(item.session || '').trim().toLowerCase();
-                        const k = `${gKey}_${sKey}_${dKey}_${sessKey}`;
-                        attendanceLogs[k] = item;
-                        // Also store fallback key without session or date for maximum compatibility
-                        attendanceLogs[`${gKey}_${sKey}`] = item;
-                      });
-                    } else {
-                      // Object format (e.g. key-value record maps)
-                      Object.entries(parsedAtt).forEach(([k, item]: [string, any]) => {
-                        if (item) {
-                          attendanceLogs[k] = item;
-                          const gKey = String(item.grade || '').trim().toLowerCase();
-                          const sKey = String(item.stream || '').trim().toLowerCase();
-                          if (gKey && sKey) {
-                            attendanceLogs[`${gKey}_${sKey}`] = item;
-                          }
-                        }
-                      });
-                    }
-                  }
-                } catch (e) {
-                  learnersList = [];
-                  attendanceLogs = {};
-                }
-
-                // Build complete list of stream combinations from grades/streams configuration + actual enrolled learners
-                const activeStreamCombinations: Array<{ grade: string; stream: string }> = [];
-                const seenCombinations = new Set<string>();
-
-                // 1. First add all configured grades & streams from Grades & Streams settings
-                if (gradesConfig && gradesConfig.grades && gradesConfig.gradeStreamMap) {
-                  gradesConfig.grades.forEach((g: string) => {
-                    const matchKey = g.toLowerCase().replace(/\s+/g, '');
-                    const streams = gradesConfig.gradeStreamMap[matchKey] || gradesConfig.streams || ['Green'];
-                    streams.forEach((s: string) => {
-                      const gradeNorm = g.trim();
-                      const streamNorm = s.trim();
-                      const k = `${gradeNorm.toLowerCase()}__${streamNorm.toLowerCase()}`;
-                      if (!seenCombinations.has(k)) {
-                        seenCombinations.add(k);
-                        activeStreamCombinations.push({ grade: gradeNorm, stream: streamNorm });
-                      }
-                    });
-                  });
-                }
-
-                // 2. Also ensure any learner found in storage whose grade/stream might not be in the default settings config is included
-                learnersList.forEach(l => {
-                  const g = String(l.grade || l.classLevel || 'Grade 1').trim();
-                  const s = String(l.stream || 'Green').trim();
-                  const k = `${g.toLowerCase()}__${s.toLowerCase()}`;
-                  if (!seenCombinations.has(k)) {
-                    seenCombinations.add(k);
-                    activeStreamCombinations.push({ grade: g, stream: s });
-                  }
-                });
-
-                if (activeStreamCombinations.length === 0) {
-                  return (
-                    <TableRow>
-                      <TableCell colSpan={5} className="text-center py-8 text-slate-400">
-                        No configured grades or streams found. Add streams in Grades & Streams settings or register learners.
-                      </TableCell>
-                    </TableRow>
-                  );
-                }
-
-                return activeStreamCombinations.map((combo, idx) => {
-                  const gradeName = combo.grade;
-                  const streamName = combo.stream;
-                  const displayStreamLabel = `${gradeName} - ${streamName}`;
-
-                  // Count registered learners matching this grade and stream
-                  const matchingLearners = learnersList.filter(l => {
-                    const lGrade = String(l.grade || l.classLevel || '').trim().toLowerCase();
-                    const lStream = String(l.stream || '').trim().toLowerCase();
-                    return lGrade === gradeName.toLowerCase() && lStream === streamName.toLowerCase();
-                  });
-
-                  const enrolled = matchingLearners.length;
-
-                  // Find roll call records for this grade and stream
-                  let morningPresent = 0;
-                  let afternoonPresent = 0;
-                  let morningRecorded = false;
-                  let afternoonRecorded = false;
-
-                  Object.entries(attendanceLogs).forEach(([logKey, record]: [string, any]) => {
-                    if (!record) return;
-                    const rGrade = String(record.grade || '').trim().toLowerCase();
-                    const rStream = String(record.stream || '').trim().toLowerCase();
-                    const logKeyLower = logKey.toLowerCase();
-                    
-                    const matchesStream = (rGrade === gradeName.toLowerCase() && rStream === streamName.toLowerCase()) ||
-                                          logKeyLower.includes(gradeName.toLowerCase()) && logKeyLower.includes(streamName.toLowerCase());
-
-                    if (matchesStream) {
-                      const studentsObj = record.students || record.learners || {};
-                      const recSession = String(record.session || '').trim().toLowerCase();
-
-                      // If record has top-level present counts or status
-                      if (typeof record.morningPresentCount === 'number') {
-                        morningRecorded = true;
-                        morningPresent = Math.max(morningPresent, record.morningPresentCount);
-                      }
-                      if (typeof record.afternoonPresentCount === 'number') {
-                        afternoonRecorded = true;
-                        afternoonPresent = Math.max(afternoonPresent, record.afternoonPresentCount);
-                      }
-
-                      // Inspect individual student records
-                      if (studentsObj && typeof studentsObj === 'object') {
-                        Object.values(studentsObj).forEach((st: any) => {
-                          if (st) {
-                            const mStatus = String(st.morning || st.status || st.morningStatus || '').trim().toUpperCase();
-                            const aStatus = String(st.afternoon || st.status || st.afternoonStatus || '').trim().toUpperCase();
-
-                            if (recSession === 'morning' || mStatus === 'P' || mStatus === 'PRESENT' || mStatus === 'L' || mStatus === 'LATE' || mStatus === 'A' || mStatus === 'ABSENT' || mStatus === 'E' || mStatus === 'EXCUSED') {
-                              morningRecorded = true;
-                            }
-                            if (recSession === 'afternoon' || aStatus === 'P' || aStatus === 'PRESENT' || aStatus === 'L' || aStatus === 'LATE' || aStatus === 'A' || aStatus === 'ABSENT' || aStatus === 'E' || aStatus === 'EXCUSED') {
-                              afternoonRecorded = true;
-                            }
-
-                            if (mStatus === 'P' || mStatus === 'PRESENT' || mStatus === 'L' || mStatus === 'LATE') {
-                              morningPresent++;
-                            }
-                            if (aStatus === 'P' || aStatus === 'PRESENT' || aStatus === 'L' || aStatus === 'LATE') {
-                              afternoonPresent++;
-                            }
-                          }
-                        });
-                      }
-
-                      // If record has status array or list
-                      if (Array.isArray(record.attendanceList)) {
-                        record.attendanceList.forEach((st: any) => {
-                          if (st) {
-                            const mStatus = String(st.morning || st.status || '').trim().toUpperCase();
-                            const aStatus = String(st.afternoon || st.status || '').trim().toUpperCase();
-                            if (mStatus) morningRecorded = true;
-                            if (aStatus) afternoonRecorded = true;
-                            if (mStatus === 'P' || mStatus === 'PRESENT' || mStatus === 'L' || mStatus === 'LATE') morningPresent++;
-                            if (aStatus === 'P' || aStatus === 'PRESENT' || aStatus === 'L' || aStatus === 'LATE') afternoonPresent++;
-                          }
-                        });
-                      }
-                    }
-                  });
-
-                  // Factually compute rates & status
-                  let morningDisplay = '0 / 0 (0%)';
-                  let afternoonDisplay = '0 / 0 (0%)';
-                  let morningRate = 0;
-                  let afternoonRate = 0;
-                  let statusText = 'No Learners';
-                  let statusBadgeClass = 'bg-slate-100 text-slate-600';
-
-                  if (enrolled === 0) {
-                    morningDisplay = '0 / 0 (0%)';
-                    afternoonDisplay = '0 / 0 (0%)';
-                    statusText = 'No Learners';
-                    statusBadgeClass = 'bg-slate-100 text-slate-600';
-                  } else {
-                    if (!morningRecorded && !afternoonRecorded) {
-                      morningDisplay = `0 / ${enrolled} (0%)`;
-                      afternoonDisplay = `0 / ${enrolled} (0%)`;
-                      statusText = 'Pending Roll Call';
-                      statusBadgeClass = 'bg-amber-100 text-amber-800 font-bold';
-                    } else {
-                      morningRate = Math.min(100, Math.max(0, Math.round((morningPresent / enrolled) * 100)));
-                      afternoonRate = Math.min(100, Math.max(0, Math.round((afternoonPresent / enrolled) * 100)));
-
-                      morningDisplay = `${morningPresent} / ${enrolled} (${morningRate}%)`;
-                      afternoonDisplay = `${afternoonPresent} / ${enrolled} (${afternoonRate}%)`;
-
-                      const avgRate = Math.round((morningRate + afternoonRate) / 2);
-                      if (avgRate >= 90) {
-                        statusText = 'Optimal';
-                        statusBadgeClass = 'bg-emerald-100 text-emerald-800 font-bold';
-                      } else if (avgRate >= 75) {
-                        statusText = 'Good';
-                        statusBadgeClass = 'bg-blue-100 text-blue-800 font-bold';
-                      } else {
-                        statusText = 'Attention';
-                        statusBadgeClass = 'bg-rose-100 text-rose-800 font-bold';
-                      }
-                    }
-                  }
-
-                  return (
-                    <TableRow key={idx} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors">
-                      <TableCell className="font-semibold text-slate-900 dark:text-slate-100 py-3.5 px-6">{displayStreamLabel}</TableCell>
-                      <TableCell className="text-center font-medium text-slate-700 dark:text-slate-300 py-3.5 px-6">{enrolled}</TableCell>
-                      <TableCell className="text-center py-3.5 px-6">
-                        <div className="flex flex-col items-center gap-1">
-                          <span className="font-black text-xs text-slate-800 dark:text-slate-200">{morningDisplay}</span>
-                          {enrolled > 0 && morningRecorded && (
-                            <div className="w-24 bg-slate-100 rounded-full h-1.5 overflow-hidden">
-                              <div className="bg-emerald-500 h-full rounded-full" style={{ width: `${morningRate}%` }} />
-                            </div>
-                          )}
+              {attendanceTrendRows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5} className="text-center py-8 text-slate-400">
+                    No configured grades or streams found. Add streams in Grades & Streams settings or register learners.
+                  </TableCell>
+                </TableRow>
+              ) : attendanceTrendRows.map((row, idx) => (
+                <TableRow key={idx} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors">
+                  <TableCell className="font-semibold text-slate-900 dark:text-slate-100 py-3.5 px-6">{row.displayStreamLabel}</TableCell>
+                  <TableCell className="text-center font-medium text-slate-700 dark:text-slate-300 py-3.5 px-6">{row.enrolled}</TableCell>
+                  <TableCell className="text-center py-3.5 px-6">
+                    <div className="flex flex-col items-center gap-1">
+                      <span className="font-black text-xs text-slate-800 dark:text-slate-200">{row.morningDisplay}</span>
+                      {row.enrolled > 0 && row.morningRecorded && (
+                        <div className="w-24 bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                          <div className="bg-emerald-500 h-full rounded-full" style={{ width: `${row.morningRate}%` }} />
                         </div>
-                      </TableCell>
-                      <TableCell className="text-center py-3.5 px-6">
-                        <div className="flex flex-col items-center gap-1">
-                          <span className="font-black text-xs text-slate-800 dark:text-slate-200">{afternoonDisplay}</span>
-                          {enrolled > 0 && afternoonRecorded && (
-                            <div className="w-24 bg-slate-100 rounded-full h-1.5 overflow-hidden">
-                              <div className="bg-indigo-500 h-full rounded-full" style={{ width: `${afternoonRate}%` }} />
-                            </div>
-                          )}
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-center py-3.5 px-6">
+                    <div className="flex flex-col items-center gap-1">
+                      <span className="font-black text-xs text-slate-800 dark:text-slate-200">{row.afternoonDisplay}</span>
+                      {row.enrolled > 0 && row.afternoonRecorded && (
+                        <div className="w-24 bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                          <div className="bg-indigo-500 h-full rounded-full" style={{ width: `${row.afternoonRate}%` }} />
                         </div>
-                      </TableCell>
-                      <TableCell className="text-center py-3.5 px-6">
-                        <Badge className={cn("border-none", statusBadgeClass)}>
-                          {statusText}
-                        </Badge>
-                      </TableCell>
-                    </TableRow>
-                  );
-                });
-              })()}
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-center py-3.5 px-6">
+                    <Badge className={cn("border-none", row.statusBadgeClass)}>
+                      {row.statusText}
+                    </Badge>
+                  </TableCell>
+                </TableRow>
+              ))}
             </TableBody>
           </Table>
         </CardContent>

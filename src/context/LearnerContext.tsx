@@ -82,9 +82,28 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const handleStorage = () => {
       try {
         const merged = mergeStoredLearners();
-        if (merged.length > 0) {
-          setLearnersState(merged);
-        }
+        // Equality guard: mergeStoredLearners() returns a fresh array on
+        // every call, so an unconditional setState re-renders the whole
+        // tree on every storage/data-changed event (the freeze storm).
+        // Only update when the merged content actually changed.
+        setLearnersState(prev => {
+          if (prev.length === merged.length) {
+            const same = merged.every((m: any, i: number) => {
+              const p: any = prev[i];
+              return (
+                String(p?.id || '') === String(m?.id || '') &&
+                String(p?.admissionNo || p?.admissionNumber || '') ===
+                  String(m?.admissionNo || m?.admissionNumber || '') &&
+                String(p?.fullName || p?.name || '') === String(m?.fullName || m?.name || '') &&
+                String(p?.grade || '') === String(m?.grade || '') &&
+                String(p?.stream || '') === String(m?.stream || '') &&
+                String(p?.status || '') === String(m?.status || '')
+              );
+            });
+            if (same) return prev;
+          }
+          return merged;
+        });
       } catch (e) {
         console.error("Storage sync error", e);
       }

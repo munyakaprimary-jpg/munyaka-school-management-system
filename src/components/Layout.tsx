@@ -318,37 +318,51 @@ export const SyncButton: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    let scheduled = false;
     const checkPendingItems = () => {
-      try {
-        const dynamicItems: Array<{ id: string; title: string; type: string; time: string; status: string }> = [];
-        const rawLearners = localStorage.getItem('munyaka_learners_directory');
-        if (rawLearners) {
-          const learners = JSON.parse(rawLearners);
-          if (Array.isArray(learners)) {
-            const unsyncedLearners = learners.filter((l: any) =>
-              l.synced === false || l.pendingSync === true || l.isLocalOnly === true ||
-              l.syncedToFirestore === false || l.firestoreSynced === false
-            );
-            unsyncedLearners.forEach((l: any, idx: number) => {
-              const name = l.name || l.fullName || l.studentName || `Learner ${idx + 1}`;
-              const adm = l.admissionNumber || l.admNo || l.id || `id_${idx}`;
-              const cls = l.classGrade || l.grade || l.stream || '';
-              dynamicItems.push({
-                id: `learner-${adm}-${idx}`,
-                title: `${name} (${adm}) ${cls ? `- ${cls}` : ''}`,
-                type: 'Learner Record',
-                time: l.updatedAt || l.createdAt || 'Unsynced',
-                status: 'Pending Cloud Sync'
+      // Coalesce bursts + skip no-op updates: this listener fires on
+      // every storage write in the app, and an unconditional setState
+      // here re-renders the header on each one.
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        try {
+          const dynamicItems: Array<{ id: string; title: string; type: string; time: string; status: string }> = [];
+          const rawLearners = localStorage.getItem('munyaka_learners_directory');
+          if (rawLearners) {
+            const learners = JSON.parse(rawLearners);
+            if (Array.isArray(learners)) {
+              const unsyncedLearners = learners.filter((l: any) =>
+                l.synced === false || l.pendingSync === true || l.isLocalOnly === true ||
+                l.syncedToFirestore === false || l.firestoreSynced === false
+              );
+              unsyncedLearners.forEach((l: any, idx: number) => {
+                const name = l.name || l.fullName || l.studentName || `Learner ${idx + 1}`;
+                const adm = l.admissionNumber || l.admNo || l.id || `id_${idx}`;
+                const cls = l.classGrade || l.grade || l.stream || '';
+                dynamicItems.push({
+                  id: `learner-${adm}-${idx}`,
+                  title: `${name} (${adm}) ${cls ? `- ${cls}` : ''}`,
+                  type: 'Learner Record',
+                  time: l.updatedAt || l.createdAt || 'Unsynced',
+                  status: 'Pending Cloud Sync'
+                });
               });
-            });
+            }
           }
+          setPendingItemsList(prev => {
+            const same =
+              prev.length === dynamicItems.length &&
+              prev.every((p, i) => p.id === dynamicItems[i].id && p.title === dynamicItems[i].title);
+            return same ? prev : dynamicItems;
+          });
+          setPendingCount(dynamicItems.length);
+        } catch (e) {
+          setPendingCount(0);
+          setPendingItemsList([]);
         }
-        setPendingItemsList(dynamicItems);
-        setPendingCount(dynamicItems.length);
-      } catch (e) {
-        setPendingCount(0);
-        setPendingItemsList([]);
-      }
+      });
     };
     checkPendingItems();
     window.addEventListener('storage', checkPendingItems);

@@ -327,9 +327,20 @@ export const useCentralData = (): CentralDataStats => {
 
   // One-time listeners + interval, never recreated.
   useEffect(() => {
-    const refreshLatest = () => refreshRef.current();
-
     let mounted = true;
+    let scheduled = false;
+
+    // Coalesce bursts: a single mutation often fires several
+    // storage/data-changed events, and computeStats() walks the whole
+    // learner + staff stores. One recompute per frame is plenty.
+    const refreshLatest = () => {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        if (mounted) refreshRef.current();
+      });
+    };
 
     const onVisibility = () => {
       if (!document.hidden) refreshLatest();

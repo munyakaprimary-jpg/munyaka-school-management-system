@@ -269,7 +269,44 @@ export const verifyStaffLogin = async (identifier: string, accessCode: string): 
 
 export const initializeStaffMaster = (): void => {};
 
+// ─── Read cache ─────────────────────────────────────────────────────────────
+// getStaffMaster() is called on hot paths (auth init, dashboard stats,
+// login). It must be a pure read: previously it wrote three localStorage
+// keys on EVERY call (with Math.random() access codes, so the payload
+// always differed), which fired cross-tab `storage` events and fed the
+// dashboard freeze loop. We now cache the computed list keyed by a cheap
+// fingerprint of the source keys and never write on read. Mutations go
+// through CentralDataService (addStaff/updateStaff/deleteStaff), which
+// persists explicitly.
+let staffMasterCache: { fingerprint: string; list: MasterStaffRecord[] } | null = null;
+
+const staffSourceFingerprint = (): string => {
+  const keys = [
+    'munyaka_staff_master_v2',
+    'munyaka_staff_db',
+    'munyaka_staff_directory',
+    'munyaka_staff',
+    'munyaka_staff_registry',
+    'staff_registry',
+    'staff',
+    'munyaka_staff_class_overrides',
+  ];
+  let fp = '';
+  for (const k of keys) {
+    try {
+      const raw = localStorage.getItem(k);
+      fp += `${k}:${raw ? raw.length : 0}:${raw ? raw.slice(0, 64) : ''}:${raw ? raw.slice(-64) : ''}|`;
+    } catch {}
+  }
+  return fp;
+};
+
 export const getStaffMaster = (): MasterStaffRecord[] => {
+  const fingerprint = staffSourceFingerprint();
+  if (staffMasterCache && staffMasterCache.fingerprint === fingerprint) {
+    return staffMasterCache.list;
+  }
+
   let list: any[] = [];
   const keysToTry = [
     'munyaka_staff_master_v2',
@@ -301,23 +338,22 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
     if (s && (s.id || s.phone || s.name || s.staffId || s.email)) {
       const key = String(s.id || s.phone || s.email || s.name || s.staffId).trim().toLowerCase();
       if (!map.has(key)) {
-        // Ensure access code is guaranteed on record
-        const accessCode = s.accessCode || s.code || s.password || s.pin || s.tempAccessCode || s.access_key || s.ref || s.staffId || `MUN-${Math.floor(1000 + Math.random() * 9000)}`;
+        // Deterministic fallback (no Math.random — a read must never
+        // produce a different payload than the previous read).
+        const accessCode = s.accessCode || s.code || s.password || s.pin || s.tempAccessCode || s.access_key || s.ref || s.staffId || 'MUN-1234';
         map.set(key, { ...s, accessCode, tempAccessCode: accessCode });
       }
     }
   });
 
   const uniqueList = Array.from(map.values());
+
+  let localOverrides: Record<string, any> = {};
   try {
-    localStorage.setItem('munyaka_staff_db', JSON.stringify(uniqueList));
-    localStorage.setItem('munyaka_staff', JSON.stringify(uniqueList));
-    localStorage.setItem('munyaka_staff_directory', JSON.stringify(uniqueList));
+    localOverrides = JSON.parse(localStorage.getItem('munyaka_staff_class_overrides') || '{}');
   } catch {}
 
-  const localOverrides = JSON.parse(localStorage.getItem('munyaka_staff_class_overrides') || '{}');
-  
-  return uniqueList.map((s: any) => {
+  const result = uniqueList.map((s: any) => {
     const override = localOverrides[s.id || s.email] || {};
     const exactRole = s.role || s.category || s.title || 'Subject Teacher';
     const sysRole = s.systemRole || mapDesignationToSystemRole(exactRole);
@@ -326,7 +362,7 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
     const portalPassword = s.portalPassword || s.password || accessCode;
     const generatedPassword = s.generatedPassword || s.password || accessCode;
     return {
-      id: s.id || s.staffId || `staff_${Math.random()}`,
+      id: s.id || s.staffId || `staff_${s.email || s.phone || s.name || 'unknown'}`,
       name: s.name || s.full_name || 'Staff Member',
       nationalId: s.nationalId || s.id_no || `ID-${s.id || '000'}`,
       email: s.email || '',
@@ -349,6 +385,9 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
       generatedPassword,
     };
   });
+
+  staffMasterCache = { fingerprint, list: result };
+  return result;
 };
 
 export const getStaffMasterCount = (): number => getStaffMaster().length;

@@ -153,86 +153,89 @@ export function writeStorage<T>(key: string, value: T): boolean {
 
 /**
  * Dispatch a custom event so any subscribed hook recomputes.
+ *
+ * The Firestore auto-sync fan-out is deferred to a macrotask and batched:
+ * previously every learner/library record called `queueMutation`
+ * individually, and each call re-read, re-serialized and re-wrote the
+ * ENTIRE pending-mutations queue (O(n²) main-thread work) synchronously
+ * inside the notification path — a major contributor to the post-login
+ * dashboard freeze. We now collect mutations and persist the queue once.
  */
 export function notifyDataChanged(key?: string): void {
   if (typeof window === 'undefined') return;
   try {
     window.dispatchEvent(new CustomEvent('munyaka:data-changed', { detail: { key } }));
-    
-    // Automatic Background Firestore Auto-Sync on Module Mutations
-    import('@/services/SyncEngine').then(({ queueMutation }) => {
-      if (!key) return;
-      if (key.includes('learner') || key.includes('student')) {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) {
-              parsed.forEach((item, idx) => {
-                if (item && (item.id || item.admissionNumber)) {
-                  const docId = String(item.id || item.admissionNumber).replace(/[^a-z0-9_-]/gi, '_');
-                  queueMutation({
-                    module: 'learners',
-                    action: 'set',
-                    docId,
-                    data: item
-                  });
-                }
-              });
-            }
-          } catch {}
-        }
-      } else if (key.includes('assessment') || key.includes('marks') || key.includes('score')) {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw);
-            queueMutation({
-              module: 'assessments',
-              action: 'set',
-              docId: `assessment_${key}_${Date.now()}`,
-              data: { key, data: parsed, updatedAt: new Date().toISOString() }
-            });
-          } catch {}
-        }
-      } else if (key.includes('library') || key.includes('book')) {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) {
-              parsed.forEach((book, idx) => {
-                if (book && (book.id || book.isbn)) {
-                  const docId = String(book.id || book.isbn).replace(/[^a-z0-9_-]/gi, '_');
-                  queueMutation({
-                    module: 'library',
-                    action: 'set',
-                    docId,
-                    data: book
-                  });
-                }
-              });
-            }
-          } catch {}
-        }
-      } else if (key.includes('fee') || key.includes('payment') || key.includes('transaction')) {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw);
-            queueMutation({
-              module: 'fees',
-              action: 'set',
-              docId: `fee_${key}_${Date.now()}`,
-              data: { key, data: parsed, updatedAt: new Date().toISOString() }
-            });
-          } catch {}
-        }
-      }
-    }).catch(() => {});
   } catch {
     /* no-op */
   }
+
+  if (!key) return;
+  const schedule =
+    typeof window.requestIdleCallback === 'function'
+      ? (cb: () => void) => window.requestIdleCallback(cb, { timeout: 2000 })
+      : (cb: () => void) => window.setTimeout(cb, 0);
+
+  schedule(() => {
+    import('@/services/SyncEngine')
+      .then(({ getPendingMutations, savePendingMutations, triggerDebouncedAutoSync }) => {
+        const mutations: Array<{
+          id: string;
+          module: 'learners' | 'assessments' | 'library' | 'fees';
+          action: 'set';
+          docId: string;
+          data: unknown;
+          timestamp: number;
+        }> = [];
+
+        const push = (module: typeof mutations[number]['module'], docId: string, data: unknown) => {
+          mutations.push({
+            id: `${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+            module,
+            action: 'set',
+            docId,
+            data,
+            timestamp: Date.now(),
+          });
+        };
+
+        try {
+          const raw = localStorage.getItem(key);
+          if (!raw) return;
+          const parsed = JSON.parse(raw);
+
+          if (key.includes('learner') || key.includes('student')) {
+            if (Array.isArray(parsed)) {
+              parsed.forEach((item: any) => {
+                if (item && (item.id || item.admissionNumber)) {
+                  push('learners', String(item.id || item.admissionNumber).replace(/[^a-z0-9_-]/gi, '_'), item);
+                }
+              });
+            }
+          } else if (key.includes('assessment') || key.includes('marks') || key.includes('score')) {
+            push('assessments', `assessment_${key}_${Date.now()}`, { key, data: parsed, updatedAt: new Date().toISOString() });
+          } else if (key.includes('library') || key.includes('book')) {
+            if (Array.isArray(parsed)) {
+              parsed.forEach((book: any) => {
+                if (book && (book.id || book.isbn)) {
+                  push('library', String(book.id || book.isbn).replace(/[^a-z0-9_-]/gi, '_'), book);
+                }
+              });
+            }
+          } else if (key.includes('fee') || key.includes('payment') || key.includes('transaction')) {
+            push('fees', `fee_${key}_${Date.now()}`, { key, data: parsed, updatedAt: new Date().toISOString() });
+          }
+        } catch {
+          return;
+        }
+
+        if (mutations.length === 0) return;
+        try {
+          savePendingMutations([...getPendingMutations(), ...mutations]);
+          if (navigator.onLine) triggerDebouncedAutoSync();
+        } catch {}
+      })
+      .catch(() => {});
+  });
 }
 
 /**

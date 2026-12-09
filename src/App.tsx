@@ -504,12 +504,17 @@ const App = () => {
       dark: '#030712'
     };
 
+    let lastTheme = '';
     const applyTheme = () => {
       const currentTheme = localStorage.getItem('munyaka_app_theme') || 'light';
+      // Change-only: previously this ran on every `storage` event AND
+      // every 500ms, rewriting classes/styles even when nothing changed.
+      if (currentTheme === lastTheme) return;
+      lastTheme = currentTheme;
       const root = document.documentElement;
       root.classList.remove('theme-light', 'theme-dark', 'theme-navy', 'theme-amber', 'theme-emerald', 'theme-purple');
       root.classList.add(`theme-${currentTheme}`);
-      
+
       const bgColor = bgColors[currentTheme] || (currentTheme === 'light' ? '#f8fafc' : '#030712');
       document.body.style.backgroundColor = bgColor;
       document.documentElement.style.backgroundColor = bgColor;
@@ -519,10 +524,11 @@ const App = () => {
     window.addEventListener('storage', applyTheme);
     window.addEventListener('munyaka_theme_changed', applyTheme as EventListener);
 
-    // Also poll/listen for custom theme change events if triggered
+    // Slow poll as a safety net for same-tab theme writes that don't
+    // fire an event; applyTheme is a no-op when the theme is unchanged.
     const interval = setInterval(() => {
       applyTheme();
-    }, 500);
+    }, 5000);
 
     return () => {
       window.removeEventListener('storage', applyTheme);

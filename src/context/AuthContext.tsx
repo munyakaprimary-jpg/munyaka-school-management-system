@@ -260,8 +260,15 @@ const initializeUsersStorage = () => {
     }
   });
 
-  localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
-  notifyDataChanged(USERS_STORAGE_KEY);
+  // Idempotent write: only persist + notify when the payload actually
+  // changed. This runs on every AuthProvider mount; previously it rewrote
+  // the whole users store and fired a data-changed/storage event each
+  // time, feeding the post-login freeze storm.
+  const serializedUsers = JSON.stringify(users);
+  if (serializedUsers !== existingUsersJson) {
+    localStorage.setItem(USERS_STORAGE_KEY, serializedUsers);
+    notifyDataChanged(USERS_STORAGE_KEY);
+  }
 
   try {
     if (localStorage.getItem(MUNYAKA_ADMIN_PASSWORD) === null) {

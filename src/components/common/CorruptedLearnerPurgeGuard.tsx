@@ -6,8 +6,18 @@ import { toast } from 'sonner';
 
 export const CorruptedLearnerPurgeGuard: React.FC = () => {
   const { learners, refreshLearners } = useLearners();
+  const lastFingerprintRef = React.useRef<string>('');
 
   useEffect(() => {
+    // Run once per distinct learners payload. This effect depends on
+    // `learners`, and its own writes (setItem + refreshLearners) change
+    // that array — without this guard it re-scans and re-writes on every
+    // learners update, feeding the storage-event storm.
+    const fingerprint = Array.isArray(learners)
+      ? `${learners.length}|${learners.map((l: any) => `${l?.id || ''}:${l?.admissionNo || ''}`).join(';')}`
+      : '';
+    if (fingerprint === lastFingerprintRef.current) return;
+    lastFingerprintRef.current = fingerprint;
     try {
       const keys = [
         'munyaka_learners_v2',

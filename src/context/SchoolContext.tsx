@@ -65,8 +65,33 @@ export const SchoolProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     return allData;
   });
 
+  // Fingerprint of the last full-store snapshot we applied. The storage /
+  // data-changed handlers fire on EVERY write anywhere in the app; without
+  // this guard each event re-parsed all of localStorage and setData'd a
+  // brand-new object, re-rendering the entire tree — the core of the
+  // post-login freeze storm. We now skip the parse+set entirely when the
+  // store hasn't actually changed, and coalesce bursts into one refresh.
+  const lastFingerprintRef = React.useRef<string>('');
+
+  const storeFingerprint = (): string => {
+    let fp = '';
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        const raw = localStorage.getItem(key);
+        fp += `${key}:${raw ? raw.length : 0}:${raw ? raw.slice(0, 32) : ''}|`;
+      }
+    } catch {}
+    return fp;
+  };
+
   const refreshState = () => {
     try {
+      const fp = storeFingerprint();
+      if (fp === lastFingerprintRef.current) return;
+      lastFingerprintRef.current = fp;
+
       const allData: Record<string, any> = {};
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
@@ -101,8 +126,16 @@ export const SchoolProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   useEffect(() => {
     refreshState();
+    let scheduled = false;
     const handleStorageChange = () => {
-      refreshState();
+      // Coalesce event bursts (a single mutation often fires several
+      // events) into one refresh on the next frame.
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        refreshState();
+      });
     };
     window.addEventListener('storage', handleStorageChange);
     window.addEventListener('munyaka:data-changed', handleStorageChange);
