@@ -485,7 +485,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
     async function getAssessmentNumber() {
       if (!student) return;
 
-      const adm = String((student as any)?.admission_no || (student as any)?.admissionNo || (student as any)?.admNo || '').trim();
+      const adm = String((student as any)?.admission_no || (student as any)?.admissionNo || (student as any)?.admNo || student?.id || '').trim();
       const studentName = String(student?.name || '').trim().toLowerCase();
 
       // Look up canonical learner record from registered learners state / localStorage by admNo / id / name
@@ -499,16 +499,17 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
 
         if (canonical) {
           const resolved = String(
-            canonical.assessmentNumber ||
             canonical.assessmentNo ||
-            canonical.assessment_number ||
-            canonical.knecAssessmentNumber ||
-            canonical.knecAssessmentNo ||
-            canonical.assessmentCode ||
+            canonical.assessmentNumber ||
+            canonical.assessment_no ||
             canonical.assessment ||
+            canonical.knecAssessmentNo ||
+            canonical.upi ||
+            canonical.birthCertificateNo ||
+            canonical.birthCertNo ||
             ''
           ).trim();
-          if (resolved && resolved !== adm && !resolved.startsWith('MUN-')) {
+          if (resolved) {
             setAssessmentNo(resolved);
             return;
           }
@@ -518,17 +519,18 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
       }
 
       const directVal = String(
-        (student as any)?.assessmentNumber ||
         (student as any)?.assessmentNo ||
-        (student as any)?.assessment_number ||
-        (student as any)?.knecAssessmentNumber ||
-        (student as any)?.knecAssessmentNo ||
-        (student as any)?.assessmentCode ||
+        (student as any)?.assessmentNumber ||
+        (student as any)?.assessment_no ||
         (student as any)?.assessment ||
+        (student as any)?.knecAssessmentNo ||
+        (student as any)?.upi ||
+        (student as any)?.birthCertificateNo ||
+        (student as any)?.birthCertNo ||
         ''
       ).trim();
 
-      if (directVal && directVal !== adm && !directVal.startsWith('MUN-')) {
+      if (directVal) {
         setAssessmentNo(directVal);
       } else {
         setAssessmentNo('Not Assigned');
