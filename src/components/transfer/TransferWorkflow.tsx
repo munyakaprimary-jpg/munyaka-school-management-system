@@ -478,73 +478,75 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
   // and the transfer has succeeded. This prevents double-generation and ensures
   // the modal only closes after the download is complete.
 
-  const [assessmentNo, setAssessmentNo] = useState<string>('Not Assigned');
+  const [assessmentNo, setAssessmentNo] = useState<string>('Loading...');
 
   useEffect(() => {
-    if (!student) {
-      setAssessmentNo('Not Assigned');
-      return;
-    }
+    let isMounted = true;
+    async function getAssessmentNumber() {
+      if (!student) return;
 
-    const val = String(
-      (student as any)?.assessmentNumber ||
-      (student as any)?.assessmentNo ||
-      (student as any)?.birthCertNo ||
-      (student as any)?.birthCertificateNo ||
-      (student as any)?.assessment_number ||
-      (student as any)?.assessment_no ||
-      (student as any)?.knecAssessmentNumber ||
-      (student as any)?.knecAssessmentNo ||
-      (student as any)?.assessmentCode ||
-      (student as any)?.assessment ||
-      ''
-    ).trim();
+      const adm = String((student as any)?.admission_no || (student as any)?.admissionNo || (student as any)?.admNo || '').trim();
+      const studentName = String(student?.name || '').trim().toLowerCase();
 
-    const adm = String((student as any)?.admission_no || (student as any)?.admissionNo || (student as any)?.admNo || '').trim();
+      // Look up canonical learner record from registered learners state / localStorage by admNo / id / name
+      try {
+        const storedLearners = JSON.parse(localStorage.getItem('registered_learners') || localStorage.getItem('school_learners') || '[]');
+        const canonical = storedLearners.find((l: any) => {
+          const lAdm = String(l?.admissionNo || l?.admission_no || l?.admNo || l?.id || '').trim();
+          const lName = String(l?.name || l?.fullName || '').trim().toLowerCase();
+          return (adm && lAdm === adm) || (student?.id && l?.id === student.id) || (studentName && lName === studentName);
+        });
 
-    if (val && val !== adm && !val.startsWith('MUN-')) {
-      setAssessmentNo(val);
-      return;
-    }
+        if (canonical) {
+          const resolved = String(
+            canonical.assessmentNumber ||
+            canonical.assessmentNo ||
+            canonical.birthCertNo ||
+            canonical.birthCertificateNo ||
+            canonical.assessment_number ||
+            canonical.knecAssessmentNumber ||
+            canonical.knecAssessmentNo ||
+            canonical.assessmentCode ||
+            canonical.assessment ||
+            ''
+          ).trim();
+          if (resolved && resolved !== adm && !resolved.startsWith('MUN-')) {
+            setAssessmentNo(resolved);
+            return;
+          }
+        }
+      } catch {
+        // Fallback search
+      }
 
-    try {
-      const storedLearners = JSON.parse(
-        localStorage.getItem('registered_learners') ||
-        localStorage.getItem('school_learners_data') ||
-        localStorage.getItem('school_learners') ||
-        '[]'
-      );
-      const canonical = storedLearners.find((l: any) => {
-        const lId = String(l?.id || '').trim();
-        const lAdm = String(l?.admissionNo || l?.admission_no || l?.admNo || '').trim();
-        const sId = String(student?.id || '').trim();
-        const sAdm = String((student as any)?.admissionNo || (student as any)?.admission_no || (student as any)?.admNo || '').trim();
-        return (lId && sId && lId === sId) || (lAdm && sAdm && lAdm === sAdm);
-      });
-      if (canonical) {
-        const cVal = String(
-          canonical.assessmentNumber ||
-          canonical.assessmentNo ||
-          canonical.birthCertNo ||
-          canonical.birthCertificateNo ||
-          canonical.assessment_number ||
-          canonical.assessment_no ||
-          canonical.knecAssessmentNumber ||
-          canonical.knecAssessmentNo ||
-          canonical.assessmentCode ||
-          canonical.assessment ||
-          ''
-        ).trim();
-        if (cVal && cVal !== adm && !cVal.startsWith('MUN-')) {
-          setAssessmentNo(cVal);
-          return;
+      const directVal = String(
+        (student as any)?.assessmentNumber ||
+        (student as any)?.assessmentNo ||
+        (student as any)?.birthCertNo ||
+        (student as any)?.birthCertificateNo ||
+        (student as any)?.assessment_number ||
+        (student as any)?.knecAssessmentNumber ||
+        (student as any)?.knecAssessmentNo ||
+        (student as any)?.assessmentCode ||
+        (student as any)?.assessment ||
+        ''
+      ).trim();
+
+      if (directVal && directVal !== adm && !directVal.startsWith('MUN-')) {
+        setAssessmentNo(directVal);
+      } else {
+        // Fallback check on birthCertNo / birthCertificateNo
+        const birthCert = String((student as any)?.birthCertNo || (student as any)?.birthCertificateNo || '').trim();
+        if (birthCert && birthCert !== adm && !birthCert.startsWith('MUN-')) {
+          setAssessmentNo(birthCert);
+        } else {
+          setAssessmentNo('Not Assigned');
         }
       }
-    } catch {
-      // ignore
     }
 
-    setAssessmentNo('Not Assigned');
+    getAssessmentNumber();
+    return () => { isMounted = false; };
   }, [student]);
 
   const handleExecuteTransfer = async (e: React.FormEvent) => {
