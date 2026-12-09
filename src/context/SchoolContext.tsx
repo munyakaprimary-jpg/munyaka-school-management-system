@@ -1,5 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { showSuccess, showError } from '@/utils/toast';
+import {
+  SCHOOL_SETTINGS_UPDATED_EVENT,
+  extractLiveSchoolSettings,
+  readLiveSchoolSettings,
+} from '@/utils/schoolSettings';
 
 interface SchoolContextType {
   data: {
@@ -104,7 +109,14 @@ export const SchoolProvider: React.FC<{ children: ReactNode }> = ({ children }) 
           }
         }
       }
-      setData(prev => ({ ...prev, ...allData }));
+      // Always expose the merged live institutional profile as `settings`
+      // so the Cover Page reflects the latest saved/pulled values.
+      const liveSettings = readLiveSchoolSettings();
+      setData(prev => ({
+        ...prev,
+        ...allData,
+        settings: { ...(prev.settings || {}), ...liveSettings },
+      }));
     } catch (err) {
       console.error('Failed to refresh school state:', err);
     }
@@ -141,11 +153,13 @@ export const SchoolProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     window.addEventListener('munyaka:data-changed', handleStorageChange);
     window.addEventListener('storage-updated', handleStorageChange);
     window.addEventListener('students-updated', handleStorageChange);
+    window.addEventListener(SCHOOL_SETTINGS_UPDATED_EVENT, handleStorageChange);
     return () => {
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('munyaka:data-changed', handleStorageChange);
       window.removeEventListener('storage-updated', handleStorageChange);
       window.removeEventListener('students-updated', handleStorageChange);
+      window.removeEventListener(SCHOOL_SETTINGS_UPDATED_EVENT, handleStorageChange);
     };
   }, []);
 
@@ -159,6 +173,25 @@ export const SchoolProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       }
       return next;
     });
+    // Keep the shared `settings` slice in sync whenever any settings-shaped
+    // section is written, so Cover Page consumers see the change instantly.
+    const isSettingsSection =
+      section === 'settings' ||
+      section === 'school_profile' ||
+      section === 'munyaka_school_profile' ||
+      section === 'munyaka_system_settings' ||
+      section === 'munyaka_system_settings_v3' ||
+      section === 'munyaka_settings' ||
+      section === 'system_settings';
+    if (isSettingsSection) {
+      const extracted = extractLiveSchoolSettings(payload);
+      if (Object.keys(extracted).length > 0) {
+        setData(prev => ({
+          ...prev,
+          settings: { ...(prev.settings || {}), ...extracted },
+        }));
+      }
+    }
   };
 
   const exportMasterJSON = () => {

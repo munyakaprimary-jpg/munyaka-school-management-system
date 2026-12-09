@@ -15,6 +15,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { migrateLegacyLearnerIds } from '@/utils/migrateLegacyLearnerIds';
 import { HarmonizedLearnerService } from '@/services/harmonizedLearnerService';
 import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords } from '@/utils/staffCanonicalUtils';
+import {
+  applyLiveSchoolSettings,
+  extractLiveSchoolSettings,
+} from '@/utils/schoolSettings';
 
 /**
  * Returns true when the learners directory is empty across all known localStorage keys.
@@ -3576,10 +3580,41 @@ export default function FirestoreSyncTab() {
       localStorage.removeItem('students');
       localStorage.removeItem('cached_learners');
 
-      // 4. Notify UI
+      // 4. Pull institutional settings from the cloud too, so the Cover
+      //    Page reflects cloud values immediately (no reload needed).
+      let pulledSettingsCount = 0;
+      try {
+        const settingsSnap = await getDocs(collection(db, 'settings'));
+        const settingsDocs = settingsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const merged: Record<string, any> = {};
+        settingsDocs.forEach((docData: any) => {
+          const extracted = extractLiveSchoolSettings(docData);
+          Object.assign(merged, extracted);
+          const sourceKey = String(docData.sourceKey || docData.id || '').trim();
+          if (sourceKey && sourceKey !== docData.id) {
+            try {
+              const existing = JSON.parse(localStorage.getItem(sourceKey) || '{}');
+              localStorage.setItem(sourceKey, JSON.stringify({ ...existing, ...docData }));
+            } catch {}
+          }
+        });
+        if (Object.keys(merged).length > 0) {
+          applyLiveSchoolSettings(merged);
+          pulledSettingsCount = settingsDocs.length;
+        }
+      } catch (settingsErr) {
+        console.warn('Settings cloud pull skipped:', settingsErr);
+      }
+
+      // 5. Notify UI
       window.dispatchEvent(new Event('learners_updated'));
-      alert(`Cleaned local storage! Now showing ${trueLearners.length} verified learners.`);
-      
+      alert(
+        `Cleaned local storage! Now showing ${trueLearners.length} verified learners.` +
+          (pulledSettingsCount > 0
+            ? ` Pulled ${pulledSettingsCount} settings record(s) — Cover Page updated.`
+            : ''),
+      );
+
       // Update cloud counter and local count state
       setCloudLearnersCount(trueLearners.length);
       setCloudLearnersList(trueLearners);
@@ -4535,6 +4570,43 @@ export default function FirestoreSyncTab() {
               >
                 {isClearingSettings ? <RefreshCw className="w-5 h-5 animate-spin" /> : <span aria-hidden="true">🗑️</span>}
                 {isClearingSettings ? 'Clearing Settings...' : 'Clear Cloud Settings'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={async () => {
+                  try {
+                    const settingsSnap = await getDocs(collection(db, 'settings'));
+                    const settingsDocs = settingsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+                    const merged: Record<string, any> = {};
+                    settingsDocs.forEach((docData: any) => {
+                      Object.assign(merged, extractLiveSchoolSettings(docData));
+                      const sourceKey = String(docData.sourceKey || docData.id || '').trim();
+                      if (sourceKey && sourceKey !== docData.id) {
+                        try {
+                          const existing = JSON.parse(localStorage.getItem(sourceKey) || '{}');
+                          localStorage.setItem(sourceKey, JSON.stringify({ ...existing, ...docData }));
+                        } catch {}
+                      }
+                    });
+                    if (Object.keys(merged).length > 0) {
+                      applyLiveSchoolSettings(merged);
+                      showSuccess(`Pulled ${settingsDocs.length} settings record(s) from Firestore — Cover Page updated instantly!`);
+                    } else {
+                      showError('No settings records found in Firestore to pull.');
+                    }
+                    setCloudSettingsList(settingsDocs);
+                    setCloudSettingsCount(settingsDocs.length);
+                  } catch (err: any) {
+                    console.error('Settings pull error:', err);
+                    showError(`Failed to pull settings from Firestore: ${err?.message || 'Unknown error'}`);
+                  }
+                }}
+                disabled={isSyncingSettings}
+                className="w-full sm:w-auto py-3 px-6 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Pull Settings from Cloud
               </Button>
             </div>
 

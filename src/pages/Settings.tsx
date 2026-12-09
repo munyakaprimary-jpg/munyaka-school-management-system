@@ -31,6 +31,11 @@ import {
 } from 'lucide-react';
 import { exportAllData, parseAndImportBackup } from '@/utils/storage';
 import { AdminQuoteSettings } from '@/components/admin/AdminQuoteSettings';
+import {
+  applyLiveSchoolSettings,
+  dispatchSchoolSettingsUpdated,
+  extractLiveSchoolSettings,
+} from '@/utils/schoolSettings';
 
 const SETTINGS_STORAGE_KEY = 'munyaka_system_settings';
 
@@ -43,6 +48,8 @@ interface SystemSettings {
   email: string;
   emailDomain?: string;
   yearEstablished?: string;
+  motto?: string;
+  logoUrl?: string;
   currentTerm: string;
   academicYear: string;
   isTermLocked: boolean;
@@ -67,6 +74,9 @@ const DEFAULT_SETTINGS: SystemSettings = {
   address: "P.O. Box 5239-30100, Eldoret",
   phone: "+254 712 345 678",
   email: "info@munyaka.ac.ke",
+  yearEstablished: "1991",
+  motto: "Knowledge is Power",
+  logoUrl: "",
   currentTerm: "Term 3",
   academicYear: "2026",
   isTermLocked: true,
@@ -179,6 +189,8 @@ export default function Settings() {
           email: parsed.email || DEFAULT_SETTINGS.email,
           emailDomain: parsed.email_domain || (DEFAULT_SETTINGS as any).emailDomain,
           yearEstablished: parsed.year_established || (DEFAULT_SETTINGS as any).yearEstablished,
+          motto: parsed.motto || parsed.schoolMotto || parsed.school_motto || DEFAULT_SETTINGS.motto,
+          logoUrl: parsed.logoUrl || parsed.logo_url || parsed.schoolLogo || parsed.school_logo || parsed.crestUrl || parsed.crest_url || parsed.logo || parsed.crest || DEFAULT_SETTINGS.logoUrl,
           idleAutoLogoutMinutes: resolvedIdle,
         };
       } catch {}
@@ -205,6 +217,8 @@ export default function Settings() {
             email: data.email || settings.email,
             emailDomain: data.email_domain || (settings as any).emailDomain,
             yearEstablished: data.year_established || (settings as any).yearEstablished,
+            motto: data.motto || data.schoolMotto || data.school_motto || settings.motto,
+            logoUrl: data.logoUrl || data.logo_url || data.schoolLogo || data.school_logo || data.crestUrl || data.crest_url || data.logo || data.crest || settings.logoUrl,
           };
           setSettings(prev => ({ ...prev, ...mapped }));
         }
@@ -281,10 +295,28 @@ export default function Settings() {
         email: settings.email,
         email_domain: (settings as any).emailDomain,
         year_established: (settings as any).yearEstablished,
+        motto: (settings as any).motto,
+        school_motto: (settings as any).motto,
+        logo_url: (settings as any).logoUrl,
+        logoUrl: (settings as any).logoUrl,
         updated_at: new Date().toISOString()
       };
 
       localStorage.setItem('school_profile', JSON.stringify(profilePayload));
+
+      // Push the institutional profile into every shared settings key and
+      // broadcast immediately so the Cover Page (and any other listener)
+      // reflects the save without a manual reload.
+      applyLiveSchoolSettings({
+        schoolName: settings.schoolName,
+        yearEstablished: (settings as any).yearEstablished,
+        motto: (settings as any).motto,
+        logoUrl: (settings as any).logoUrl,
+        address: settings.address,
+        phone: settings.phone,
+        email: settings.email,
+        emailDomain: (settings as any).emailDomain,
+      });
 
       // Saved locally
       try {
@@ -301,6 +333,18 @@ export default function Settings() {
       // Persist the idle auto-logout timeout under its own key and inside system settings
       localStorage.setItem('munyaka_idle_auto_logout_minutes', String(settings.idleAutoLogoutMinutes));
       localStorage.setItem('munyaka_system_settings', JSON.stringify(settings));
+      dispatchSchoolSettingsUpdated(
+        extractLiveSchoolSettings({
+          schoolName: settings.schoolName,
+          yearEstablished: (settings as any).yearEstablished,
+          motto: (settings as any).motto,
+          logoUrl: (settings as any).logoUrl,
+          address: settings.address,
+          phone: settings.phone,
+          email: settings.email,
+          emailDomain: (settings as any).emailDomain,
+        }),
+      );
       showSuccess("All system settings and RBAC permissions saved securely!");
     } catch (e) {
       showError("Failed to save settings.");
@@ -494,6 +538,47 @@ export default function Settings() {
                 <div className="space-y-2 sm:col-span-2">
                   <Label>Official Email Address</Label>
                   <Input value={settings.email} onChange={e => setSettings({...settings, email: e.target.value})} />
+                </div>
+                <div className="space-y-2">
+                  <Label>School Motto</Label>
+                  <Input value={settings.motto || 'Knowledge is Power'} onChange={e => setSettings({...settings, motto: e.target.value})} placeholder="Knowledge is Power" />
+                </div>
+                <div className="space-y-2">
+                  <Label>School Logo / Crest URL</Label>
+                  <Input value={settings.logoUrl || ''} onChange={e => setSettings({...settings, logoUrl: e.target.value})} placeholder="Leave empty to use the default crest" />
+                  <p className="text-xs text-muted-foreground">Paste an image URL, or upload below. Empty keeps the default crest on the Cover Page.</p>
+                </div>
+                <div className="space-y-2 sm:col-span-2">
+                  <Label>Upload School Logo / Crest</Label>
+                  <Input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        const dataUrl = String(reader.result || '');
+                        setSettings(prev => ({ ...prev, logoUrl: dataUrl }));
+                      };
+                      reader.readAsDataURL(file);
+                    }}
+                  />
+                  {settings.logoUrl ? (
+                    <div className="flex items-center gap-3 pt-1">
+                      <img src={settings.logoUrl} alt="School logo preview" className="h-16 w-16 rounded-2xl object-contain bg-slate-50 border p-1" />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSettings(prev => ({ ...prev, logoUrl: '' }))}
+                      >
+                        Remove custom logo
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">No custom logo uploaded — the default crest is shown on the Cover Page.</p>
+                  )}
                 </div>
               </div>
             </CardContent>

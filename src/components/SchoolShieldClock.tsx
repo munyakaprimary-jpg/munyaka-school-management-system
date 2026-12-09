@@ -1,6 +1,21 @@
 import React, { useState, useEffect } from 'react';
 
-export const SchoolShieldClock: React.FC<{ className?: string }> = ({ className = "w-48 h-48" }) => {
+interface SchoolShieldClockProps {
+  className?: string;
+  /** Custom uploaded school logo/crest. When set, it replaces the default vector crest. */
+  logoUrl?: string;
+  /** Motto shown on the crest ribbon (default crest only). */
+  motto?: string;
+  /** Accessible label for the crest. */
+  label?: string;
+}
+
+export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
+  className = "w-48 h-48",
+  logoUrl,
+  motto,
+  label,
+}) => {
   const [time, setTime] = useState(new Date());
 
   useEffect(() => {
@@ -17,18 +32,35 @@ export const SchoolShieldClock: React.FC<{ className?: string }> = ({ className 
   const minuteDeg = (minutes / 60) * 360 + (seconds / 60) * 6;
   const hourDeg = (hours / 12) * 360 + (minutes / 60) * 30;
 
+  const ribbonMotto = (motto?.trim() ? motto.trim() : 'KNOWLEDGE IS POWER').toUpperCase();
+  const crestLabel = label?.trim() ? label.trim() : 'Munyaka Primary & Junior School Crest with Live Clock';
+
+  // Custom logo/crest uploaded in Settings replaces the default vector crest.
+  if (logoUrl && logoUrl.trim() !== '') {
+    return (
+      <div className={`relative flex flex-col items-center justify-center ${className}`}>
+        <img
+          src={logoUrl}
+          alt={crestLabel}
+          data-testid="school-logo"
+          className="w-full h-full object-contain filter drop-shadow-xl"
+        />
+      </div>
+    );
+  }
+
   return (
     <div className={`relative flex flex-col items-center justify-center ${className}`}>
       {/* Outer Container keeping exact aspect ratio */}
       <div className="relative w-full h-full flex items-center justify-center">
-        
+
         {/* Full Vector School Crest / Emblem with embedded analog clock */}
         <svg
           viewBox="0 0 120 140"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
           className="w-full h-full object-contain filter drop-shadow-xl"
-          aria-label="Munyaka Primary & Junior School Crest with Live Clock"
+          aria-label={crestLabel}
         >
           {/* Outer ring — deep blue */}
           <circle cx="60" cy="60" r="58" fill="#1A237E" />
@@ -145,7 +177,7 @@ export const SchoolShieldClock: React.FC<{ className?: string }> = ({ className 
             fontStyle="italic"
             fontWeight="bold"
           >
-            KNOWLEDGE IS POWER
+            {ribbonMotto}
           </text>
         </svg>
       </div>
