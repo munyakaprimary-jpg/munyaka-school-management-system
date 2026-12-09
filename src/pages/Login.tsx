@@ -110,6 +110,7 @@ import {
 import type { LoginFailure, LoginSuccess } from '@/services/mobileAuthService';
 import ForgotPasswordModal from '@/components/ForgotPasswordModal';
 import CoverPage from './CoverPage';
+import { LiveDigitalClock } from '@/components/LiveDigitalClock';
 
 /** True when a custom admin password has been saved to localStorage. */
 const hasCustomAdminPassword = (): boolean => {
@@ -742,6 +743,11 @@ const Login: React.FC = () => {
                             <p className="text-sm md:text-base text-slate-400 font-medium max-w-md mx-auto">
                               Select your role to access the appropriate portal
                             </p>
+                            {/* Live Nairobi clock — sits below the subtitle,
+                                clear of the shield badge and role tabs */}
+                            <div className="flex justify-center pt-1">
+                              <LiveDigitalClock />
+                            </div>
                           </div>
                           
                                     {showBlockedBanner && (
