@@ -84,64 +84,320 @@ export default function FirestoreSyncTab() {
   const [allModulesStatusMessage, setAllModulesStatusMessage] = useState<string | null>(null);
   const [lastSyncInfo, setLastSyncInfo] = useState<{ count: number; time: string } | null>(null);
 
+  /**
+   * ─────────────────────────────────────────────────────────────────────────────
+   * SHARED MODULE REGISTRY — single source of truth for cloud sync.
+   *
+   * Both "Sync All Modules to Firestore" and "Clear All Cloud Modules" iterate
+   * over THIS exact list, so the two universal actions always cover the exact
+   * same modules consistently. Each entry declares:
+   *   - key:            stable module identifier (also used for per-module loading)
+   *   - label:          human-readable module name shown in progress + confirmations
+   *   - collections:    every Firestore collection path this module writes to
+   *                     (top-level and/or school-scoped subcollections)
+   *   - localKeys:      localStorage keys holding this module's workstation data
+   *   - sync:           the module's dedicated sync function (normalized payloads)
+   *                     — when omitted, a generic normalized push from localKeys
+   *                     into `collections` is used instead.
+   *
+   * Protected system/school/license/tenant config collections are NEVER part of
+   * this registry and are excluded from any universal wipe (see
+   * PROTECTED_COLLECTIONS below).
+   * ─────────────────────────────────────────────────────────────────────────────
+   */
+  interface SyncModuleEntry {
+    key: string;
+    label: string;
+    collections: string[];
+    localKeys: string[];
+    sync?: () => Promise<void>;
+  }
+
+  const PROTECTED_COLLECTIONS = [
+    'schools',
+    'school_settings',
+    'system_config',
+    'system_settings',
+    'subscriptions',
+    'lan_server_config',
+    'tenants_campuses',
+  ];
+
+  const isProtectedCollection = (path: string): boolean => {
+    const root = path.split('/')[0];
+    return PROTECTED_COLLECTIONS.includes(root);
+  };
+
+  const MODULE_REGISTRY: SyncModuleEntry[] = [
+    {
+      key: 'learners',
+      label: 'Learners',
+      collections: ['learners'],
+      localKeys: ['munyaka_learners', 'munyaka_learners_v2', 'munyaka_learners_directory', 'learners', 'school_students', 'munyaka_students', 'students'],
+      sync: async () => { await handleSyncToCloud(); },
+    },
+    {
+      key: 'assessmentMarks',
+      label: 'Assessment Marks',
+      collections: ['schools/munyaka-primary-js/marks', 'marks', 'assessment_marks'],
+      localKeys: ['munyaka_assessment_scores', 'munyaka_marks_records', 'assessment_marks_data', 'assessment_marks', 'marks'],
+      sync: async () => { await handleSyncAssessmentMarks(); await handleSyncMarksToCloud(); },
+    },
+    {
+      key: 'library',
+      label: 'Library & E-Resources',
+      collections: ['library_records', 'library'],
+      localKeys: ['munyaka_library_inventory', 'munyaka_library_books', 'library_inventory', 'library_books'],
+      sync: async () => { await handleSyncLibraryToCloud(); },
+    },
+    {
+      key: 'scienceLab',
+      label: 'Science Lab',
+      collections: ['science_lab'],
+      localKeys: ['munyaka_science_lab_inventory', 'munyaka_science_lab'],
+      // No dedicated sync fn — generic normalized push from localKeys.
+    },
+    {
+      key: 'fees',
+      label: 'Fees',
+      collections: ['fees', 'finance'],
+      localKeys: ['munyaka_fees_records', 'munyaka_fees', 'munyaka_payments', 'munyaka_fee_transactions', 'fee_records', 'payments', 'munyaka_fees_finance'],
+      sync: async () => { await syncFeesToCloud(); },
+    },
+    {
+      key: 'staff',
+      label: 'Staff Registry',
+      collections: ['staff'],
+      localKeys: ['munyaka_staff', 'staff_registry', 'staff', 'teachers', 'employees'],
+      sync: async () => { await syncStaffToCloud(); },
+    },
+    {
+      key: 'users',
+      label: 'User Management & Auth',
+      collections: ['users'],
+      localKeys: ['munyaka_staff', 'munyaka_staff_registry', 'staff_registry', 'staff_list'],
+      sync: async () => { await handleSyncUsers(); },
+    },
+    {
+      key: 'gamesHub',
+      label: 'Games Hub',
+      collections: ['games_hub', 'games'],
+      localKeys: ['munyaka_games_v1'],
+      sync: async () => { await handleSyncGamesHub(); },
+    },
+    {
+      key: 'examCreator',
+      label: 'Exam Creator',
+      collections: ['exam_creator_records'],
+      localKeys: ['all_set_exams', 'assessments', 'question_bank', 'munyaka_exams', 'exams'],
+      sync: async () => { await syncExamsToCloud(); },
+    },
+    {
+      key: 'ictLab',
+      label: 'ICT Lab',
+      collections: ['ict_lab_records', 'ict_lab'],
+      localKeys: ['munyaka_ict_lab', 'ict_hardware_inventory', 'munyaka_lab_accessories', 'ict_accessories', 'munyaka_ict_maintenance', 'ict_maintenance_logs', 'munyaka_station_allocations', 'ict_student_stations', 'munyaka_ict_assets'],
+      sync: async () => { await syncIctLabToCloud(); },
+    },
+    {
+      key: 'grades',
+      label: 'Grades',
+      collections: ['grades'],
+      localKeys: ['munyaka_grades', 'grades'],
+      sync: async () => { await handleSyncGrades(); },
+    },
+    {
+      key: 'streams',
+      label: 'Streams',
+      collections: ['streams'],
+      localKeys: ['configured_streams'],
+      sync: async () => { await handleSyncStreams(); },
+    },
+    {
+      key: 'attendance',
+      label: 'Attendance',
+      collections: ['attendance_records'],
+      localKeys: ['munyaka_attendance', 'attendance_records', 'student_attendance', 'attendance', 'daily_roll_call'],
+      sync: async () => { await handleSyncAttendance(); },
+    },
+    {
+      key: 'reportCards',
+      label: 'Report Cards',
+      collections: ['report_cards'],
+      localKeys: ['munyaka_report_cards', 'report_cards', 'term_reports', 'student_reports', 'reportCards'],
+      sync: async () => { await syncReportCardsToCloud(); },
+    },
+    {
+      key: 'eventsNotices',
+      label: 'Events & Notices',
+      collections: ['events_notices'],
+      localKeys: ['munyaka_events_v2', 'munyaka_events', 'munyaka_notices'],
+      sync: async () => { await handleSyncEventsNotices(); },
+    },
+    {
+      key: 'timetable',
+      label: 'Timetable',
+      collections: ['timetables'],
+      localKeys: ['school-timetable-data', 'munyaka_timetable'],
+      sync: async () => { await handleSyncTimetables(); },
+    },
+    {
+      key: 'examTypes',
+      label: 'Exam Types',
+      collections: ['exam_types'],
+      localKeys: ['munyaka_exam_types', 'exam_types', 'examTypes'],
+      sync: async () => { await syncExamTypesToCloud(); },
+    },
+    {
+      key: 'communications',
+      label: 'Communications',
+      collections: ['communications'],
+      localKeys: ['munyaka_communications', 'communications', 'announcements', 'broadcasts'],
+      sync: async () => { await syncCommunicationToCloud(); },
+    },
+    {
+      key: 'learningAreas',
+      label: 'Learning Areas',
+      collections: ['learning_areas'],
+      localKeys: ['munyaka_flat_learning_areas_v2', 'munyaka_learning_areas', 'learning_areas', 'cbc_learning_areas'],
+      sync: async () => { await syncLearningAreasToCloud(); },
+    },
+    {
+      key: 'store',
+      label: 'Store & Inventory',
+      collections: ['store_records', 'store'],
+      localKeys: ['munyaka_store', 'store_inventory', 'munyaka_stationery', 'stationery', 'munyaka_consumables', 'consumables', 'munyaka_equipment', 'equipment'],
+      sync: async () => { await syncStoreToCloud(); },
+    },
+    {
+      key: 'inventoryAssets',
+      label: 'Inventory & Assets',
+      collections: ['inventory_assets', 'assets'],
+      localKeys: ['munyaka_inventory', 'munyaka_asset_logs'],
+      // No dedicated sync fn — generic normalized push from localKeys.
+    },
+    {
+      key: 'canteen',
+      label: 'Canteen',
+      collections: ['canteen_records', 'canteen'],
+      localKeys: ['munyaka_canteen', 'canteen_records', 'munyaka_cafeteria', 'cafeteria_records'],
+      // No dedicated sync fn — generic normalized push from localKeys.
+    },
+    {
+      key: 'visitors',
+      label: 'Visitors (Security Gate)',
+      collections: ['visitors', 'visitor_logs'],
+      localKeys: ['munyaka_visitors', 'visitor_logs', 'security_visitor_logs'],
+      // No dedicated sync fn — generic normalized push from localKeys.
+    },
+    {
+      key: 'discipline',
+      label: 'Discipline',
+      collections: ['discipline_records', 'discipline'],
+      localKeys: ['munyaka_discipline', 'discipline_records', 'munyaka_behavior_records', 'behavior_records'],
+      // No dedicated sync fn — generic normalized push from localKeys.
+    },
+  ];
+
+  /** Firestore hard limit is 500 writes/batch; stay safely under it. */
+  const CLEAR_BATCH_SIZE = 450;
+
+  /**
+   * Generic normalized push used for registry modules without a dedicated sync
+   * function: reads every localKeys array, normalizes each record (stable doc
+   * id + syncedAt/source stamps), and writes it to the module's primary
+   * collection in chunks of <= 450 ops. Returns the number of records pushed.
+   */
+  const syncGenericModuleToCloud = async (mod: SyncModuleEntry): Promise<number> => {
+    const primaryCollection = mod.collections[0];
+    if (!primaryCollection || isProtectedCollection(primaryCollection)) return 0;
+
+    const records: { docId: string; item: any }[] = [];
+    const seen = new Set<string>();
+    for (const key of mod.localKeys) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((item: any, idx: number) => {
+            if (!item || typeof item !== 'object') return;
+            const docId = String(item.id || item.admNo || item.admissionNumber || `${mod.key}_${idx}`).trim();
+            if (!docId || seen.has(docId)) return;
+            seen.add(docId);
+            records.push({ docId, item });
+          });
+        }
+      } catch {}
+    }
+
+    for (let i = 0; i < records.length; i += CLEAR_BATCH_SIZE) {
+      const batch = writeBatch(db);
+      records.slice(i, i + CLEAR_BATCH_SIZE).forEach(({ docId, item }) => {
+        batch.set(doc(db, primaryCollection, docId), {
+          ...item,
+          syncedAt: new Date().toISOString(),
+          source: 'Cloud DB Sync',
+        }, { merge: true });
+      });
+      await batch.commit();
+    }
+
+    return records.length;
+  };
+
+  /**
+   * Safely deletes every document in one collection path using chunked
+   * writeBatch deletes (<= 450 ops per batch). Supports top-level collections
+   * and school-scoped subcollections. Returns the number of docs deleted.
+   */
+  const deleteAllInCollectionPath = async (path: string): Promise<number> => {
+    const segments = path.split('/');
+    const colRef = segments.length > 1
+      ? collection(db, ...(segments as [string, ...string[]]))
+      : collection(db, path);
+    const snap = await getDocs(colRef);
+    const docs = snap.docs;
+    for (let i = 0; i < docs.length; i += CLEAR_BATCH_SIZE) {
+      const batch = writeBatch(db);
+      docs.slice(i, i + CLEAR_BATCH_SIZE).forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+    return docs.length;
+  };
+
   const handleClearAllCloudModules = async () => {
-    if (!confirm("⚠️ Are you sure you want to delete ALL cloud records across ALL modules from Firestore? This will clear library, science lab, fees, students, staff, assessment marks, and all synced collections.")) return;
+    if (!confirm(`⚠️ Are you sure you want to delete ALL cloud records across ALL ${MODULE_REGISTRY.length} synced modules from Firestore?\n\nThis clears every module in the shared sync registry (Learners, Assessment Marks, Library, Science Lab, Fees, Staff, Games Hub, Exam Creator, ICT Lab, Grades, Streams, Attendance, Canteen, Inventory & Assets, Visitors, Discipline, and more).\n\nProtected system/school/license collections are excluded. Local workstation data will NOT be deleted.`)) return;
     setIsClearingAllCloudModules(true);
     setAllModulesStatusMessage('Clearing all cloud collections from Firestore...');
     setSyncProgressState('clear', 0, 'Initializing...', 'Preparing to clear all cloud collections');
     try {
-      const { collection, getDocs, deleteDoc, doc } = await import('firebase/firestore');
-      const collectionsToClear = [
-        'library',
-        'library_records',
-        'science_lab',
-        'finance',
-        'fees',
-        'students',
-        'learners',
-        'staff',
-        'marks',
-        'assessment_marks',
-        'report_cards',
-        'events_notices',
-        'timetables',
-        'exam_types',
-        'communications',
-        'learning_areas',
-        'store',
-        'ict_lab',
-        'users',
-        'games'
-      ];
-
       let totalDeleted = 0;
-      const totalCollections = collectionsToClear.length;
-      for (let i = 0; i < collectionsToClear.length; i++) {
-        const colName = collectionsToClear[i];
-        try {
-          const snap = await getDocs(collection(db, colName));
-          for (const d of snap.docs) {
-            await deleteDoc(doc(db, colName, d.id));
-            totalDeleted++;
-          }
-        } catch {}
+      const totalModules = MODULE_REGISTRY.length;
+      for (let i = 0; i < MODULE_REGISTRY.length; i++) {
+        const mod = MODULE_REGISTRY[i];
+        setAllModulesStatusMessage(`Clearing ${mod.label} from Firestore...`);
+        setSyncProgressState('clear', Math.round((i / totalModules) * 100), mod.label, `Clearing ${mod.label} (${mod.collections.join(', ')})...`);
 
-        try {
-          const subSnap = await getDocs(collection(db, 'schools', 'munyaka-primary-js', colName));
-          for (const d of subSnap.docs) {
-            await deleteDoc(doc(db, 'schools', 'munyaka-primary-js', colName, d.id));
-            totalDeleted++;
+        let moduleDeleted = 0;
+        for (const colPath of mod.collections) {
+          if (isProtectedCollection(colPath)) continue;
+          try {
+            moduleDeleted += await deleteAllInCollectionPath(colPath);
+          } catch (e) {
+            console.warn(`Clear All: failed to clear '${colPath}' for ${mod.label}:`, e);
           }
-        } catch {}
+        }
+        totalDeleted += moduleDeleted;
 
-        setSyncProgressState('clear', Math.round(((i + 1) / totalCollections) * 100), colName, `Cleared ${colName} (${totalDeleted} records removed so far)`);
+        setSyncProgressState('clear', Math.round(((i + 1) / totalModules) * 100), mod.label, `${mod.label} cleared (${moduleDeleted} removed, ${totalDeleted} total)`);
       }
 
       setSyncProgressState('clear', 100, 'Complete', `Cleared ${totalDeleted} total cloud records`);
-      showSuccess(`Successfully cleared ${totalDeleted} total cloud records across all modules!`);
+      showSuccess(`Successfully cleared ${totalDeleted} total cloud records across all ${totalModules} modules!`);
       setAllModulesStatusMessage(`Successfully cleared ${totalDeleted} cloud records from Firestore.`);
       setLastSyncInfo(null);
-      handleTestCloudTables();
+      await handleTestCloudTables();
     } catch (e: any) {
       console.error('Error clearing all cloud modules:', e);
       showError('Failed to clear all cloud modules: ' + e.message);
@@ -155,48 +411,30 @@ export default function FirestoreSyncTab() {
   const handleSyncAllModulesToFirestore = async () => {
     setIsSyncingAllModules(true);
     setAllModulesStatusMessage('Reading offline local storage modules...');
-
-    const modules = [
-      { key: 'munyaka_library_inventory', collection: 'library' },
-      { key: 'munyaka_science_lab_inventory', collection: 'science_lab' },
-      { key: 'munyaka_fees_finance', collection: 'finance' },
-      { key: 'munyaka_students', collection: 'students' },
-      { key: 'munyaka_staff', collection: 'staff' },
-    ];
-
-    let totalRecordsSynced = 0;
-    const totalModules = modules.length;
-
     setSyncProgressState('sync', 0, 'Initializing...', 'Reading offline local storage modules...');
 
+    let totalRecordsSynced = 0;
+    const totalModules = MODULE_REGISTRY.length;
+    const failedModules: string[] = [];
+
     try {
-      for (let i = 0; i < modules.length; i++) {
-        const mod = modules[i];
-        setAllModulesStatusMessage(`Pushing ${mod.collection.toUpperCase()} records to Firestore...`);
-        setSyncProgressState('sync', Math.round((i / totalModules) * 100), mod.collection, `Pushing ${mod.collection.toUpperCase()} records...`);
-        const rawData = localStorage.getItem(mod.key);
+      for (let i = 0; i < MODULE_REGISTRY.length; i++) {
+        const mod = MODULE_REGISTRY[i];
+        setAllModulesStatusMessage(`Pushing ${mod.label} records to Firestore...`);
+        setSyncProgressState('sync', Math.round((i / totalModules) * 100), mod.label, `Pushing ${mod.label} records...`);
 
-        if (rawData) {
-          const parsed = JSON.parse(rawData);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            const batch = writeBatch(db);
-
-            parsed.forEach((item: any, idx: number) => {
-              const documentId = item.id || item.admNo || `doc_${idx}_${Date.now()}`;
-              const docRef = doc(db, mod.collection, String(documentId));
-              batch.set(docRef, {
-                ...item,
-                syncedAt: new Date().toISOString(),
-                source: 'Cloud DB Sync',
-              }, { merge: true });
-              totalRecordsSynced++;
-            });
-
-            await batch.commit();
+        try {
+          if (mod.sync) {
+            await mod.sync();
+          } else {
+            totalRecordsSynced += await syncGenericModuleToCloud(mod);
           }
+        } catch (err) {
+          console.error(`Sync All: ${mod.label} sync error:`, err);
+          failedModules.push(mod.label);
         }
 
-        setSyncProgressState('sync', Math.round(((i + 1) / totalModules) * 100), mod.collection, `${mod.collection.toUpperCase()} synced (${totalRecordsSynced} records total)`);
+        setSyncProgressState('sync', Math.round(((i + 1) / totalModules) * 100), mod.label, `${mod.label} synced (${totalRecordsSynced} records total)`);
       }
 
       setSyncProgressState('sync', 100, 'Complete', `Synced ${totalRecordsSynced} records across all modules`);
@@ -204,9 +442,13 @@ export default function FirestoreSyncTab() {
         count: totalRecordsSynced,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       });
-      setAllModulesStatusMessage(`Sync complete! ${totalRecordsSynced} records pushed to Firestore.`);
-      showSuccess(`Successfully synchronized ${totalRecordsSynced} records across all modules to Firestore!`);
-      handleTestCloudTables();
+      setAllModulesStatusMessage(
+        failedModules.length > 0
+          ? `Sync complete with warnings — ${failedModules.length} module(s) failed: ${failedModules.join(', ')}.`
+          : `Sync complete! All ${totalModules} modules pushed to Firestore.`
+      );
+      showSuccess(`Successfully synchronized all ${totalModules} modules to Firestore!`);
+      await handleTestCloudTables();
     } catch (err: any) {
       console.error('Firestore sync error:', err);
       setAllModulesStatusMessage('Sync failed. Please check internet connectivity or Firestore rules.');
@@ -1166,113 +1408,39 @@ export default function FirestoreSyncTab() {
     }
   };
 
+  /**
+   * Master sync sequence — registry-driven so it always covers the exact same
+   * modules as "Sync All Modules to Firestore" and "Clear All Cloud Modules".
+   * Each module's failure is logged and collected without aborting the run.
+   */
   const syncAllCollectionsToCloud = async () => {
     setIsSyncingAll(true);
+    const totalModules = MODULE_REGISTRY.length;
+    const failedModules: string[] = [];
     try {
-      setSyncProgressText("Syncing 1 of 14: Staff Registry...");
-      try {
-        await syncStaffToCloud();
-      } catch (err) {
-        console.error("Staff sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 2 of 14: User Management & Auth...");
-      try {
-        const { syncUsersToCloud } = await import('@/services/SyncEngine');
-        await syncUsersToCloud();
-      } catch (err) {
-        console.error("Users sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 3 of 14: Learners Directory...");
-      try {
-        await syncLearnersToCloud();
-      } catch (err) {
-        console.error("Learners sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 4 of 14: Grade & Class Structure...");
-      try {
-        await handleSyncGrades();
-      } catch (err) {
-        console.error("Grades sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 5 of 14: Fee Management & Transactions...");
-      try {
-        await syncFeesToCloud();
-      } catch (err) {
-        console.error("Fees sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 6 of 14: Library & Catalog...");
-      try {
-        await handleSyncLibraryToCloud();
-      } catch (err) {
-        console.error("Library sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 7 of 14: Assessment Marks & Rubrics...");
-      try {
-        await handleSyncAssessmentMarks();
-      } catch (err) {
-        console.error("Assessment marks sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 8 of 14: Exam Creator & Papers...");
-      try {
-        await syncExamsToCloud();
-      } catch (err) {
-        console.error("Exams sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 9 of 14: ICT Lab & Assets...");
-      try {
-        await syncIctLabToCloud();
-      } catch (err) {
-        console.error("ICT Lab sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 10 of 14: CBC Learning Areas...");
-      try {
-        await syncLearningAreasToCloud();
-      } catch (err) {
-        console.error("Learning areas sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 11 of 14: Exam Types & Schedules...");
-      try {
-        await syncExamTypesToCloud();
-      } catch (err) {
-        console.error("Exam types sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 12 of 14: Communication & Messages...");
-      try {
-        await syncCommunicationToCloud();
-      } catch (err) {
-        console.error("Communication sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 13 of 14: Events & Notices...");
-      try {
-        const { syncEventsNoticesToCloud } = await import('@/services/SyncEngine');
-        await syncEventsNoticesToCloud();
-      } catch (err) {
-        console.error("Events notices sync error in master sequence:", err);
-      }
-
-      setSyncProgressText("Syncing 14 of 14: Timetable Schedules...");
-      try {
-        await handleSyncTimetables();
-      } catch (err) {
-        console.error("Timetable sync error in master sequence:", err);
+      for (let i = 0; i < MODULE_REGISTRY.length; i++) {
+        const mod = MODULE_REGISTRY[i];
+        setSyncProgressText(`Syncing ${i + 1} of ${totalModules}: ${mod.label}...`);
+        try {
+          if (mod.sync) {
+            await mod.sync();
+          } else {
+            await syncGenericModuleToCloud(mod);
+          }
+        } catch (err) {
+          console.error(`${mod.label} sync error in master sequence:`, err);
+          failedModules.push(mod.label);
+        }
       }
 
       // Auto-refresh all counters
       await refreshAllCloudCounters();
 
-      showSuccess("All 14 modules synchronized successfully to Firestore!");
+      if (failedModules.length > 0) {
+        showError(`Sync finished with warnings — ${failedModules.length} module(s) failed: ${failedModules.join(', ')}.`);
+      } else {
+        showSuccess(`All ${totalModules} modules synchronized successfully to Firestore!`);
+      }
     } catch (error) {
       console.error("Master sync error:", error);
       showError("Sync failed for one or more modules. Check browser console.");
