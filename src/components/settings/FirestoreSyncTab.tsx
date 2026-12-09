@@ -312,13 +312,6 @@ export default function FirestoreSyncTab() {
       localKeys: ['munyaka_promotions', 'promotions', 'learner_promotions', 'munyaka_learners', 'munyaka_learners_v2', 'munyaka_learners_directory', 'learners', 'school_students', 'munyaka_students', 'students'],
       sync: async () => { await handleSyncPromoteLearners(); },
     },
-    {
-      key: 'transferred_archive',
-      label: 'Transferred Archive',
-      collections: ['transferred_learners'],
-      localKeys: ['munyaka_transferred_archive'],
-      sync: async () => { await handleSyncTransferredArchive(); },
-    },
   ];
 
   /** Firestore hard limit is 500 writes/batch; stay safely under it. */
@@ -474,7 +467,7 @@ export default function FirestoreSyncTab() {
   };
 
   const handleClearAllCloudModules = async () => {
-    if (!confirm(`⚠️ Are you sure you want to delete ALL cloud records across ALL ${MODULE_REGISTRY.length} synced modules from Firestore?\n\nThis clears every module in the shared sync registry (Learners, Assessment Marks, Library, Science Lab, Fees & Finance, Staff, User Management & Auth, Games Hub, Exam Creator, ICT Lab, Grades, Streams, Attendance, Report Cards, Events & Notices, Timetable, Exam Types, Communications, Learning Areas, Store & Inventory, Inventory & Assets, Canteen, Visitors, Discipline, Settings, Promote Learners, Transferred Archive).\n\nProtected system/school/license collections are excluded, and core school/tenant identity records in Settings are preserved. Local workstation data will NOT be deleted.`)) return;
+    if (!confirm(`⚠️ Are you sure you want to delete ALL cloud records across ALL ${MODULE_REGISTRY.length} synced modules from Firestore?\n\nThis clears every module in the shared sync registry (Learners, Assessment Marks, Library, Science Lab, Fees & Finance, Staff, User Management & Auth, Games Hub, Exam Creator, ICT Lab, Grades, Streams, Attendance, Report Cards, Events & Notices, Timetable, Exam Types, Communications, Learning Areas, Store & Inventory, Inventory & Assets, Canteen, Visitors, Discipline, Settings, Promote Learners).\n\nProtected system/school/license collections are excluded, and core school/tenant identity records in Settings are preserved. Local workstation data will NOT be deleted.`)) return;
     setIsClearingAllCloudModules(true);
     setAllModulesStatusMessage('Clearing all cloud collections from Firestore...');
     setSyncProgressState('clear', 0, 'Initializing...', 'Preparing to clear all cloud collections');
@@ -794,11 +787,6 @@ export default function FirestoreSyncTab() {
   const [cloudPromoteCount, setCloudPromoteCount] = useState(0);
   const [cloudPromoteList, setCloudPromoteList] = useState<any[]>([]);
 
-  // Transferred Archive Cloud Sync state
-  const [isSyncingArchive, setIsSyncingArchive] = useState(false);
-  const [cloudArchiveCount, setCloudArchiveCount] = useState(0);
-  const [cloudArchiveList, setCloudArchiveList] = useState<any[]>([]);
-
   // Function to fetch marks records from cloud
   const fetchCloudMarks = async () => {
     try {
@@ -1094,121 +1082,6 @@ export default function FirestoreSyncTab() {
     } catch (e: any) {
       console.error('Error clearing cloud Settings:', e);
       showError('Failed to clear cloud Settings: ' + e.message);
-    }
-  };
-
-  /**
-   * Transferred Archive Cloud Sync — pushes transferred learner archive
-   * records (exit profiles, clearance certificates, audit metadata) from
-   * localStorage (`munyaka_transferred_archive`) to the
-   * 'transferred_learners' Firestore collection, one document per record.
-   *
-   * Pull behavior: after pushing, the cloud collection is re-read and any
-   * cloud records missing locally are merged back into
-   * `munyaka_transferred_archive` (and `archive_updated` is dispatched), so
-   * an empty archive view on another environment (e.g. Vercel) hydrates
-   * from the cloud instead of showing 0 records.
-   *
-   * Core school/tenant identity fields are preserved verbatim in every
-   * synced document. Protected collections are never written to.
-   */
-  const handleSyncTransferredArchive = async () => {
-    if (isSyncingArchive) return;
-    setIsSyncingArchive(true);
-    try {
-      let localRecords: any[] = [];
-      try {
-        const raw = localStorage.getItem('munyaka_transferred_archive');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) localRecords = parsed;
-        }
-      } catch {}
-
-      // Preserve core school/tenant identity so synced docs stay tenant-bound.
-      const readIdentity = (obj: any): Record<string, any> => {
-        if (!obj || typeof obj !== 'object') return {};
-        const identity: Record<string, any> = {};
-        ['schoolId', 'tenantId', 'campusId', 'schoolCode', 'school_id', 'tenant_id', 'campus_id', 'school_code'].forEach((field) => {
-          if (obj[field] !== undefined && obj[field] !== null && obj[field] !== '') {
-            identity[field] = obj[field];
-          }
-        });
-        return identity;
-      };
-
-      const records: { docId: string; payload: Record<string, any> }[] = [];
-      for (const rec of localRecords) {
-        if (!rec || typeof rec !== 'object') continue;
-        const docId = String(rec.id || rec.learnerId || rec.admNo || rec.admissionNumber || '').trim();
-        if (!docId) continue;
-        records.push({
-          docId,
-          payload: sanitizeDocument({
-            ...rec,
-            id: docId,
-            ...readIdentity(rec),
-            syncedAt: new Date().toISOString(),
-            source: 'Cloud DB Sync',
-          }),
-        });
-      }
-
-      if (records.length === 0) {
-        showError('No local Transferred Archive records found to sync. Transfer a learner first, then sync to cloud.');
-        return;
-      }
-
-      for (let i = 0; i < records.length; i += CLEAR_BATCH_SIZE) {
-        const batch = writeBatch(db);
-        records.slice(i, i + CLEAR_BATCH_SIZE).forEach(({ docId, payload }) => {
-          batch.set(doc(db, 'transferred_learners', docId), payload, { merge: true });
-        });
-        await batch.commit();
-      }
-
-      // Pull back: hydrate the local archive with any cloud records that
-      // are missing locally (e.g. archive created on another environment).
-      const snap = await getDocs(collection(db, 'transferred_learners'));
-      const cloudRecords = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      setCloudArchiveCount(cloudRecords.length);
-      setCloudArchiveList(cloudRecords);
-      setLastSynced(new Date());
-
-      const localIds = new Set(localRecords.map((r: any) => String(r.id || '').trim()));
-      const missing = cloudRecords.filter((r: any) => !localIds.has(String(r.id || '').trim()));
-      if (missing.length > 0) {
-        const merged = [...localRecords, ...missing];
-        localStorage.setItem('munyaka_transferred_archive', JSON.stringify(merged));
-        window.dispatchEvent(new Event('archive_updated'));
-        window.dispatchEvent(new Event('storage'));
-      }
-
-      showSuccess(`Successfully synchronized ${records.length} Transferred Archive record(s) to 'transferred_learners' Firestore collection!`);
-    } catch (err: any) {
-      console.error('Transferred Archive Firestore sync error:', err);
-      showError(`Transferred Archive Sync Error: ${err?.message || 'Unknown error'}`);
-    } finally {
-      setIsSyncingArchive(false);
-    }
-  };
-
-  /**
-   * Clears ONLY the cloud copies in 'transferred_learners'. Local archive
-   * records on this workstation are never touched, and core school/tenant
-   * identity documents in protected collections are preserved.
-   */
-  const handleClearTransferredArchive = async () => {
-    if (!confirm(`⚠️ Are you sure you want to delete all ${cloudArchiveCount} cloud Transferred Archive record(s) from the 'transferred_learners' Firestore collection?\n\nThis only clears the cloud copies of transferred learner & clearance records. Core school/tenant identity records are preserved, and local workstation archive records will NOT be deleted.`)) return;
-    try {
-      const deleted = await deleteAllInCollectionPath('transferred_learners');
-      showSuccess(`Successfully cleared ${deleted} cloud Transferred Archive record(s) from Firestore.`);
-      setCloudArchiveList([]);
-      setCloudArchiveCount(0);
-      handleTestCloudTables();
-    } catch (e: any) {
-      console.error('Error clearing cloud Transferred Archive:', e);
-      showError('Failed to clear cloud Transferred Archive: ' + e.message);
     }
   };
 
@@ -1802,12 +1675,6 @@ export default function FirestoreSyncTab() {
       setCloudPromoteCount(promotionsSnap?.size || 0);
       const promotionsDocs = (promotionsSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudPromoteList(promotionsDocs);
-
-      // Transferred Archive Collection (transferred learner & clearance records)
-      const archiveSnap = await getDocs(collection(db, 'transferred_learners')).catch(() => ({ size: 0, docs: [] }));
-      setCloudArchiveCount(archiveSnap?.size || 0);
-      const archiveDocs = (archiveSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
-      setCloudArchiveList(archiveDocs);
 
       // Users Collection (User Management / Auth)
       const usersSnap = await getDocs(collection(db, 'users')).catch(() => ({ size: 0, docs: [] }));
@@ -4458,17 +4325,6 @@ export default function FirestoreSyncTab() {
                                 {cloudSettingsCount}
                               </p>
                             </div>
-                            <div className="w-full p-3 bg-slate-800/80 rounded-lg flex flex-col justify-between border border-slate-700/50" data-testid="transferred-archive-status-card">
-                              <div className="flex flex-wrap items-center justify-between gap-1">
-                                <p className="text-xs text-slate-400 min-w-0 break-words">Transferred Archive</p>
-                                <span className="text-[10px] whitespace-nowrap shrink-0 bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded">
-                                  Cloud: {cloudArchiveCount}
-                                </span>
-                              </div>
-                              <p className="text-2xl font-extrabold text-amber-400 mt-1">
-                                {cloudArchiveCount}
-                              </p>
-                            </div>
                           </div>
                         </div>
 
@@ -6235,77 +6091,6 @@ export default function FirestoreSyncTab() {
                             <span className="font-semibold text-emerald-700">{p.status || 'Promoted'}</span>
                           </TableCell>
                           <TableCell className="p-2 text-xs text-muted-foreground">{p.academicYear || p.syncedAt || '—'}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Transferred Archive Cloud Sync & Preview Section */}
-          <div className="bg-card p-6 rounded-xl border border-border shadow-sm mt-6">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-lg font-semibold">Transferred Archive Cloud Sync</h3>
-              <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-300">
-                Cloud Records: {cloudArchiveCount}
-              </Badge>
-            </div>
-            <p className="text-sm text-muted-foreground mb-4">
-              Sync transferred learner &amp; clearance records to Firebase Firestore.
-            </p>
-            <div className="flex flex-col sm:flex-row items-center gap-3">
-              <Button
-                onClick={handleSyncTransferredArchive}
-                disabled={isSyncingArchive}
-                className="w-full sm:flex-1 py-3 px-4 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {isSyncingArchive && <RefreshCw className="w-5 h-5 animate-spin"/>}
-                {isSyncingArchive ? 'Syncing Archive...' : 'Sync Transferred Archive to Cloud'}
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                onClick={handleClearTransferredArchive}
-                disabled={cloudArchiveCount === 0}
-                className="w-full sm:w-auto py-3 px-6 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                <span aria-hidden="true">🗑️</span>
-                Clear Cloud Archive
-              </Button>
-            </div>
-
-            {cloudArchiveList.length > 0 && (
-              <div className="mt-6 border-t border-border pt-4">
-                <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
-                  <span>Synced Archive Preview ({cloudArchiveList.length})</span>
-                  <button
-                    onClick={handleTestCloudTables}
-                    className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
-                  >
-                    <RefreshCw size={12} /> Refresh Archive
-                  </button>
-                </h4>
-                <div className="max-h-60 overflow-y-auto border border-border rounded-lg">
-                  <Table>
-                    <TableHeader className="bg-muted/50 sticky top-0">
-                      <TableRow>
-                        <TableHead className="p-2 font-medium">Admission No</TableHead>
-                        <TableHead className="p-2 font-medium">Learner Name</TableHead>
-                        <TableHead className="p-2 font-medium">Destination School</TableHead>
-                        <TableHead className="p-2 font-medium">Certificate No</TableHead>
-                        <TableHead className="p-2 font-medium">Transfer Date</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {cloudArchiveList.map((a, idx) => (
-                        <TableRow key={a.id || idx} className="hover:bg-muted/20">
-                          <TableCell className="p-2 font-mono text-xs">{a.admNo || a.admissionNumber || a.id || '—'}</TableCell>
-                          <TableCell className="p-2 font-semibold text-slate-900">{a.name || a.fullName || '—'}</TableCell>
-                          <TableCell className="p-2 text-xs">{a.destinationSchool || '—'}</TableCell>
-                          <TableCell className="p-2 text-xs font-mono">{a.certificateNumber || '—'}</TableCell>
-                          <TableCell className="p-2 text-xs text-muted-foreground">{a.transferDate || a.syncedAt || '—'}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
