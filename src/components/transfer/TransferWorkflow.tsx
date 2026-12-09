@@ -488,23 +488,51 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
       const adm = String((student as any)?.admission_no || (student as any)?.admissionNo || (student as any)?.admNo || student?.id || '').trim();
       const studentName = String(student?.name || '').trim().toLowerCase();
 
-      // Look up canonical learner record from registered learners state / localStorage by admNo / id / name
+      // Look up canonical learner record from active learners directory / localStorage keys
       try {
-        const storedLearners = JSON.parse(localStorage.getItem('registered_learners') || localStorage.getItem('school_learners') || '[]');
-        const canonical = storedLearners.find((l: any) => {
-          const lAdm = String(l?.admissionNo || l?.admission_no || l?.admNo || l?.id || '').trim();
-          const lName = String(l?.name || l?.fullName || '').trim().toLowerCase();
-          return (adm && lAdm === adm) || (student?.id && l?.id === student.id) || (studentName && lName === studentName);
-        });
+        const storageKeys = [
+          'school_learners_data',
+          'munyaka_learners',
+          'munyaka_learners_v2',
+          'munyaka_students',
+          'school_learners_master',
+          'registered_learners',
+          'school_learners'
+        ];
+        
+        let foundCanonical: any = null;
+        for (const key of storageKeys) {
+          const raw = localStorage.getItem(key);
+          if (raw) {
+            try {
+              const list = JSON.parse(raw);
+              if (Array.isArray(list) && list.length > 0) {
+                const match = list.find((l: any) => {
+                  const lAdm = String(l?.admissionNo || l?.admission_no || l?.admNo || l?.id || '').trim();
+                  const lName = String(l?.name || l?.fullName || '').trim().toLowerCase();
+                  return (adm && lAdm === adm) || (student?.id && l?.id === student.id) || (studentName && lName === studentName);
+                });
+                if (match) {
+                  foundCanonical = match;
+                  break;
+                }
+              }
+            } catch {}
+          }
+        }
 
-        if (canonical) {
+        if (foundCanonical) {
           const resolved = String(
-            canonical.assessmentNo ||
-            canonical.assessmentNumber ||
-            canonical.assessment_no ||
-            canonical.upi ||
-            canonical.birthCertificateNo ||
-            canonical.birthCertNo ||
+            foundCanonical.assessmentNo ||
+            foundCanonical.assessmentNumber ||
+            foundCanonical.assessment_no ||
+            foundCanonical.assessmentId ||
+            foundCanonical.assessment_id ||
+            foundCanonical.upi ||
+            foundCanonical.birthCertificateNo ||
+            foundCanonical.birthCertNo ||
+            foundCanonical.birth_certificate_no ||
+            foundCanonical.birth_cert_no ||
             ''
           ).trim();
           if (resolved) {
@@ -520,9 +548,13 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
         (student as any)?.assessmentNo ||
         (student as any)?.assessmentNumber ||
         (student as any)?.assessment_no ||
+        (student as any)?.assessmentId ||
+        (student as any)?.assessment_id ||
         (student as any)?.upi ||
         (student as any)?.birthCertificateNo ||
         (student as any)?.birthCertNo ||
+        (student as any)?.birth_certificate_no ||
+        (student as any)?.birth_cert_no ||
         ''
       ).trim();
 
@@ -552,7 +584,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
     setCertificateNumber(certNum);
     const learnerName = student?.name || '';
     const admissionNo = (student as any)?.admission_no || (student as any)?.admissionNo || (student as any)?.admNo || 'N/A';
-    const assessmentNoValue = assessmentNo && !assessmentNo.startsWith('MUN') ? assessmentNo : '';
+    const assessmentNoValue = assessmentNo && !assessmentNo.startsWith('MUN') ? assessmentNo : (student as any)?.assessmentNo || (student as any)?.assessmentNumber || (student as any)?.assessment_no || (student as any)?.upi || (student as any)?.birthCertificateNo || (student as any)?.birthCertNo || '';
     const grade = student?.grade || 'N/A';
     const stream = student?.stream || 'N/A';
     const exitDate = transferData.dateOfExit ? new Date(transferData.dateOfExit).toLocaleDateString('en-GB') : new Date().toLocaleDateString('en-GB');
