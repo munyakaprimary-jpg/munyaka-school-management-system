@@ -159,7 +159,8 @@ import { runBillingAutoLockCheck } from "./utils/billingAutoLock";
 import { startUniversalSync } from "./services/universalFirestoreSync";
 
 // Install the universal Firestore sync interceptor BEFORE any boot-time
-// storage writes so every create/update/delete is pushed to Firestore.
+// storage writes so every create/update/delete is queued for Firestore.
+// Background sync itself activates only after authentication (AuthContext).
 startUniversalSync();
 
 // Execute unified central storage initialization on application load

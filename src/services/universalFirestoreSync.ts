@@ -888,6 +888,8 @@ function reportSyncError(context: string, err: any, item?: QueuedMutation): void
 /** Show the single consolidated summary toast for a failed flush round. */
 function reportSyncSummary(failures: { context: string; code: string }[]): void {
   if (failures.length === 0) return;
+  // Never toast sync errors before sign-in (public Cover Page).
+  if (!syncActivated) return;
   const now = Date.now();
   if (now - lastSummaryToastAt < SUMMARY_TOAST_MIN_GAP_MS) return;
   lastSummaryToastAt = now;
@@ -923,27 +925,60 @@ function collectionPathFor(mod: SyncModule): string {
     : mod.collection;
 }
 
+/** Paths already logged as rejected — guarantees one log per failed path. */
+const rejectedLogSeen = new Set<string>();
+
 async function pushMutation(mutation: QueuedMutation): Promise<void> {
   const segments = mutation.collectionPath.split('/');
   const ref = doc(db, ...(segments as [string, ...string[]]));
+  const path = `${mutation.collectionPath}/${mutation.docId}`;
   if (mutation.action === 'delete') {
     await deleteDoc(ref);
-  } else {
-    // Re-sanitize immediately before pushing — this also cleans items
-    // that were queued BEFORE the deep sanitizer existed (legacy poison
-    // sitting in the retry queue). `updatedAt` is added after
-    // sanitization so the serverTimestamp sentinel survives intact.
-    const clean = sanitizeDocument(
-      mutation.data || {},
-      `${mutation.collectionPath}/${mutation.docId}`,
-    );
-    await setDoc(ref, { ...clean, updatedAt: serverTimestamp() }, { merge: true });
+    return;
+  }
+  // Sanitize IMMEDIATELY before setDoc — never trust pre-serialized queue
+  // items from localStorage as already clean. This also cleans legacy
+  // poison queued before the deep sanitizer existed. `updatedAt` is added
+  // after sanitization so the serverTimestamp sentinel survives intact.
+  // Always `setDoc(..., { merge: true })` — never `updateDoc`, which would
+  // interpret dots in keys as nested field paths.
+  const cleanData = sanitizeDocument(mutation.data || {}, path);
+  try {
+    await setDoc(ref, { ...cleanData, updatedAt: serverTimestamp() }, { merge: true });
+  } catch (err: any) {
+    // Log the exact rejected document ONCE per failed path so the bad
+    // field is visible in DevTools if anything still slips through.
+    if (!rejectedLogSeen.has(path)) {
+      rejectedLogSeen.add(path);
+      console.error(
+        '[FirestoreSync] Rejected document:',
+        path,
+        err?.code,
+        err?.message,
+        cleanData,
+      );
+    }
+    throw err;
   }
 }
 
 let flushing = false;
 
+/**
+ * Sync is only *activated* after authentication succeeds (login or a
+ * restored session). Before that — e.g. on the public Cover Page — no
+ * background retries run and no sync error toasts are shown. The storage
+ * interceptor still queues writes while inactive so nothing is lost;
+ * they flush as soon as the user signs in.
+ */
+let syncActivated = false;
+
+export function isUniversalSyncActivated(): boolean {
+  return syncActivated;
+}
+
 export async function flushUniversalQueue(): Promise<{ successCount: number; failedCount: number }> {
+  if (!syncActivated) return { successCount: 0, failedCount: 0 };
   if (flushing) return { successCount: 0, failedCount: 0 };
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     try {
@@ -1440,28 +1475,49 @@ function installReconnectHandlers(): void {
 // ─── Public lifecycle ───────────────────────────────────────────────────────
 
 /**
- * Start universal two-way sync. Safe to call multiple times (idempotent).
- * Call once at app boot; listeners also (re)attach on login via
- * `ensureUniversalSyncStarted()` from the auth layer.
+ * Install the storage interceptor at app boot (idempotent). This only
+ * *queues* writes — it does NOT attach listeners, flush the queue, or
+ * show toasts. Background sync starts only after authentication via
+ * `ensureUniversalSyncStarted()`, so the public Cover Page never shows
+ * sync errors or runs retries before sign-in.
  */
 export function startUniversalSync(): void {
   if (typeof window === 'undefined') return;
   installStorageInterceptor();
   installReconnectHandlers();
-  startUniversalSyncListeners();
   // Reflect the persisted queue in the top-bar counter immediately.
   try {
     setSyncState({ queuedCount: readQueue().length });
   } catch {
     /* ignore */
   }
-  // Flush anything queued from a previous session.
-  scheduleFlush(600);
 }
 
-/** Alias used by the auth layer on login (same tenant path for every role). */
+/**
+ * Activate background sync after authentication succeeds (login or a
+ * restored session). Attaches live listeners, marks sync active, and
+ * flushes anything queued while signed out. Idempotent.
+ */
 export function ensureUniversalSyncStarted(): void {
-  startUniversalSync();
+  if (typeof window === 'undefined') return;
+  installStorageInterceptor();
+  installReconnectHandlers();
+  startUniversalSyncListeners();
+  if (!syncActivated) {
+    syncActivated = true;
+    // Flush anything queued from a previous session / while signed out.
+    scheduleFlush(600);
+  }
+}
+
+/**
+ * Deactivate background sync on logout: listeners detach and queued
+ * writes stop flushing (they remain persisted and flush on next login).
+ * The storage interceptor stays installed so writes keep queueing.
+ */
+export function deactivateUniversalSync(): void {
+  syncActivated = false;
+  stopUniversalSyncListeners();
 }
 
 /** Manual "Sync now" used by the top-bar Sync button. */

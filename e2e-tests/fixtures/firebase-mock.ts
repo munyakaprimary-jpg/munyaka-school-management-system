@@ -109,6 +109,12 @@ export async function installFirebaseMocks(page: Page) {
             if (value === null || t !== "object") return null;
             if (value instanceof Date) return null;
             if (value && typeof value.toMillis === "function") return null; // Timestamp sentinel
+            // Deserialized sentinels (plain objects that used to be a
+            // Timestamp/serverTimestamp) are rejected by real Firestore.
+            if (!Array.isArray(value)) {
+              if (value._methodName === "serverTimestamp" || "_serverTimestampBehavior" in value) return path || "(root)";
+              if (typeof value.seconds === "number" && typeof value.nanoseconds === "number") return path || "(root)";
+            }
             if (seen.has(value)) return null;
             seen.add(value);
             if (Array.isArray(value)) {
@@ -121,7 +127,10 @@ export async function installFirebaseMocks(page: Page) {
               return null;
             }
             for (const k of Object.keys(value)) {
-              const bad = findInvalid(value[k], path ? path + "." + k : k, seen);
+              const childPath = path ? path + "." + k : k;
+              // Firestore forbids empty keys and keys containing . / [ ] * ~
+              if (k === "" || /[.\\/\\[\\]*~]/.test(k)) return childPath;
+              const bad = findInvalid(value[k], childPath, seen);
               if (bad) return bad;
             }
             return null;

@@ -20,7 +20,7 @@ import { mapRoleLabelToRbacKey, getExactStaffRoleTitle } from '@/constants/roles
 import { startHeartbeatService, stopHeartbeatService } from '@/services/deviceHeartbeat';
 import { auth } from '@/config/firebase';
 import { signOut } from 'firebase/auth';
-import { ensureUniversalSyncStarted } from '@/services/universalFirestoreSync';
+import { ensureUniversalSyncStarted, deactivateUniversalSync } from '@/services/universalFirestoreSync';
 
 export type UserRole = 'admin' | 'teacher' | 'accountant' | 'staff' | 'librarian' | 'storekeeper' | 'lab_assistant' | 'ict_technician' | 'student' | 'non_teaching' | 'support' | 'driver' | 'owner' | 'parent' | 'support_staff' | 'jamlyan_analytics';
 
@@ -338,11 +338,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   useEffect(() => {
     let cancelled = false;
-    // Attach live Firestore listeners on app init (all roles share the same
-    // institutional tenant collections).
-    try {
-      ensureUniversalSyncStarted();
-    } catch {}
+    // NOTE: background Firestore sync is NOT started here. It activates
+    // only after authentication succeeds (restored session below, or a
+    // login) so the public Cover Page never runs retries or shows sync
+    // error toasts before sign-in.
     try {
       initializeUsersStorage();
     } catch {}
@@ -358,6 +357,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           localStorage.setItem('munyaka_session', JSON.stringify(synced));
           localStorage.setItem('munyaka_current_user', JSON.stringify(synced));
           persistCurrentAuthRole((synced.role as string) || parsed.role);
+          // Restored session = authenticated → activate background sync.
+          try { ensureUniversalSyncStarted(); } catch {}
         } else {
           if (!cancelled) setUser(null);
           persistCurrentAuthRole(null);
@@ -601,6 +602,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           localStorage.setItem('munyaka_session', JSON.stringify(userData));
           persistCurrentAuthRole(userData.role);
           setUser(userData);
+          try { ensureUniversalSyncStarted(); } catch {}
           return true;
         }
       }
@@ -632,6 +634,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         localStorage.setItem('munyaka_session', JSON.stringify(userData));
         persistCurrentAuthRole(userData.role);
         setUser(userData);
+        try { ensureUniversalSyncStarted(); } catch {}
         return true;
       }
     }
@@ -784,6 +787,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     localStorage.removeItem('munyaka_session');
     persistCurrentAuthRole(null);
     setUser(null);
+    try { deactivateUniversalSync(); } catch {}
 
     showSuccess("Password changed successfully. Please log in with your new password.");
     return true;
@@ -829,6 +833,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       } catch {}
       persistCurrentAuthRole(null);
       setUser(null);
+      // Stop background sync retries/toasts once signed out (Cover Page).
+      try { deactivateUniversalSync(); } catch {}
     };
 
   const switchRole = (role: UserRole) => {

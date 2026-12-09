@@ -60,12 +60,15 @@ test.describe("Firestore invalid-argument sanitization & retry caps", () => {
     // The sanitized document reached Firestore…
     expect(result.pushed).toBe(true);
     // …with undefined stripped, non-finite numbers nulled, nested arrays
-    // flattened, functions dropped, and the oversized field truncated.
+    // wrapped as { items: [...] }, functions dropped, oversized truncated.
     expect(result.doc.middleName).toBeUndefined();
     expect(result.doc.score).toBeNull();
     expect(result.doc.balance).toBeNull();
     expect(result.doc.debt).toBeNull();
-    expect(result.doc.tags).toEqual(["nested", "array", "another"]);
+    expect(result.doc.tags).toEqual([
+      { items: ["nested", "array"] },
+      { items: ["another"] },
+    ]);
     expect(result.doc.callback).toBeUndefined();
     expect(result.doc.photoBase64.length).toBeLessThanOrEqual(900 * 1024);
     // …and nothing is stuck retrying.
@@ -121,7 +124,7 @@ test.describe("Firestore invalid-argument sanitization & retry caps", () => {
 
     expect(result.pushed).toBe(true);
     expect(result.doc.average).toBeNull();
-    expect(result.doc.matrix).toEqual([1, 2, 3]);
+    expect(result.doc.matrix).toEqual([{ items: [1, 2] }, { items: [3] }]);
     expect(result.queueLength).toBe(0);
     await expect(page.getByText(/Cloud sync issue/i)).toHaveCount(0);
   });

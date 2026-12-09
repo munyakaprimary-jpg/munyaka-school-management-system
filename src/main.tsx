@@ -6,8 +6,10 @@ import './index.css';
 import { registerServiceWorker } from './registerServiceWorker';
 import { startUniversalSync } from './services/universalFirestoreSync';
 
-// Start automatic real-time two-way Firestore sync (auto-push on every
-// localStorage write + live onSnapshot listeners + offline queue flush).
+// Install the universal sync storage interceptor at boot. It only QUEUES
+// writes — background sync (listeners, queue flush, error toasts) starts
+// after authentication via ensureUniversalSyncStarted() in AuthContext,
+// so the public Cover Page never shows sync errors before sign-in.
 startUniversalSync();
 
 // ─── PWA Service Worker Registration ─────────────────────────────────────────
