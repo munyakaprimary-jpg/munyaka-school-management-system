@@ -71,6 +71,8 @@ import {
 import { cn } from '@/lib/utils';
 import { getActiveAdminPassword } from '@/services/adminCredentials';
 import { readGradesAndStreams } from '@/services/gradesStreamsConfig';
+import { db } from '@/config/firebase';
+import { collection, getDocs } from 'firebase/firestore';
 
 // Helper to format grade cleanly without double prefixing
 const formatGradeLabel = (g: any): string => {
@@ -165,12 +167,37 @@ const TransferredLearnersArchive: React.FC = () => {
       setRecords(final);
     };
     load();
+
+    // ── Cloud hydration ──────────────────────────────────────────────────
+    // If the local archive is empty (e.g. fresh Vercel environment), pull
+    // transferred records from the 'transferred_learners' Firestore
+    // collection, merge any missing records into localStorage, and reload
+    // so the archive view matches across environments.
+    let cancelled = false;
+    (async () => {
+      try {
+        if (getArchive().length > 0) return;
+        const snap = await getDocs(collection(db, 'transferred_learners'));
+        if (cancelled || snap.empty) return;
+        const cloudRecords = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const localIds = new Set(getArchive().map((r) => String(r.id)));
+        const missing = cloudRecords.filter((r: any) => !localIds.has(String(r.id)));
+        if (missing.length === 0) return;
+        const merged = [...getArchive(), ...missing];
+        window.localStorage.setItem('munyaka_transferred_archive', JSON.stringify(merged));
+        load();
+      } catch {
+        // Cloud unavailable (offline / rules) — local archive still shown.
+      }
+    })();
+
         // Listen for cross-tab updates AND same-tab custom events so the
         // archive list reflects a restore performed in the same window.
         window.addEventListener('storage', load);
         window.addEventListener('learners_data_updated', load);
         window.addEventListener(ARCHIVE_UPDATED_EVENT, load);
         return () => {
+          cancelled = true;
           window.removeEventListener('storage', load);
           window.removeEventListener('learners_data_updated', load);
           window.removeEventListener(ARCHIVE_UPDATED_EVENT, load);
