@@ -467,6 +467,10 @@ export async function pushPublicQuoteToFirestore(
 
   const schoolId = getActiveSchoolId();
   const path = publicQuoteDocPath(schoolId);
+  // `mergeLiveQuoteSettings` already rejects postal addresses and bare
+  // year-only values ("2026"), so `quote.text` here is always the exact
+  // canonical `loginQuote` string the Quote Manager saved (or the
+  // default quote when nothing valid is stored).
   const quote = mergeLiveQuoteSettings(readLiveQuoteSettings(), partial ?? {});
   const payload = sanitizeDocument(
     {

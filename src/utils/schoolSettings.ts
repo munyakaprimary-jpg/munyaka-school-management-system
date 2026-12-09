@@ -170,11 +170,29 @@ export function isPostalAddressLike(value: unknown): boolean {
 }
 
 /**
+ * True when a string is a bare numeric / year-only token (e.g. `"2026"`,
+ * `"1991"`, `"42"`) rather than a real quote. The system-settings blob
+ * carries `academicYear: "2026"` and `yearEstablished: "1991"`; when a
+ * sync merge copies a neighbouring numeric field into a quote key, the
+ * Login banner renders `"2026"` instead of the configured quote. A real
+ * inspirational quote always contains words, so a digits-only candidate
+ * (optionally with a trailing period) is never a valid login quote.
+ */
+export function isNumericOnlyQuoteCandidate(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const v = value.trim();
+  if (v === '') return false;
+  return /^\d[\d\s.,-]*$/.test(v);
+}
+
+/**
  * Defensive guard: a candidate login-quote string is valid only when it
- * is non-empty, does not look like a P.O. Box address, and does not
- * exactly match the `postalAddress` / `address` / `motto` / `schoolName`
- * carried by the same source object (the field mix-up that rendered
- * "P.O. BOX 5239-30100, ELDORET" in the Login quote banner).
+ * is non-empty, does not look like a P.O. Box address, is not a bare
+ * numeric/year-only token (e.g. `"2026"` from `academicYear`), and does
+ * not exactly match the `postalAddress` / `address` / `motto` /
+ * `schoolName` / `academicYear` / `yearEstablished` carried by the same
+ * source object (the field mix-ups that rendered
+ * "P.O. BOX 5239-30100, ELDORET" and `"2026"` in the Login quote banner).
  */
 export function isValidLoginQuoteText(
   candidate: unknown,
@@ -184,6 +202,7 @@ export function isValidLoginQuoteText(
   const text = candidate.trim();
   if (text === '') return false;
   if (isPostalAddressLike(text)) return false;
+  if (isNumericOnlyQuoteCandidate(text)) return false;
   if (isRecord(source)) {
     const neighbours = [
       source.postalAddress,
@@ -193,6 +212,11 @@ export function isValidLoginQuoteText(
       source.schoolMotto,
       source.schoolName,
       source.school_name,
+      source.academicYear,
+      source.academic_year,
+      source.currentYear,
+      source.yearEstablished,
+      source.year_established,
     ];
     for (const neighbour of neighbours) {
       if (typeof neighbour === 'string' && neighbour.trim().toLowerCase() === text.toLowerCase()) {
@@ -201,7 +225,14 @@ export function isValidLoginQuoteText(
     }
     if (isRecord(source.general)) {
       const g = source.general;
-      const generalNeighbours = [g.postalAddress, g.postal_address, g.address, g.motto];
+      const generalNeighbours = [
+        g.postalAddress,
+        g.postal_address,
+        g.address,
+        g.motto,
+        g.academicYear,
+        g.yearEstablished,
+      ];
       for (const neighbour of generalNeighbours) {
         if (typeof neighbour === 'string' && neighbour.trim().toLowerCase() === text.toLowerCase()) {
           return false;
@@ -306,10 +337,11 @@ export function normalizeSettings(raw: unknown): Record<string, string> {
       }
     }
   }
-  // Defensive guard: never let a postal address (or the motto / school
-  // name) survive as the login quote. If the resolved quote matches the
-  // address/motto/name — or looks like a P.O. Box — drop it entirely so
-  // callers fall back to the configured `loginQuote` or the default quote.
+  // Defensive guard: never let a postal address, a bare year (`"2026"`
+  // from `academicYear`), or the motto / school name survive as the login
+  // quote. If the resolved quote matches the address/motto/name/year —
+  // or looks like a P.O. Box — drop it entirely so callers fall back to
+  // the configured `loginQuote` or the default quote.
   if (out.loginQuote) {
     const resolved = resolveLoginQuoteText(raw);
     if (resolved !== '' && isValidLoginQuoteText(resolved, raw)) {
@@ -719,7 +751,8 @@ export function extractLiveQuoteSettings(
   // STRICT explicit-key read: loginQuote / activeLoginQuote / quoteText /
   // quote / text only — never `value` on a whole settings blob, never by
   // index or Object.values(). A candidate that matches the source's
-  // postalAddress/motto/schoolName (or looks like a P.O. Box) is rejected.
+  // postalAddress/motto/schoolName/academicYear (or looks like a P.O. Box
+  // or a bare year like "2026") is rejected.
   const explicitText = resolveLoginQuoteText(source);
   const text = explicitText !== '' ? explicitText : '';
   const colorId = pick(record, [

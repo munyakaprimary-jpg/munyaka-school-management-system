@@ -28,7 +28,9 @@ export const AdminQuoteSettings = () => {
 
   // Load initial config from localStorage — STRICT explicit quote keys
   // only (loginQuote / activeLoginQuote / quote / text), guarded so a
-  // contaminated postal-address value can never seed the editor.
+  // contaminated postal-address or bare-year ("2026") value can never
+  // seed the editor. This is the exact canonical `loginQuote` field the
+  // Login banner renders.
   const getInitialConfig = () => {
     const live = readLiveQuoteSettings();
     const raw = localStorage.getItem('munyaka_login_quote_config');
@@ -69,11 +71,19 @@ export const AdminQuoteSettings = () => {
 
   const handleSave = async (e: React.FormEvent) => {
       e.preventDefault();
+      // Canonical quote text — the exact `loginQuote` string written to
+      // localStorage, Firestore, and read back by the Login banner.
+      const cleanQuoteText = String(quoteText || '').trim();
+      if (!isValidLoginQuoteText(cleanQuoteText)) {
+        // Never persist a postal address or a bare year ("2026") as the
+        // login quote — keep the previously saved real quote instead.
+        return;
+      }
       const config = {
-        loginQuote: quoteText,
-        activeLoginQuote: quoteText,
-        text: quoteText,
-        quote: quoteText,
+        loginQuote: cleanQuoteText,
+        activeLoginQuote: cleanQuoteText,
+        text: cleanQuoteText,
+        quote: cleanQuoteText,
         colorId: selectedColor,
         accentColor: selectedColor,
         textStyle,
@@ -84,8 +94,12 @@ export const AdminQuoteSettings = () => {
       // and every scalar fallback key stay consistent, then push the
       // sanitized quote document to Firestore right away so every
       // phone/browser shows the new quote on its next Login page load.
+      // `applyLiveQuoteSettings` writes `loginQuote`/`activeLoginQuote`/
+      // `text`/`quote` + the `munyaka_login_quote` scalar and broadcasts
+      // `munyaka:login-quote-updated`, so the Login banner re-renders
+      // with this exact quote immediately.
       applyLiveQuoteSettings({
-        text: quoteText,
+        text: cleanQuoteText,
         colorId: selectedColor,
         textTransform: textStyle,
         isUppercase: textStyle === 'uppercase',
@@ -94,10 +108,10 @@ export const AdminQuoteSettings = () => {
 
       try {
         await saveQuoteSettings({
-          loginQuote: quoteText,
-          activeLoginQuote: quoteText,
-          quote: quoteText,
-          text: quoteText,
+          loginQuote: cleanQuoteText,
+          activeLoginQuote: cleanQuoteText,
+          quote: cleanQuoteText,
+          text: cleanQuoteText,
           accentColor: selectedColor,
           colorId: selectedColor,
           textTransform: textStyle,
@@ -114,7 +128,7 @@ export const AdminQuoteSettings = () => {
       // the local save above already succeeded either way.
       try {
         await pushPublicQuoteToFirestore({
-          text: quoteText,
+          text: cleanQuoteText,
           colorId: selectedColor,
           textTransform: textStyle,
           isUppercase: textStyle === 'uppercase',

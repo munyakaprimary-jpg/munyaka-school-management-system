@@ -1171,7 +1171,12 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
     if (mod.shape === 'scalar') {
       const nextVal = nextRaw ?? '';
       const prevVal = prevRaw ?? '';
-      if (nextVal !== prevVal) {
+      // Quote guard on push: never write a postal address or a bare
+      // year ("2026") into the quote scalar doc — that is how a
+      // neighbouring settings field ends up rendered as the Login quote
+      // on every other device. The canonical `loginQuote` field only
+      // ever carries a real quote string.
+      if (nextVal !== prevVal && isValidLoginQuoteText(nextVal)) {
         pushSet(mod.localKeys[0], { key: mod.localKeys[0], value: nextVal });
       }
     } else if (mod.shape === 'array') {
@@ -1221,6 +1226,16 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
           if (v !== null && typeof v === 'object') {
             const unwrapped = unwrapSettingsValue(v);
             if (unwrapped !== '') nextMap[k] = unwrapped;
+          }
+        }
+        // Quote guard on push: the canonical `loginQuote` (and its
+        // aliases) must only ever carry a real quote — never a postal
+        // address or a bare year like "2026" copied from `academicYear`.
+        // Drop an invalid quote field from the push payload entirely so
+        // the previously saved Firestore quote stays authoritative.
+        for (const quoteKey of ['loginQuote', 'activeLoginQuote', 'quoteText', 'quote', 'text']) {
+          if (quoteKey in nextMap && !isValidLoginQuoteText(String(nextMap[quoteKey] ?? ''), nextMap)) {
+            delete nextMap[quoteKey];
           }
         }
       }
@@ -1409,6 +1424,9 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
       // document in the collection (often the postalAddress per-field
       // doc) and wrote it into `munyaka_login_quote` — the exact mix-up
       // that rendered "P.O. BOX 5239-30100, ELDORET" in the Login banner.
+      // `isValidLoginQuoteText` also rejects bare year-only values
+      // (e.g. "2026" from `academicYear`) so they can never overwrite
+      // the configured quote here.
       const docEntry = docs.find((d) => d.id === mod.localKeys[0]);
       if (docEntry) {
         const value = docEntry.data.value;
@@ -1448,8 +1466,9 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
           if (unwrapped !== '') {
             // Quote isolation: a settings doc whose field is NOT an
             // explicit quote key must never be copied into the quote
-            // fields, and a quote field holding a postal address is
-            // dropped so the Login banner falls back to the default.
+            // fields, and a quote field holding a postal address or a
+            // bare year ("2026") is dropped so the Login banner falls
+            // back to the configured quote / default.
             const isQuoteField =
               fieldKey === 'loginQuote' ||
               fieldKey === 'activeLoginQuote' ||
@@ -1463,7 +1482,7 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
           } else if (hasCorruptedSettingsFields(clean)) {
             const flat = normalizeSettings(clean);
             // normalizeSettings already guards loginQuote; keep the
-            // merged object free of any postal-as-quote contamination.
+            // merged object free of any postal/year-as-quote contamination.
             const resolvedQuote = resolveLoginQuoteText(clean);
             if (resolvedQuote !== '') flat.loginQuote = resolvedQuote;
             else delete flat.loginQuote;

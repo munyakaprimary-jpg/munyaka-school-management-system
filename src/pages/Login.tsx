@@ -45,19 +45,27 @@ import AppBuildStamp from '@/components/AppBuildStamp';
 // STRICT explicit-key read: only `loginQuote` / `activeLoginQuote` /
 // `quote` / `text` (in that order) may supply the banner text — never by
 // array index, Object.values(), or a generic fallback that could pick up
-// `postalAddress`. A candidate that looks like a P.O. Box (or matches the
-// stored postal address) is ignored in favour of the default quote.
+// `postalAddress` or `academicYear`. A candidate that looks like a P.O.
+// Box, is a bare numeric/year-only token (e.g. `"2026"`), or matches the
+// stored postal address / academic year is ignored in favour of the
+// scalar fallback or the default quote. This is the exact same canonical
+// `loginQuote` field the Login Page Quote Manager writes.
 const LOGIN_QUOTE_DEFAULT_TEXT =
   'Great minds discuss ideas, average minds discuss events, and growing minds learn from everything.';
 
 const isPostalLikeQuote = (value: string): boolean =>
   /\bp\.?\s*o\.?\s*box\b/i.test(value) || /\b\d{5}\s*-\s*\d{3,}\b/.test(value);
 
+const isNumericOnlyQuote = (value: string): boolean => /^\d[\d\s.,-]*$/.test(value.trim());
+
+const isUsableLoginQuoteText = (value: string): boolean =>
+  value.trim() !== '' && !isPostalLikeQuote(value) && !isNumericOnlyQuote(value);
+
 const pickExplicitQuoteText = (source: Record<string, unknown>): string => {
   const keys = ['loginQuote', 'activeLoginQuote', 'quote', 'text'] as const;
   for (const key of keys) {
     const raw = source[key];
-    if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
+    if (typeof raw === 'string' && isUsableLoginQuoteText(raw)) return raw.trim();
   }
   return '';
 };
@@ -70,12 +78,11 @@ const getStoredQuoteConfig = () => {
       if (parsed && typeof parsed === 'object') {
         const candidate = pickExplicitQuoteText(parsed as Record<string, unknown>);
         const scalar = String(localStorage.getItem('munyaka_login_quote') || '').trim();
-        const textValue =
-          candidate !== '' && !isPostalLikeQuote(candidate)
-            ? candidate
-            : scalar !== '' && !isPostalLikeQuote(scalar)
-              ? scalar
-              : LOGIN_QUOTE_DEFAULT_TEXT;
+        const textValue = isUsableLoginQuoteText(candidate)
+          ? candidate
+          : isUsableLoginQuoteText(scalar)
+            ? scalar
+            : LOGIN_QUOTE_DEFAULT_TEXT;
         return {
           text: textValue,
           colorId: String(parsed.colorId || parsed.accentColor || 'indigo'),
@@ -87,10 +94,7 @@ const getStoredQuoteConfig = () => {
   } catch (e) {}
   const scalarText = String(localStorage.getItem('munyaka_login_quote') || '').trim();
   return {
-    text:
-      scalarText !== '' && !isPostalLikeQuote(scalarText)
-        ? scalarText
-        : LOGIN_QUOTE_DEFAULT_TEXT,
+    text: isUsableLoginQuoteText(scalarText) ? scalarText : LOGIN_QUOTE_DEFAULT_TEXT,
     colorId: localStorage.getItem('munyaka_login_quote_color') || 'indigo',
     isUppercase: localStorage.getItem('munyaka_login_quote_transform') === 'uppercase',
     isFlashing: false
@@ -376,13 +380,12 @@ const Login: React.FC = () => {
   usePublicBrandingHydration();
   const liveQuote = useLiveQuoteSettingsFromCloud();
   // Defensive guard at the render boundary: if the live quote somehow
-  // carries a postal address (legacy contaminated localStorage/Firestore
-  // value), ignore it and fall back to the stored explicit quote config
-  // or the default quote — the banner must never show `postalAddress`.
+  // carries a postal address or a bare year (legacy contaminated
+  // localStorage/Firestore value, e.g. `"2026"` from `academicYear`),
+  // ignore it and fall back to the stored explicit quote config or the
+  // default quote — the banner must never show `postalAddress` or a year.
   const safeLiveQuoteText =
-    typeof liveQuote.text === 'string' &&
-    liveQuote.text.trim() !== '' &&
-    !isPostalLikeQuote(liveQuote.text)
+    typeof liveQuote.text === 'string' && isUsableLoginQuoteText(liveQuote.text)
       ? liveQuote.text
       : getStoredQuoteConfig().text;
   const quoteConfig = {

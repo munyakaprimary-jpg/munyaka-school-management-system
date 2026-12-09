@@ -22,6 +22,7 @@ import { sanitizeDocument } from '@/utils/firestoreSanitize';
 import {
   applyLiveQuoteSettings,
   extractLiveQuoteSettings,
+  isValidLoginQuoteText,
 } from '@/utils/schoolSettings';
 
 export { getActiveSchoolId };
@@ -740,20 +741,30 @@ export async function saveQuoteSettings(payload: QuoteSettingsPayload): Promise<
 
   // Normalize + persist locally through the shared live-quote helpers so
   // the config object and every scalar fallback key stay consistent.
+  // `extractLiveQuoteSettings` reads ONLY the canonical `loginQuote`
+  // field (and its explicit aliases) and rejects postal addresses and
+  // bare year-only values like "2026".
   const extracted = extractLiveQuoteSettings(payload);
   if (Object.keys(extracted).length > 0) {
     applyLiveQuoteSettings(extracted);
   }
+
+  // Canonical quote text: the exact string the Quote Manager saved.
+  // Never fall back to a raw payload field that failed validation —
+  // that is how "2026" (academicYear) reached the Firestore doc.
+  const canonicalQuote = isValidLoginQuoteText(extracted.text, payload)
+    ? extracted.text
+    : '';
 
   // Build the sanitized Firestore document (both alias shapes included so
   // every reader — Login banner, public hydration, universal sync — agrees).
   const cleanPayload = sanitizeDocument(
     {
       ...payload,
-      loginQuote: extracted.text ?? payload.quote ?? payload.text,
-      activeLoginQuote: extracted.text ?? payload.quote ?? payload.text,
-      quote: extracted.text ?? payload.quote ?? payload.text,
-      text: extracted.text ?? payload.text ?? payload.quote,
+      loginQuote: canonicalQuote,
+      activeLoginQuote: canonicalQuote,
+      quote: canonicalQuote,
+      text: canonicalQuote,
       accentColor: extracted.colorId ?? payload.accentColor ?? payload.colorId,
       colorId: extracted.colorId ?? payload.colorId ?? payload.accentColor,
       textTransform: extracted.textTransform ?? payload.textTransform,
