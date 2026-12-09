@@ -656,16 +656,26 @@ export default function Settings() {
                 <div className="space-y-2">
                   <Label htmlFor="idle-auto-logout">Idle Auto-Logout Timeout</Label>
                   <Select
-                    value={String(settings.idleAutoLogoutMinutes)}
+                    value={[0, 5, 15, 30, 60].includes(settings.idleAutoLogoutMinutes) ? String(settings.idleAutoLogoutMinutes) : 'custom'}
                     onValueChange={(val) => {
-                      const num = parseInt(val, 10);
-                      const updatedMinutes = isNaN(num) ? 15 : num;
-                      const nextSettings = { ...settings, idleAutoLogoutMinutes: updatedMinutes };
-                      setSettings(nextSettings);
-                      try {
-                        localStorage.setItem('munyaka_idle_auto_logout_minutes', String(updatedMinutes));
-                        localStorage.setItem('munyaka_system_settings', JSON.stringify(nextSettings));
-                      } catch {}
+                      if (val === 'custom') {
+                        const customVal = settings.idleAutoLogoutMinutes === 0 || [0, 5, 15, 30, 60].includes(settings.idleAutoLogoutMinutes) ? 10 : settings.idleAutoLogoutMinutes;
+                        const nextSettings = { ...settings, idleAutoLogoutMinutes: customVal };
+                        setSettings(nextSettings);
+                        try {
+                          localStorage.setItem('munyaka_idle_auto_logout_minutes', String(customVal));
+                          localStorage.setItem('munyaka_system_settings', JSON.stringify(nextSettings));
+                        } catch {}
+                      } else {
+                        const num = parseInt(val, 10);
+                        const updatedMinutes = isNaN(num) ? 15 : num;
+                        const nextSettings = { ...settings, idleAutoLogoutMinutes: updatedMinutes };
+                        setSettings(nextSettings);
+                        try {
+                          localStorage.setItem('munyaka_idle_auto_logout_minutes', String(updatedMinutes));
+                          localStorage.setItem('munyaka_system_settings', JSON.stringify(nextSettings));
+                        } catch {}
+                      }
                     }}
                   >
                     <SelectTrigger id="idle-auto-logout" className="h-11">
@@ -682,7 +692,7 @@ export default function Settings() {
                   </Select>
                 </div>
 
-                {![0, 5, 15, 30, 60].includes(settings.idleAutoLogoutMinutes) && (
+                {!([0, 5, 15, 30, 60].includes(settings.idleAutoLogoutMinutes)) && (
                   <div className="space-y-2">
                     <Label htmlFor="idle-auto-logout-custom">Custom Timeout (minutes)</Label>
                     <Input
@@ -691,12 +701,16 @@ export default function Settings() {
                       min={1}
                       max={1440}
                       value={settings.idleAutoLogoutMinutes}
-                      onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          idleAutoLogoutMinutes: Math.max(0, parseInt(e.target.value, 10) || 0),
-                        })
-                      }
+                      onChange={(e) => {
+                        const parsed = parseInt(e.target.value, 10);
+                        const val = isNaN(parsed) ? 1 : Math.max(1, Math.min(1440, parsed));
+                        const nextSettings = { ...settings, idleAutoLogoutMinutes: val };
+                        setSettings(nextSettings);
+                        try {
+                          localStorage.setItem('munyaka_idle_auto_logout_minutes', String(val));
+                          localStorage.setItem('munyaka_system_settings', JSON.stringify(nextSettings));
+                        } catch {}
+                      }}
                     />
                   </div>
                 )}
