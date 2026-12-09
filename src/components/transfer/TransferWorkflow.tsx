@@ -501,6 +501,8 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
           const resolved = String(
             canonical.assessmentNumber ||
             canonical.assessmentNo ||
+            canonical.birthCertNo ||
+            canonical.birthCertificateNo ||
             canonical.assessment_number ||
             canonical.knecAssessmentNumber ||
             canonical.knecAssessmentNo ||
@@ -520,6 +522,8 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
       const directVal = String(
         (student as any)?.assessmentNumber ||
         (student as any)?.assessmentNo ||
+        (student as any)?.birthCertNo ||
+        (student as any)?.birthCertificateNo ||
         (student as any)?.assessment_number ||
         (student as any)?.knecAssessmentNumber ||
         (student as any)?.knecAssessmentNo ||
@@ -531,7 +535,13 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
       if (directVal && directVal !== adm && !directVal.startsWith('MUN-')) {
         setAssessmentNo(directVal);
       } else {
-        setAssessmentNo('Not Assigned');
+        // Fallback check on birthCertNo / birthCertificateNo
+        const birthCert = String((student as any)?.birthCertNo || (student as any)?.birthCertificateNo || '').trim();
+        if (birthCert && birthCert !== adm && !birthCert.startsWith('MUN-')) {
+          setAssessmentNo(birthCert);
+        } else {
+          setAssessmentNo('Not Assigned');
+        }
       }
     }
 
