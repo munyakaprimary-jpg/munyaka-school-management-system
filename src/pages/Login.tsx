@@ -36,7 +36,6 @@ import {
 } from 'lucide-react';
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
 import { subscribeQuoteSettings } from '@/services/firestoreSync';
-import { LiveDigitalClock } from '@/components/LiveDigitalClock';
 
 // Helper function to safely read quote configuration from localStorage
 const getStoredQuoteConfig = () => {
@@ -743,10 +742,6 @@ const Login: React.FC = () => {
                             <p className="text-sm md:text-base text-slate-400 font-medium max-w-md mx-auto">
                               Select your role to access the appropriate portal
                             </p>
-                            {/* Live clock — East Africa Time, updates every second */}
-                            <div className="flex justify-center pt-1">
-                              <LiveDigitalClock />
-                            </div>
                           </div>
                           
                                     {showBlockedBanner && (
