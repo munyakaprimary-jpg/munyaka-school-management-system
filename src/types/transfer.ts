@@ -2,6 +2,7 @@ export interface TransferData {
   studentId: string;
   dateOfExit: string;
   destinationSchool: string;
+  uliNumber: string;
   reason: string;
   feeBalance: number;
   isFeeCleared: boolean;
@@ -18,6 +19,8 @@ export interface StudentTransferInfo {
   assessment: string;
   /** Admission / assessment number — mirrors `assessment`. */
   admNo?: string;
+  /** Unique Learner Identifier (ULI / UPI / NEMIS number) if already recorded. */
+  uliNumber?: string;
   grade: string;
   stream: string;
   gender: string;

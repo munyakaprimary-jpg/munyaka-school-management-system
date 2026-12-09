@@ -45,6 +45,7 @@ export interface TransferredLearnerArchive {
   transferDate: string;          // ISO date (YYYY-MM-DD)
   transferYear: number;          // 4-digit calendar year (for filtering)
   destinationSchool: string;
+  uliNumber?: string;            // Unique Learner Identifier (ULI / UPI / NEMIS)
   reason: ArchiveTransferReason | string;
   reasonNotes?: string;
   headteacherRemarks: string;

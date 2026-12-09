@@ -71,6 +71,18 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
   const { user } = useAuth();
   const [currentStep, setCurrentStep] = useState<'FORM' | 'CERTIFICATE'>('FORM');
   const [isExecuting, setIsExecuting] = useState(false);
+  // Resolve the learner's existing ULI / UPI / NEMIS number for pre-fill.
+  // Check the dedicated uliNumber field first, then fall back to nemisUpi / upi / assessment.
+  const existingUli = String(
+    student?.uliNumber ||
+    (student as any)?.nemisUpi ||
+    (student as any)?.upi ||
+    student?.assessment ||
+    ''
+  )
+    .trim()
+    .toUpperCase();
+
   const [transferData, setTransferData] = useState<Partial<TransferData> & {
     feesStatus?: string;
     feesBalance?: string;
@@ -80,6 +92,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
   }>({
     dateOfExit: new Date().toISOString().split('T')[0],
     destinationSchool: '',
+    uliNumber: existingUli,
     reason: '',
     coCurricularActivities: student?.coCurricularActivities || '',
     headteacherRemarks: '',
@@ -323,6 +336,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
     const studentDetails: [string, string][] = [
       ['Student Full Name:', student?.name || '—'],
       ['NEMIS / UPI / Assessment Code:', student?.assessment || '—'],
+      ['ULI Number:', transferData.uliNumber || '—'],
       ['Gender:', student?.gender === 'M' ? 'Male' : 'Female'],
       ['Date of Birth:', formatDate(student?.dob || '')],
       ['Date of Admission:', formatDate(student?.dateOfAdmission || '')],
@@ -545,6 +559,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
     const stream = student?.stream || 'N/A';
     const exitDate = transferData.dateOfExit ? new Date(transferData.dateOfExit).toLocaleDateString('en-GB') : new Date().toLocaleDateString('en-GB');
     const destinationSchool = transferData.destinationSchool || 'N/A';
+    const uliNumber = transferData.uliNumber || '—';
     const coCurricular = transferData.coCurricularActivities || 'N/A';
     const headteacherRemarks = transferData.headteacherRemarks || 'Cleared from all school departments.';
     const feeStatus = student?.feeBalance && student.feeBalance > 0 ? `Outstanding Balance: KES ${student.feeBalance.toLocaleString()}` : 'Fully Cleared (KES 0 Balance)';
@@ -629,14 +644,15 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
 
           <div class="section-title">Learner Bio-Data</div>
           <div class="bio-grid">
-            <div class="bio-row"><span class="label">Full Name:</span> <span class="value">${learnerName}</span></div>
-            <div class="bio-row"><span class="label">Admission Number:</span> <span class="value">${admissionNo}</span></div>
-            <div class="bio-row"><span class="label">Assessment Number:</span> <span class="value">${assessmentNoValue}</span></div>
-            <div class="bio-row"><span class="label">Grade / Level:</span> <span class="value">${grade}</span></div>
-            <div class="bio-row"><span class="label">Stream:</span> <span class="value">${stream}</span></div>
-            <div class="bio-row"><span class="label">Date of Exit:</span> <span class="value">${exitDate}</span></div>
-            <div class="bio-row full"><span class="label">Destination Institution:</span> <span class="value">${destinationSchool}</span></div>
-          </div>
+          <div class="bio-row"><span class="label">Full Name:</span> <span class="value">${learnerName}</span></div>
+          <div class="bio-row"><span class="label">Admission Number:</span> <span class="value">${admissionNo}</span></div>
+          <div class="bio-row"><span class="label">Assessment Number:</span> <span class="value">${assessmentNoValue}</span></div>
+          <div class="bio-row"><span class="label">ULI Number:</span> <span class="value">${uliNumber}</span></div>
+          <div class="bio-row"><span class="label">Grade / Level:</span> <span class="value">${grade}</span></div>
+          <div class="bio-row"><span class="label">Stream:</span> <span class="value">${stream}</span></div>
+          <div class="bio-row"><span class="label">Date of Exit:</span> <span class="value">${exitDate}</span></div>
+          <div class="bio-row full"><span class="label">Destination Institution:</span> <span class="value">${destinationSchool}</span></div>
+        </div>
 
           <div class="section-title">Department Clearance Checklist</div>
           <table class="clearance-table">
@@ -751,6 +767,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
         transferDate,
         transferYear: new Date(transferDate).getFullYear(),
         destinationSchool: transferData.destinationSchool || '—',
+        uliNumber: transferData.uliNumber || '',
         reason: transferData.reason || '—',
         reasonNotes: transferData.reason || '',
         headteacherRemarks: transferData.headteacherRemarks || '—',
@@ -770,6 +787,30 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
         },
       };
       saveArchivedLearner(archiveRecord);
+
+      // Persist the ULI number onto the learner's active roster record in
+      // localStorage so Firestore sync payloads (which read from localStorage)
+      // carry the ULI forward. The learner is simultaneously marked TRANSFERRED
+      // by the onTransferComplete callback in LearnerProfile.
+      try {
+        const raw = window.localStorage.getItem('school_learners_data');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const updated = parsed.map((l: any) => {
+              if (l.id === student.id || l.admNo === admissionNo || l.admissionNo === admissionNo) {
+                return { ...l, uliNumber: transferData.uliNumber || '' };
+              }
+              return l;
+            });
+            window.localStorage.setItem('school_learners_data', JSON.stringify(updated));
+            window.dispatchEvent(new Event('learners_data_updated'));
+          }
+        }
+      } catch (err) {
+        console.error('[TransferWorkflow] Failed to persist ULI to learner roster:', err);
+      }
+
       onTransferComplete(student.id, certNum);
       setCurrentStep('CERTIFICATE');
     }
@@ -794,6 +835,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
       const doa = student?.dateOfAdmission ? new Date(student.dateOfAdmission).toLocaleDateString('en-GB') : '—';
       const exitDate = transferData.dateOfExit ? new Date(transferData.dateOfExit).toLocaleDateString('en-GB') : new Date().toLocaleDateString('en-GB');
       const destSchool = transferData.destinationSchool || 'Not specified';
+      const uliNumberPrint = transferData.uliNumber || '—';
       const feeText = (student?.feeBalance ?? 0) <= 0 ? 'Fully Cleared (0 KES Balance)' : `Outstanding Balance: KES ${student.feeBalance.toLocaleString()}`;
       const coCurr = transferData.coCurricularActivities || 'No co-curricular activities recorded.';
       const remarks = transferData.headteacherRemarks || 'No additional remarks provided.';
@@ -852,6 +894,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
             <div class="grid">
               <div><span class="label">Full Name:</span> <span class="value">${studentName}</span></div>
               <div><span class="label">Assessment / UPI No:</span> <span class="value">${assessmentNoValue}</span></div>
+              <div><span class="label">ULI Number:</span> <span class="value">${uliNumberPrint}</span></div>
               <div><span class="label">Gender:</span> <span class="value">${gender}</span></div>
               <div><span class="label">Date of Birth:</span> <span class="value">${dob}</span></div>
               <div><span class="label">Date of Admission:</span> <span class="value">${doa}</span></div>
@@ -1080,7 +1123,18 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
               </div>
 
               <div className="space-y-2">
-                <Label className="text-xs font-black uppercase text-slate-400 tracking-widest">Transfer Reason / Additional Notes</Label>
+                <Label className="text-xs font-black uppercase text-slate-400 tracking-widest">ULI Number</Label>
+                <Input
+                  value={transferData.uliNumber}
+                  onChange={(e) => setTransferData({...transferData, uliNumber: e.target.value.trim().toUpperCase()})}
+                  placeholder="Enter ULI / UPI Number..."
+                  className="rounded-xl h-12 bg-slate-50 border-none font-bold uppercase"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs font-black uppercase text-slate-400 tracking-widest">Transfer Reason / Additional Notes</Label>
                 <Textarea
                   value={transferData.reason}
                   onChange={(e) => setTransferData({...transferData, reason: e.target.value})}
@@ -1089,7 +1143,6 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
                   rows={2}
                 />
               </div>
-            </div>
 
             {/* INSTITUTIONAL CLEARANCE CHECKLIST */}
             <div className="space-y-4">
@@ -1257,6 +1310,10 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
                               <span className="detail-label">Assessment UPI Code:</span>
                               <span className="detail-value font-mono font-bold">{assessmentNo || 'N/A'}</span>
                             </div>
+              <div className="detail-row">
+                <span className="detail-label">ULI Number:</span>
+                <span className="detail-value font-mono font-bold">{transferData.uliNumber || '—'}</span>
+              </div>
               <div className="detail-row">
                 <span className="detail-label">Gender:</span>
                 <span className="detail-value">{student?.gender === 'M' ? 'Male' : 'Female'}</span>

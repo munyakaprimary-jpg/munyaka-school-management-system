@@ -151,6 +151,7 @@ const TransferredLearnersArchive: React.FC = () => {
                   [
                     r.name,
                     r.admNo,
+                    r.uliNumber,
                     r.certificateNumber,
                     r.destinationSchool,
                     r.guardian,
@@ -601,6 +602,7 @@ const TransferredLearnersArchive: React.FC = () => {
                           <col style={{ width: '40px' }} />    {/* Checkbox */}
                           <col style={{ width: '260px' }} />   {/* Student */}
                           <col style={{ width: '140px' }} />   {/* Adm. No / NEMIS */}
+                          <col style={{ width: '140px' }} />   {/* ULI Number */}
                           <col style={{ width: '180px' }} />   {/* Last Grade */}
                           <col style={{ width: '160px' }} />   {/* Transfer Ref # */}
                           <col style={{ width: '220px' }} />   {/* Destination */}
@@ -622,6 +624,9 @@ const TransferredLearnersArchive: React.FC = () => {
                 </th>
                 <th className="px-5 py-4 font-black text-[10px] uppercase tracking-widest text-slate-500 whitespace-nowrap">
                   Adm. No / NEMIS
+                </th>
+                <th className="px-5 py-4 font-black text-[10px] uppercase tracking-widest text-slate-500 whitespace-nowrap">
+                  ULI Number
                 </th>
                 <th className="px-5 py-4 font-black text-[10px] uppercase tracking-widest text-slate-500 whitespace-nowrap">
                   Last Grade
@@ -701,6 +706,9 @@ const TransferredLearnersArchive: React.FC = () => {
                     </td>
                     <td className="px-5 py-4 font-mono text-xs font-bold text-slate-700 whitespace-nowrap align-middle">
                       {r.admNo}
+                    </td>
+                    <td className="px-5 py-4 font-mono text-xs font-bold text-slate-700 whitespace-nowrap align-middle">
+                      {r.uliNumber || '—'}
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap align-middle">
                       <span className="inline-flex items-center gap-1.5 bg-indigo-50 text-indigo-700 font-bold text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap">
@@ -1034,6 +1042,7 @@ const ExitProfileModal: React.FC<ExitProfileModalProps> = ({
             </h3>
             <div className="grid grid-cols-2 gap-3">
               <DetailItem icon={Hash} label="Admission / NEMIS" value={record.admNo} />
+              <DetailItem icon={Hash} label="ULI Number" value={record.uliNumber || '—'} mono />
               <DetailItem icon={GraduationCap} label="Last Grade" value={`${formatGradeLabel(record.grade)} • ${record.stream}`} />
               <DetailItem icon={Calendar} label="Date of Admission" value={record.dateOfAdmission || '—'} />
               <DetailItem icon={Calendar} label="Date of Birth" value={record.dob || '—'} />

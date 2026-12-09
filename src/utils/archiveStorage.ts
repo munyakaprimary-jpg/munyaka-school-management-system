@@ -156,6 +156,7 @@ export function searchArchive(
     [
       r.name,
       r.admNo,
+      r.uliNumber,
       r.certificateNumber,
       r.destinationSchool,
       r.guardian,
