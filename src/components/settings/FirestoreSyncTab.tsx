@@ -221,6 +221,64 @@ export default function FirestoreSyncTab() {
       sync: async () => { await handleSyncAttendance(); },
     },
     {
+      key: 'settings',
+      label: 'System Settings & Profile',
+      collections: ['system_settings'],
+      localKeys: ['school_profile', 'munyaka_system_settings', 'system_settings', 'settings'],
+      sync: async () => { await handleSyncSettingsToCloud(); },
+    },
+    {
+      key: 'promote',
+      label: 'Promote Learners',
+      collections: ['promote_records'],
+      localKeys: ['munyaka_promoted_learners', 'munyaka_promotion_history', 'promotion_history'],
+      sync: async () => { await handleSyncPromoteToCloud(); },
+    },
+    {
+      key: 'settings',
+      label: 'System Settings & Profile',
+      collections: ['system_settings'],
+      localKeys: ['school_profile', 'munyaka_system_settings', 'system_settings', 'settings'],
+      sync: async () => { await handleSyncSettingsToCloud(); },
+    },
+    {
+      key: 'promote',
+      label: 'Promote Learners',
+      collections: ['promote_records'],
+      localKeys: ['munyaka_promoted_learners', 'munyaka_promotion_history', 'promotion_history'],
+      sync: async () => { await handleSyncPromoteToCloud(); },
+    },
+    {
+      key: 'settings',
+      label: 'System Settings & Profile',
+      collections: ['system_settings'],
+      localKeys: ['school_profile', 'munyaka_system_settings', 'system_settings', 'settings'],
+      sync: async () => { await handleSyncSettingsToCloud(); },
+    },
+    {
+      key: 'promote',
+      label: 'Promote Learners',
+      collections: ['promote_records'],
+      localKeys: ['munyaka_promoted_learners', 'munyaka_promotion_history', 'promotion_history'],
+      sync: async () => { await handleSyncPromoteToCloud(); },
+    },
+    {
+      key: 'settings',
+      label: 'System Settings & Profile',
+      collections: ['system_settings', 'settings'],
+      localKeys: ['school_profile', 'munyaka_system_settings', 'system_settings', 'settings', 'munyaka_rbac_matrix', 'rbac_matrix'],
+      sync: async () => { await handleSyncSettingsToCloud(); },
+    },
+    {
+      key: 'promote',
+      label: 'Promote Learners & History',
+      collections: ['promote_records', 'promotions'],
+      localKeys: ['munyaka_promoted_learners', 'munyaka_promotion_history', 'promotion_history', 'promoted_learners'],
+      sync: async () => { await handleSyncPromoteToCloud(); },
+    },
+      sync: async () => { await handleSyncAttendance(); },
+    },
+    {
       key: 'reportCards',
       label: 'Report Cards',
       collections: ['report_cards'],
@@ -551,6 +609,12 @@ export default function FirestoreSyncTab() {
   const [cloudStreamsCount, setCloudStreamsCount] = useState(0);
   const [cloudAttendanceCount, setCloudAttendanceCount] = useState(0);
   const [cloudFeesCount, setCloudFeesCount] = useState(0);
+  const [cloudSettingsCount, setCloudSettingsCount] = useState(0);
+  const [cloudPromoteCount, setCloudPromoteCount] = useState(0);
+  const [cloudSettingsCount, setCloudSettingsCount] = useState(0);
+  const [cloudPromoteCount, setCloudPromoteCount] = useState(0);
+  const [cloudSettingsCount, setCloudSettingsCount] = useState(0);
+  const [cloudPromoteCount, setCloudPromoteCount] = useState(0);
 
   const [cloudLearnersList, setCloudLearnersList] = useState<any[]>([]);
   const [cloudGradesList, setCloudGradesList] = useState<any[]>([]);
@@ -3971,25 +4035,25 @@ export default function FirestoreSyncTab() {
                         </div>
 
           {/* Fees & Finance Cloud Sync & Preview Section */}
-          <div className="bg-card p-6 rounded-xl border border-border shadow-sm mt-6">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-lg font-semibold">Fees &amp; Finance Cloud Sync</h3>
-              <Badge variant="outline" className="bg-cyan-50 text-cyan-700 border-cyan-300">
-                Cloud Records: {cloudFeesCount}
-              </Badge>
-            </div>
-            <p className="text-sm text-muted-foreground mb-4">
-              Sync fee structures, payment transactions, student balances, and finance records to Firebase Firestore.
-            </p>
-            <div className="flex flex-col sm:flex-row items-center gap-3">
-              <Button
-                onClick={syncFeesToCloud}
-                disabled={isSyncingFees}
-                className="w-full sm:w-auto py-3 px-6 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {isSyncingFees && <RefreshCw className="w-5 h-5 animate-spin"/>}
-                {isSyncingFees ? 'Syncing Fees...' : 'Sync Fees &amp; Finance to Cloud'}
-              </Button>
+        <div className="bg-card p-6 rounded-xl border border-border shadow-sm mt-6">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-lg font-semibold">Fees & Finance Cloud Sync</h3>
+            <Badge variant="outline" className="bg-cyan-50 text-cyan-700 border-cyan-300">
+              Cloud Records: {cloudFeesCount}
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground mb-4">
+            Sync fee structures, payment transactions, student balances, and finance records to Firebase Firestore.
+          </p>
+          <div className="flex flex-col sm:flex-row items-center gap-3">
+            <Button
+              onClick={syncFeesToCloud}
+              disabled={isSyncingFees}
+              className="w-full sm:w-auto py-3 px-6 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {isSyncingFees && <RefreshCw className="w-5 h-5 animate-spin"/>}
+              {isSyncingFees ? 'Syncing Fees...' : 'Sync Fees & Finance to Cloud'}
+            </Button>
               <ClearCloudButton
                 moduleKey="fees"
                 label="Clear Cloud Fees"
@@ -4001,9 +4065,73 @@ export default function FirestoreSyncTab() {
                 className="w-full sm:w-auto"
               />
             </div>
+        </div>
 
-            {cloudFeesList.length > 0 && (
-              <div className="mt-6 border-t border-border pt-4">
+          {/* Settings Cloud Sync & Preview Section */}
+        <div className="bg-card p-6 rounded-xl border border-border shadow-sm mt-6">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-lg font-semibold">Settings Cloud Sync</h3>
+            <Badge variant="outline" className="bg-cyan-50 text-cyan-700 border-cyan-300">
+              Cloud Records: {cloudSettingsCount}
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground mb-4">
+            Sync institutional profile, academic setup, RBAC rules, and system preferences to Firebase Firestore.
+          </p>
+          <div className="flex flex-col sm:flex-row items-center gap-3">
+            <Button
+              onClick={handleSyncSettingsToCloud}
+              disabled={isSyncingSettings}
+              className="w-full sm:w-auto py-3 px-6 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {isSyncingSettings && <RefreshCw className="w-5 h-5 animate-spin"/>}
+              {isSyncingSettings ? 'Syncing Settings...' : 'Sync Settings to Cloud'}
+            </Button>
+              <ClearCloudButton
+                moduleKey="settings"
+                label="Clear Cloud Settings"
+                collectionName="system_settings"
+                displayName="Settings"
+                count={cloudSettingsCount}
+                onResetList={() => {}}
+                onResetCount={setCloudSettingsCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
+        </div>
+
+          {/* Promote Learners Cloud Sync & Preview Section */}
+        <div className="bg-card p-6 rounded-xl border border-border shadow-sm mt-6">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-lg font-semibold">Promote Learners Cloud Sync</h3>
+            <Badge variant="outline" className="bg-cyan-50 text-cyan-700 border-cyan-300">
+              Cloud Records: {cloudPromoteCount}
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground mb-4">
+            Sync learner promotion logs, class transition history, and promoted/graduated records to Firebase Firestore.
+          </p>
+          <div className="flex flex-col sm:flex-row items-center gap-3">
+            <Button
+              onClick={handleSyncPromoteToCloud}
+              disabled={isSyncingPromote}
+              className="w-full sm:w-auto py-3 px-6 bg-teal-600 hover:bg-teal-700 text-white rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {isSyncingPromote && <RefreshCw className="w-5 h-5 animate-spin"/>}
+              {isSyncingPromote ? 'Syncing Promotions...' : 'Sync Promote Learners to Cloud'}
+            </Button>
+              <ClearCloudButton
+                moduleKey="promote"
+                label="Clear Cloud Promotions"
+                collectionName="promote_records"
+                displayName="Promote"
+                count={cloudPromoteCount}
+                onResetList={() => {}}
+                onResetCount={setCloudPromoteCount}
+                className="w-full sm:w-auto"
+              />
+            </div>
+        </div>
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Fees &amp; Finance Preview ({cloudFeesList.length})</span>
                   <div className="flex items-center gap-3">
