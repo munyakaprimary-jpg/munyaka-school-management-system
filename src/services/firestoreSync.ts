@@ -750,6 +750,8 @@ export async function saveQuoteSettings(payload: QuoteSettingsPayload): Promise<
   const cleanPayload = sanitizeDocument(
     {
       ...payload,
+      loginQuote: extracted.text ?? payload.quote ?? payload.text,
+      activeLoginQuote: extracted.text ?? payload.quote ?? payload.text,
       quote: extracted.text ?? payload.quote ?? payload.text,
       text: extracted.text ?? payload.text ?? payload.quote,
       accentColor: extracted.colorId ?? payload.accentColor ?? payload.colorId,

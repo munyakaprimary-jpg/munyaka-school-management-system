@@ -62,7 +62,9 @@ import {
 } from '@/utils/firestoreSanitize';
 import {
   hasCorruptedSettingsFields,
+  isValidLoginQuoteText,
   normalizeSettings,
+  resolveLoginQuoteText,
   unwrapSettingsValue,
 } from '@/utils/schoolSettings';
 
@@ -606,6 +608,9 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     label: 'Login Quote',
     collection: 'settings',
     schoolScoped: true,
+    // The scalar doc id IS the explicit quote key — the pull path reads
+    // only this doc (never docs[0]) and writes the exact string under
+    // `loginQuote` semantics via `munyaka_login_quote`.
     localKeys: ['munyaka_login_quote'],
     shape: 'scalar',
     events: ['munyaka:data-changed', 'storage'],
@@ -1398,10 +1403,20 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
         }
       }
     } else if (mod.shape === 'scalar') {
-      const docEntry = docs.find((d) => d.id === mod.localKeys[0]) || docs[0];
+      // STRICT explicit-key read: only the doc whose id is the quote's own
+      // storage key (`munyaka_login_quote`) may supply the quote text.
+      // The previous `|| docs[0]` fallback grabbed the FIRST settings
+      // document in the collection (often the postalAddress per-field
+      // doc) and wrote it into `munyaka_login_quote` — the exact mix-up
+      // that rendered "P.O. BOX 5239-30100, ELDORET" in the Login banner.
+      const docEntry = docs.find((d) => d.id === mod.localKeys[0]);
       if (docEntry) {
         const value = docEntry.data.value;
-        if (typeof value === 'string' && localStorage.getItem(mod.localKeys[0]) !== value) {
+        if (
+          typeof value === 'string' &&
+          isValidLoginQuoteText(value) &&
+          localStorage.getItem(mod.localKeys[0]) !== value
+        ) {
           if (!pendingIds.has(docEntry.id)) {
             localStorage.setItem(mod.localKeys[0], value);
           }
@@ -1431,9 +1446,28 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
               : docId;
           const unwrapped = unwrapSettingsValue(clean.value ?? clean);
           if (unwrapped !== '') {
-            mergedObj[fieldKey] = unwrapped;
+            // Quote isolation: a settings doc whose field is NOT an
+            // explicit quote key must never be copied into the quote
+            // fields, and a quote field holding a postal address is
+            // dropped so the Login banner falls back to the default.
+            const isQuoteField =
+              fieldKey === 'loginQuote' ||
+              fieldKey === 'activeLoginQuote' ||
+              fieldKey === 'quote' ||
+              fieldKey === 'text';
+            if (isQuoteField && !isValidLoginQuoteText(unwrapped, clean)) {
+              // contaminated quote value — skip it entirely
+            } else {
+              mergedObj[fieldKey] = unwrapped;
+            }
           } else if (hasCorruptedSettingsFields(clean)) {
-            Object.assign(mergedObj, normalizeSettings(clean));
+            const flat = normalizeSettings(clean);
+            // normalizeSettings already guards loginQuote; keep the
+            // merged object free of any postal-as-quote contamination.
+            const resolvedQuote = resolveLoginQuoteText(clean);
+            if (resolvedQuote !== '') flat.loginQuote = resolvedQuote;
+            else delete flat.loginQuote;
+            Object.assign(mergedObj, flat);
           } else {
             mergedObj[docId] = clean;
           }

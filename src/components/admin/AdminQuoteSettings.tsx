@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
 import { saveQuoteSettings } from '@/services/firestoreSync';
-import { applyLiveQuoteSettings } from '@/utils/schoolSettings';
+import {
+  applyLiveQuoteSettings,
+  isValidLoginQuoteText,
+  readLiveQuoteSettings,
+} from '@/utils/schoolSettings';
 import { pushPublicQuoteToFirestore } from '@/services/publicBrandingSync';
 
 const COLOR_PRESETS = [
@@ -22,26 +26,38 @@ export const AdminQuoteSettings = () => {
     }
   };
 
-  // Load initial config from localStorage
+  // Load initial config from localStorage — STRICT explicit quote keys
+  // only (loginQuote / activeLoginQuote / quote / text), guarded so a
+  // contaminated postal-address value can never seed the editor.
   const getInitialConfig = () => {
+    const live = readLiveQuoteSettings();
     const raw = localStorage.getItem('munyaka_login_quote_config');
     if (raw) {
       try {
         const parsed = JSON.parse(raw);
-        return {
-              text: parsed.text || 'Great minds discuss ideas, average minds discuss events, and growing minds learn from everything.',
-              colorId: parsed.colorId || 'indigo',
-              textStyle: parsed.textStyle || 'standard',
-              isFlashing: !!parsed.isFlashing,
-            };
+        const candidate = String(
+          parsed.loginQuote || parsed.activeLoginQuote || parsed.quote || parsed.text || '',
+        ).trim();
+        if (candidate !== '' && isValidLoginQuoteText(candidate, parsed)) {
+          return {
+            text: candidate,
+            colorId: parsed.colorId || parsed.accentColor || 'indigo',
+            textStyle: parsed.textStyle || parsed.textTransform || 'standard',
+            isFlashing: !!parsed.isFlashing,
+          };
+        }
       } catch (e) {}
     }
+    const scalar = String(localStorage.getItem('munyaka_login_quote') || '').trim();
     return {
-          text: localStorage.getItem('munyaka_login_quote') || 'Great minds discuss ideas, average minds discuss events, and growing minds learn from everything.',
-          colorId: 'indigo',
-          textStyle: 'standard',
-          isFlashing: false,
-        };
+      text:
+        scalar !== '' && isValidLoginQuoteText(scalar)
+          ? scalar
+          : live.text,
+      colorId: 'indigo',
+      textStyle: 'standard',
+      isFlashing: false,
+    };
   };
 
   const initial = getInitialConfig();
@@ -54,6 +70,8 @@ export const AdminQuoteSettings = () => {
   const handleSave = async (e: React.FormEvent) => {
       e.preventDefault();
       const config = {
+        loginQuote: quoteText,
+        activeLoginQuote: quoteText,
         text: quoteText,
         quote: quoteText,
         colorId: selectedColor,
@@ -76,6 +94,8 @@ export const AdminQuoteSettings = () => {
 
       try {
         await saveQuoteSettings({
+          loginQuote: quoteText,
+          activeLoginQuote: quoteText,
           quote: quoteText,
           text: quoteText,
           accentColor: selectedColor,

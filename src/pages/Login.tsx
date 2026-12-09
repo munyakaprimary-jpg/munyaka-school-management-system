@@ -41,14 +41,41 @@ import {
 } from '@/services/publicBrandingSync';
 import AppBuildStamp from '@/components/AppBuildStamp';
 
-// Helper function to safely read quote configuration from localStorage
+// Helper function to safely read quote configuration from localStorage.
+// STRICT explicit-key read: only `loginQuote` / `activeLoginQuote` /
+// `quote` / `text` (in that order) may supply the banner text — never by
+// array index, Object.values(), or a generic fallback that could pick up
+// `postalAddress`. A candidate that looks like a P.O. Box (or matches the
+// stored postal address) is ignored in favour of the default quote.
+const LOGIN_QUOTE_DEFAULT_TEXT =
+  'Great minds discuss ideas, average minds discuss events, and growing minds learn from everything.';
+
+const isPostalLikeQuote = (value: string): boolean =>
+  /\bp\.?\s*o\.?\s*box\b/i.test(value) || /\b\d{5}\s*-\s*\d{3,}\b/.test(value);
+
+const pickExplicitQuoteText = (source: Record<string, unknown>): string => {
+  const keys = ['loginQuote', 'activeLoginQuote', 'quote', 'text'] as const;
+  for (const key of keys) {
+    const raw = source[key];
+    if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
+  }
+  return '';
+};
+
 const getStoredQuoteConfig = () => {
   try {
     const saved = localStorage.getItem('munyaka_login_quote_config');
     if (saved) {
       const parsed = JSON.parse(saved);
       if (parsed && typeof parsed === 'object') {
-        const textValue = String(parsed.text || parsed.quote || localStorage.getItem('munyaka_login_quote') || 'Great minds discuss ideas, average minds discuss events, and growing minds learn from everything.');
+        const candidate = pickExplicitQuoteText(parsed as Record<string, unknown>);
+        const scalar = String(localStorage.getItem('munyaka_login_quote') || '').trim();
+        const textValue =
+          candidate !== '' && !isPostalLikeQuote(candidate)
+            ? candidate
+            : scalar !== '' && !isPostalLikeQuote(scalar)
+              ? scalar
+              : LOGIN_QUOTE_DEFAULT_TEXT;
         return {
           text: textValue,
           colorId: String(parsed.colorId || parsed.accentColor || 'indigo'),
@@ -58,8 +85,12 @@ const getStoredQuoteConfig = () => {
       }
     }
   } catch (e) {}
+  const scalarText = String(localStorage.getItem('munyaka_login_quote') || '').trim();
   return {
-    text: localStorage.getItem('munyaka_login_quote') || 'Great minds discuss ideas, average minds discuss events, and growing minds learn from everything.',
+    text:
+      scalarText !== '' && !isPostalLikeQuote(scalarText)
+        ? scalarText
+        : LOGIN_QUOTE_DEFAULT_TEXT,
     colorId: localStorage.getItem('munyaka_login_quote_color') || 'indigo',
     isUppercase: localStorage.getItem('munyaka_login_quote_transform') === 'uppercase',
     isFlashing: false
@@ -344,8 +375,18 @@ const Login: React.FC = () => {
   // login. localStorage remains the instant offline fallback.
   usePublicBrandingHydration();
   const liveQuote = useLiveQuoteSettingsFromCloud();
+  // Defensive guard at the render boundary: if the live quote somehow
+  // carries a postal address (legacy contaminated localStorage/Firestore
+  // value), ignore it and fall back to the stored explicit quote config
+  // or the default quote — the banner must never show `postalAddress`.
+  const safeLiveQuoteText =
+    typeof liveQuote.text === 'string' &&
+    liveQuote.text.trim() !== '' &&
+    !isPostalLikeQuote(liveQuote.text)
+      ? liveQuote.text
+      : getStoredQuoteConfig().text;
   const quoteConfig = {
-    text: liveQuote.text,
+    text: safeLiveQuoteText,
     colorId: liveQuote.colorId,
     isUppercase: liveQuote.isUppercase,
     isFlashing: liveQuote.isFlashing,

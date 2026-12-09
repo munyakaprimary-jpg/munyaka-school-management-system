@@ -147,6 +147,119 @@ export function isWrappedSettingsValue(value: unknown): boolean {
 }
 
 /**
+ * Explicit keys that may carry the Login-page quote text. The quote is
+ * read STRICTLY from these keys — never by array index, `Object.values()`,
+ * or a generic `value`/`text` fallback on a whole settings blob — so a
+ * neighbouring field (`postalAddress`, `motto`, …) can never be mistaken
+ * for the quote.
+ */
+export const LOGIN_QUOTE_TEXT_KEYS = [
+  'loginQuote',
+  'activeLoginQuote',
+  'quoteText',
+  'quote',
+  'text',
+] as const;
+
+/** True when a string looks like a postal address rather than a quote. */
+export function isPostalAddressLike(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const v = value.trim();
+  if (v === '') return false;
+  return /\bp\.?\s*o\.?\s*box\b/i.test(v) || /\b\d{5}\s*-\s*\d{3,}\b/.test(v);
+}
+
+/**
+ * Defensive guard: a candidate login-quote string is valid only when it
+ * is non-empty, does not look like a P.O. Box address, and does not
+ * exactly match the `postalAddress` / `address` / `motto` / `schoolName`
+ * carried by the same source object (the field mix-up that rendered
+ * "P.O. BOX 5239-30100, ELDORET" in the Login quote banner).
+ */
+export function isValidLoginQuoteText(
+  candidate: unknown,
+  source?: unknown,
+): candidate is string {
+  if (typeof candidate !== 'string') return false;
+  const text = candidate.trim();
+  if (text === '') return false;
+  if (isPostalAddressLike(text)) return false;
+  if (isRecord(source)) {
+    const neighbours = [
+      source.postalAddress,
+      source.postal_address,
+      source.address,
+      source.motto,
+      source.schoolMotto,
+      source.schoolName,
+      source.school_name,
+    ];
+    for (const neighbour of neighbours) {
+      if (typeof neighbour === 'string' && neighbour.trim().toLowerCase() === text.toLowerCase()) {
+        return false;
+      }
+    }
+    if (isRecord(source.general)) {
+      const g = source.general;
+      const generalNeighbours = [g.postalAddress, g.postal_address, g.address, g.motto];
+      for (const neighbour of generalNeighbours) {
+        if (typeof neighbour === 'string' && neighbour.trim().toLowerCase() === text.toLowerCase()) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Resolve the login-quote text from any settings-shaped source using
+ * ONLY the explicit quote keys (`loginQuote` / `activeLoginQuote` /
+ * `quoteText` / `quote` / `text`). Returns `''` when no explicit key
+ * holds a valid (non-postal) quote string.
+ */
+export function resolveLoginQuoteText(source: unknown): string {
+  if (!isRecord(source)) return '';
+  const sources: SettingsRecord[] = [source];
+  if (isRecord(source.general)) sources.push(source.general);
+  if (isRecord(source.settings)) sources.push(source.settings);
+  if (isRecord(source.profile)) sources.push(source.profile);
+  for (const src of sources) {
+    for (const key of LOGIN_QUOTE_TEXT_KEYS) {
+      if (!(key in src)) continue;
+      const rawVal = src[key];
+      let candidate = '';
+      if (typeof rawVal === 'string') {
+        candidate = rawVal.trim();
+      } else if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
+        candidate = String(rawVal);
+      } else if (isRecord(rawVal)) {
+        // Per-field wrapper doc ({ id, key, value }) — only unwrap when
+        // the wrapper explicitly carries a quote/value key. Never fall
+        // back to "first entry" on a whole settings object.
+        for (const wk of [...LOGIN_QUOTE_TEXT_KEYS, 'value']) {
+          if (wk in rawVal) {
+            const inner = rawVal[wk];
+            if (typeof inner === 'string' && inner.trim() !== '') {
+              candidate = inner.trim();
+              break;
+            }
+            if (typeof inner === 'number' && Number.isFinite(inner)) {
+              candidate = String(inner);
+              break;
+            }
+          }
+        }
+      }
+      if (candidate !== '' && isValidLoginQuoteText(candidate, source)) {
+        return candidate;
+      }
+    }
+  }
+  return '';
+}
+
+/**
  * Normalize any settings-shaped payload (localStorage blob, Firestore
  * document, or universal-sync merged object) into a flat record of
  * primitive strings. Every known field alias is unwrapped recursively;
@@ -167,6 +280,9 @@ export function normalizeSettings(raw: unknown): Record<string, string> {
     phone: ['phone', 'phoneNumber', 'phone_number', 'telephone', 'tel'],
     email: ['email', 'officialEmail', 'official_email'],
     emailDomain: ['emailDomain', 'email_domain', 'domain'],
+    // Login quote — explicit keys only, guarded against postal-address
+    // contamination (see resolveLoginQuoteText / isValidLoginQuoteText).
+    loginQuote: [...LOGIN_QUOTE_TEXT_KEYS],
   };
 
   const out: Record<string, string> = {};
@@ -188,6 +304,18 @@ export function normalizeSettings(raw: unknown): Record<string, string> {
         out[field] = found;
         break;
       }
+    }
+  }
+  // Defensive guard: never let a postal address (or the motto / school
+  // name) survive as the login quote. If the resolved quote matches the
+  // address/motto/name — or looks like a P.O. Box — drop it entirely so
+  // callers fall back to the configured `loginQuote` or the default quote.
+  if (out.loginQuote) {
+    const resolved = resolveLoginQuoteText(raw);
+    if (resolved !== '' && isValidLoginQuoteText(resolved, raw)) {
+      out.loginQuote = resolved;
+    } else {
+      delete out.loginQuote;
     }
   }
   return out;
@@ -588,7 +716,12 @@ export function extractLiveQuoteSettings(
   }
   const record: SettingsRecord = normalized;
 
-  const text = pick(record, ['text', 'quote', 'quoteText', 'value']);
+  // STRICT explicit-key read: loginQuote / activeLoginQuote / quoteText /
+  // quote / text only — never `value` on a whole settings blob, never by
+  // index or Object.values(). A candidate that matches the source's
+  // postalAddress/motto/schoolName (or looks like a P.O. Box) is rejected.
+  const explicitText = resolveLoginQuoteText(source);
+  const text = explicitText !== '' ? explicitText : '';
   const colorId = pick(record, [
     'colorId',
     'accentColor',
@@ -605,7 +738,7 @@ export function extractLiveQuoteSettings(
   const author = pick(record, ['author', 'quoteAuthor', 'quote_author']);
 
   const out: Partial<LiveQuoteSettings> = {};
-  if (text) out.text = text;
+  if (text && isValidLoginQuoteText(text, source)) out.text = text;
   if (colorId) out.colorId = colorId;
   if (textTransform) out.textTransform = textTransform;
   if (author) out.author = author;
@@ -627,7 +760,11 @@ export function mergeLiveQuoteSettings(
   const merged: LiveQuoteSettings = { ...DEFAULT_LIVE_QUOTE_SETTINGS };
   for (const layer of layers) {
     if (!layer) continue;
-    if (typeof layer.text === 'string' && layer.text.trim() !== '') {
+    if (
+      typeof layer.text === 'string' &&
+      layer.text.trim() !== '' &&
+      isValidLoginQuoteText(layer.text)
+    ) {
       merged.text = layer.text.trim();
     }
     if (typeof layer.colorId === 'string' && layer.colorId.trim() !== '') {
@@ -667,7 +804,7 @@ export function readLiveQuoteSettings(): LiveQuoteSettings {
   const scalarLayer: Partial<LiveQuoteSettings> = {};
   try {
     const text = asNonEmptyString(localStorage.getItem(LOGIN_QUOTE_TEXT_KEY));
-    if (text) scalarLayer.text = text;
+    if (text && isValidLoginQuoteText(text)) scalarLayer.text = text;
     const color = asNonEmptyString(localStorage.getItem(LOGIN_QUOTE_COLOR_KEY));
     if (color) scalarLayer.colorId = color;
     const transform = asNonEmptyString(
@@ -714,6 +851,8 @@ export function applyLiveQuoteSettings(
   const merged = mergeLiveQuoteSettings(readLiveQuoteSettings(), partial);
 
   const config: SettingsRecord = {
+    loginQuote: merged.text,
+    activeLoginQuote: merged.text,
     text: merged.text,
     quote: merged.text,
     colorId: merged.colorId,

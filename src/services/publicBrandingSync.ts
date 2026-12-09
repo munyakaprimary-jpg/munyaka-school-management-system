@@ -470,6 +470,8 @@ export async function pushPublicQuoteToFirestore(
   const quote = mergeLiveQuoteSettings(readLiveQuoteSettings(), partial ?? {});
   const payload = sanitizeDocument(
     {
+      loginQuote: quote.text,
+      activeLoginQuote: quote.text,
       quote: quote.text,
       text: quote.text,
       accentColor: quote.colorId,
