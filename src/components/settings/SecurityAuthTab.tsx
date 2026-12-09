@@ -10,7 +10,7 @@ import { CentralDataService } from "@/services/centralDataService";
 import { auth, db } from '@/config/firebase';
 import { updatePassword, updateEmail } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
-import { MUNYAKA_ADMIN_PASSWORD, saveAdminPassword } from '@/services/adminCredentials';
+import { MUNYAKA_ADMIN_PASSWORD, saveAdminPassword, saveOwnerPassword } from '@/services/adminCredentials';
 import {
   Shield,
   Key,
