@@ -836,26 +836,30 @@ export default function FirestoreSyncTab() {
   };
 
   /**
-   * Pre-flight Firestore health probe (5s budget). Writes + reads back a
-   * tiny `_sync_ping` doc so a stalled transport / permission problem is
-   * reported ONCE with the exact Firebase error code — instead of 27
-   * modules each hanging for the full 120s watchdog. Returns true when
-   * Firestore is reachable; on failure it sets the status message (with
-   * the exact code + hint) and returns false so the caller aborts fast.
+   * Pre-flight Firestore diagnostic (two stages, fail-fast):
+   *  1. Direct REST fetch (8s, SDK bypassed) — reports the exact HTTP
+   *     status/reason (403 rules, 404 bad project/database, network
+   *     unreachable) instead of a generic "transport is stalled".
+   *  2. Only if REST succeeds (200): the SDK write probe (15s) writes +
+   *     reads back a tiny `_sync_ping` doc.
+   * Returns true only when both stages pass; on failure it sets the
+   * status message (exact code/status + hint) and returns false so the
+   * caller aborts fast instead of letting 27 modules hang for 120s each.
    */
   const runSyncPreflight = async (): Promise<boolean> => {
-    setAllModulesStatusMessage('Checking Firestore connection (5s probe)…');
-    setSyncProgressState('sync', 0, 'Checking connection…', 'Running Firestore health probe (_sync_ping)…', 0, MODULE_REGISTRY.length);
+    setAllModulesStatusMessage('Checking Firestore connection (direct REST diagnostic, 8s)…');
+    setSyncProgressState('sync', 0, 'Checking connection…', 'Running direct REST diagnostic against firestore.googleapis.com…', 0, MODULE_REGISTRY.length);
     const probe = await probeFirestoreConnection();
     if (probe.ok) {
-      console.log(`[UniversalSync] Pre-flight probe OK in ${probe.latencyMs}ms.`);
+      console.log(`[UniversalSync] Pre-flight diagnostic OK in ${probe.latencyMs}ms (REST HTTP ${probe.httpStatus ?? 200}, SDK write+read OK).`);
       return true;
     }
     const hint = firestoreErrorHint(probe.code);
-    const message = `Firestore connection check failed (${probe.code}): ${probe.message} ${hint}`;
-    console.error('[UniversalSync] Pre-flight probe failed:', probe.code, probe.message);
+    const stageLabel = probe.stage === 'rest' ? 'REST diagnostic' : 'SDK write probe';
+    const message = `Firestore connection check failed at ${stageLabel} (${probe.code}): ${probe.message} ${hint}`;
+    console.error('[UniversalSync] Pre-flight diagnostic failed:', probe.stage, probe.code, probe.httpStatus, probe.message);
     addSystemMessage({
-      module: 'Firestore Connection (pre-flight probe)',
+      module: `Firestore Connection (${stageLabel})`,
       level: 'error',
       localRecords: 0,
       syncedRecords: 0,

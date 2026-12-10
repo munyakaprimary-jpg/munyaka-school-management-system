@@ -2,7 +2,7 @@
  * SyncEngine for Firestore cloud synchronization with debounced auto-sync, offline queueing, and reconnect listeners.
  */
 import { db } from '@/lib/firebaseClient';
-import { collection, doc, setDoc, getDocs, writeBatch, deleteDoc, getFirestore } from 'firebase/firestore';
+import { collection, doc, setDoc, getDocs, writeBatch, deleteDoc } from 'firebase/firestore';
 import {
   isEmptyValue,
 } from '@/utils/dataBackup';
@@ -87,7 +87,10 @@ export const flushOfflineQueue = async (): Promise<{ successCount: number; faile
   let failedCount = 0;
   const remainingMutations: PendingMutation[] = [];
 
-  const dbInstance = db || getFirestore();
+  // Single configured Firestore instance (long-polling + persistence).
+  // Never fall back to getFirestore() — that would initialize Firestore
+  // with default settings and break the configured transport.
+  const dbInstance = db;
 
   for (const mut of mutations) {
     try {
@@ -255,7 +258,7 @@ export const syncUsersToCloud = async (): Promise<{ success: boolean; count: num
     localStorage.setItem('munyaka_users', JSON.stringify(recordsToSync));
 
     try {
-      const dbInstance = db || getFirestore();
+      const dbInstance = db;
       if (dbInstance) {
         for (const authUser of recordsToSync) {
           const docRef = doc(dbInstance, 'users', authUser.id);
@@ -312,7 +315,7 @@ export const syncEventsNoticesToCloud = async (): Promise<{ success: boolean; co
     });
 
     const recordsToSync = Array.from(combinedMap.values());
-    const dbInstance = db || getFirestore();
+    const dbInstance = db;
     const batch = writeBatch(dbInstance);
 
     recordsToSync.forEach((item, idx) => {
@@ -369,7 +372,7 @@ export const syncTimetablesToCloud = async (): Promise<{ success: boolean; count
       return { success: true, count: 0 };
     }
 
-    const dbInstance = db || getFirestore();
+    const dbInstance = db;
     const batch = writeBatch(dbInstance);
     records.forEach(({ docId, payload }) => {
       batch.set(doc(dbInstance, 'timetables', docId), sanitizeDocument(payload, `timetables/${docId}`), { merge: true });
@@ -384,7 +387,7 @@ export const syncTimetablesToCloud = async (): Promise<{ success: boolean; count
 
 export const fetchTimetablesFromCloud = async (): Promise<{ success: boolean; count: number; data?: any[]; error?: string }> => {
   try {
-    const dbInstance = db || getFirestore();
+    const dbInstance = db;
     const snap = await getDocs(collection(dbInstance, 'timetables')).catch(() => ({ docs: [] }));
     const docs = (snap?.docs || []).map((doc: any) => ({ id: doc.id, ...doc.data() }));
     return { success: true, count: docs.length, data: docs };
