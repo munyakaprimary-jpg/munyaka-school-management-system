@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { showSuccess, showError } from '@/utils/toast';
+import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { getStaffMaster } from '@/services/staffMasterService';
 
 export const AdminControlCenter: React.FC = () => {
@@ -145,13 +146,13 @@ export const AdminControlCenter: React.FC = () => {
   };
 
   const handleDeleteStaff = (enteredPassword: string, id: string) => {
-    // Validate admin password
-    const configuredAdminPassword = localStorage.getItem('munyaka_admin_password') || 'admin123';
+    // Validate against the password CURRENTLY configured in
+    // Security & Authentication (read fresh at verification time).
     if (!enteredPassword || enteredPassword.trim() === '') {
       setAdminPasswordError('Admin password is required');
       return false;
     }
-    if (enteredPassword !== configuredAdminPassword) {
+    if (!verifyActiveAdminPassword(enteredPassword)) {
       setAdminPasswordError('Incorrect admin password');
       return false;
     }

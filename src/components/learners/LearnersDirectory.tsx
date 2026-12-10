@@ -6,7 +6,7 @@ import {
 import TransferInModal from './TransferInModal';
 import { showSuccess, showError } from '@/utils/toast';
 import { generateUniqueCohortAdmissionNumber } from '@/utils/admissionUtils';
-import { getActiveAdminPassword } from '@/services/adminCredentials';
+import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { findAssessmentBirthCertDuplicate, formatAssessmentDuplicateError } from '@/utils/learnerIdentity';
 import { matchesBoundClass, getTeacherBoundClass, parseBoundClass } from '@/utils/classLockUtils';
 import { useAuth } from '@/context/AuthContext';
@@ -191,23 +191,8 @@ export default function LearnersDirectory() {
   const [adminPasswordInput, setAdminPasswordInput] = useState('');
   const [passwordError, setPasswordError] = useState('');
 
-  const getActiveAdminPassword = () => {
-    try {
-      const p1 = localStorage.getItem('munyaka_admin_password');
-      if (p1) return p1;
-      const p2 = localStorage.getItem('adminPassword');
-      if (p2) return p2;
-      const settingsRaw = localStorage.getItem('munyaka_security_settings') || localStorage.getItem('security_auth_settings');
-      if (settingsRaw) {
-        const settings = JSON.parse(settingsRaw);
-        if (settings.deleteAdminPassword) return settings.deleteAdminPassword;
-        if (settings.adminPassword) return settings.adminPassword;
-      }
-    } catch (e) {
-      // ignore
-    }
-    return 'admin123';
-  };
+  // Password verification reads the CURRENTLY configured admin password
+  // from Security & Authentication at verification time (shared service).
 
   // Delete learner
   const handleDelete = (id: string) => {
@@ -227,8 +212,7 @@ export default function LearnersDirectory() {
   };
 
   const handleConfirmDelete = () => {
-    const adminPassword = getActiveAdminPassword();
-    if (adminPasswordInput !== adminPassword) {
+    if (!verifyActiveAdminPassword(adminPasswordInput)) {
       setPasswordError("Incorrect admin password");
       return;
     }

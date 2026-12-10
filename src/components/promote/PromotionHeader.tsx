@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { GraduationCap, Lock, AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
 import BackButton from '@/components/ui/BackButton';
 import { showSuccess, showError } from '@/utils/toast';
+import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 
 interface PromotionHeaderProps {
   onPromoteClick: () => void;
@@ -35,9 +36,9 @@ const PromotionHeader: React.FC<PromotionHeaderProps> = ({ onPromoteClick }) => 
 
     await new Promise(resolve => setTimeout(resolve, 800));
 
-    const currentAdminPass = localStorage.getItem('munyaka_admin_pass') || 'munyaka5239';
-
-    if (password === currentAdminPass) {
+    // Dynamically verify against the password configured in
+    // Security & Authentication (read fresh at verification time).
+    if (verifyActiveAdminPassword(password)) {
       setIsAuthModalOpen(false);
       setPassword('');
       showSuccess('Admin verified. Starting promotion process...');

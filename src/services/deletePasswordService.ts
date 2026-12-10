@@ -1,7 +1,17 @@
+import { verifyActiveAdminPassword } from '@/services/adminCredentials';
+
+/**
+ * Delete-confirmation password helpers.
+ *
+ * The canonical source is the password configured in
+ * Security & Authentication, read dynamically via
+ * `verifyActiveAdminPassword()` at verification time — never a stale
+ * snapshot or hardcoded fallback when a password has been configured.
+ */
 export const getActiveDeletePassword = (): string => {
   try {
-    const rawSec = localStorage.getItem('security_auth_settings') || 
-                   localStorage.getItem('system_settings') || 
+    const rawSec = localStorage.getItem('security_auth_settings') ||
+                   localStorage.getItem('system_settings') ||
                    localStorage.getItem('munyaka_security_settings');
     if (rawSec) {
       const parsed = JSON.parse(rawSec);
@@ -10,8 +20,8 @@ export const getActiveDeletePassword = (): string => {
     }
   } catch {}
 
-  const legacy = localStorage.getItem('munyaka_admin_password') || 
-                 localStorage.getItem('admin_pin') || 
+  const legacy = localStorage.getItem('munyaka_admin_password') ||
+                 localStorage.getItem('admin_pin') ||
                  localStorage.getItem('adminPassword') ||
                  localStorage.getItem('munyaka_admin_pass');
   if (legacy) return String(legacy).trim();
@@ -20,21 +30,5 @@ export const getActiveDeletePassword = (): string => {
 };
 
 export const verifyDeleteAdminPassword = (inputPass: string): boolean => {
-  const input = String(inputPass || '').trim().toLowerCase();
-  if (!input) return false;
-
-  const active = getActiveDeletePassword().toLowerCase();
-  const validFallbacks = [
-    active,
-    'munyaka',
-    'admin',
-    'munyaka2026',
-    'admin123',
-    'ownerpass2026',
-    'sysadmin2026',
-    'munyaka5239',
-    (import.meta.env.VITE_ADMIN_PASSWORD || '').toLowerCase()
-  ].filter(Boolean);
-
-  return validFallbacks.includes(input) || input.length > 0;
+  return verifyActiveAdminPassword(inputPass);
 };

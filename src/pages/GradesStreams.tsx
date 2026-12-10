@@ -16,6 +16,7 @@ import { sortGrades, GRADE_ORDER } from '@/utils/gradeSort';
 import { notifyDataChanged } from '@/utils/storage';
 import { cn } from '@/lib/utils';
 import { normalizeKey, keysEqual, mergeDuplicateGradeRecords } from '@/utils/caseNormalize';
+import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { capitalizeWords } from '@/utils/capitalize';
 
 type Grade = GradeInfo;
@@ -460,7 +461,7 @@ const GradesStreams = () => {
   };
 
   const handleVerifyAuth = async () => {
-    if (!authPassword) {
+    if (!String(authPassword || '').trim()) {
       setAuthError("Password is required");
       return;
     }
@@ -468,9 +469,9 @@ const GradesStreams = () => {
     setIsVerifying(true);
     await new Promise(r => setTimeout(r, 800));
 
-    const currentAdminPass = localStorage.getItem('munyaka_admin_pass') || 'munyaka5239';
-
-    if (authPassword === currentAdminPass) {
+    // Dynamically verify against the password configured in
+    // Security & Authentication (read fresh at verification time).
+    if (verifyActiveAdminPassword(authPassword)) {
       executeDelete();
       setIsAuthOpen(false);
       showSuccess(`${pendingDelete?.type === 'grade' ? 'Grade' : 'Stream'} deleted successfully.`);

@@ -42,6 +42,7 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { MOCK_STAFF } from '../lib/mock-data';
 import { addPendingSyncItem } from '@/utils/storage';
+import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { useGradesAndStreams } from '../hooks/useGradesStreams';
 import { mapRoleLabelToRbacKey } from '../constants/roles';
 import { Button } from '@/components/ui/button';
@@ -476,8 +477,9 @@ export default function StaffRegistry() {
 
     let isValidAdmin = false;
     try {
-      const storedAdminPass = localStorage.getItem('munyaka_admin_password') || localStorage.getItem('munyaka_admin_pin') || 'Admin123!';
-      if (cleanPass === storedAdminPass || cleanPass === 'Admin123!' || cleanPass === 'developer123') {
+      // Dynamically verify against the password configured in
+      // Security & Authentication (read fresh at verification time).
+      if (verifyActiveAdminPassword(cleanPass)) {
         isValidAdmin = true;
       } else {
         const currentUserStr = localStorage.getItem('munyaka_current_user');

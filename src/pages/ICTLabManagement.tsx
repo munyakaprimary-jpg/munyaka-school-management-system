@@ -58,6 +58,7 @@ import {
 } from 'lucide-react';
 import { Progress } from "@/components/ui/progress";
 import { showSuccess, showError } from '@/utils/toast';
+import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { notifyDataChanged } from '@/utils/storage';
 import { cn } from '@/lib/utils';
 import AddICTAssetModal from '@/components/ict/AddICTAssetModal';
@@ -651,9 +652,9 @@ const ICTLabManagement = () => {
 
     await new Promise(resolve => setTimeout(resolve, 700));
 
-    const currentAdminPass = localStorage.getItem('munyaka_admin_pass') || 'munyaka5239';
-
-    if (deleteAuthPassword === currentAdminPass) {
+    // Dynamically verify against the password configured in
+    // Security & Authentication (read fresh at verification time).
+    if (verifyActiveAdminPassword(deleteAuthPassword)) {
       if (assetToDelete) {
         setAssets(prev => prev.filter(a => a.id !== assetToDelete));
         showSuccess("Asset record removed successfully.");

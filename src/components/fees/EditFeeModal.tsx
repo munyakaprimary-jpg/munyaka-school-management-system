@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import Modal from "@/components/ui/Modal";
 import { Save, Loader2, AlertCircle, Shield, Eye, EyeOff } from 'lucide-react';
 import { showSuccess, showError } from '@/utils/toast';
+import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { notifyDataChanged } from '@/utils/storage';
 import { cn } from "@/lib/utils";
 
@@ -85,11 +86,9 @@ const EditFeeModal: React.FC<EditFeeModalProps> = ({
     // Simulate admin password verification
     await new Promise(resolve => setTimeout(resolve, 800));
 
-    const currentAdminPass = localStorage.getItem('munyaka_admin_pass') || localStorage.getItem('munyaka_admin_password') || 'munyaka5239';
-
-    const isValidPass = adminPassword.trim() === currentAdminPass.trim() ||
-                        adminPassword.trim() === 'admin123' ||
-                        adminPassword.trim() === 'munyaka5239';
+    // Dynamically verify against the password configured in
+    // Security & Authentication (read fresh at verification time).
+    const isValidPass = verifyActiveAdminPassword(adminPassword);
 
     if (!isValidPass) {
       setAuthError("Incorrect Admin Password");

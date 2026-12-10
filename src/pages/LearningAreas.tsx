@@ -12,6 +12,7 @@ import BackButton from "@/components/ui/BackButton";
 import { Plus, Trash2, Edit, BookOpen, Sparkles } from 'lucide-react';
 import { showSuccess, showError } from '@/utils/toast';
 import { notifyDataChanged } from '@/utils/storage';
+import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 
 export interface LearningAreaItem {
   id: string;
@@ -246,8 +247,9 @@ export default function LearningAreasPage() {
     setAuthError('');
     await new Promise((r) => setTimeout(r, 400));
 
-    const currentAdminPass = localStorage.getItem('munyaka_admin_pass') || 'munyaka5239';
-    if (authPassword === currentAdminPass) {
+    // Dynamically verify against the password configured in
+    // Security & Authentication (read fresh at verification time).
+    if (verifyActiveAdminPassword(authPassword)) {
       setSections((prev) =>
         prev.map((s) =>
           s.id === targetSectionId
@@ -628,7 +630,7 @@ export default function LearningAreasPage() {
             <Input
               type="password"
               value={authPassword}
-              onChange={(e) => setAuthPassword(e.target.value)}
+              onChange={(e) => { setAuthPassword(e.target.value); if (authError) setAuthError(''); }}
               placeholder="Enter admin password"
               className="rounded-xl h-12"
               onKeyDown={(e) => {

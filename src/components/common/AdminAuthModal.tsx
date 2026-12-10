@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Modal from "@/components/ui/Modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Lock, AlertCircle, Loader2, Eye, EyeOff, ShieldCheck } from 'lucide-react';
-import { getActiveAdminPassword, DEFAULT_ADMIN_PASSWORD } from '@/services/adminCredentials';
+import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 
 interface AdminAuthModalProps {
   isOpen: boolean;
@@ -14,26 +14,13 @@ interface AdminAuthModalProps {
   description?: string;
 }
 
+/**
+ * Verify an admin-password attempt against the password CURRENTLY
+ * configured in Security & Authentication. Read fresh at call time —
+ * never a stale snapshot or hardcoded fallback list.
+ */
 export const verifyAdminPassword = (inputPass: string) => {
-  const input = (inputPass || '').trim().toLowerCase();
-  
-  // Allowed valid admin passwords (case-insensitive, trims extra whitespace)
-  const validPasswords = [
-    'munyaka',
-    'admin',
-    'munyaka2026',
-    'admin123',
-    'ownerpass2026',
-    'sysadmin2026',
-    'munyaka5239',
-    (import.meta.env.VITE_ADMIN_PASSWORD || '').toLowerCase(),
-    (localStorage.getItem('munyaka_admin_password') || '').toLowerCase(),
-    (localStorage.getItem('admin_password') || '').toLowerCase(),
-    (localStorage.getItem('adminPassword') || '').toLowerCase(),
-    (localStorage.getItem('munyaka_owner_password') || '').toLowerCase()
-  ].filter(Boolean);
-
-  return validPasswords.includes(input);
+  return verifyActiveAdminPassword(inputPass);
 };
 
 export default function AdminAuthModal({
@@ -47,6 +34,16 @@ export default function AdminAuthModal({
   const [authError, setAuthError] = useState("");
   const [isVerifying, setIsVerifying] = useState(false);
   const [showPass, setShowPass] = useState(false);
+
+  // Clean slate every time the modal opens — no stale error or password
+  // from a previous attempt.
+  useEffect(() => {
+    if (isOpen) {
+      setAuthPassword("");
+      setAuthError("");
+      setShowPass(false);
+    }
+  }, [isOpen]);
 
   const handleVerify = (e?: React.FormEvent) => {
     if (e) e.preventDefault();

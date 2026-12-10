@@ -49,6 +49,25 @@ export const getActiveAdminPassword = (): string => {
   }
 };
 
+/**
+ * Dynamically verify an admin-password attempt against the CURRENTLY
+ * configured password from Security & Authentication.
+ *
+ * Reads `getActiveAdminPassword()` fresh at call time — never a stale
+ * snapshot, never a hardcoded fallback when a password has been
+ * configured. The input is trimmed of accidental leading/trailing
+ * spaces. When credentials have been customized via the UI, ONLY the
+ * configured password is accepted (the getter enforces this); before
+ * any customization, the built-in default applies.
+ */
+export const verifyActiveAdminPassword = (inputPass: string): boolean => {
+  const input = String(inputPass || '').trim();
+  if (!input) return false;
+  const active = getActiveAdminPassword().trim();
+  if (!active) return false;
+  return input === active;
+};
+
 export const getActiveOwnerPassword = (): string => {
   try {
     if (isAdminCredentialsCustomized()) {
