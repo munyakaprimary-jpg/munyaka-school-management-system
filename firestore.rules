@@ -1,0 +1,47 @@
+rules_version = '2';
+
+// Munyaka Primary & Junior School — Firestore security rules.
+//
+// The app auto-signs-in anonymously on startup (src/config/firebase.ts)
+// so `request.auth != null` is satisfied for all app data access.
+//
+// The Cover/Login pages render BEFORE any user login, so the public
+// branding documents must be readable without a real account:
+//   - schools/{schoolId}/settings/login_quote        (login quote)
+//   - schools/{schoolId}/settings/school_profile     (crest, name, motto)
+//   - schools/{schoolId}/settings/munyaka_login_quote (universal-engine
+//     scalar fallback for the login quote)
+//   - settings/{same ids}                            (top-level mirrors)
+//
+// Deploy with:  firebase deploy --only firestore:rules
+// (Review before deploying — this file becomes the source of truth.)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Public branding (pre-login reads) ──────────────────────────────
+    // Anyone may READ the branding/quote docs so the Cover/Login pages
+    // always show the latest saved quote and crest; only authenticated
+    // users (incl. the app's anonymous session) may WRITE them.
+    match /schools/{schoolId}/settings/{docId} {
+      allow read: if docId in ['login_quote', 'school_profile', 'munyaka_login_quote'];
+      allow write: if request.auth != null
+                   && docId in ['login_quote', 'school_profile', 'munyaka_login_quote'];
+    }
+    match /settings/{docId} {
+      allow read: if docId in ['login_quote', 'school_profile', 'munyaka_login_quote'];
+      allow write: if request.auth != null
+                   && docId in ['login_quote', 'school_profile', 'munyaka_login_quote'];
+    }
+
+    // ── All other school data ──────────────────────────────────────────
+    // Authenticated access only (the app's anonymous session counts, as
+    // it did before these rules were version-controlled).
+    match /schools/{schoolId}/{document=**} {
+      allow read, write: if request.auth != null;
+    }
+    match /{document=**} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}

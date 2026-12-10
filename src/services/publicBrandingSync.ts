@@ -30,7 +30,8 @@
  */
 
 import { useEffect, useState } from 'react';
-import { db } from '@/config/firebase';
+import { auth, db } from '@/config/firebase';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   doc,
   getDoc,
@@ -49,6 +50,7 @@ import {
   normalizeSettings,
   readLiveQuoteSettings,
   repairCorruptedSettingsStorage,
+  resolveLoginQuoteText,
   unwrapSettingsValue,
   type LiveQuoteSettings,
   type LiveSchoolSettings,
@@ -58,6 +60,14 @@ import {
 export const PUBLIC_QUOTE_DOC_ID = 'login_quote';
 /** Firestore document id for the public institutional profile. */
 export const PUBLIC_PROFILE_DOC_ID = 'school_profile';
+/**
+ * Fallback quote document id — the universal sync engine's scalar
+ * `loginQuote` module doc (`{ key: 'munyaka_login_quote', value }`).
+ * Hydration reads it ONLY when the canonical `login_quote` doc carries
+ * no usable quote, so whichever writer succeeded (Quote Manager's
+ * immediate push or the post-login universal push) supplies the banner.
+ */
+export const PUBLIC_QUOTE_SCALAR_DOC_ID = 'munyaka_login_quote';
 
 /**
  * Canonical public branding documents. Settings writes EXACTLY these
@@ -81,14 +91,14 @@ export function publicProfileDocPath(schoolId: string): string {
 export const PUBLIC_BRANDING_RULE_SNIPPET = `// Allow the public Cover/Login pages to read (and Settings to write)
 // the institutional branding + login quote before authentication:
 match /schools/{schoolId}/settings/{docId} {
-  allow read: if docId in ['login_quote', 'school_profile'];
+  allow read: if docId in ['login_quote', 'school_profile', 'munyaka_login_quote'];
   allow write: if request.auth != null
-               && docId in ['login_quote', 'school_profile'];
+               && docId in ['login_quote', 'school_profile', 'munyaka_login_quote'];
 }
 match /settings/{docId} {
-  allow read: if docId in ['login_quote', 'school_profile'];
+  allow read: if docId in ['login_quote', 'school_profile', 'munyaka_login_quote'];
   allow write: if request.auth != null
-               && docId in ['login_quote', 'school_profile'];
+               && docId in ['login_quote', 'school_profile', 'munyaka_login_quote'];
 }`;
 
 /** Log the permission-denied diagnostic exactly once per session. */
@@ -259,6 +269,7 @@ export async function hydratePublicBranding(
 
     // 1. Login quote — the canonical document Settings writes:
     //    schools/{schoolId}/settings/login_quote
+    let canonicalQuoteApplied = false;
     try {
       const quoteSnap = await getDoc(
         doc(db, 'schools', schoolId, 'settings', PUBLIC_QUOTE_DOC_ID),
@@ -268,6 +279,7 @@ export async function hydratePublicBranding(
         if (data && hasQuoteFields(data)) {
           applyLiveQuoteSettings(extractLiveQuoteSettings(data));
           applied = true;
+          canonicalQuoteApplied = true;
         }
       }
     } catch (err) {
@@ -277,6 +289,41 @@ export async function hydratePublicBranding(
         );
       } else {
         console.warn('[PublicBranding] Quote hydration skipped:', err);
+      }
+    }
+
+    // 1b. Fallback quote — the universal sync engine's scalar doc
+    //     schools/{schoolId}/settings/munyaka_login_quote ({ key, value }).
+    //     Read ONLY when the canonical doc yielded no quote, so a save
+    //     that reached Firestore through the post-login universal push
+    //     (but whose immediate canonical write was blocked/offline) still
+    //     shows on every Login page. The canonical doc always wins when
+    //     present; this never overwrites a fresher canonical quote.
+    if (!canonicalQuoteApplied) {
+      try {
+        const scalarSnap = await getDoc(
+          doc(db, 'schools', schoolId, 'settings', PUBLIC_QUOTE_SCALAR_DOC_ID),
+        );
+        if (scalarSnap.exists()) {
+          const data = scalarSnap.data() as Record<string, any>;
+          const rawValue = data?.value;
+          const scalarText =
+            typeof rawValue === 'string'
+              ? resolveLoginQuoteText({ loginQuote: rawValue })
+              : '';
+          if (scalarText !== '') {
+            applyLiveQuoteSettings({ text: scalarText });
+            applied = true;
+          }
+        }
+      } catch (err) {
+        if (isPermissionDenied(err)) {
+          logPublicBrandingPermissionDenied(
+            `getDoc schools/${schoolId}/settings/${PUBLIC_QUOTE_SCALAR_DOC_ID}`,
+          );
+        } else {
+          console.warn('[PublicBranding] Scalar quote fallback skipped:', err);
+        }
       }
     }
 
@@ -525,6 +572,18 @@ export function usePublicBrandingHydration(): void {
     void hydratePublicBranding();
     const unsubscribe = subscribePublicBranding();
 
+    // Auth-timing guard: the app signs in anonymously on startup so
+    // Firestore rules that require `request.auth != null` pass. If the
+    // first hydration raced that sign-in (read fired before a token
+    // existed → permission-denied → stale local/default quote), force a
+    // fresh hydration as soon as a user becomes available.
+    let authHydrated = false;
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      if (cancelled || !user || authHydrated) return;
+      authHydrated = true;
+      void hydratePublicBranding({ force: true });
+    });
+
     const handleOnline = () => {
       if (!cancelled) void hydratePublicBranding({ force: true });
     };
@@ -534,6 +593,7 @@ export function usePublicBrandingHydration(): void {
       cancelled = true;
       window.removeEventListener('online', handleOnline);
       unsubscribe();
+      unsubscribeAuth();
     };
   }, []);
 }
@@ -563,9 +623,20 @@ export function useLiveQuoteSettingsFromCloud(): LiveQuoteSettings {
     void hydratePublicBranding();
     const unsubscribe = subscribePublicBranding(undefined, () => update());
 
+    // Auth-timing guard (see usePublicBrandingHydration): re-hydrate and
+    // refresh the banner state once anonymous auth lands, in case the
+    // mount-time read raced sign-in and was denied.
+    let authHydrated = false;
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      if (!user || authHydrated) return;
+      authHydrated = true;
+      void hydratePublicBranding({ force: true }).then(() => update());
+    });
+
     return () => {
       events.forEach((eventName) => window.removeEventListener(eventName, update));
       unsubscribe();
+      unsubscribeAuth();
     };
   }, []);
 
