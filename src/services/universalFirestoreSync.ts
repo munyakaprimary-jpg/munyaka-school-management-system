@@ -71,6 +71,7 @@ import {
   takePreOperationSnapshot,
   isEmptyValue,
 } from '@/utils/dataBackup';
+import { normalizeKey } from '@/utils/caseNormalize';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -765,6 +766,20 @@ function recordIdOf(record: any, fallbackIndex?: number): string | null {
   return String(raw).trim().replace(/[^a-zA-Z0-9_.-]/g, '_');
 }
 
+/**
+ * Case-insensitive identity key for merge/diff maps. The stored document
+ * id keeps its original casing (recordIdOf output is used for the actual
+ * Firestore doc id), but lookups compare lowercased keys so a record
+ * whose id/admission number differs only by case ("ADM-001" vs
+ * "adm-001") merges into ONE record instead of duplicating.
+ */
+function recordKeyOf(record: any, fallbackIndex?: number): string | null {
+  const id = recordIdOf(record, fallbackIndex);
+  if (!id) return null;
+  const key = normalizeKey(id);
+  return key || null;
+}
+
 function recordUpdatedAt(record: any): number {
   if (!isPlainObject(record)) return 0;
   const candidates = [
@@ -1287,24 +1302,33 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
         );
         return;
       }
+      // Case-insensitive identity: prev/next maps are keyed by the
+      // lowercased record key so a case-only id change ("ADM-001" →
+      // "adm-001") is treated as the same record (update), never as a
+      // delete + create pair. The Firestore doc id pushed keeps the
+      // record's original casing.
       const prevById = new Map<string, any>();
       prevList.forEach((rec, i) => {
-        const id = recordIdOf(rec, i);
-        if (id) prevById.set(id, rec);
+        const key = recordKeyOf(rec, i);
+        if (key) prevById.set(key, rec);
       });
-      const nextIds = new Set<string>();
+      const nextKeys = new Set<string>();
       nextList.forEach((rec, i) => {
         const id = recordIdOf(rec, i);
-        if (!id || !isPlainObject(rec)) return;
-        nextIds.add(id);
-        const prev = prevById.get(id);
+        const key = recordKeyOf(rec, i);
+        if (!id || !key || !isPlainObject(rec)) return;
+        nextKeys.add(key);
+        const prev = prevById.get(key);
         if (!prev || stableStringify(prev) !== stableStringify(rec)) {
           pushSet(id, { ...rec, id });
         }
       });
-      // Deletions: ids present before but gone now.
-      for (const id of prevById.keys()) {
-        if (!nextIds.has(id)) pushDelete(id);
+      // Deletions: ids present before but gone now (case-insensitive).
+      for (const [key, rec] of prevById) {
+        if (!nextKeys.has(key)) {
+          const prevId = recordIdOf(rec);
+          if (prevId) pushDelete(prevId);
+        }
       }
     } else {
       // object shape: each top-level entry becomes one document; a nested
@@ -1504,31 +1528,40 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
   withRemoteSuppressed(() => {
     if (mod.shape === 'array') {
       const localList = readLocalList(mod);
-      const localById = new Map<string, any>();
+      // Case-insensitive identity keys: a cloud record whose id differs
+      // from the local one only by case ("ADM-001" vs "adm-001") merges
+      // into the local record instead of creating a duplicate. The
+      // merged record keeps the winning side's original casing.
+      const localByKey = new Map<string, any>();
       localList.forEach((rec, i) => {
-        const id = recordIdOf(rec, i);
-        if (id) localById.set(id, rec);
+        const key = recordKeyOf(rec, i);
+        if (key) localByKey.set(key, rec);
       });
 
       const merged = new Map<string, any>();
       // Start from local (preserves local-only records not yet pushed).
-      for (const [id, rec] of localById) merged.set(id, rec);
+      for (const [key, rec] of localByKey) merged.set(key, rec);
 
       for (const { id: docId, data } of docs) {
         const recordId = recordIdOf(data) || docId;
+        const recordKey = normalizeKey(recordId) || recordId;
         const clean = stripCloudMeta({ ...data, id: data.id || recordId }, mod.stripOnPull);
-        if (pendingIds.has(docId) || pendingIds.has(recordId)) {
+        if (
+          pendingIds.has(docId) ||
+          pendingIds.has(recordId) ||
+          pendingIds.has(recordKey)
+        ) {
           // Local edit still queued — keep local value, don't fight it.
           continue;
         }
-        const local = merged.get(recordId);
+        const local = merged.get(recordKey);
         if (local) {
           // Cloud wins only when it is at least as new as the local copy.
           if (recordUpdatedAt(data) >= recordUpdatedAt(local)) {
-            merged.set(recordId, clean);
+            merged.set(recordKey, clean);
           }
         } else {
-          merged.set(recordId, clean);
+          merged.set(recordKey, clean);
         }
         rememberHash(docId, data);
         if (recordId !== docId) rememberHash(recordId, data);

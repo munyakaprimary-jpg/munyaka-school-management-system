@@ -12,6 +12,7 @@ import Modal from '@/components/ui/Modal';
 import { CreditCard, ArrowUpRight, Save, Eye, FileDown, Calculator, Loader2, Lock, AlertCircle, ShieldCheck, FileText, Edit, Database } from 'lucide-react';
 import { GRADES_DATA } from '@/lib/mock-data';
 import { showSuccess, showError } from '@/utils/toast';
+import { isAllKey, keysEqual, normalizeKey } from '@/utils/caseNormalize';
 import { cn } from "@/lib/utils";
 import { useFileDownload } from '@/utils/fileDownloader';
 import { notifyDataChanged, readStorage, addPendingSyncItem } from '@/utils/storage';
@@ -461,7 +462,7 @@ const Fees = () => {
       if (rawStructs) {
         const parsed = JSON.parse(rawStructs);
         if (Array.isArray(parsed)) {
-          const match = parsed.find(f => String(f.year) === String(selectedYear) && String(f.term) === String(selectedTerm) && (f.gradeId === gradeId || f.gradeId === 'ALL' || f.gradeId === 'all'));
+          const match = parsed.find(f => String(f.year) === String(selectedYear) && String(f.term) === String(selectedTerm) && (keysEqual(f.gradeId, gradeId) || isAllKey(f.gradeId)));
           if (match && Number(match.amount) > 0) return Number(match.amount);
         }
       }
@@ -469,7 +470,7 @@ const Fees = () => {
 
     // 5. Fallback to ALL in feeStructures state
     const bulkConfig = feeStructures.find(f =>
-      f.year === selectedYear && f.term === selectedTerm && (f.gradeId === "ALL" || f.gradeId === "all")
+      f.year === selectedYear && f.term === selectedTerm && isAllKey(f.gradeId)
     );
     if (bulkConfig && bulkConfig.amount > 0) return bulkConfig.amount;
 
@@ -759,11 +760,11 @@ const Fees = () => {
 
   const handleModalGradeChange = (gradeId: string) => {
     setConfigGrade(gradeId);
-    if (gradeId === "all") {
+    if (isAllKey(gradeId)) {
       setConfigAmount(currentTermFee ? currentTermFee.toString() : "0");
     } else {
       const existing = feeStructures.find(
-        f => f.year === selectedYear && f.term === selectedTerm && f.gradeId === gradeId
+        f => f.year === selectedYear && f.term === selectedTerm && keysEqual(f.gradeId, gradeId)
       );
       setConfigAmount(existing ? existing.amount.toString() : "0");
     }
@@ -775,7 +776,7 @@ const Fees = () => {
 
     // Get all grades from GRADES_DATA
     const allGradeIds = GRADES_DATA.map(g => g.id);
-    const isBulk = configGrade === "all" || configGrade === "ALL" || configGrade === "All Grades (Bulk Set)";
+    const isBulk = isAllKey(configGrade) || normalizeKey(configGrade) === 'all grades (bulk set)';
 
     // Build unified fee structures database map: `${year}_${term}_${gradeId}` -> amount
     const existingStructuresRaw = localStorage.getItem('munyaka_fee_structures_db');
@@ -803,7 +804,7 @@ const Fees = () => {
       if (isBulk) {
         structuresMap[`${selectedYear}_${selectedTerm}_ALL`] = amountNum;
         // Also ensure ALL is present in feeStructures array if needed
-        const allIdx = updated.findIndex(f => f.year === selectedYear && f.term === selectedTerm && (f.gradeId === "ALL" || f.gradeId === "all"));
+        const allIdx = updated.findIndex(f => f.year === selectedYear && f.term === selectedTerm && isAllKey(f.gradeId));
         if (allIdx > -1) {
           updated[allIdx] = { ...updated[allIdx], amount: amountNum };
         } else {

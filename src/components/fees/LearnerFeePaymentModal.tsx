@@ -19,6 +19,7 @@ import {
   Filter,
 } from 'lucide-react';
 import { showSuccess } from '@/utils/toast';
+import { isAllKey, dedupeCaseInsensitive } from '@/utils/caseNormalize';
 import { PaymentMethod, Transaction } from '@/types/fees';
 
 interface Learner {
@@ -225,11 +226,12 @@ const LearnerFeePaymentModal: React.FC<LearnerFeePaymentModalProps> = ({
 
   // Available streams for selected grade filter
   const availableStreamsForFilter = useMemo(() => {
-    if (selectedGradeFilter === "all") {
-      // Gather all unique streams across all grades
-      const allStreamsSet = new Set<string>();
-      (gradesData || []).forEach(g => (g?.streams || []).forEach(s => s && s?.name && allStreamsSet.add(s.name)));
-      return Array.from(allStreamsSet).map(s => ({ id: String(s || "").toLowerCase(), name: s }));
+    if (isAllKey(selectedGradeFilter)) {
+      // Gather all unique streams across all grades — deduped
+      // case-insensitively ("Yellow" / "YELLOW" collapse to one entry).
+      const raw: string[] = [];
+      (gradesData || []).forEach(g => (g?.streams || []).forEach(s => s && s?.name && raw.push(s.name)));
+      return dedupeCaseInsensitive(raw).map(s => ({ id: String(s || "").toLowerCase(), name: s }));
     }
     const gradeObj = (gradesData || []).find(g => g?.id === selectedGradeFilter || normalize(g?.name) === normalize(selectedGradeFilter));
     return gradeObj?.streams || [];
@@ -239,7 +241,7 @@ const LearnerFeePaymentModal: React.FC<LearnerFeePaymentModalProps> = ({
   const filteredLearners = useMemo(() => {
     return (learnersList || []).filter(l => {
       // Grade filter
-      if (selectedGradeFilter !== "all") {
+      if (!isAllKey(selectedGradeFilter)) {
         const gradeObj = (gradesData || []).find(g => g?.id === selectedGradeFilter);
         const targetGradeName = gradeObj ? (gradeObj?.name || "") : selectedGradeFilter;
         const studentGradeNorm = normalize(l?.grade);

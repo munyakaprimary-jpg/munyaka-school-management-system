@@ -13,6 +13,7 @@ import { useAuth } from '@/context/AuthContext';
 import { toast } from 'sonner';
 import { getStoredLearners } from '@/utils/learnersStore';
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
+import { isAllKey, keysEqual, normalizeKey, dedupeCaseInsensitive } from '@/utils/caseNormalize';
 import {
   saveAttendanceRecordsAndLocks,
   subscribeSchoolAttendance,
@@ -384,7 +385,10 @@ export default function Attendance() {
       });
 
       const sortedGrades = Array.from(gradeSet).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-      const sortedStreams = Array.from(streamSet).sort();
+      // Case-insensitive dedupe: "Yellow" / "YELLOW" collapse to one entry.
+      const sortedStreams = dedupeCaseInsensitive(Array.from(streamSet)).sort((a, b) =>
+        a.localeCompare(b, undefined, { sensitivity: 'base' }),
+      );
 
       setGrades(sortedGrades);
       setStreams(sortedStreams);
@@ -922,9 +926,9 @@ export default function Attendance() {
     const rows = Array.from(learnerMap.values()).filter(r => {
       const matchesScope =
         !selectedGradeStream ||
-        selectedGradeStream === 'ALL' ||
-        r.gradeStream === selectedGradeStream ||
-        r.gradeStream.toUpperCase().includes(selectedGrade.toUpperCase());
+        isAllKey(selectedGradeStream) ||
+        keysEqual(r.gradeStream, selectedGradeStream) ||
+        normalizeKey(r.gradeStream).includes(normalizeKey(selectedGrade));
       return matchesScope || targetVisibleLearners.length === 0;
     });
 

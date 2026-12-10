@@ -55,6 +55,7 @@ import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords } from 
 import { db } from '@/config/firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import { getLearningAreas } from '@/utils/storage';
+import { normalizeKey, dedupeCaseInsensitive } from '@/utils/caseNormalize';
 import { comprehensiveCbcLearningAreas } from '@/data/defaultCbcLearningAreas';
 
 export type StaffCategoryRole =
@@ -189,14 +190,15 @@ export default function StaffRegistry() {
     if (!assignedClasses || assignedClasses.length === 0) {
       return allGlobalStreams && allGlobalStreams.length > 0 ? allGlobalStreams : [];
     }
-    const streamSet = new Set<string>();
+    const rawStreams: string[] = [];
     assignedClasses.forEach(cls => {
       const streamsForThisGrade = getStreamsForGrade(cls);
       if (streamsForThisGrade && streamsForThisGrade.length > 0) {
-        streamsForThisGrade.forEach(s => streamSet.add(s));
+        streamsForThisGrade.forEach(s => rawStreams.push(s));
       }
     });
-    return Array.from(streamSet);
+    // Case-insensitive dedupe: "Yellow" / "YELLOW" collapse to one entry.
+    return dedupeCaseInsensitive(rawStreams);
   }, [assignedClasses, getStreamsForGrade, allGlobalStreams]);
 
   // Generator for Password
@@ -382,21 +384,27 @@ export default function StaffRegistry() {
     const loadedClasses = staff.assignedClasses || [];
     setAssignedClasses(loadedClasses);
 
-    // Validate loaded streams against valid streams for the loaded classes from central configuration
-    const validStreamsSet = new Set<string>();
+    // Validate loaded streams against valid streams for the loaded classes from central configuration.
+    // Case-insensitive: a stored "YELLOW" must survive when the config
+    // says "Yellow" (and vice versa) — never drop a valid assignment
+    // over casing alone.
+    const validStreamKeys = new Set<string>();
     loadedClasses.forEach(cls => {
       const streamsForGrade = getStreamsForGrade(cls);
       if (streamsForGrade && streamsForGrade.length > 0) {
-        streamsForGrade.forEach(s => validStreamsSet.add(s));
+        streamsForGrade.forEach(s => {
+          const k = normalizeKey(s);
+          if (k) validStreamKeys.add(k);
+        });
       }
     });
 
     const rawLoadedStreams = staff.assignedStreams || [];
     const sanitizedStreams = rawLoadedStreams.filter(strm => {
-      if (validStreamsSet.size > 0) {
-        return validStreamsSet.has(strm);
+      if (validStreamKeys.size > 0) {
+        return validStreamKeys.has(normalizeKey(strm));
       }
-      return strm && strm !== 'Mercury';
+      return strm && normalizeKey(strm) !== 'mercury';
     });
 
     setAssignedStreams(sanitizedStreams);

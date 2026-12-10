@@ -774,7 +774,7 @@ const TeacherGradingDashboard: React.FC<TeacherGradingDashboardProps> = ({
       // b) Match by stream: direct match OR the exam has a submission in that stream.
       const matchesStream =
         selectedStream === ALL_STREAMS_VALUE ||
-        exam.stream === selectedStream ||
+        normaliseGrade(exam.stream) === normaliseGrade(selectedStream) ||
         markedSubs.some(
           (s) =>
             s.examId === exam.id &&

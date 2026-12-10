@@ -19,6 +19,7 @@ import { saveTeacherInputResult } from "@/utils/assessmentResults";
 import { cn } from "@/lib/utils";
 import { useBackToAssessmentsMenu } from "@/hooks/useBackToAssessmentsMenu";
 import { mergeStoredLearners } from "@/utils/learnerStorageMerge";
+import { isAllKey, normalizeKey, dedupeCaseInsensitive } from "@/utils/caseNormalize";
 
 // Educational Tier Subject Mappings & Parsing Logic
 const TIER_SUBJECTS: Record<string, string[]> = {
@@ -413,12 +414,14 @@ const Assessments = () => {
     if (gradesListFromStorage.length > 0) {
       rawGrades = gradesListFromStorage.map((g: any) => g.name || g.grade || String(g));
     } else {
-      const gradesSet = new Set<string>();
+      // Case-insensitive dedupe: "Grade 1" / "GRADE 1" collapse to one
+      // dropdown entry (first-seen display casing kept).
+      const rawGradeNames: string[] = [];
       studentsList.forEach(s => {
         const gName = s.grade || s.gradeLevel || s.class;
-        if (gName) gradesSet.add(gName);
+        if (gName) rawGradeNames.push(String(gName));
       });
-      rawGrades = Array.from(gradesSet);
+      rawGrades = dedupeCaseInsensitive(rawGradeNames);
       if (rawGrades.length === 0) {
         rawGrades = ["Grade 1", "Grade 2", "Grade 3", "Grade 4", "Grade 5", "Grade 6", "Grade 7", "Grade 8", "Grade 9"];
       }
@@ -581,8 +584,9 @@ const Assessments = () => {
   // ============================================
   const filteredStudents = useMemo(() => {
     return studentsList.filter((learner: any) => {
-      // Grade matching with robust normalization
-      if (!grade || grade === 'ALL' || grade === 'All Grades') {
+      // Grade matching with robust normalization — case-insensitive so
+      // "GRADE 1" / "Grade 1" / "grade 1" all match the same learners.
+      if (!grade || isAllKey(grade) || normalizeKey(grade) === 'all grades') {
         // match all
       } else {
         const cleanSelected = grade.toString().toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -591,12 +595,12 @@ const Assessments = () => {
         if (!matchesGrade) return false;
       }
 
-      // Stream matching
-      if (!stream || stream === 'ALL' || stream === 'All Streams') {
+      // Stream matching — case-insensitive via normalizeKey.
+      if (!stream || isAllKey(stream) || normalizeKey(stream) === 'all streams') {
         // match all streams
       } else {
-        const cleanSelectedStream = stream.toString().toLowerCase().trim();
-        const cleanLearnerStream = (learner.stream || learner.classStream || learner.section || '').toString().toLowerCase().trim();
+        const cleanSelectedStream = normalizeKey(stream);
+        const cleanLearnerStream = normalizeKey(learner.stream || learner.classStream || learner.section || '');
         if (cleanLearnerStream && cleanSelectedStream && cleanLearnerStream !== cleanSelectedStream) {
           return false;
         }

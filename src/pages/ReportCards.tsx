@@ -6,6 +6,7 @@ import { showSuccess, showError } from '@/utils/toast';
 import { db } from "@/config/firebase";
 import { collection, query, orderBy, onSnapshot } from "firebase/firestore";
 import { readGradesAndStreams, getStreamsForGrade } from "@/services/gradesStreamsConfig";
+import { isAllKey, keysEqual, dedupeCaseInsensitive } from "@/utils/caseNormalize";
 
 const FALLBACK_GRADES = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8'];
 const ACADEMIC_YEARS = ['2026', '2025', '2024'];
@@ -452,27 +453,29 @@ export default function ReportCards() {
     return list.length > 0 ? list : FALLBACK_GRADES;
   }, [gradesConfig, allStudents]);
 
-  // Compute available streams for the selected grade (plus "All")
+  // Compute available streams for the selected grade (plus "All") —
+  // grade matching is case-insensitive and streams are deduped
+  // case-insensitively ("Yellow" / "YELLOW" collapse to one entry).
   const availableStreams = useMemo(() => {
     let streams: string[] = [];
-    if (selectedGrade === 'All') {
+    if (isAllKey(selectedGrade)) {
       if (gradesConfig.streams && gradesConfig.streams.length > 0) {
         streams = [...gradesConfig.streams];
       } else {
-        const sSet = new Set<string>();
-        allStudents.forEach(s => { if (s.stream) sSet.add(s.stream); });
-        streams = Array.from(sSet);
+        const raw: string[] = [];
+        allStudents.forEach(s => { if (s.stream) raw.push(s.stream); });
+        streams = dedupeCaseInsensitive(raw);
       }
     } else {
       const gradeStreams = getStreamsForGrade(selectedGrade, gradesConfig);
       if (gradeStreams && gradeStreams.length > 0) {
         streams = gradeStreams;
       } else {
-        const sSet = new Set<string>();
-        allStudents.filter(s => s.grade === selectedGrade).forEach(s => {
-          if (s.stream) sSet.add(s.stream);
+        const raw: string[] = [];
+        allStudents.filter(s => keysEqual(s.grade, selectedGrade)).forEach(s => {
+          if (s.stream) raw.push(s.stream);
         });
-        streams = Array.from(sSet);
+        streams = dedupeCaseInsensitive(raw);
       }
     }
     return ['All', ...(streams.length > 0 ? streams : ['Green', 'Blue', 'Red'])];
@@ -618,7 +621,7 @@ export default function ReportCards() {
 
       const studentStream = String(s.stream || '').toLowerCase().trim();
       const targetStream = selectedStream.toLowerCase().trim();
-      const streamMatches = selectedStream === 'All' || !selectedStream || studentStream.includes(targetStream) || targetStream.includes(studentStream);
+      const streamMatches = isAllKey(selectedStream) || !selectedStream || studentStream.includes(targetStream) || targetStream.includes(studentStream);
 
       return gradeMatches && streamMatches;
     });
