@@ -71,7 +71,7 @@ import {
   takePreOperationSnapshot,
   isEmptyValue,
 } from '@/utils/dataBackup';
-import { normalizeKey } from '@/utils/caseNormalize';
+import { normalizeKey, mergeDuplicateGradeRecords } from '@/utils/caseNormalize';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -1567,7 +1567,14 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
         if (recordId !== docId) rememberHash(recordId, data);
       }
 
-      const mergedList = Array.from(merged.values());
+      let mergedList = Array.from(merged.values());
+      // Grades/streams modules: non-destructively merge duplicate grade
+      // cards (same name, different ids — e.g. created on two devices
+      // before duplicate blocking existed) by unioning their streams.
+      // Nothing is lost; the first record per name stays the base.
+      if (mod.key === 'grades' || mod.key === 'streams') {
+        mergedList = mergeDuplicateGradeRecords(mergedList);
+      }
       const serialized = JSON.stringify(mergedList);
       const targets = mod.aliases && mod.aliases.length > 0 ? mod.aliases : [mod.localKeys[0]];
       for (const key of targets) {

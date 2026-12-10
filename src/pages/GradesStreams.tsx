@@ -10,12 +10,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import Modal from '@/components/ui/Modal';
 import BackButton from '@/components/ui/BackButton';
 import { Layers, Plus, Users, User, Trash2, Edit2, Lock, AlertCircle, Loader2 } from 'lucide-react';
-import { showSuccess, showError } from '@/utils/toast';
+import { showSuccess, showError, showWarning } from '@/utils/toast';
 import { GRADES_DATA, GradeInfo, StreamInfo } from '@/lib/mock-data';
 import { sortGrades, GRADE_ORDER } from '@/utils/gradeSort';
 import { notifyDataChanged } from '@/utils/storage';
 import { cn } from '@/lib/utils';
-import { normalizeKey, keysEqual } from '@/utils/caseNormalize';
+import { normalizeKey, keysEqual, mergeDuplicateGradeRecords } from '@/utils/caseNormalize';
 import { capitalizeWords } from '@/utils/capitalize';
 
 type Grade = GradeInfo;
@@ -104,12 +104,15 @@ const GradesStreams = () => {
   // stream stored as a plain string or an object with missing fields into
   // a full StreamInfo object with safe defaults.
   const stripSeedData = (rawGrades: Grade[]): Grade[] => {
-    return rawGrades
+    const cleaned = rawGrades
       .filter((g) => !isSeedGrade(g))
       .map((g) => normalizeGrade({
         ...g,
         streams: (g.streams || []).filter((s) => !isSeedStream(g, s)),
       }));
+    // Non-destructive dedupe: merge any duplicate grade cards (same name,
+    // different ids) into one, unioning their streams so nothing is lost.
+    return mergeDuplicateGradeRecords(cleaned);
   };
 
   // Initial state — reads from the canonical key first, then the legacy
@@ -243,12 +246,42 @@ const GradesStreams = () => {
 
   const normalizeGradeKey = (name: string) => normalizeKey(name);
 
-  const duplicateGradeExists = useMemo(() => {
-    const trimmed = String(newGradeName || '').trim();
-    if (!trimmed) return false;
-    const norm = normalizeGradeKey(trimmed);
-    return grades.some(g => normalizeGradeKey(g.name) === norm);
+  // Canonical display name for a grade input: prefixes "Grade " when the
+  // user typed just a number ("1" -> "Grade 1"), then applies automatic
+  // word capitalization. Duplicate checks MUST run against this formatted
+  // name — checking the raw input let "1" slip past an existing "Grade 1".
+  const formatGradeName = (raw: string): string => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    const withPrefix = /^grade\s/i.test(trimmed) || /^(pp\d)/i.test(trimmed)
+      ? trimmed
+      : `Grade ${trimmed}`;
+    return capitalizeWords(withPrefix);
+  };
+
+  // The existing grade (if any) that the current input would duplicate.
+  // Compares the FORMATTED name case-insensitively against all grades.
+  const duplicateGrade = useMemo(() => {
+    const formatted = formatGradeName(newGradeName);
+    if (!formatted) return null;
+    const norm = normalizeGradeKey(formatted);
+    return grades.find(g => normalizeGradeKey(g.name) === norm) || null;
   }, [newGradeName, grades]);
+
+  const duplicateGradeExists = duplicateGrade !== null;
+
+  // Briefly highlights a grade card (ring + scroll into view) so users can
+  // see the existing entry when a duplicate creation is blocked.
+  const [highlightedGradeId, setHighlightedGradeId] = useState<string>("");
+  const highlightGradeCard = (gradeId: string) => {
+    setHighlightedGradeId(gradeId);
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`grade-card-${gradeId}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    window.setTimeout(() => setHighlightedGradeId(""), 2500);
+  };
 
   const selectedParentGrade = useMemo(() => {
     return grades.find(g => g.id === selectedGradeId);
@@ -269,19 +302,20 @@ const GradesStreams = () => {
       return;
     }
 
-    if (duplicateGradeExists) {
-      showError("Grade already exists!");
+    // Format FIRST ("1" -> "Grade 1"), then duplicate-check the formatted
+    // name case-insensitively — this closes the bypass where a bare number
+    // created a second "Grade 1" card.
+    const formattedName = formatGradeName(trimmedName);
+    const existing = grades.find(
+      g => normalizeGradeKey(g.name) === normalizeGradeKey(formattedName),
+    );
+    if (existing) {
+      setIsGradeOpen(false);
+      setNewGradeName("");
+      showWarning(`${existing.name} already exists.`);
+      highlightGradeCard(existing.id);
       return;
     }
-
-    // Automatic word capitalization on save ("grade 1 yellow" ->
-    // "Grade 1 Yellow"). Matching stays case-insensitive via
-    // normalizeKey, so re-casing never breaks lookups/dedupe.
-    const formattedName = capitalizeWords(
-      /^grade\s/i.test(trimmedName) || /^(pp\d)/i.test(trimmedName)
-        ? trimmedName
-        : `Grade ${trimmedName}`,
-    );
 
     const newGrade: Grade = {
       id: `g-${Date.now()}`,
@@ -310,8 +344,32 @@ const GradesStreams = () => {
       return;
     }
 
+    // Save-time re-check (case-insensitive, within this grade only) so a
+    // duplicate can never slip in even if state changed while the modal
+    // was open. The same stream name in a DIFFERENT grade stays allowed.
+    const parentNow = grades.find(g => g.id === selectedGradeId);
+    const existingStreamNow = parentNow?.streams.find(
+      s => keysEqual(s.name, trimmedStreamName),
+    );
+    if (existingStreamNow && parentNow) {
+      const existingStream = existingStreamNow;
+      setIsStreamOpen(false);
+      showWarning(
+        `${existingStream.name} stream already exists in ${parentNow.name}.`,
+      );
+      highlightGradeCard(parentNow.id);
+      return;
+    }
+
     if (duplicateStreamExists && selectedParentGrade) {
-      showError(`Stream "${trimmedStreamName}" already exists in this Grade!`);
+      const existingStream = selectedParentGrade.streams.find(
+        s => keysEqual(s.name, trimmedStreamName),
+      );
+      setIsStreamOpen(false);
+      showWarning(
+        `${existingStream?.name || capitalizeWords(trimmedStreamName)} stream already exists in ${selectedParentGrade.name}.`,
+      );
+      highlightGradeCard(selectedParentGrade.id);
       return;
     }
 
@@ -358,12 +416,11 @@ const GradesStreams = () => {
 
     const parentGrade = grades.find(g => g.id === editingGradeId);
     if (parentGrade) {
-      const normalizedNew = trimmedName.toLowerCase();
       const duplicate = parentGrade.streams.some(
-        s => s.id !== editingStreamId && String(s.name || '').trim().toLowerCase() === normalizedNew
+        s => s.id !== editingStreamId && keysEqual(s.name, trimmedName)
       );
       if (duplicate) {
-        showError(`Stream "${trimmedName}" already exists in ${parentGrade.name}.`);
+        showWarning(`Stream "${capitalizeWords(trimmedName)}" already exists in ${parentGrade.name}.`);
         return;
       }
     }
@@ -499,7 +556,14 @@ const GradesStreams = () => {
 
       <div className="grid grid-cols-1 gap-8">
         {sortedGrades.map((grade) => (
-          <Card key={grade.id} className="border-none shadow-sm rounded-[2rem] bg-white overflow-hidden group">
+          <Card
+            key={grade.id}
+            id={`grade-card-${grade.id}`}
+            className={cn(
+              "border-none shadow-sm rounded-[2rem] bg-white overflow-hidden group transition-shadow duration-300",
+              highlightedGradeId === grade.id && "ring-4 ring-amber-400 shadow-lg shadow-amber-100",
+            )}
+          >
             <CardHeader className="p-8 border-b bg-slate-50/40 flex flex-row items-center justify-between flex-wrap gap-4">
               <div>
                 <div className="flex items-center gap-3">
@@ -632,9 +696,9 @@ const GradesStreams = () => {
               placeholder="e.g. Grade 9"
               className={cn("rounded-xl h-12", duplicateGradeExists && "border-red-500 focus-visible:ring-red-500")}
             />
-            {duplicateGradeExists && (
+            {duplicateGradeExists && duplicateGrade && (
               <p className="text-xs font-bold text-red-500 flex items-center gap-1 mt-1">
-                <AlertCircle size={13} /> Grade already exists!
+                <AlertCircle size={13} /> {duplicateGrade.name} already exists.
               </p>
             )}
           </div>

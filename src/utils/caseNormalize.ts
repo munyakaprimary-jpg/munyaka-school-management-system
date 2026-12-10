@@ -87,6 +87,73 @@ export function groupByKey<T>(
 }
 
 /**
+ * Non-destructively merge duplicate GRADE records (same `normalizeKey(name)`
+ * but different ids — e.g. two "Grade 1" cards created before duplicate
+ * blocking existed, or arriving via sync from two devices).
+ *
+ * - The FIRST record for each name wins as the base (its id, display name,
+ *   and category are kept).
+ * - Streams from every duplicate are UNIONED into the base, deduplicated
+ *   case-insensitively by stream name — nothing is lost.
+ * - Streams within a single grade are also deduplicated the same way.
+ * - `streamCount` is recomputed from the merged streams; `studentsCount`
+ *   is recomputed as the sum of merged stream counts when streams carry
+ *   numeric counts.
+ * - Records that are not grade-shaped (no `name` + `streams` array) pass
+ *   through untouched, and original ordering is preserved.
+ */
+export function mergeDuplicateGradeRecords<T extends Record<string, any>>(records: readonly T[]): T[] {
+  const streamKeyOf = (s: any): string =>
+    normalizeKey(typeof s === 'string' ? s : s?.name ?? s?.label ?? '');
+
+  const dedupeStreams = (streams: any[]): any[] => {
+    const seen = new Set<string>();
+    const out: any[] = [];
+    for (const s of streams) {
+      const k = streamKeyOf(s);
+      if (k) {
+        if (seen.has(k)) continue;
+        seen.add(k);
+      }
+      out.push(s);
+    }
+    return out;
+  };
+
+  const baseByKey = new Map<string, T>();
+  const out: T[] = [];
+
+  for (const rec of records) {
+    if (!rec || typeof rec !== 'object' || !Array.isArray((rec as any).streams) || !normalizeKey((rec as any).name)) {
+      out.push(rec);
+      continue;
+    }
+    const key = normalizeKey((rec as any).name);
+    const base = baseByKey.get(key);
+    if (!base) {
+      // First occurrence — dedupe its own streams, keep as the base record.
+      const streams = dedupeStreams((rec as any).streams);
+      const copy: T = { ...rec, streams } as T;
+      (copy as any).streamCount = streams.length;
+      baseByKey.set(key, copy);
+      out.push(copy);
+      continue;
+    }
+    // Duplicate grade — union its streams into the base record.
+    const mergedStreams = dedupeStreams([...(base as any).streams, ...(rec as any).streams]);
+    (base as any).streams = mergedStreams;
+    (base as any).streamCount = mergedStreams.length;
+    const streamTotal = mergedStreams.reduce((acc: number, s: any) => {
+      const n = typeof s === 'object' && s !== null ? Number(s.studentsCount) : NaN;
+      return acc + (Number.isFinite(n) ? n : 0);
+    }, 0);
+    if (streamTotal > 0) (base as any).studentsCount = streamTotal;
+  }
+
+  return out;
+}
+
+/**
  * Count items whose derived key matches `target` case-insensitively.
  * Always returns a finite number (never NaN).
  */

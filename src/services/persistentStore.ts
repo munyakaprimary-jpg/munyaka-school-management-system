@@ -43,7 +43,7 @@ import {
   PROTECTED_STORAGE_KEYS,
   type ProtectedKey,
 } from '@/utils/dataBackup';
-import { normalizeKey } from '@/utils/caseNormalize';
+import { normalizeKey, mergeDuplicateGradeRecords } from '@/utils/caseNormalize';
 
 // ─── In-memory cache ────────────────────────────────────────────────────────
 
@@ -164,6 +164,17 @@ export function writeStorage<T>(key: string, value: T): boolean {
       if (merged.length > 0) {
         valueToPersist = merged as unknown as T;
       }
+    }
+
+    // Grades keys: non-destructively merge any duplicate grade cards
+    // (same name, different ids — e.g. created on two devices before
+    // duplicate blocking existed) by unioning their streams. Nothing is
+    // lost; the first record per name stays the base.
+    if (
+      (key === 'munyaka_grades' || key === 'configured_streams') &&
+      Array.isArray(valueToPersist)
+    ) {
+      valueToPersist = mergeDuplicateGradeRecords(valueToPersist as any[]) as unknown as T;
     }
   }
 
