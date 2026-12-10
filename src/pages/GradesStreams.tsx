@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -34,22 +34,21 @@ const SCHOOL_INFO_KEY = 'munyaka_school_info';
 // "BETA" / "Blue" / "Green" — is treated as a placeholder and filtered
 // out. Real user-created entries (which have localStorage-only IDs and
 // were never part of the seed list) survive this filter untouched.
+//
+// IMPORTANT: seed detection matches by ID ONLY, never by name. Seed ids
+// are fixed ("pp1", "grade-1"…"grade-9", streams "s1"…"s30") while
+// user-created entries always get fresh "g-<timestamp>" / "s-<timestamp>"
+// ids. Matching by name (keysEqual) wrongly classified a user-created
+// "Grade 1" as seed data and filtered it straight back out of state —
+// the toast fired but the card never rendered.
 const isSeedGrade = (g: Grade): boolean => {
-  return GRADES_DATA.some(
-    (sg) => sg.id === g.id || keysEqual(sg.name, g.name)
-  );
+  return GRADES_DATA.some((sg) => sg.id === g.id);
 };
 
 const isSeedStream = (g: Grade, s: Stream): boolean => {
-  const seedGrade = GRADES_DATA.find(
-    (sg) => sg.id === g.id || keysEqual(sg.name, g.name)
-  );
+  const seedGrade = GRADES_DATA.find((sg) => sg.id === g.id);
   if (!seedGrade) return false;
-  return seedGrade.streams.some(
-    (ss) =>
-      ss.id === s.id ||
-      keysEqual(ss.name, s.name)
-  );
+  return seedGrade.streams.some((ss) => ss.id === s.id);
 };
 
 // Normalize a stream value that may be a plain string (e.g. "Blue") or a
@@ -160,6 +159,13 @@ const GradesStreams = () => {
   const [newStreamTeacher, setNewStreamTeacher] = useState("");
   const [newStreamStudents, setNewStreamStudents] = useState("");
 
+  // Tracks the exact serialized payload this component last persisted, so
+  // the refresh listener below can ignore its own echo (the persist effect
+  // dispatches `munyaka_grades_updated`, which this page also listens to).
+  // Without this guard, every local write re-triggers a state reset from
+  // storage — which previously wiped newly created grades from the screen.
+  const lastPersistedRef = useRef<string>('');
+
   useEffect(() => {
     // Always persist to the canonical key AND the legacy key so that:
     //   1. New readers find data under the canonical name
@@ -168,6 +174,7 @@ const GradesStreams = () => {
     // stale entries in localStorage.
     try {
       const data = JSON.stringify(grades);
+      lastPersistedRef.current = data;
       localStorage.setItem(STORAGE_KEY, data);
       localStorage.setItem(LEGACY_STORAGE_KEY, data);
       notifyDataChanged(STORAGE_KEY);
@@ -189,6 +196,10 @@ const GradesStreams = () => {
     const refresh = () => {
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
+        // Ignore our own echo: if storage still holds exactly what this
+        // component last persisted, state is already current. Only apply
+        // genuinely external changes (other tabs/pages, Firestore sync).
+        if (saved !== null && saved === lastPersistedRef.current) return;
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) {
