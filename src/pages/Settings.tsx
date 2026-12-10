@@ -38,6 +38,7 @@ import {
   extractLiveSchoolSettings,
   normalizeSettings,
   repairCorruptedSettingsStorage,
+  safeLogoUrl,
   unwrapSettingsValue,
 } from '@/utils/schoolSettings';
 import { pushPublicBrandingToFirestore } from '@/services/publicBrandingSync';
@@ -758,9 +759,20 @@ export default function Settings() {
                       reader.readAsDataURL(file);
                     }}
                   />
-                  {unwrapSettingsValue(settings.logoUrl) ? (
+                  {safeLogoUrl(unwrapSettingsValue(settings.logoUrl)) ? (
                     <div className="flex items-center gap-3 pt-1">
-                      <img src={unwrapSettingsValue(settings.logoUrl)} alt="School logo preview" className="h-16 w-16 rounded-2xl object-contain bg-slate-50 border p-1" />
+                      <img
+                        src={safeLogoUrl(unwrapSettingsValue(settings.logoUrl))}
+                        alt="School logo preview"
+                        className="h-16 w-16 rounded-2xl object-contain bg-slate-50 border p-1"
+                        onError={(e) => {
+                          // Broken/unloadable crest URL — hide the preview
+                          // and clear the value so the built-in crest with
+                          // the live analogue clock is used on the Cover Page.
+                          e.currentTarget.style.display = 'none';
+                          updateSettings(prev => ({ ...prev, logoUrl: '' }));
+                        }}
+                      />
                       <Button
                         type="button"
                         variant="outline"

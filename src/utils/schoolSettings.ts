@@ -202,24 +202,42 @@ export function safeString(value: unknown, fallback = ''): string {
  * empty, or non-string value so callers fall back to the built-in SVG
  * crest with the analogue clock. Never returns `[object Object]`,
  * `undefined`, or `null`.
+ *
+ * A value is only accepted when it is a plausible image source:
+ *  - an `http://` / `https://` URL, or
+ *  - a `data:image/...` URI (uploaded crest), or
+ *  - a relative/absolute path ending in a known image extension.
+ * Everything else — empty/whitespace strings, the corruption literals
+ * `"[object Object]"` / `"null"` / `"undefined"` / `"NaN"`, non-image
+ * URLs, and arbitrary text — becomes `''` so the built-in crest renders.
+ * This guard applies ONLY to logoUrl/crestUrl; it never touches grades,
+ * streams, learners, staff, or any other settings field.
  */
 export function safeLogoUrl(value: unknown): string {
   const str = safeString(value, '');
-  if (str.trim() === '') return '';
-  // Reject obviously invalid values (not a URL, not a data URI, not a path).
   const trimmed = str.trim();
+  if (trimmed === '') return '';
+  const lower = trimmed.toLowerCase();
   if (
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('https://') ||
-    trimmed.startsWith('data:') ||
-    trimmed.startsWith('/') ||
-    trimmed.startsWith('./') ||
-    trimmed.startsWith('../')
+    lower === '[object object]' ||
+    lower === 'null' ||
+    lower === 'undefined' ||
+    lower === 'nan'
   ) {
+    return '';
+  }
+  // Uploaded crest data URI — must be an image.
+  if (lower.startsWith('data:')) {
+    return lower.startsWith('data:image/') ? trimmed : '';
+  }
+  // Remote URL — accept http(s) only (rejects javascript:, blob:, etc.).
+  if (lower.startsWith('http://') || lower.startsWith('https://')) {
     return trimmed;
   }
-  // Relative path without leading slash (e.g. "assets/crest.png") — accept.
-  if (/^[a-zA-Z0-9_./-]+$/.test(trimmed) && !trimmed.includes(' ')) {
+  // Local path (absolute or relative) — must look like an image file and
+  // contain no whitespace or angle brackets.
+  if (/[\s<>"]/.test(trimmed)) return '';
+  if (/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)(\?.*)?$/i.test(trimmed)) {
     return trimmed;
   }
   return '';
@@ -712,6 +730,21 @@ export function extractLiveSchoolSettings(
     const value = fields[key];
     if (value && value.trim() !== '') out[key] = value;
   });
+
+  // Logo/crest purge (logoUrl ONLY — never touches grades, streams,
+  // learners, staff, or any other field): empty, whitespace, corruption
+  // literals ("[object Object]", "null", "undefined"), and non-image
+  // URLs become "" so the built-in SVG crest with the live analogue
+  // clock renders instead of a broken <img>.
+  if (out.logoUrl !== undefined) {
+    const cleaned = safeLogoUrl(out.logoUrl);
+    if (cleaned === '') {
+      delete out.logoUrl;
+    } else {
+      out.logoUrl = cleaned;
+    }
+  }
+
   return out;
 }
 

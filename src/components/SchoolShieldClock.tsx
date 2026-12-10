@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import { safeLogoUrl } from '@/utils/schoolSettings';
 
 interface SchoolShieldClockProps {
   className?: string;
-  /** Custom uploaded school logo/crest. When set, it replaces the default vector crest. */
+  /** Custom uploaded school logo/crest. When valid and loadable, it replaces the default vector crest. */
   logoUrl?: string;
   /** Motto shown on the crest ribbon (default crest only). */
   motto?: string;
@@ -17,11 +18,23 @@ export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
   label,
 }) => {
   const [time, setTime] = useState(new Date());
+  // Tracks whether the external crest <img> failed to load. Reset whenever
+  // the URL changes so a corrected URL gets a fresh attempt.
+  const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => setTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  // Purge invalid logoUrl values (empty, whitespace, "[object Object]",
+  // "null", "undefined", non-image URLs) so they never block the built-in
+  // crest. This guard applies ONLY to the logo — no other data is touched.
+  const cleanedLogoUrl = safeLogoUrl(logoUrl);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [cleanedLogoUrl]);
 
   const seconds = time.getSeconds();
   const minutes = time.getMinutes();
@@ -35,15 +48,20 @@ export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
   const ribbonMotto = (motto?.trim() ? motto.trim() : 'KNOWLEDGE IS POWER').toUpperCase();
   const crestLabel = label?.trim() ? label.trim() : 'Munyaka Primary & Junior School Crest with Live Clock';
 
-  // Custom logo/crest uploaded in Settings replaces the default vector crest.
-  if (logoUrl && logoUrl.trim() !== '') {
+  // Custom logo/crest uploaded in Settings replaces the default vector
+  // crest ONLY when it is a valid image URL AND it actually loads. On any
+  // load failure (404, dead host, corrupt data) we immediately fall back
+  // to the built-in SVG crest with the live analogue clock — never a
+  // broken-image icon.
+  if (cleanedLogoUrl !== '' && !imgFailed) {
     return (
       <div className={`relative flex flex-col items-center justify-center ${className}`}>
         <img
-          src={logoUrl}
+          src={cleanedLogoUrl}
           alt={crestLabel}
           data-testid="school-logo"
           className="w-full h-full object-contain filter drop-shadow-xl"
+          onError={() => setImgFailed(true)}
         />
       </div>
     );
@@ -61,6 +79,7 @@ export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
           xmlns="http://www.w3.org/2000/svg"
           className="w-full h-full object-contain filter drop-shadow-xl"
           aria-label={crestLabel}
+          data-testid="school-crest-clock"
         >
           {/* Outer ring — deep blue */}
           <circle cx="60" cy="60" r="58" fill="#1A237E" />
