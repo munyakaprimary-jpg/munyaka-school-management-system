@@ -303,6 +303,30 @@
     margin-top: 20px;
     padding-top: 10px;
     border-top: 1px solid #cbd5e1;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Clearance certificate: keep the AUTHORIZATION & SIGN-OFF block (and
+     major sections) together and fully visible — never clipped at the
+     bottom edge of the page or container. */
+  .certificate-container,
+  .cert-container,
+  .clearance-certificate-container {
+    overflow: visible !important;
+    padding-bottom: 40px !important;
+  }
+
+  .certificate-container .signatures,
+  .cert-container .signatures,
+  .clearance-certificate-container .signatures,
+  .certificate-container .signature-block,
+  .cert-container .sig-box,
+  .clearance-certificate-container .sig-box {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    break-before: avoid;
+    page-break-before: avoid;
   }
 
   .signature-line {

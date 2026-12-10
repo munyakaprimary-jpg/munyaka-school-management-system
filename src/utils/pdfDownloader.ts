@@ -468,6 +468,14 @@ export function generateClearanceCertificateFromArchive(
   y += 10;
 
   // ── 6. AUTHORIZATION & SIGN-OFF ─────────────────────────────────────────
+  // Keep the heading + signature boxes together: if the remaining page
+  // space can't fit the whole block (heading + 28mm boxes + footer),
+  // start a fresh page instead of clipping at the bottom edge.
+  const signOffNeededMm = 10 + 28 + 14 + 20; // heading gap + boxes + gaps + footer
+  if (y + signOffNeededMm > pageHeight - margin) {
+    doc.addPage();
+    y = margin;
+  }
   addCenteredText('AUTHORIZATION & SIGN-OFF', 11, 'bold', [40, 40, 40], 0);
   y += 10;
 

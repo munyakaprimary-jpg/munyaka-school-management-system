@@ -415,6 +415,14 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
     y += 10;
 
     // ── 8. AUTHORIZATION BLOCK ─────────────────────────────────────────────
+    // Keep the heading + signature boxes together: if the remaining page
+    // space can't fit the whole block (heading + 28mm boxes + footer),
+    // start a fresh page instead of clipping at the bottom edge.
+    const signOffNeededMm = 10 + 28 + 14 + 20; // heading gap + boxes + gaps + footer
+    if (y + signOffNeededMm > pageHeight - margin) {
+      doc.addPage();
+      y = margin;
+    }
     addCenteredText('AUTHORIZATION & SIGN-OFF', 11, 'bold', [40, 40, 40], 0);
     y += 10;
 
@@ -561,16 +569,26 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
             }
             html, body {
               width: 210mm;
-              height: 297mm;
               margin: 0;
               padding: 0;
-              overflow: hidden;
+              overflow: visible;
             }
             .cert-container, .clearance-certificate-container {
-              max-height: 275mm;
               box-sizing: border-box;
               border: 3px double #0f172a !important;
-              padding: 15px 20px !important;
+              padding: 15px 20px 40px 20px !important;
+              overflow: visible;
+            }
+            /* Keep major sections — especially AUTHORIZATION & SIGN-OFF —
+               together on the printed page; never split or clip them. */
+            .section-title, .bio-grid, .clearance-table, .remarks-box,
+            .signatures, .sig-box, .footer, .declaration {
+              break-inside: avoid;
+              page-break-inside: avoid;
+            }
+            .signatures {
+              break-before: avoid;
+              page-break-before: avoid;
             }
           }
         </style>
@@ -804,8 +822,16 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
           <style>
             @page { size: A4 portrait; margin: 15mm; }
             * { margin: 0; padding: 0; box-sizing: border-box; }
-            body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #1e293b; background: #ffffff; padding: 20px; line-height: 1.5; }
-            .cert-card { max-width: 800px; margin: 0 auto; border: 3px double #0f172a; padding: 35px; background: #fff; position: relative; }
+            body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #1e293b; background: #ffffff; padding: 20px 20px 40px 20px; line-height: 1.5; overflow: visible; }
+            .cert-card { max-width: 800px; margin: 0 auto; border: 3px double #0f172a; padding: 35px 35px 40px 35px; background: #fff; position: relative; overflow: visible; }
+            /* Keep major sections — especially the sign-off block — together
+               on screen and in print; never split or clip them. */
+            .header, .doc-title, .meta-bar, .grid, .section-title, .box,
+            .signatures, .sig-box, .footer {
+              break-inside: avoid;
+              page-break-inside: avoid;
+            }
+            .signatures { break-before: avoid; page-break-before: avoid; }
             .header { text-align: center; border-bottom: 2px solid #0f172a; padding-bottom: 15px; margin-bottom: 20px; }
             .school-title { font-size: 22px; font-weight: 900; letter-spacing: 1px; color: #0f172a; margin-bottom: 4px; }
             .motto { font-size: 12px; font-style: italic; color: #475569; margin-bottom: 6px; }
@@ -867,15 +893,18 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
             <div class="box">${remarks}</div>
 
             <div class="signatures">
-              <div class="sig-box">
-                <div class="sig-title">BURSAR / FINANCE CLEARANCE</div>
-                <div class="sig-line"></div>
-                <div style="font-size: 10px; color: #64748b;">Signature & Date | Official Stamp</div>
-              </div>
-              <div class="sig-box">
-                <div class="sig-title">HEADTEACHER SIGNATURE & STAMP</div>
-                <div class="sig-line"></div>
-                <div style="font-size: 10px; color: #64748b;">Signature & Date | Official School Stamp</div>
+              <div class="section-title" style="text-align: center;">Authorization & Sign-Off</div>
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 30px;">
+                <div class="sig-box">
+                  <div class="sig-title">BURSAR / FINANCE CLEARANCE</div>
+                  <div class="sig-line"></div>
+                  <div style="font-size: 10px; color: #64748b;">Signature & Date | Official Stamp</div>
+                </div>
+                <div class="sig-box">
+                  <div class="sig-title">HEADTEACHER SIGNATURE & STAMP</div>
+                  <div class="sig-line"></div>
+                  <div style="font-size: 10px; color: #64748b;">Signature & Date | Official School Stamp</div>
+                </div>
               </div>
             </div>
 
@@ -1201,7 +1230,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
 
       {/* Stage 2: Official Clearance Certificate Preview */}
       {currentStep === 'CERTIFICATE' && (
-        <div className="animate-in fade-in zoom-in-95">
+        <div className="animate-in fade-in zoom-in-95 pb-10" style={{ paddingBottom: '40px' }}>
           {/* 
             CRITICAL FIXES:
             1. Explicit ID "certificate-node" for DOM lookup fallback
@@ -1213,11 +1242,15 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
           <div
             id="certificate-node"
             ref={certificateRefCallback}
-            className="certificate-container bg-white rounded-xl shadow-2xl border-2 border-slate-800 p-8 md:p-12 max-w-3xl mx-auto no-print"
-            style={{ 
-              // Ensure element is measurable even if parent is hidden
+            className="certificate-container bg-white rounded-xl shadow-2xl border-2 border-slate-800 p-8 md:p-12 pb-10 max-w-3xl mx-auto no-print"
+            style={{
+              // Ensure element is measurable even if parent is hidden.
+              // Generous bottom padding keeps the AUTHORIZATION & SIGN-OFF
+              // block fully visible — never clipped at the container edge.
               position: 'relative',
-              minHeight: '100px'
+              minHeight: '100px',
+              paddingBottom: '40px',
+              overflow: 'visible',
             }}
           >
             {/* Institutional Header */}
@@ -1257,7 +1290,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
             </div>
 
             {/* Student Details Grid */}
-            <div className="detail-grid">
+            <div className="detail-grid break-inside-avoid" style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
               <div className="detail-row">
                 <span className="detail-label">Student Full Name:</span>
                 <span className="detail-value font-black text-lg">{student?.name || 'Unknown'}</span>
@@ -1309,7 +1342,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
             </div>
 
             {/* Co-curricular Activities */}
-            <div className="mt-8">
+            <div className="mt-8 break-inside-avoid" style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
               <h4 className="font-bold text-slate-900 mb-3 border-b border-slate-300 pb-2">Co-curricular Activities & Achievements</h4>
               <div className="remarks-box">
                 <p className="text-slate-700 whitespace-pre-wrap">{transferData.coCurricularActivities || 'No co-curricular activities recorded.'}</p>
@@ -1317,31 +1350,40 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
             </div>
 
             {/* Headteacher Remarks */}
-            <div className="mt-6">
+            <div className="mt-6 break-inside-avoid" style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
               <h4 className="font-bold text-slate-900 mb-3 border-b border-slate-300 pb-2">Headteacher Remarks</h4>
               <div className="remarks-box">
                 <p className="text-slate-700 whitespace-pre-wrap">{transferData.headteacherRemarks || 'No additional remarks.'}</p>
               </div>
             </div>
 
-            {/* Sign-off Block */}
-            <div className="signatures">
-              <div className="signature-block">
-                <div className="signature-line"></div>
-                <p className="signature-label">Bursar / Finance Clearance</p>
-                <p className="text-xs text-slate-500 mt-1">Signature & Date</p>
-                <p className="text-xs text-slate-400">Official Stamp</p>
-              </div>
-              <div className="signature-block">
-                <div className="signature-line"></div>
-                <p className="signature-label">Headteacher Signature & Stamp</p>
-                <p className="text-xs text-slate-500 mt-1">Signature & Date</p>
-                <p className="text-xs text-slate-400">Official School Stamp</p>
+            {/* Authorization & Sign-off Block — kept together on screen,
+                in print, and in PDF export; never clipped at page bottom. */}
+            <div
+              className="signatures break-inside-avoid"
+              style={{ breakInside: 'avoid', pageBreakInside: 'avoid', marginTop: '32px' }}
+            >
+              <h4 className="font-bold text-slate-900 mb-4 border-b border-slate-300 pb-2 text-center tracking-wide">
+                AUTHORIZATION &amp; SIGN-OFF
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                <div className="signature-block break-inside-avoid" style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
+                  <div className="signature-line"></div>
+                  <p className="signature-label">Bursar / Finance Clearance</p>
+                  <p className="text-xs text-slate-500 mt-1">Signature & Date</p>
+                  <p className="text-xs text-slate-400">Official Stamp</p>
+                </div>
+                <div className="signature-block break-inside-avoid" style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
+                  <div className="signature-line"></div>
+                  <p className="signature-label">Headteacher Signature & Stamp</p>
+                  <p className="text-xs text-slate-500 mt-1">Signature & Date</p>
+                  <p className="text-xs text-slate-400">Official School Stamp</p>
+                </div>
               </div>
             </div>
 
             {/* Footer */}
-            <div className="mt-8 pt-6 border-t border-slate-300 text-center text-xs text-slate-500">
+            <div className="mt-8 pt-6 border-t border-slate-300 text-center text-xs text-slate-500 break-inside-avoid" style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
               <p>This certificate is issued without erasure or alteration.</p>
               <p className="mt-1">Munyaka Primary and Junior School • P.O. Box 5239-30100, Eldoret</p>
             </div>
