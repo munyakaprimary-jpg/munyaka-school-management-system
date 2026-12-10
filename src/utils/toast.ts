@@ -12,7 +12,19 @@ const dismissAllBeforeNew = () => {
   toast.dismiss();
 };
 
+/**
+ * Global toast suppression switch. The Universal Sync runner enables this
+ * while it pushes all 27 modules so per-module success/error toasts don't
+ * spam (and dismiss) each other mid-run; the runner shows ONE summary
+ * toast when it finishes. Default off — normal screens are unaffected.
+ */
+let toastsSuppressed = false;
+export const setToastsSuppressed = (suppressed: boolean) => {
+  toastsSuppressed = suppressed;
+};
+
 export const showSuccess = (message: string, duration: number = DEFAULT_DURATION_MS) => {
+  if (toastsSuppressed) return;
   dismissAllBeforeNew();
   toast.success(message, {
     duration,
@@ -20,6 +32,7 @@ export const showSuccess = (message: string, duration: number = DEFAULT_DURATION
 };
 
 export const showError = (message: string, duration: number = DEFAULT_DURATION_MS) => {
+  if (toastsSuppressed) return;
   dismissAllBeforeNew();
   toast.error(message, {
     duration,
@@ -27,6 +40,7 @@ export const showError = (message: string, duration: number = DEFAULT_DURATION_M
 };
 
 export const showWarning = (message: string, duration: number = DEFAULT_DURATION_MS) => {
+  if (toastsSuppressed) return;
   dismissAllBeforeNew();
   toast.warning(message, {
     duration,

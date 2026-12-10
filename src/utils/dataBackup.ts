@@ -99,30 +99,76 @@ function pruneSnapshots(key: ProtectedKey, timestamps: number[]): void {
 }
 
 /**
+ * Minimum gap between full snapshots. The realtime sync engine calls
+ * `takePreOperationSnapshot()` before EVERY remote merge (27+ modules,
+ * each firing on every snapshot), which used to re-clone and re-write
+ * every protected key dozens of times per minute — a major source of
+ * main-thread jank and localStorage quota churn. A snapshot taken within
+ * this window already covers the current state, so repeat calls are
+ * cheap no-ops. Explicit bulk operations (Universal Sync, clear, restore)
+ * can pass `{ force: true }` to always snapshot.
+ */
+const SNAPSHOT_MIN_INTERVAL_MS = 60_000;
+let lastSnapshotAt = 0;
+
+/**
  * Take a timestamped safety snapshot of every protected key that currently
  * has non-empty data. Returns the timestamp used (so callers can log it).
  *
  * Safe to call before any bulk sync, pull, or normalization pass. If a key
  * is missing or empty, it is skipped — we never back up "nothing".
+ *
+ * Lightweight by design: the raw localStorage string is copied verbatim
+ * (no JSON parse + re-stringify of multi-MB learner payloads), unchanged
+ * keys are skipped via a cheap length+hash fingerprint, and repeat calls
+ * within `SNAPSHOT_MIN_INTERVAL_MS` are no-ops unless `force` is set.
  */
-export function takePreOperationSnapshot(): number {
-  const timestamp = Date.now();
+export function takePreOperationSnapshot(options?: { force?: boolean }): number {
+  const now = Date.now();
+  if (!options?.force && lastSnapshotAt > 0 && now - lastSnapshotAt < SNAPSHOT_MIN_INTERVAL_MS) {
+    return lastSnapshotAt;
+  }
+  const timestamp = now;
   let backedUp = 0;
 
   for (const key of PROTECTED_STORAGE_KEYS) {
     try {
       const raw = localStorage.getItem(key);
       if (!raw) continue;
-      const parsed = JSON.parse(raw);
-      const isEmpty =
-        parsed == null ||
-        (Array.isArray(parsed) && parsed.length === 0) ||
-        (typeof parsed === 'object' && Object.keys(parsed).length === 0);
-      if (isEmpty) continue;
+      // Cheap emptiness check on the raw string — avoids parsing
+      // multi-megabyte payloads just to discover they are "[]"/"{}".
+      const trimmed = raw.trim();
+      if (trimmed === '' || trimmed === '[]' || trimmed === '{}' || trimmed === 'null') continue;
 
+      // Skip keys whose content is unchanged since the newest snapshot:
+      // fingerprint = length + first/last 64 chars (cheap, no full hash).
       const index = readIndex(key);
+      const newest = index.length > 0 ? index[index.length - 1] : null;
+      if (newest !== null) {
+        try {
+          const prevRaw = localStorage.getItem(`munyaka_backup_${key}_${newest}`);
+          if (
+            prevRaw !== null &&
+            prevRaw.length === raw.length &&
+            prevRaw.slice(0, 64) === raw.slice(0, 64) &&
+            prevRaw.slice(-64) === raw.slice(-64)
+          ) {
+            continue;
+          }
+        } catch {
+          /* fall through and snapshot */
+        }
+      }
+
       index.push(timestamp);
-      writeSnapshot(key, timestamp, parsed);
+      // Copy the raw string verbatim — snapshots are stored as JSON text,
+      // so this is byte-identical to the previous parse+stringify result
+      // without the CPU cost.
+      try {
+        localStorage.setItem(`munyaka_backup_${key}_${timestamp}`, raw);
+      } catch {
+        /* quota — best effort */
+      }
       writeIndex(key, index);
       pruneSnapshots(key, index);
       backedUp++;
@@ -131,6 +177,7 @@ export function takePreOperationSnapshot(): number {
     }
   }
 
+  lastSnapshotAt = timestamp;
   if (backedUp > 0) {
     console.log(
       `[dataBackup] Took pre-operation snapshot (${timestamp}) for ${backedUp} protected key(s).`,

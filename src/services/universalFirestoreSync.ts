@@ -51,6 +51,7 @@ import {
   onSnapshot,
   serverTimestamp,
   Timestamp,
+  writeBatch,
 } from 'firebase/firestore';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { setSyncState } from '@/services/firestoreSync';
@@ -91,6 +92,17 @@ const RETRY_BASE_DELAY_MS = 5000;
 const MAX_DEAD_LETTER_ENTRIES = 50;
 /** Minimum gap between summary error toasts. */
 const SUMMARY_TOAST_MIN_GAP_MS = 60000;
+/**
+ * Flush performance tuning. The queue previously pushed mutations one
+ * `setDoc` at a time, sequentially — a 2,000-learner backlog meant 2,000
+ * sequential round-trips and a visibly frozen sync. We now commit
+ * WriteBatches of up to FLUSH_BATCH_SIZE ops (Firestore allows 500;
+ * 400 leaves headroom) and run up to FLUSH_CONCURRENCY batches in
+ * parallel. A failed batch falls back to per-document pushes so one
+ * poison record cannot block its healthy neighbours.
+ */
+const FLUSH_BATCH_SIZE = 400;
+const FLUSH_CONCURRENCY = 4;
 
 /** Keys that must never be synced (auth/session/device-local state). */
 const EXCLUDED_KEYS = new Set<string>([
@@ -1070,7 +1082,14 @@ function buildDocRef(mutation: QueuedMutation) {
   return doc(db, ...(segments as [string, ...string[]]));
 }
 
-async function pushMutation(mutation: QueuedMutation): Promise<void> {
+/**
+ * Validate + sanitize one queued mutation into a ready-to-write op.
+ * Throws a coded error (invalid-argument) for unusable paths / empty
+ * payloads so the caller can dead-letter instead of retrying forever.
+ * Shared by the single-push path and the batched flush path so both
+ * enforce identical guards.
+ */
+function prepareMutation(mutation: QueuedMutation): { ref: any; data: Record<string, any> | null } {
   const path = `${mutation.collectionPath}/${mutation.docId}`;
   const ref = buildDocRef(mutation);
   if (!ref) {
@@ -1084,10 +1103,7 @@ async function pushMutation(mutation: QueuedMutation): Promise<void> {
     err.code = 'invalid-argument';
     throw err;
   }
-  if (mutation.action === 'delete') {
-    await deleteDoc(ref);
-    return;
-  }
+  if (mutation.action === 'delete') return { ref, data: null };
   // NON-DESTRUCTIVE GUARD: Never push an empty payload to Firestore — that
   // would wipe the remote document with merge: true.
   const incoming = mutation.data || {};
@@ -1099,12 +1115,12 @@ async function pushMutation(mutation: QueuedMutation): Promise<void> {
     throw err;
   }
 
-  // Sanitize IMMEDIATELY before setDoc — never trust pre-serialized queue
+  // Sanitize IMMEDIATELY before writing — never trust pre-serialized queue
   // items from localStorage as already clean. This also cleans legacy
   // poison queued before the deep sanitizer existed. `updatedAt` is added
   // after sanitization so the serverTimestamp sentinel survives intact.
-  // Always `setDoc(..., { merge: true })` — never `updateDoc`, which would
-  // interpret dots in keys as nested field paths.
+  // Always merge — never `updateDoc`, which would interpret dots in keys
+  // as nested field paths.
   const cleanData = sanitizeDocument(mutation.data || {}, path);
   // Settings guard (defense in depth): a queued settings mutation must
   // never carry nested wrapper objects — flatten any that slipped in
@@ -1119,15 +1135,25 @@ async function pushMutation(mutation: QueuedMutation): Promise<void> {
     }
     Object.assign(cleanData, flat);
   }
+  return { ref, data: { ...cleanData, updatedAt: serverTimestamp() } };
+}
+
+async function pushMutation(mutation: QueuedMutation): Promise<void> {
+  const path = `${mutation.collectionPath}/${mutation.docId}`;
+  const { ref, data } = prepareMutation(mutation);
+  if (mutation.action === 'delete' || data === null) {
+    await deleteDoc(ref);
+    return;
+  }
   try {
-    await setDoc(ref, { ...cleanData, updatedAt: serverTimestamp() }, { merge: true });
+    await setDoc(ref, data, { merge: true });
   } catch (err: any) {
     // Log the exact Firebase SDK reason + rejected document ONCE per
     // failed path so the bad field is visible in DevTools if anything
     // still slips through sanitization.
     if (!rejectedLogSeen.has(path)) {
       rejectedLogSeen.add(path);
-      console.error('[RealtimeSync] Push failed:', path, err?.code, err?.message, cleanData);
+      console.error('[RealtimeSync] Push failed:', path, err?.code, err?.message, data);
     }
     throw err;
   }
@@ -1175,47 +1201,101 @@ export async function flushUniversalQueue(): Promise<{ successCount: number; fai
   const remaining: QueuedMutation[] = [];
   const failures: { context: string; code: string; message?: string }[] = [];
   const now = Date.now();
+
+  // Record one item's failure: dead-letter permanent errors, back off
+  // transient ones. Shared by the batched and fallback paths.
+  const recordFailure = (item: QueuedMutation, err: any) => {
+    failedCount++;
+    const context = `Push ${item.moduleKey}/${item.docId}`;
+    const code = errorCodeOf(err);
+    reportSyncError(context, err, item);
+    failures.push({ context, code, message: String((err as any)?.message || err || code) });
+
+    const attempts = (item.attempts || 0) + 1;
+    const nonTransient = isNonTransient(err);
+    if (nonTransient || attempts >= MAX_PUSH_ATTEMPTS) {
+      // Permanent failure (or retries exhausted): stop the tight
+      // retry loop, park the mutation in the dead-letter store, and
+      // log the exact offending field/document for repair.
+      const offendingField = item.data ? findInvalidField(item.data) : null;
+      console.error(
+        `[RealtimeSync] Quarantining ${item.collectionPath}/${item.docId} after ${attempts} attempt(s) (${code}): ${String((err as any)?.message || err)}` +
+          (offendingField ? ` — offending field: ${offendingField}` : ''),
+        err,
+      );
+      deadLetter({ ...item, attempts }, err);
+    } else {
+      // Transient failure: exponential backoff, then retry later.
+      const backoffMs = RETRY_BASE_DELAY_MS * Math.pow(2, attempts - 1);
+      remaining.push({
+        ...item,
+        attempts,
+        lastError: code,
+        nextRetryAt: Date.now() + backoffMs,
+      });
+    }
+  };
+
+  // Partition: items still backing off stay queued untouched; the rest
+  // are prepared (validated + sanitized) up front so invalid paths /
+  // empty payloads fail fast without a network round-trip.
+  const ready: Array<{ item: QueuedMutation; ref: any; data: Record<string, any> | null }> = [];
   for (const item of queue) {
-    // Respect per-item backoff: skip items whose retry time hasn't come.
     if (item.nextRetryAt && item.nextRetryAt > now) {
       remaining.push(item);
       continue;
     }
     try {
-      await pushMutation(item);
-      successCount++;
+      const { ref, data } = prepareMutation(item);
+      ready.push({ item, ref, data });
     } catch (err) {
-      failedCount++;
-      const context = `Push ${item.moduleKey}/${item.docId}`;
-      const code = errorCodeOf(err);
-      reportSyncError(context, err, item);
-      failures.push({ context, code, message: String((err as any)?.message || err || code) });
-
-      const attempts = (item.attempts || 0) + 1;
-      const nonTransient = isNonTransient(err);
-      if (nonTransient || attempts >= MAX_PUSH_ATTEMPTS) {
-        // Permanent failure (or retries exhausted): stop the tight
-        // retry loop, park the mutation in the dead-letter store, and
-        // log the exact offending field/document for repair.
-        const offendingField = item.data ? findInvalidField(item.data) : null;
-        console.error(
-          `[RealtimeSync] Quarantining ${item.collectionPath}/${item.docId} after ${attempts} attempt(s) (${code}): ${String((err as any)?.message || err)}` +
-            (offendingField ? ` — offending field: ${offendingField}` : ''),
-          err,
-        );
-        deadLetter({ ...item, attempts }, err);
-      } else {
-        // Transient failure: exponential backoff, then retry later.
-        const backoffMs = RETRY_BASE_DELAY_MS * Math.pow(2, attempts - 1);
-        remaining.push({
-          ...item,
-          attempts,
-          lastError: code,
-          nextRetryAt: Date.now() + backoffMs,
-        });
-      }
+      recordFailure(item, err);
     }
   }
+
+  // Commit in WriteBatches of <= FLUSH_BATCH_SIZE ops, up to
+  // FLUSH_CONCURRENCY batches in flight. If a batch commit fails (one
+  // poison record rejects the whole batch), fall back to pushing that
+  // batch's documents individually so healthy neighbours still land
+  // and only the truly bad record is quarantined.
+  const commitChunk = async (chunk: typeof ready): Promise<void> => {
+    if (chunk.length === 0) return;
+    try {
+      const batch = writeBatch(db);
+      for (const { item, ref, data } of chunk) {
+        if (item.action === 'delete' || data === null) batch.delete(ref);
+        else batch.set(ref, data, { merge: true });
+      }
+      await batch.commit();
+      successCount += chunk.length;
+    } catch (batchErr) {
+      for (const entry of chunk) {
+        try {
+          await pushMutation(entry.item);
+          successCount++;
+        } catch (err) {
+          recordFailure(entry.item, err);
+        }
+      }
+    }
+  };
+
+  const chunks: Array<typeof ready> = [];
+  for (let i = 0; i < ready.length; i += FLUSH_BATCH_SIZE) {
+    chunks.push(ready.slice(i, i + FLUSH_BATCH_SIZE));
+  }
+  let nextChunk = 0;
+  const workers = Array.from(
+    { length: Math.min(FLUSH_CONCURRENCY, Math.max(1, chunks.length)) },
+    async () => {
+      while (nextChunk < chunks.length) {
+        const chunk = chunks[nextChunk++];
+        await commitChunk(chunk);
+      }
+    },
+  );
+  await Promise.all(workers);
+
   writeQueue(remaining);
   flushing = false;
   // ONE consolidated summary toast per flush round (rate-limited) —

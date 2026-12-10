@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { showSuccess, showError } from "@/utils/toast";
+import { showSuccess, showError, setToastsSuppressed } from "@/utils/toast";
 import { Database, Cloud, RefreshCw, CheckCircle2, ShieldCheck, Server, Table as TableIcon, Wallet } from 'lucide-react';
 import { db } from '@/config/firebase';
 import { getAuth, signInAnonymously } from 'firebase/auth';
@@ -364,6 +364,105 @@ export default function FirestoreSyncTab() {
   const CLEAR_BATCH_SIZE = 450;
 
   /**
+   * ── Universal Sync performance constants ────────────────────────────────
+   * SYNC_BATCH_SIZE: ops per WriteBatch commit during a push. 400 leaves
+   *   headroom under Firestore's 500-op limit for modules that mirror each
+   *   record to two collections (e.g. Transferred Archive, Assessment
+   *   Marks) — those callers pass a halved size so the TOTAL ops per
+   *   commit still stay ≤ 400.
+   * SYNC_MODULE_CONCURRENCY: how many of the 27 modules push at once.
+   *   4 balances speed against Firestore quota / browser connection
+   *   limits; a failing module never blocks the others.
+   * SYNC_MODULE_TIMEOUT_MS: per-module watchdog. A module that hangs
+   *   (e.g. a stalled network read) is abandoned after this long so the
+   *   run always reaches Module 27 instead of freezing at Module 0.
+   */
+  const SYNC_BATCH_SIZE = 400;
+  const SYNC_MODULE_CONCURRENCY = 4;
+  const SYNC_MODULE_TIMEOUT_MS = 120_000;
+
+  /**
+   * Commit records to Firestore in chunked WriteBatches of at most
+   * `batchSize` operations. `writeOp` receives the batch and the record
+   * index; it may add MORE than one op per record (mirrored collections),
+   * so callers that mirror must pass a proportionally smaller batchSize.
+   * Empty input is a no-op — an empty module never touches Firestore and
+   * can therefore never wipe existing cloud data.
+   */
+  const commitInBatches = async (
+    total: number,
+    batchSize: number,
+    writeOp: (batch: ReturnType<typeof writeBatch>, index: number) => void,
+    onProgress?: (committed: number) => void,
+  ): Promise<void> => {
+    if (total <= 0) return;
+    const size = Math.max(1, Math.min(batchSize, SYNC_BATCH_SIZE));
+    for (let start = 0; start < total; start += size) {
+      const batch = writeBatch(db);
+      const end = Math.min(start + size, total);
+      for (let i = start; i < end; i++) writeOp(batch, i);
+      await batch.commit();
+      onProgress?.(end);
+      // Yield to the event loop between commits so the progress bar
+      // repaints and the tab stays responsive on large learner pushes.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  };
+
+  /**
+   * Run `task` but abandon it after `timeoutMs` so one hung module can
+   * never stall the whole 27-module run. The underlying promise is left
+   * to settle on its own (Firestore writes are idempotent merges).
+   */
+  const withModuleTimeout = async <T,>(task: Promise<T>, label: string, timeoutMs = SYNC_MODULE_TIMEOUT_MS): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const err: any = new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s — continuing with remaining modules.`);
+        err.code = 'deadline-exceeded';
+        reject(err);
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([task, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
+  /**
+   * Run module sync tasks with controlled concurrency (SYNC_MODULE_
+   * CONCURRENCY at a time). Each task's failure is captured in its own
+   * result slot — one failing module never stalls or aborts the run.
+   * `onModuleDone` fires the moment a module settles so the progress
+   * bar ("Module X of 27") advances smoothly instead of jumping.
+   */
+  const runModulesConcurrently = async <T,>(
+    tasks: Array<() => Promise<T>>,
+    onModuleDone?: (completed: number, result: PromiseSettledResult<T>) => void,
+  ): Promise<Array<PromiseSettledResult<T>>> => {
+    const results: Array<PromiseSettledResult<T>> = new Array(tasks.length);
+    let nextIndex = 0;
+    let completed = 0;
+    const worker = async () => {
+      while (nextIndex < tasks.length) {
+        const i = nextIndex++;
+        try {
+          const value = await tasks[i]();
+          results[i] = { status: 'fulfilled', value };
+          onModuleDone?.(++completed, results[i]);
+        } catch (reason) {
+          results[i] = { status: 'rejected', reason };
+          onModuleDone?.(++completed, results[i]);
+        }
+      }
+    };
+    const workers = Array.from({ length: Math.min(SYNC_MODULE_CONCURRENCY, tasks.length) }, () => worker());
+    await Promise.all(workers);
+    return results;
+  };
+
+  /**
    * Deep-sanitizes any payload before it is written to Firestore.
    *
    * Firestore rejects documents containing:
@@ -569,26 +668,62 @@ export default function FirestoreSyncTab() {
 
     let totalRecordsSynced = 0;
     const failedModules: string[] = [];
+    // Suppress per-module toasts/alerts for the whole run — the runner
+    // shows ONE summary at the end. (Blocking alert() calls inside
+    // individual module syncs were a key reason the run appeared frozen
+    // at "Module 0 of 27" while pushing Learners.)
+    setToastsSuppressed(true);
 
     try {
-      for (let i = 0; i < MODULE_REGISTRY.length; i++) {
-        const mod = MODULE_REGISTRY[i];
-        setAllModulesStatusMessage(`Pushing ${mod.label} records to Firestore...`);
-        setSyncProgressState('sync', Math.round((i / totalModules) * 100), mod.label, `Pushing ${mod.label} records...`, i, totalModules);
+      // Run up to SYNC_MODULE_CONCURRENCY modules at a time. Progress
+      // advances the instant ANY module settles, so the bar moves
+      // smoothly and a single slow/failing module never stalls the run.
+      const tasks = MODULE_REGISTRY.map((mod) => async (): Promise<number> => {
+        const run = mod.sync ? mod.sync() : syncGenericModuleToCloud(mod);
+        return (await withModuleTimeout(run, mod.label)) || 0;
+      });
 
-        try {
-          if (mod.sync) {
-            totalRecordsSynced += (await mod.sync()) || 0;
-          } else {
-            totalRecordsSynced += await syncGenericModuleToCloud(mod);
-          }
-        } catch (err) {
-          console.error(`Sync All: ${mod.label} sync error:`, err);
-          failedModules.push(mod.label);
+      const results = await runModulesConcurrently<number>(tasks, (completed, result) => {
+        // NOTE: with concurrency, `completed` is a COUNT of settled
+        // modules, not the index of the module that just finished — so
+        // derive the label from the settled result itself, never from
+        // MODULE_REGISTRY[completed - 1].
+        const label =
+          result.status === 'fulfilled'
+            ? `${result.value || 0} records`
+            : String((result.reason as any)?.message || result.reason || 'failed');
+        if (result.status === 'fulfilled') {
+          totalRecordsSynced += result.value || 0;
+        } else {
+          console.error('Sync All: module sync error:', result.reason);
         }
+        const pct = Math.round((completed / totalModules) * 100);
+        setSyncProgressState(
+          'sync',
+          pct,
+          result.status === 'fulfilled' ? 'Syncing…' : 'Module failed',
+          result.status === 'fulfilled'
+            ? `${label} synced (${totalRecordsSynced} records total)`
+            : `${label} — continuing with remaining modules`,
+          completed,
+          totalModules,
+        );
+        setAllModulesStatusMessage(
+          result.status === 'fulfilled'
+            ? `Pushing records to Firestore... (${completed} of ${totalModules} modules done)`
+            : `A module failed (${label}) — continuing with remaining modules (${completed} of ${totalModules} done)`,
+        );
+      });
 
-        setSyncProgressState('sync', Math.round(((i + 1) / totalModules) * 100), mod.label, `${mod.label} synced (${totalRecordsSynced} records total)`, i + 1, totalModules);
-      }
+      // Authoritative recount from settled results (callbacks only drive
+      // the live progress bar; this guarantees exact totals + failures).
+      totalRecordsSynced = results.reduce(
+        (sum, r) => sum + (r.status === 'fulfilled' ? r.value || 0 : 0),
+        0,
+      );
+      results.forEach((r, i) => {
+        if (r.status === 'rejected') failedModules.push(MODULE_REGISTRY[i].label);
+      });
 
       setSyncProgressState('sync', 100, 'Complete', `Synced ${totalRecordsSynced} records across all modules`, totalModules, totalModules);
       setLastSyncInfo({
@@ -600,14 +735,21 @@ export default function FirestoreSyncTab() {
           ? `Sync complete with warnings — ${failedModules.length} module(s) failed: ${failedModules.join(', ')}.`
           : `Sync complete! All ${totalModules} modules pushed to Firestore.`
       );
-      showSuccess(`Successfully synchronized all ${totalModules} modules to Firestore!`);
+      setToastsSuppressed(false);
+      if (failedModules.length > 0) {
+        showError(`Sync finished with warnings — ${failedModules.length} module(s) failed: ${failedModules.join(', ')}.`);
+      } else {
+        showSuccess(`Successfully synchronized all ${totalModules} modules to Firestore!`);
+      }
       cloudClearedRef.current = false;
       await refreshAllCloudCounters();
     } catch (err: any) {
       console.error('Firestore sync error:', err);
       setAllModulesStatusMessage('Sync failed. Please check internet connectivity or Firestore rules.');
+      setToastsSuppressed(false);
       showError('Firestore universal batch sync failed');
     } finally {
+      setToastsSuppressed(false);
       setIsSyncingAllModules(false);
       setSyncProgressState('sync', 0, '', '', 0, 0);
     }
@@ -878,8 +1020,11 @@ export default function FirestoreSyncTab() {
   const handleSyncMarksToCloud = async (): Promise<number> => {
     setIsSyncingMarks(true);
     try {
-      let count = 0;
-      const batch = writeBatch(db);
+      // Collect every marks document first, then commit in chunked
+      // WriteBatches (<= SYNC_BATCH_SIZE ops). The previous single
+      // unbounded batch exceeded Firestore's 500-op limit on large
+      // schools and stalled the Universal Sync run.
+      const pending: Array<{ docId: string; payload: Record<string, any> }> = [];
 
       // 1. Gather all assessment score matrices from localStorage keys
       const storedScores = localStorage.getItem("munyaka_assessment_scores");
@@ -887,13 +1032,14 @@ export default function FirestoreSyncTab() {
         const parsedMaster = JSON.parse(storedScores);
         if (parsedMaster && typeof parsedMaster === "object") {
           for (const [key, matrix] of Object.entries(parsedMaster)) {
-            const docRef = doc(db, "schools", "munyaka-primary-js", "marks", key);
-            batch.set(docRef, sanitizeDocument({
-              id: key,
-              marksMatrix: matrix,
-              updatedAt: new Date().toISOString()
-            }), { merge: true });
-            count++;
+            pending.push({
+              docId: key,
+              payload: sanitizeDocument({
+                id: key,
+                marksMatrix: matrix,
+                updatedAt: new Date().toISOString()
+              }),
+            });
           }
         }
       }
@@ -907,13 +1053,14 @@ export default function FirestoreSyncTab() {
             try {
               const parsed = JSON.parse(rawVal);
               if (parsed && typeof parsed === "object" && Object.keys(parsed).length > 0) {
-                const docRef = doc(db, "schools", "munyaka-primary-js", "marks", keyName);
-                batch.set(docRef, sanitizeDocument({
-                  id: keyName,
-                  marksMatrix: parsed,
-                  updatedAt: new Date().toISOString()
-                }), { merge: true });
-                count++;
+                pending.push({
+                  docId: keyName,
+                  payload: sanitizeDocument({
+                    id: keyName,
+                    marksMatrix: parsed,
+                    updatedAt: new Date().toISOString()
+                  }),
+                });
               }
             } catch {}
           }
@@ -939,22 +1086,25 @@ export default function FirestoreSyncTab() {
                 const adm = String(m.admissionNumber || m.admission_number || m.learnerId || `adm_${idx}`).trim();
                 const subj = String(m.learningArea || m.learning_area || m.subject || 'General').trim();
                 const docId = `${adm}_${subj}`.toLowerCase().replace(/[^a-z0-9_]/g, '_');
-                const docRef = doc(db, "schools", "munyaka-primary-js", "marks", docId);
-                batch.set(docRef, sanitizeDocument({
-                  ...m,
-                  id: docId,
-                  updatedAt: new Date().toISOString()
-                }), { merge: true });
-                count++;
+                pending.push({
+                  docId,
+                  payload: sanitizeDocument({
+                    ...m,
+                    id: docId,
+                    updatedAt: new Date().toISOString()
+                  }),
+                });
               });
             }
           } catch {}
         }
       }
 
-      if (count > 0) {
-        await batch.commit();
-      }
+      const count = pending.length;
+      await commitInBatches(count, SYNC_BATCH_SIZE, (batch, i) => {
+        const { docId, payload } = pending[i];
+        batch.set(doc(db, "schools", "munyaka-primary-js", "marks", docId), payload, { merge: true });
+      });
 
       await fetchCloudMarks();
       setIsSyncingMarks(false);
@@ -1090,13 +1240,10 @@ export default function FirestoreSyncTab() {
         return;
       }
 
-      for (let i = 0; i < recordsToSync.length; i += CLEAR_BATCH_SIZE) {
-        const batch = writeBatch(db);
-        recordsToSync.slice(i, i + CLEAR_BATCH_SIZE).forEach((record) => {
-          batch.set(doc(db, 'learner_promotions', record.id), sanitizeDocument(record), { merge: true });
-        });
-        await batch.commit();
-      }
+      await commitInBatches(recordsToSync.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const record = recordsToSync[i];
+        batch.set(doc(db, 'learner_promotions', record.id), sanitizeDocument(record), { merge: true });
+      });
 
       setLastSynced(new Date());
       showSuccess(`Successfully synchronized ${recordsToSync.length} Promote Learners records to 'learner_promotions' Firestore collection!`);
@@ -1190,13 +1337,10 @@ export default function FirestoreSyncTab() {
         return;
       }
 
-      for (let i = 0; i < recordsToSync.length; i += CLEAR_BATCH_SIZE) {
-        const batch = writeBatch(db);
-        recordsToSync.slice(i, i + CLEAR_BATCH_SIZE).forEach((record) => {
-          batch.set(doc(db, 'settings', record.id), sanitizeDocument(record), { merge: true });
-        });
-        await batch.commit();
-      }
+      await commitInBatches(recordsToSync.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const record = recordsToSync[i];
+        batch.set(doc(db, 'settings', record.id), sanitizeDocument(record), { merge: true });
+      });
 
       setLastSynced(new Date());
       showSuccess(`Successfully synchronized ${recordsToSync.length} Settings records to 'settings' Firestore collection!`);
@@ -1269,15 +1413,19 @@ export default function FirestoreSyncTab() {
         return;
       }
 
-      for (let i = 0; i < recordsToSync.length; i += CLEAR_BATCH_SIZE) {
-        const batch = writeBatch(db);
-        recordsToSync.slice(i, i + CLEAR_BATCH_SIZE).forEach((record) => {
+      // Each record mirrors to TRANSFERRED_ARCHIVE_COLLECTIONS (2 ops), so
+      // halve the chunk size to keep total ops/commit <= SYNC_BATCH_SIZE.
+      await commitInBatches(
+        recordsToSync.length,
+        Math.floor(SYNC_BATCH_SIZE / Math.max(1, TRANSFERRED_ARCHIVE_COLLECTIONS.length)),
+        (batch, i) => {
+          const record = recordsToSync[i];
+          const payload = sanitizeDocument(record);
           TRANSFERRED_ARCHIVE_COLLECTIONS.forEach((collectionName) => {
-            batch.set(doc(db, collectionName, record.id), sanitizeDocument(record), { merge: true });
+            batch.set(doc(db, collectionName, record.id), payload, { merge: true });
           });
-        });
-        await batch.commit();
-      }
+        },
+      );
 
       setLastSynced(new Date());
       showSuccess(`Successfully synchronized ${recordsToSync.length} Transferred Archive records to 'transferred_learners' Firestore collection!`);
@@ -1334,27 +1482,22 @@ export default function FirestoreSyncTab() {
     try {
       const raw = localStorage.getItem('munyaka_games_v1');
       const items = raw ? JSON.parse(raw) : [];
-      const batch = writeBatch(db);
-      
+
       const gamesArray = Array.isArray(items) ? items : [];
-      gamesArray.forEach((game: any) => {
+      await commitInBatches(gamesArray.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const game = gamesArray[i];
         const docId = String(game.id || game.gameId || `game_${Date.now()}`);
-        const docRef = doc(db, "games_hub", docId);
-        batch.set(docRef, sanitizeDocument({ ...game, lastSyncedAt: new Date().toISOString() }), { merge: true });
+        batch.set(doc(db, "games_hub", docId), sanitizeDocument({ ...game, lastSyncedAt: new Date().toISOString() }), { merge: true });
       });
-      
-      await batch.commit();
 
       const snapshot = await getDocs(collection(db, "games_hub")).catch(() => ({ size: 0, docs: [] }));
       setCloudGamesCount(snapshot?.size || gamesArray.length);
       setCloudGamesList((snapshot?.docs || []).map((d: any) => ({ id: d.id, ...(d.data() || {}) })));
 
-      alert(`Successfully synced ${gamesArray.length} Games Hub items to Firestore!`);
       showSuccess(`Successfully synced ${gamesArray.length} Games Hub items to Firestore!`);
       return gamesArray.length;
     } catch (err: any) {
       console.error("Games Hub sync error:", err);
-      alert(`Sync failed: ${err.message || 'Unknown error'}`);
       showError(err.message || 'Unknown error');
     } finally {
       setIsSyncingGames(false);
@@ -1945,25 +2088,26 @@ export default function FirestoreSyncTab() {
     setIsSyncingAll(true);
     const totalModules = MODULE_REGISTRY.length;
     const failedModules: string[] = [];
+    setToastsSuppressed(true);
     try {
-      for (let i = 0; i < MODULE_REGISTRY.length; i++) {
-        const mod = MODULE_REGISTRY[i];
-        setSyncProgressText(`Syncing ${i + 1} of ${totalModules}: ${mod.label}...`);
-        try {
-          if (mod.sync) {
-            await mod.sync();
-          } else {
-            await syncGenericModuleToCloud(mod);
-          }
-        } catch (err) {
-          console.error(`${mod.label} sync error in master sequence:`, err);
-          failedModules.push(mod.label);
+      const tasks = MODULE_REGISTRY.map((mod) => async (): Promise<number> => {
+        const run = mod.sync ? mod.sync() : syncGenericModuleToCloud(mod);
+        return (await withModuleTimeout(run, mod.label)) || 0;
+      });
+      const results = await runModulesConcurrently<number>(tasks, (completed) => {
+        setSyncProgressText(`Syncing... ${completed} of ${totalModules} modules done`);
+      });
+      results.forEach((r, i) => {
+        if (r.status === 'rejected') {
+          console.error(`${MODULE_REGISTRY[i].label} sync error in master sequence:`, r.reason);
+          failedModules.push(MODULE_REGISTRY[i].label);
         }
-      }
+      });
 
       // Auto-refresh all counters
       await refreshAllCloudCounters();
 
+      setToastsSuppressed(false);
       if (failedModules.length > 0) {
         showError(`Sync finished with warnings — ${failedModules.length} module(s) failed: ${failedModules.join(', ')}.`);
       } else {
@@ -1971,8 +2115,10 @@ export default function FirestoreSyncTab() {
       }
     } catch (error) {
       console.error("Master sync error:", error);
+      setToastsSuppressed(false);
       showError("Sync failed for one or more modules. Check browser console.");
     } finally {
+      setToastsSuppressed(false);
       setIsSyncingAll(false);
       setSyncProgressText("");
     }
@@ -2067,10 +2213,10 @@ export default function FirestoreSyncTab() {
         });
       }
 
-      const batch = writeBatch(db);
       let countSynced = 0;
 
-      for (const comm of communicationRecords) {
+      await commitInBatches(communicationRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const comm = communicationRecords[i];
         const timeStr = String(comm?.timestamp || Date.now());
         const chanStr = String(comm?.channel || comm?.category || 'noticeboard').toLowerCase();
 
@@ -2079,8 +2225,7 @@ export default function FirestoreSyncTab() {
         const cleanChan = chanStr.replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
         const docId = `comm_${cleanTime}_${cleanChan}`;
 
-        const docRef = doc(db, 'communications', docId);
-        batch.set(docRef, sanitizeDocument({
+        batch.set(doc(db, 'communications', docId), sanitizeDocument({
           id: comm?.id || docId,
           title: comm?.title || '',
           category: comm?.category || '',
@@ -2095,9 +2240,7 @@ export default function FirestoreSyncTab() {
         }), { merge: true });
 
         countSynced++;
-      }
-
-      await batch.commit();
+      });
       setCloudCommunicationCount(countSynced);
       setLastSynced(new Date());
 
@@ -2214,10 +2357,10 @@ export default function FirestoreSyncTab() {
         });
       }
 
-      const batch = writeBatch(db);
       let countSynced = 0;
 
-      for (const et of examTypeRecords) {
+      await commitInBatches(examTypeRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const et = examTypeRecords[i];
         const codeStr = String(et?.code || et?.name || 'exam').toLowerCase();
         const termStr = String(et?.term || 'term1').toLowerCase();
         const yearNum = String(et?.year || '2025');
@@ -2228,8 +2371,7 @@ export default function FirestoreSyncTab() {
         const cleanYear = yearNum.replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
         const docId = `exam_type_${cleanCode}_${cleanTerm}_${cleanYear}`;
 
-        const docRef = doc(db, 'exam_types', docId);
-        batch.set(docRef, sanitizeDocument({
+        batch.set(doc(db, 'exam_types', docId), sanitizeDocument({
           id: et?.id || docId,
           name: et?.name,
           code: et?.code,
@@ -2243,9 +2385,7 @@ export default function FirestoreSyncTab() {
         }), { merge: true });
 
         countSynced++;
-      }
-
-      await batch.commit();
+      });
       setCloudExamTypesCount(countSynced);
       setLastSynced(new Date());
 
@@ -2356,20 +2496,19 @@ export default function FirestoreSyncTab() {
         });
       }
 
-      const batch = writeBatch(db);
       let countSynced = 0;
 
-      for (const area of learningAreaRecords) {
+      await commitInBatches(learningAreaRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const area = learningAreaRecords[i];
         const gradeStr = String(area?.targetGradeLevel || area?.sectionName || 'grade').toLowerCase();
         const codeStr = String(area?.codeOrAbbreviation || area?.subjectName || 'subject').toLowerCase();
-        
+
         // Clean composite pattern: learning_area_{grade_level_or_id}_{subject_code_or_name} (converted to lowercase with spaces replaced by underscores)
         const cleanGrade = gradeStr.replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
         const cleanCode = codeStr.replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
         const docId = `learning_area_${cleanGrade}_${cleanCode}`;
 
-        const docRef = doc(db, 'learning_areas', docId);
-        batch.set(docRef, sanitizeDocument({
+        batch.set(doc(db, 'learning_areas', docId), sanitizeDocument({
           id: area?.id || docId,
           subjectName: area?.subjectName || area?.name || '',
           codeOrAbbreviation: area?.codeOrAbbreviation || area?.code || '',
@@ -2385,9 +2524,7 @@ export default function FirestoreSyncTab() {
         }), { merge: true });
 
         countSynced++;
-      }
-
-      await batch.commit();
+      });
       setCloudLearningAreasCount(countSynced);
       setLastSynced(new Date());
 
@@ -2533,13 +2670,10 @@ export default function FirestoreSyncTab() {
               });
             }
 
-      const batch = writeBatch(db);
-      recordsToSync.forEach((record) => {
-        const docRef = doc(db, 'fees', record.id);
-        batch.set(docRef, sanitizeDocument(record), { merge: true });
+      await commitInBatches(recordsToSync.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const record = recordsToSync[i];
+        batch.set(doc(db, 'fees', record.id), sanitizeDocument(record), { merge: true });
       });
-
-      await batch.commit();
 
       setLastSynced(new Date());
       showSuccess(`Successfully synchronized ${recordsToSync.length} Fees & Finance records to 'fees' Firestore collection!`);
@@ -2552,7 +2686,6 @@ export default function FirestoreSyncTab() {
       console.error('Fees sync error:', err);
       const msg = err.message || 'Unknown error';
       setErrorMessage(msg);
-      alert(`Fees sync failed: ${msg}`);
       showError(msg);
     } finally {
       setIsSyncingFees(false);
@@ -2625,20 +2758,18 @@ export default function FirestoreSyncTab() {
         ...studentAllocations.map((item: any) => ({ ...item, recordType: 'allocation' }))
       ];
 
-      const batch = writeBatch(db);
       let countSynced = 0;
 
-      for (const item of allRecords) {
-        const serialOrId = item?.id || item?.serialNumber || item?.code || item?.item_id || `item_${countSynced + 1}`;
+      await commitInBatches(allRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const item = allRecords[i];
+        const serialOrId = item?.id || item?.serialNumber || item?.code || item?.item_id || `item_${i + 1}`;
         const categoryRaw = item?.category || item?.recordType || 'General';
-        
+
         // Clean composite format: ict_{device_serial_or_item_id}_{category} (converted to lowercase with spaces replaced by underscores)
         const compositeIdSlug = String(serialOrId).toLowerCase().replace(/[^a-z0-9]/g, '_');
         const categorySlug = String(categoryRaw).toLowerCase().replace(/[^a-z0-9]/g, '_');
         const docId = `ict_${compositeIdSlug}_${categorySlug}`;
 
-        const ref = doc(db, 'ict_lab_records', docId);
-        
         // Proper null checks and optional chaining (`?.`) to prevent runtime errors during mapping
         const mappedData = {
           deviceId: item?.id ?? item?.serialNumber ?? item?.code ?? '',
@@ -2654,11 +2785,9 @@ export default function FirestoreSyncTab() {
           rawPayload: item
         };
 
-        batch.set(ref, sanitizeDocument(mappedData), { merge: true });
+        batch.set(doc(db, 'ict_lab_records', docId), sanitizeDocument(mappedData), { merge: true });
         countSynced++;
-      }
-
-      await batch.commit();
+      });
       setLastSynced(new Date());
       showSuccess(`Successfully synchronized ${countSynced} ICT Lab records to 'ict_lab_records' Firestore collection!`);
       return countSynced;
@@ -2737,19 +2866,17 @@ export default function FirestoreSyncTab() {
         ...equipment.map((item: any) => ({ ...item, recordType: 'equipment' }))
       ];
 
-      const batch = writeBatch(db);
       let countSynced = 0;
 
-      for (const item of allStoreRecords) {
-        const itemIdOrSku = item?.id || item?.sku || item?.code || item?.item_id || `item_${countSynced + 1}`;
+      await commitInBatches(allStoreRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const item = allStoreRecords[i];
+        const itemIdOrSku = item?.id || item?.sku || item?.code || item?.item_id || `item_${i + 1}`;
         const categoryRaw = item?.category || item?.recordType || 'General';
 
         // Format document IDs using clean composite pattern: store_{item_id_or_sku}_{category} (converted to lowercase with spaces replaced by underscores)
         const idSlug = String(itemIdOrSku).toLowerCase().replace(/[^a-z0-9]/g, '_');
         const catSlug = String(categoryRaw).toLowerCase().replace(/[^a-z0-9]/g, '_');
         const docId = `store_${idSlug}_${catSlug}`;
-
-        const ref = doc(db, 'store_records', docId);
 
         // Use safe null checks and optional chaining (`?.`) to avoid runtime errors during mapping
         const mappedData = {
@@ -2765,11 +2892,9 @@ export default function FirestoreSyncTab() {
           rawPayload: item
         };
 
-        batch.set(ref, sanitizeDocument(mappedData), { merge: true });
+        batch.set(doc(db, 'store_records', docId), sanitizeDocument(mappedData), { merge: true });
         countSynced++;
-      }
-
-      await batch.commit();
+      });
       setLastSynced(new Date());
       showSuccess(`Successfully synchronized ${countSynced} Store & Inventory records to 'store_records' Firestore collection!`);
       return countSynced;
@@ -2813,16 +2938,15 @@ export default function FirestoreSyncTab() {
       
             // Use canonical deduplication utility to prefer flat records over legacy rawPayload-wrapped docs
             const deduplicated = deduplicateStaffRecords(staffMembers);
-      
-            const batch = writeBatch(db);
+
             let countSynced = 0;
-      
-            for (const st of deduplicated) {
+
+            await commitInBatches(deduplicated.length, SYNC_BATCH_SIZE, (batch, i) => {
+              const st = deduplicated[i];
               // Use canonical ID generation for Firestore document IDs
               const canonicalId = getCanonicalStaffId(st);
               const cleanIdSlug = String(canonicalId).toLowerCase().replace(/[^a-z0-9]/g, '_');
               const docId = `staff_${cleanIdSlug}`;
-              const ref = doc(db, 'staff', docId);
       
               // Use flat schema - all core fields at root level, NO rawPayload wrapping
               const flat = toFlatStaffSchema(st);
@@ -2851,11 +2975,10 @@ export default function FirestoreSyncTab() {
                 syncedAt: flat.updatedAt ?? new Date().toISOString(),
               };
       
-              batch.set(ref, sanitizeDocument(mappedData), { merge: true });
+              batch.set(doc(db, 'staff', docId), sanitizeDocument(mappedData), { merge: true });
               countSynced++;
-            }
-      
-            await batch.commit();
+            });
+
             setLastSynced(new Date());
             showSuccess(`Successfully synchronized ${countSynced} staff members to 'staff' Firestore collection!`);
             return countSynced;
@@ -2900,11 +3023,11 @@ export default function FirestoreSyncTab() {
         ];
       }
 
-      const batch = writeBatch(db);
       let countSynced = 0;
 
-      for (const rep of reportRecords) {
-        const admNo = String(rep?.studentAdmission ?? rep?.admissionNumber ?? rep?.admission_number ?? rep?.admNo ?? `adm_${countSynced + 1}`).trim();
+      await commitInBatches(reportRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const rep = reportRecords[i];
+        const admNo = String(rep?.studentAdmission ?? rep?.admissionNumber ?? rep?.admission_number ?? rep?.admNo ?? `adm_${i + 1}`).trim();
         const term = String(rep?.term ?? rep?.termName ?? 'Term 1').trim();
         const year = String(rep?.year ?? rep?.academicYear ?? '2025').trim();
 
@@ -2913,8 +3036,6 @@ export default function FirestoreSyncTab() {
         const termSlug = term.toLowerCase().replace(/[^a-z0-9]/g, '_');
         const yearSlug = year.toLowerCase().replace(/[^a-z0-9]/g, '_');
         const docId = `report_${admSlug}_${termSlug}_${yearSlug}`;
-
-        const ref = doc(db, 'report_cards', docId);
 
         // Safe null checks and optional chaining (`?.`) to avoid runtime errors during mapping
         const mappedData = {
@@ -2932,11 +3053,9 @@ export default function FirestoreSyncTab() {
           rawPayload: rep
         };
 
-        batch.set(ref, sanitizeDocument(mappedData), { merge: true });
+        batch.set(doc(db, 'report_cards', docId), sanitizeDocument(mappedData), { merge: true });
         countSynced++;
-      }
-
-      await batch.commit();
+      });
       setLastSynced(new Date());
       showSuccess(`Successfully synchronized ${countSynced} Report Cards to 'report_cards' Firestore collection!`);
       return countSynced;
@@ -2990,21 +3109,17 @@ export default function FirestoreSyncTab() {
 
       let countSynced = 0;
       const failedExams: string[] = [];
-      let batch = writeBatch(db);
-      let batchOps = 0;
 
-      const flushBatch = async () => {
-        if (batchOps === 0) return;
-        await batch.commit();
-        batch = writeBatch(db);
-        batchOps = 0;
-      };
+      // Prepare every exam payload first (per-record try/catch so one bad
+      // record never aborts the module), then commit in chunked
+      // WriteBatches of <= SYNC_BATCH_SIZE ops via commitInBatches below.
+      const prepared: Array<{ docId: string; payload: Record<string, any> }> = [];
 
       for (const exam of rawExams) {
         try {
           const subject = String(exam?.subject || exam?.learningArea || exam?.learning_area || 'general').trim().toLowerCase().replace(/\s+/g, '_');
           const gradeId = String(exam?.gradeId || exam?.grade || 'grade_1').trim().toLowerCase().replace(/\s+/g, '_');
-          const rawTitleId = String(exam?.id || exam?.examId || exam?.title || exam?.examTitle || `exam_${countSynced + 1}`).trim().toLowerCase().replace(/\s+/g, '_');
+          const rawTitleId = String(exam?.id || exam?.examId || exam?.title || exam?.examTitle || `exam_${prepared.length + 1}`).trim().toLowerCase().replace(/\s+/g, '_');
 
           const compositeDocId = `exam_${subject}_${gradeId}_${rawTitleId}`;
 
@@ -3030,14 +3145,7 @@ export default function FirestoreSyncTab() {
             synced_at: new Date().toISOString()
           });
 
-          const docRef = doc(db, 'exam_creator_records', compositeDocId);
-          batch.set(docRef, payload, { merge: true });
-          batchOps++;
-          countSynced++;
-
-          if (batchOps >= CLEAR_BATCH_SIZE) {
-            await flushBatch();
-          }
+          prepared.push({ docId: compositeDocId, payload });
         } catch (recordErr: any) {
           // One bad record must never abort the whole Exam Creator sync.
           const label = String(exam?.title || exam?.examTitle || exam?.id || 'unknown exam');
@@ -3046,7 +3154,11 @@ export default function FirestoreSyncTab() {
         }
       }
 
-      await flushBatch();
+      await commitInBatches(prepared.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { docId, payload } = prepared[i];
+        batch.set(doc(db, 'exam_creator_records', docId), payload, { merge: true });
+        countSynced++;
+      });
       setLastSynced(new Date());
       if (failedExams.length > 0) {
         showError(`Exam Creator: synced ${countSynced} record(s); ${failedExams.length} skipped (${failedExams.join(', ')}).`);
@@ -3060,7 +3172,6 @@ export default function FirestoreSyncTab() {
       console.error('Exam Creator sync error:', err);
       const msg = err.message || 'Unknown Firestore error';
       setErrorMessage(msg);
-      alert(`Exam Creator sync failed: ${msg}`);
       showError(msg);
     } finally {
       setIsSyncingExams(false);
@@ -3395,19 +3506,17 @@ export default function FirestoreSyncTab() {
         };
       });
 
-      const batch = writeBatch(db);
-      marksPayload.forEach((mark) => {
+      // Each mark mirrors to two collections (2 ops), so halve the chunk
+      // size to keep total ops/commit <= SYNC_BATCH_SIZE.
+      await commitInBatches(marksPayload.length, Math.floor(SYNC_BATCH_SIZE / 2), (batch, i) => {
+        const mark = marksPayload[i];
         const docId = `${mark.admission_number}_${mark.learning_area}_${mark.term}_${mark.academic_year}`.toLowerCase().replace(/[^a-z0-9_]/g, '_');
         const sanitizedMark = sanitizeDocument(mark);
-        const docRef = doc(db, 'assessment_marks', docId);
-        batch.set(docRef, sanitizedMark, { merge: true });
-        
-        // Also save to schools/munyaka-primary-js/marks
-        const schoolDocRef = doc(db, 'schools', 'munyaka-primary-js', 'marks', docId);
-        batch.set(schoolDocRef, sanitizedMark, { merge: true });
-      });
+        batch.set(doc(db, 'assessment_marks', docId), sanitizedMark, { merge: true });
 
-      await batch.commit();
+        // Also save to schools/munyaka-primary-js/marks
+        batch.set(doc(db, 'schools', 'munyaka-primary-js', 'marks', docId), sanitizedMark, { merge: true });
+      });
 
       setLastSynced(new Date());
       showSuccess(`Successfully synchronized ${marksPayload.length} assessment records to Firestore!`);
@@ -3472,16 +3581,13 @@ export default function FirestoreSyncTab() {
       localStorage.setItem('munyaka_grades', JSON.stringify(gradesList));
       localStorage.setItem('grades', JSON.stringify(gradesList));
 
-      const batch = writeBatch(db);
-      gradesList.forEach((g) => {
-        const docRef = doc(db, 'grades', g.id);
-        batch.set(docRef, sanitizeDocument({
+      await commitInBatches(gradesList.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const g = gradesList[i];
+        batch.set(doc(db, 'grades', g.id), sanitizeDocument({
           ...g,
           updated_at: new Date().toISOString()
         }), { merge: true });
       });
-
-      await batch.commit();
 
       const gradesSnap = await getDocs(collection(db, 'grades'));
       const countToReport = gradesSnap.size || gradesList.length;
@@ -3494,7 +3600,6 @@ export default function FirestoreSyncTab() {
       console.error('Grades sync error:', err);
       const msg = err.message || 'Unknown error';
       setErrorMessage(msg);
-      alert(`Grades sync failed: ${msg}`);
       showError(msg);
     } finally {
       setIsSyncingGrades(false);
@@ -3551,13 +3656,12 @@ export default function FirestoreSyncTab() {
       // Fetch existing streams in Firestore so we can purge stale/mock directional streams if needed, or overwrite in a batch.
       const streamsCollectionRef = collection(db, 'streams');
       const existingStreamsSnap = await getDocs(streamsCollectionRef);
-      
-      const batch = writeBatch(db);
 
       // Optionally delete old docs if they are not in our 37 actual streams
       const validDocIds = new Set<string>();
 
-      generatedStreams.forEach((stream: any) => {
+      await commitInBatches(generatedStreams.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const stream = generatedStreams[i];
         const gradeVal = String(stream.grade || 'Grade 1').trim();
         const streamNameVal = String(stream.name || stream.stream_name || 'Blue').trim();
         const normalizedGradeId = gradeVal.toLowerCase().replace(/\s+/g, '_');
@@ -3576,8 +3680,7 @@ export default function FirestoreSyncTab() {
           updated_at: new Date().toISOString()
         };
 
-        const docRef = doc(db, 'streams', streamDocId);
-        batch.set(docRef, sanitizeDocument(payload), { merge: false }); // Overwrite completely to purge old mock properties
+        batch.set(doc(db, 'streams', streamDocId), sanitizeDocument(payload), { merge: false }); // Overwrite completely to purge old mock properties
       });
 
       // Purge any extraneous legacy docs in cloud streams that aren't part of our pure configuration
@@ -3587,8 +3690,6 @@ export default function FirestoreSyncTab() {
           // batch.delete(docSnap.ref);
         }
       });
-
-      await batch.commit();
 
       const streamsSnap = await getDocs(collection(db, 'streams'));
       const countToReport = streamsSnap.size || validDocIds.size;
@@ -3602,7 +3703,6 @@ export default function FirestoreSyncTab() {
       console.error('Streams sync error:', err);
       const msg = err.message || 'Unknown error';
       setErrorMessage(msg);
-      alert(`Sync failed: ${msg}`);
       showError(msg);
     } finally {
       setIsSyncingStreams(false);
@@ -3653,7 +3753,7 @@ export default function FirestoreSyncTab() {
       });
 
       if (localAttendance.length === 0) {
-        alert('No local attendance records found to sync.');
+        showError('No local attendance records found to sync.');
         return 0;
       }
 
@@ -3673,13 +3773,10 @@ export default function FirestoreSyncTab() {
         };
       });
 
-      const batch = writeBatch(db);
-      attendancePayload.forEach((record) => {
-        const docRef = doc(db, 'attendance_records', record.id);
-        batch.set(docRef, sanitizeDocument(record), { merge: true });
+      await commitInBatches(attendancePayload.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const record = attendancePayload[i];
+        batch.set(doc(db, 'attendance_records', record.id), sanitizeDocument(record), { merge: true });
       });
-
-      await batch.commit();
       showSuccess(`Successfully synced ${attendancePayload.length} attendance records to Firestore!`);
       return attendancePayload.length;
 
@@ -3689,7 +3786,6 @@ export default function FirestoreSyncTab() {
       console.error('Attendance sync error:', err);
       const msg = err.message || 'Unknown error';
       setErrorMessage(msg);
-      alert(`Attendance sync failed: ${msg}`);
       showError(msg);
     } finally {
       setIsSyncingAttendance(false);
@@ -3747,7 +3843,7 @@ export default function FirestoreSyncTab() {
 
       // 6. Notify UI
       window.dispatchEvent(new Event('learners_updated'));
-      alert(
+      showSuccess(
         `Cleaned local storage! Now showing ${trueLearners.length} verified learners.` +
           (pulledSettingsCount > 0
             ? ` Pulled ${pulledSettingsCount} settings record(s) — Cover Page updated.`
@@ -3762,7 +3858,7 @@ export default function FirestoreSyncTab() {
       setCloudLearnersList(trueLearners);
     } catch (err) {
       console.error("Error fetching learners cloud count:", err);
-      alert("Failed to pull clean cloud data. Check console.");
+      showError("Failed to pull clean cloud data. Check console.");
     }
   };
 
@@ -3780,7 +3876,7 @@ export default function FirestoreSyncTab() {
       const localRecords = gatherAllLocalLearners();
 
       if (localRecords.length === 0) {
-        alert('No local learners found to sync.');
+        showError('No local learners found to sync.');
         setIsSyncing(false);
         return;
       }
@@ -3820,14 +3916,13 @@ export default function FirestoreSyncTab() {
         };
       }).filter(Boolean);
 
-      // Push all normalized local records to Firestore with unique document IDs
-      const batch = writeBatch(db);
-      normalizedRecords.forEach((record: any) => {
-        const docRef = doc(db, "learners", record.id);
-        batch.set(docRef, sanitizeDocument(record), { merge: true });
+      // Push all normalized local records to Firestore in chunked
+      // WriteBatches (<= SYNC_BATCH_SIZE ops/commit) — never one unbounded
+      // batch, which exceeds Firestore's 500-op limit on large schools.
+      await commitInBatches(normalizedRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const record = normalizedRecords[i];
+        batch.set(doc(db, "learners", record.id), sanitizeDocument(record), { merge: true });
       });
-
-      await batch.commit();
 
       // Save standardized list back to local storage so all keys stay consistent
       localStorage.setItem('munyaka_learners_v2', JSON.stringify(normalizedRecords));
@@ -3844,11 +3939,9 @@ export default function FirestoreSyncTab() {
 
       // Notify UI counters
       window.dispatchEvent(new Event('learners_updated'));
-      alert(`Successfully pushed local changes and harmonized ${freshCloudRecords.length} records!`);
       showSuccess(`Successfully pushed local changes and harmonized ${freshCloudRecords.length} records!`);
     } catch (error: any) {
       console.error("Local-to-cloud sync failed:", error);
-      alert(`Sync failed: ${error.message || error}`);
       showError(error.message || 'Sync failed');
     } finally {
       setIsSyncing(false);
@@ -3869,7 +3962,7 @@ export default function FirestoreSyncTab() {
       const localLearnersList = gatherAllLocalLearners();
 
       if (localLearnersList.length === 0) {
-        alert('No local learners found to sync.');
+        showError('No local learners found to sync.');
         setIsSyncing(false);
         return;
       }
@@ -3915,14 +4008,14 @@ export default function FirestoreSyncTab() {
       localStorage.setItem('munyaka_learners_v2', JSON.stringify(normalizedLearners));
       localStorage.setItem('munyaka_learners_directory', JSON.stringify(normalizedLearners));
 
-      // Push all normalized local records to Firestore with unique document IDs
-      const batch = writeBatch(db);
-      normalizedLearners.forEach((learner: any) => {
-        const docRef = doc(db, "learners", learner.id);
-        batch.set(docRef, sanitizeDocument(learner), { merge: true });
+      // Push all normalized local records to Firestore in chunked
+      // WriteBatches (<= SYNC_BATCH_SIZE ops/commit). The previous single
+      // unbounded batch exceeded Firestore's 500-op limit on large
+      // schools and stalled the Universal Sync run at "Module 0 of 27".
+      await commitInBatches(normalizedLearners.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const learner = normalizedLearners[i];
+        batch.set(doc(db, "learners", learner.id), sanitizeDocument(learner), { merge: true });
       });
-
-      await batch.commit();
 
       setLastSynced(new Date());
 
@@ -3932,7 +4025,6 @@ export default function FirestoreSyncTab() {
       setCloudLearnersList(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
       setCloudCount(snapshot.size);
 
-      alert(`Successfully synced ${normalizedLearners.length} learners to Firestore!`);
       showSuccess(`Successfully synced ${normalizedLearners.length} learners to Firestore!`);
       return normalizedLearners.length;
 
@@ -3943,7 +4035,6 @@ export default function FirestoreSyncTab() {
       console.error('Learners exact sync error:', err);
       const msg = err.message || 'Unknown error';
       setErrorMessage(msg);
-      alert(`Sync failed: ${msg}`);
       showError(msg);
     } finally {
       setIsSyncing(false);
@@ -4026,13 +4117,10 @@ export default function FirestoreSyncTab() {
         synced_at: new Date().toISOString()
       });
 
-      const batch = writeBatch(db);
-      recordsToSync.forEach((record) => {
-        const docRef = doc(db, 'library_records', record.id);
-        batch.set(docRef, sanitizeDocument(record), { merge: true });
+      await commitInBatches(recordsToSync.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const record = recordsToSync[i];
+        batch.set(doc(db, 'library_records', record.id), sanitizeDocument(record), { merge: true });
       });
-
-      await batch.commit();
 
       setLastSynced(new Date());
       showSuccess(`Successfully synchronized ${recordsToSync.length} Library & E-Resources records to 'library_records' Firestore collection!`);
@@ -4045,7 +4133,6 @@ export default function FirestoreSyncTab() {
       console.error('Library sync error:', err);
       const msg = err.message || 'Unknown error';
       setErrorMessage(msg);
-      alert(`Library sync failed: ${msg}`);
       showError(msg);
     } finally {
       setIsSyncingLibrary(false);
