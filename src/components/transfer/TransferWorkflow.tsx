@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { resolveLearnerAssessmentNo } from '@/utils/learnerIdentity';
+import { capitalizeSentences, capitalizeWords } from '@/utils/capitalize';
 import {
   Card, CardContent, CardHeader, CardTitle
 } from "@/components/ui/card";
@@ -259,16 +260,16 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
     stream: student?.stream || '',
     dateOfExit: transferData.dateOfExit || new Date().toISOString(),
     dateOfIssue: new Date().toISOString(),
-    destinationSchool: transferData.destinationSchool || '',
+    destinationSchool: capitalizeWords(transferData.destinationSchool),
     certificateNumber,
     feeBalance: student?.feeBalance ?? 0,
     feesStatus: transferData.feesStatus || '',
     feesBalance: transferData.feesBalance || '',
     textbookStatus: transferData.textbookStatus || '',
-    textbookDetails: transferData.textbookDetails || '',
-    propertyNotes: transferData.propertyNotes || '',
-    coCurricularActivities: transferData.coCurricularActivities || '',
-    headteacherRemarks: transferData.headteacherRemarks || '',
+    textbookDetails: capitalizeSentences(transferData.textbookDetails),
+    propertyNotes: capitalizeSentences(transferData.propertyNotes),
+    coCurricularActivities: capitalizeSentences(transferData.coCurricularActivities),
+    headteacherRemarks: capitalizeSentences(transferData.headteacherRemarks),
   });
 
   // ─── Pure jsPDF text-based certificate generator ──────────────────────────
@@ -309,10 +310,13 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
     const assessmentNoValue = resolveLearnerAssessmentNo(student) || assessmentNo || 'Not Assigned';
     const grade = student?.grade || 'N/A';
     const stream = student?.stream || 'N/A';
-    const destinationSchool = transferData.destinationSchool || 'N/A';
+    // Automatic capitalization on save: destination school name gets
+    // word capitalization, remarks get sentence capitalization. IDs
+    // (admission/ULI/assessment numbers) are never touched.
+    const destinationSchool = capitalizeWords(transferData.destinationSchool) || 'N/A';
     const uliNumber = transferData.uliNumber || '—';
-    const coCurricular = transferData.coCurricularActivities || 'N/A';
-    const headteacherRemarks = transferData.headteacherRemarks || 'Cleared from all school departments.';
+    const coCurricular = capitalizeSentences(transferData.coCurricularActivities) || 'N/A';
+    const headteacherRemarks = capitalizeSentences(transferData.headteacherRemarks) || 'Cleared from all school departments.';
     const learnerId = student?.id;
 
     // 1. Build the official certificate HTML from the single shared template
@@ -381,20 +385,20 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
         assessmentNumber: assessmentNoValue !== 'Not Assigned' ? assessmentNoValue : '',
         transferDate,
         transferYear: new Date(transferDate).getFullYear(),
-        destinationSchool: transferData.destinationSchool || '—',
+        destinationSchool: capitalizeWords(transferData.destinationSchool) || '—',
         uliNumber: transferData.uliNumber || '',
-        reason: transferData.reason || '—',
-        reasonNotes: transferData.reason || '',
-        headteacherRemarks: transferData.headteacherRemarks || '—',
-        coCurricularActivities: transferData.coCurricularActivities || '',
+        reason: capitalizeSentences(transferData.reason) || '—',
+        reasonNotes: capitalizeSentences(transferData.reason),
+        headteacherRemarks: capitalizeSentences(transferData.headteacherRemarks) || '—',
+        coCurricularActivities: capitalizeSentences(transferData.coCurricularActivities),
         certificateNumber: certNum,
         feeBalanceAtExit: student.feeBalance ?? 0,
         isFeeCleared: (student.feeBalance ?? 0) <= 0,
         feesStatus: (transferData.feesStatus || 'Fully Cleared') as any,
         feesBalance: transferData.feesBalance || 'KES 0',
         textbookStatus: transferData.textbookStatus || 'Accounted',
-        textbookDetails: transferData.textbookDetails || '',
-        propertyNotes: transferData.propertyNotes || '',
+        textbookDetails: capitalizeSentences(transferData.textbookDetails),
+        propertyNotes: capitalizeSentences(transferData.propertyNotes),
         audit: {
           executedBy: user?.name || user?.email || 'Admin',
           executedAt: new Date().toISOString(),
@@ -604,6 +608,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
                   <Input
                     value={transferData.destinationSchool}
                     onChange={(e) => setTransferData({...transferData, destinationSchool: e.target.value})}
+                    onBlur={(e) => setTransferData({...transferData, destinationSchool: capitalizeWords(e.target.value)})}
                     placeholder="e.g. St. Mary's Academy, Nairobi"
                     className="rounded-xl h-12 bg-slate-50 border-none font-bold"
                     required
@@ -682,6 +687,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
                   <Input
                     value={transferData.textbookDetails}
                     onChange={(e) => setTransferData({...transferData, textbookDetails: e.target.value})}
+                    onBlur={(e) => setTransferData({...transferData, textbookDetails: capitalizeSentences(e.target.value)})}
                     placeholder="e.g. All Grade CBC textbooks returned in good condition"
                     className="rounded-xl h-12 bg-white border border-slate-200 font-bold"
                   />
@@ -694,6 +700,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
                 <Input
                   value={transferData.propertyNotes}
                   onChange={(e) => setTransferData({...transferData, propertyNotes: e.target.value})}
+                  onBlur={(e) => setTransferData({...transferData, propertyNotes: capitalizeSentences(e.target.value)})}
                   placeholder="e.g. Sports kit returned, desk and locker cleared"
                   className="rounded-xl h-12 bg-white border border-slate-200 font-bold"
                 />
@@ -711,6 +718,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
                 <Textarea
                   value={transferData.coCurricularActivities}
                   onChange={(e) => setTransferData({...transferData, coCurricularActivities: e.target.value})}
+                  onBlur={(e) => setTransferData({...transferData, coCurricularActivities: capitalizeSentences(e.target.value)})}
                   placeholder="e.g. Football team captain, Science fair winner..."
                   className="rounded-xl bg-slate-50 border-none min-h-[70px]"
                   rows={2}
@@ -722,6 +730,7 @@ const TransferWorkflow: React.FC<TransferWorkflowProps> = ({
                 <Textarea
                   value={transferData.headteacherRemarks}
                   onChange={(e) => setTransferData({...transferData, headteacherRemarks: e.target.value})}
+                  onBlur={(e) => setTransferData({...transferData, headteacherRemarks: capitalizeSentences(e.target.value)})}
                   placeholder="General conduct and character reference..."
                   className="rounded-xl bg-slate-50 border-none min-h-[70px]"
                   rows={2}

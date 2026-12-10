@@ -16,6 +16,7 @@ import { sortGrades, GRADE_ORDER } from '@/utils/gradeSort';
 import { notifyDataChanged } from '@/utils/storage';
 import { cn } from '@/lib/utils';
 import { normalizeKey, keysEqual } from '@/utils/caseNormalize';
+import { capitalizeWords } from '@/utils/capitalize';
 
 type Grade = GradeInfo;
 type Stream = StreamInfo;
@@ -262,9 +263,14 @@ const GradesStreams = () => {
       return;
     }
 
-    const formattedName = /^grade\s/i.test(trimmedName) || /^(pp\d)/i.test(trimmedName)
-      ? trimmedName
-      : `Grade ${trimmedName}`;
+    // Automatic word capitalization on save ("grade 1 yellow" ->
+    // "Grade 1 Yellow"). Matching stays case-insensitive via
+    // normalizeKey, so re-casing never breaks lookups/dedupe.
+    const formattedName = capitalizeWords(
+      /^grade\s/i.test(trimmedName) || /^(pp\d)/i.test(trimmedName)
+        ? trimmedName
+        : `Grade ${trimmedName}`,
+    );
 
     const newGrade: Grade = {
       id: `g-${Date.now()}`,
@@ -299,11 +305,12 @@ const GradesStreams = () => {
     }
 
     const studentsCount = parseInt(newStreamStudents) || 0;
+    const capitalizedStreamName = capitalizeWords(trimmedStreamName);
     const updatedGrades = grades.map(grade => {
       if (grade.id === selectedGradeId) {
         const newStream: Stream = {
           id: `s-${Date.now()}`,
-          name: trimmedStreamName,
+          name: capitalizedStreamName,
           teacher: String(newStreamTeacher || '').trim() || "Unassigned",
           studentsCount
         };
@@ -318,7 +325,7 @@ const GradesStreams = () => {
     setNewStreamName("");
     setNewStreamTeacher("");
     setNewStreamStudents("");
-    showSuccess(`Successfully added ${trimmedStreamName} stream!`);
+    showSuccess(`Successfully added ${capitalizedStreamName} stream!`);
   };
 
   const handleOpenEditStream = (gradeId: string, stream: Stream) => {
@@ -351,13 +358,14 @@ const GradesStreams = () => {
     }
 
     const studentsCount = parseInt(editStreamStudents) || 0;
+    const capitalizedName = capitalizeWords(trimmedName);
     const updatedGrades = grades.map(grade => {
       if (grade.id === editingGradeId) {
         const updatedStreams = grade.streams.map(stream => {
           if (stream.id === editingStreamId) {
             return {
               ...stream,
-              name: trimmedName,
+              name: capitalizedName,
               teacher: String(editStreamTeacher || '').trim() || "Unassigned",
               studentsCount
             };
@@ -373,7 +381,7 @@ const GradesStreams = () => {
     setIsEditStreamOpen(false);
     setEditingGradeId("");
     setEditingStreamId("");
-    showSuccess(`Successfully updated ${trimmedName} stream!`);
+    showSuccess(`Successfully updated ${capitalizedName} stream!`);
   };
 
   const requestDelete = (type: 'grade' | 'stream', gradeId: string, streamId?: string) => {
@@ -609,6 +617,7 @@ const GradesStreams = () => {
             <Input
               value={newGradeName}
               onChange={(e) => setNewGradeName(e.target.value)}
+              onBlur={(e) => setNewGradeName(capitalizeWords(e.target.value))}
               placeholder="e.g. Grade 9"
               className={cn("rounded-xl h-12", duplicateGradeExists && "border-red-500 focus-visible:ring-red-500")}
             />
@@ -676,6 +685,7 @@ const GradesStreams = () => {
             <Input
               value={newStreamName}
               onChange={(e) => setNewStreamName(e.target.value)}
+              onBlur={(e) => setNewStreamName(capitalizeWords(e.target.value))}
               placeholder="e.g. Blue"
               className={cn("rounded-xl h-12", duplicateStreamExists && "border-red-500 focus-visible:ring-red-500")}
             />
@@ -732,6 +742,7 @@ const GradesStreams = () => {
             <Input
               value={editStreamName}
               onChange={(e) => setEditStreamName(e.target.value)}
+              onBlur={(e) => setEditStreamName(capitalizeWords(e.target.value))}
               placeholder="e.g. Blue"
               className="rounded-xl h-12"
             />

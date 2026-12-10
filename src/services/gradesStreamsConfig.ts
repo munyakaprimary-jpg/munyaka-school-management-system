@@ -28,16 +28,20 @@ const STORAGE_KEYS = [
 ];
 
 import { normalizeKey } from '../utils/caseNormalize';
+import { capitalizeWords } from '../utils/capitalize';
 
 /**
- * Clean a grade/stream display name WITHOUT destroying its casing.
- * Only trims and collapses whitespace — "GRADE 1" stays "GRADE 1",
- * "Yellow" stays "Yellow". Case-insensitive matching is handled
- * separately via normalizeKey() / getGradeMatchKey().
+ * Clean a grade/stream display name for rendering: trims, collapses
+ * whitespace, and applies automatic word capitalization
+ * ("grade 1 yellow" -> "Grade 1 Yellow", "GRADE 1" -> "Grade 1").
+ * Mixed-case names ("McDonald", "PP1") keep their inner casing.
+ * Case-insensitive matching is handled separately via
+ * normalizeKey() / getGradeMatchKey(), so re-casing display labels
+ * never breaks lookups, filtering, or deduplication.
  */
 function cleanDisplayName(name: string): string {
   if (!name) return '';
-  return String(name || '').trim().replace(/\s+/g, ' ');
+  return capitalizeWords(String(name || ''));
 }
 
 function getGradeMatchKey(name: string): string {
@@ -125,7 +129,7 @@ export function readGradesAndStreams(): GradesStreamsConfig {
     // If no configuration found or empty in localStorage, seed with standard default streams & grades so fresh browsers get full streams
     if (gradesByKey.size === 0 || Object.keys(gradeStreamMap).length === 0) {
       const defaultGrades = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8', 'Grade 9'];
-      const defaultStreams = ['BLUE', 'RED', 'GREEN', 'YELLOW'];
+      const defaultStreams = ['BLUE', 'RED', 'GREEN', 'YELLOW'].map((s) => capitalizeWords(s));
       defaultGrades.forEach(g => {
         const k = normalizeKey(g);
         if (!gradesByKey.has(k)) gradesByKey.set(k, g);
@@ -150,7 +154,7 @@ export function readGradesAndStreams(): GradesStreamsConfig {
     };
   } catch {
     const defaultGrades = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8', 'Grade 9'];
-    const defaultStreams = ['BLUE', 'RED', 'GREEN', 'YELLOW'];
+    const defaultStreams = ['BLUE', 'RED', 'GREEN', 'YELLOW'].map((s) => capitalizeWords(s));
     const gradeStreamMap: Record<string, string[]> = {};
     defaultGrades.forEach(g => {
       gradeStreamMap[getGradeMatchKey(g)] = defaultStreams;

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { capitalizeSentences } from '@/utils/capitalize';
 
 /**
  * Shared live school-settings resolver.
@@ -542,7 +543,11 @@ export function resolveLoginQuoteText(source: unknown): string {
         }
       }
       if (candidate !== '' && isValidLoginQuoteText(candidate, source)) {
-        return candidate;
+        // Automatic sentence capitalization for display: first letter of
+        // the quote and after each full stop is uppercased. Validation
+        // above already rejected postal addresses / bare years, and
+        // capitalizeSentences leaves emails/URLs/IDs untouched.
+        return capitalizeSentences(candidate);
       }
     }
   }

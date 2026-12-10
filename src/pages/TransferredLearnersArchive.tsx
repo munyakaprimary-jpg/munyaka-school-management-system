@@ -64,6 +64,7 @@ import {
 } from '@/utils/pdfDownloader';
 import { showSuccess, showError } from '@/utils/toast';
 import { keyIncludes, normalizeKey } from '@/utils/caseNormalize';
+import { capitalizeSentences, capitalizeWords } from '@/utils/capitalize';
 import {
   exportToExcel,
   exportToCSV,
@@ -754,9 +755,9 @@ const TransferredLearnersArchive: React.FC = () => {
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap align-middle">
                       <span className="inline-flex items-center gap-1.5 bg-indigo-50 text-indigo-700 font-bold text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap">
-                        <span>{formatGradeLabel(r.grade)}</span>
+                        <span>{capitalizeWords(formatGradeLabel(r.grade))}</span>
                         <span className="opacity-60">•</span>
-                        <span>{r.stream}</span>
+                        <span>{capitalizeWords(r.stream)}</span>
                       </span>
                     </td>
                     <td className="px-5 py-4 whitespace-nowrap align-middle">
@@ -770,9 +771,9 @@ const TransferredLearnersArchive: React.FC = () => {
                     >
                       <span
                         className="block truncate"
-                        title={r.destinationSchool}
+                        title={capitalizeWords(r.destinationSchool)}
                       >
-                        {r.destinationSchool}
+                        {capitalizeWords(r.destinationSchool)}
                       </span>
                     </td>
                     <td className="px-5 py-4 text-slate-600 font-medium text-xs whitespace-nowrap align-middle">
@@ -1108,11 +1109,11 @@ const ExitProfileModal: React.FC<ExitProfileModalProps> = ({
                 label="Transfer Date"
                 value={new Date(record.transferDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' })}
               />
-              <DetailItem icon={Building2} label="Destination School" value={record.destinationSchool} />
+              <DetailItem icon={Building2} label="Destination School" value={capitalizeWords(record.destinationSchool)} />
               <DetailItem
                 icon={FileText}
                 label="Reason"
-                value={record.reason}
+                value={capitalizeSentences(record.reason)}
               />
             </div>
           </section>
@@ -1123,7 +1124,7 @@ const ExitProfileModal: React.FC<ExitProfileModalProps> = ({
               <ClipboardList size={14} /> Headteacher Remarks / Character Reference
             </h3>
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-700 font-medium whitespace-pre-wrap">
-              {record.headteacherRemarks || 'No remarks recorded.'}
+              {capitalizeSentences(record.headteacherRemarks) || 'No remarks recorded.'}
             </div>
           </section>
 
@@ -1134,7 +1135,7 @@ const ExitProfileModal: React.FC<ExitProfileModalProps> = ({
                 <History size={14} /> Co-curricular Activities
               </h3>
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-sm text-slate-700 font-medium whitespace-pre-wrap">
-                {record.coCurricularActivities}
+                {capitalizeSentences(record.coCurricularActivities)}
               </div>
             </section>
           )}

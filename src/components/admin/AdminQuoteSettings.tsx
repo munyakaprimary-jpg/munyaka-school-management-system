@@ -6,6 +6,7 @@ import {
   readLiveQuoteSettings,
 } from '@/utils/schoolSettings';
 import { pushPublicQuoteToFirestore } from '@/services/publicBrandingSync';
+import { capitalizeSentences } from '@/utils/capitalize';
 
 const COLOR_PRESETS = [
   { id: 'indigo', name: 'Indigo', textClass: 'text-indigo-600 dark:text-indigo-400', bgClass: 'from-indigo-50 to-slate-50 dark:from-slate-800 dark:to-slate-800' },
@@ -73,7 +74,10 @@ export const AdminQuoteSettings = () => {
       e.preventDefault();
       // Canonical quote text — the exact `loginQuote` string written to
       // localStorage, Firestore, and read back by the Login banner.
-      const cleanQuoteText = String(quoteText || '').trim();
+      // Automatic sentence capitalization: first letter of the quote and
+      // after each full stop is uppercased before saving.
+      const cleanQuoteText = capitalizeSentences(quoteText);
+      setQuoteText(cleanQuoteText);
       if (!isValidLoginQuoteText(cleanQuoteText)) {
         // Never persist a postal address or a bare year ("2026") as the
         // login quote — keep the previously saved real quote instead.
@@ -196,6 +200,7 @@ export const AdminQuoteSettings = () => {
           <textarea
             value={quoteText}
             onChange={(e) => setQuoteText(e.target.value)}
+            onBlur={(e) => setQuoteText(capitalizeSentences(e.target.value))}
             rows={3}
             className="w-full px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-white text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"
           />

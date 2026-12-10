@@ -27,6 +27,7 @@ import {
   certText,
   type OfficialCertificateData,
 } from '@/utils/certificateTemplate';
+import { capitalizeSentences, capitalizeWords } from '@/utils/capitalize';
 
 export interface DownloadPdfOptions {
   /** The jsPDF instance containing the rendered certificate. */
@@ -246,7 +247,10 @@ export interface ArchiveCertificateSource {
 
 /**
  * Map a stored archive record onto the shared official certificate data
- * shape. Values are read exactly as stored — nothing is mangled or wiped.
+ * shape. Stored values are never modified — automatic capitalization is
+ * applied at display time only (destination = words, remarks/notes =
+ * sentences), so re-downloaded certificates are always properly cased.
+ * Identifiers (admission/ULI/assessment numbers) pass through untouched.
  */
 function archiveToCertificateData(record: ArchiveCertificateSource): OfficialCertificateData {
   return {
@@ -254,20 +258,20 @@ function archiveToCertificateData(record: ArchiveCertificateSource): OfficialCer
     admissionNumber: record.admNo,
     assessmentNumber: record.assessmentNumber || record.birthCertificateNo,
     uliNumber: record.uliNumber,
-    grade: record.grade,
-    stream: record.stream,
+    grade: capitalizeWords(record.grade),
+    stream: capitalizeWords(record.stream),
     dateOfExit: record.transferDate,
     dateOfIssue: record.audit?.executedAt,
-    destinationSchool: record.destinationSchool,
+    destinationSchool: capitalizeWords(record.destinationSchool),
     certificateNumber: record.certificateNumber,
     feeBalance: record.feeBalanceAtExit,
     feesStatus: record.feesStatus,
     feesBalance: record.feesBalance,
     textbookStatus: record.textbookStatus,
-    textbookDetails: record.textbookDetails,
-    propertyNotes: record.propertyNotes,
-    coCurricularActivities: record.coCurricularActivities,
-    headteacherRemarks: record.headteacherRemarks,
+    textbookDetails: capitalizeSentences(record.textbookDetails),
+    propertyNotes: capitalizeSentences(record.propertyNotes),
+    coCurricularActivities: capitalizeSentences(record.coCurricularActivities),
+    headteacherRemarks: capitalizeSentences(record.headteacherRemarks),
   };
 }
 

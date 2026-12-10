@@ -23,6 +23,7 @@
  */
 
 import { jsPDF } from 'jspdf';
+import { capitalizeSentences, capitalizeWords } from '@/utils/capitalize';
 
 // ──────────────────────────────────────────────────────────────────────────
 // Data shape
@@ -182,7 +183,7 @@ function buildChecklist(data: OfficialCertificateData): ChecklistRow[] {
   const fee = resolveFeeStatus(data);
 
   const textbookStatus = certText(data.textbookStatus, '');
-  const textbookDetails = certText(data.textbookDetails, '');
+  const textbookDetails = capitalizeSentences(certText(data.textbookDetails, ''));
   let textbookLine = 'Cleared (All Textbooks Returned)';
   if (textbookStatus) {
     textbookLine = textbookDetails
@@ -190,7 +191,7 @@ function buildChecklist(data: OfficialCertificateData): ChecklistRow[] {
       : `Cleared (${textbookStatus})`;
   }
 
-  const propertyNotes = certText(data.propertyNotes, '');
+  const propertyNotes = capitalizeSentences(certText(data.propertyNotes, ''));
   const sportsLine = propertyNotes
     ? `Cleared (${propertyNotes})`
     : 'Cleared (All Gear Returned)';
@@ -205,26 +206,28 @@ function buildChecklist(data: OfficialCertificateData): ChecklistRow[] {
 
 function resolveCertificateData(data: OfficialCertificateData) {
   const header = getSchoolHeader();
+  // Automatic capitalization at display time: grade/stream/destination
+  // get word capitalization, remarks/activities get sentence
+  // capitalization. Identifiers (admission/ULI/assessment/certificate
+  // numbers) are never touched, and stored values are never modified.
   return {
     header,
     learnerName: certText(data.learnerName),
     admissionNumber: certText(data.admissionNumber),
     assessmentNumber: certText(data.assessmentNumber, 'Not Assigned'),
     uliNumber: certText(data.uliNumber),
-    grade: gradeLabel(data.grade),
-    stream: certText(data.stream),
+    grade: capitalizeWords(gradeLabel(data.grade)),
+    stream: capitalizeWords(certText(data.stream)),
     dateOfExit: formatCertDateShort(data.dateOfExit),
     dateOfIssue: formatCertDateShort(data.dateOfIssue || new Date().toISOString()),
-    destinationSchool: certText(data.destinationSchool, 'Not specified'),
+    destinationSchool: capitalizeWords(certText(data.destinationSchool, 'Not specified')),
     certificateNumber: certText(data.certificateNumber),
     checklist: buildChecklist(data),
-    coCurricularActivities: certText(
-      data.coCurricularActivities,
-      'No co-curricular activities recorded.',
+    coCurricularActivities: capitalizeSentences(
+      certText(data.coCurricularActivities, 'No co-curricular activities recorded.'),
     ),
-    headteacherRemarks: certText(
-      data.headteacherRemarks,
-      'No additional remarks provided.',
+    headteacherRemarks: capitalizeSentences(
+      certText(data.headteacherRemarks, 'No additional remarks provided.'),
     ),
   };
 }
