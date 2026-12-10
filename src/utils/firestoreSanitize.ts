@@ -219,7 +219,16 @@ function sanitizeValue(value: any, seen: WeakSet<object>, path: string): any {
   if (value === null || value === undefined) return DROP;
 
   const t = typeof value;
-  if (t === 'string') return truncateString(value, path);
+  if (t === 'string') {
+    // Guard against "[object Object]" corruption strings — these arise when
+    // a nested object is coerced to string (e.g. String(obj) or template
+    // literal). They must never reach Firestore or localStorage.
+    const trimmed = value.trim();
+    if (trimmed === '[object Object]' || trimmed === 'undefined' || trimmed === 'null') {
+      return DROP;
+    }
+    return truncateString(value, path);
+  }
   if (t === 'boolean') return value;
   if (t === 'number') return Number.isFinite(value) ? value : null;
   if (t === 'bigint') {
@@ -414,6 +423,58 @@ export function sanitizeDocument(
     }
   }
   return docObj;
+}
+
+/**
+ * Safely coerce any value to a finite number, falling back to `0`.
+ * Handles: numbers (including NaN/Infinity → 0), numeric strings,
+ * wrapper objects ({ value: ... }), and everything else → 0.
+ * Use this for learner counts, grade/stream statistics, fee amounts, etc.
+ * so `NaN` can never propagate into the UI or Firestore.
+ */
+export function safeNumber(value: unknown, fallback = 0): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === '' || trimmed === '[object Object]' || trimmed === 'undefined' || trimmed === 'null') {
+      return fallback;
+    }
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  if (value !== null && typeof value === 'object') {
+    // Wrapper object ({ value: ... }) — unwrap one level.
+    const inner = (value as Record<string, any>).value;
+    if (inner !== undefined) return safeNumber(inner, fallback);
+  }
+  return fallback;
+}
+
+/**
+ * Safely coerce any value to a string, falling back to `''`.
+ * Handles: strings (trimmed), numbers, booleans, wrapper objects.
+ * Returns `''` for objects that cannot be unwrapped, `[object Object]`,
+ * `undefined`, `null`, and non-finite numbers.
+ * Use this for logoUrl/crestUrl, stream names, teacher names, etc.
+ */
+export function safeString(value: unknown, fallback = ''): string {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === '[object Object]' || trimmed === 'undefined' || trimmed === 'null') {
+      return fallback;
+    }
+    return value;
+  }
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : fallback;
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (value !== null && typeof value === 'object') {
+    const rec = value as Record<string, any>;
+    // Wrapper object ({ value: ... }) — unwrap.
+    if ('value' in rec) return safeString(rec.value, fallback);
+    if ('data' in rec) return safeString(rec.data, fallback);
+    if ('text' in rec) return safeString(rec.text, fallback);
+  }
+  return fallback;
 }
 
 /**

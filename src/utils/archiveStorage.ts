@@ -42,6 +42,19 @@ function readArchive(): TransferredLearnerArchive[] {
 
 function writeArchive(records: TransferredLearnerArchive[]): void {
   if (typeof window === 'undefined') return;
+  // NON-DESTRUCTIVE GUARD: Never overwrite a non-empty archive with an
+  // empty array. Legitimate deletions go through deleteArchivedLearner()
+  // which filters by id — an empty write here is always a bug or a
+  // transient empty state.
+  if (records.length === 0) {
+    const existing = readArchive();
+    if (existing.length > 0) {
+      console.warn(
+        `[archiveStorage] BLOCKED empty write — ${existing.length} archive record(s) preserved.`,
+      );
+      return;
+    }
+  }
   try {
     window.localStorage.setItem(ARCHIVE_KEY, JSON.stringify(records));
   } catch (err) {

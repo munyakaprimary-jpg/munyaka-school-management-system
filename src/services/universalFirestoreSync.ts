@@ -67,6 +67,10 @@ import {
   resolveLoginQuoteText,
   unwrapSettingsValue,
 } from '@/utils/schoolSettings';
+import {
+  takePreOperationSnapshot,
+  isEmptyValue,
+} from '@/utils/dataBackup';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -1066,6 +1070,17 @@ async function pushMutation(mutation: QueuedMutation): Promise<void> {
     await deleteDoc(ref);
     return;
   }
+  // NON-DESTRUCTIVE GUARD: Never push an empty payload to Firestore — that
+  // would wipe the remote document with merge: true.
+  const incoming = mutation.data || {};
+  if (isEmptyValue(incoming)) {
+    const err: any = new Error(
+      `Refusing to push empty payload to ${path} — would wipe existing remote data.`,
+    );
+    err.code = 'invalid-argument';
+    throw err;
+  }
+
   // Sanitize IMMEDIATELY before setDoc — never trust pre-serialized queue
   // items from localStorage as already clean. This also cleans legacy
   // poison queued before the deep sanitizer existed. `updatedAt` is added
@@ -1259,6 +1274,19 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
         const p = safeParse(nextRaw);
         return Array.isArray(p) ? p : [];
       })();
+
+      // ── NON-DESTRUCTIVE GUARD ──────────────────────────────────────────
+      // If the next value is an empty array but the previous value had
+      // records, BLOCK the push. This prevents a transient empty write
+      // (e.g. a component mounting with [] before hydration) from wiping
+      // grades, streams, learners, transferred archive, or staff in
+      // Firestore. Legitimate deletions go through explicit delete actions.
+      if (nextList.length === 0 && prevList.length > 0) {
+        console.warn(
+          `[RealtimeSync] BLOCKED empty-array push for "${mod.key}" — ${prevList.length} existing record(s) preserved.`,
+        );
+        return;
+      }
       const prevById = new Map<string, any>();
       prevList.forEach((rec, i) => {
         const id = recordIdOf(rec, i);
@@ -1440,6 +1468,29 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
   const pendingIds = queuedDocIdsFor(collectionPath);
   const hashes = readHashes();
   let hashesDirty = false;
+
+  // ── NON-DESTRUCTIVE GUARD ────────────────────────────────────────────────
+  // Take a safety snapshot before merging any remote data into localStorage.
+  takePreOperationSnapshot();
+
+  // If the remote snapshot is empty but local data exists, BLOCK the merge.
+  // An empty Firestore collection (e.g. a fresh tenant, a misconfigured
+  // schoolId, or a transient read error) must NEVER wipe local grades,
+  // streams, learners, transferred archive, staff, or settings.
+  if (docs.length === 0) {
+    const hasLocalData =
+      mod.shape === 'array'
+        ? readLocalList(mod).length > 0
+        : mod.shape === 'object'
+          ? Object.keys(readLocalObject(mod)).length > 0
+          : false;
+    if (hasLocalData) {
+      console.warn(
+        `[RealtimeSync] BLOCKED empty remote snapshot for "${mod.key}" — local data preserved (${mod.shape}).`,
+      );
+      return;
+    }
+  }
 
   const rememberHash = (docId: string, data: Record<string, any>) => {
     const hashKey = `${collectionPath}/${docId}`;

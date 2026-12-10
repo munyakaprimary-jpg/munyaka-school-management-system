@@ -147,6 +147,85 @@ export function isWrappedSettingsValue(value: unknown): boolean {
 }
 
 /**
+ * Safely coerce any value to a finite number, falling back to `0`.
+ * Handles wrapper objects, numeric strings, and invalid values.
+ * Use for learner counts, grade/stream statistics, fee amounts, etc.
+ * so `NaN` can never propagate into the UI.
+ */
+export function safeNumber(value: unknown, fallback = 0): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === '' || trimmed === '[object Object]' || trimmed === 'undefined' || trimmed === 'null') {
+      return fallback;
+    }
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  if (isRecord(value)) {
+    const inner = value.value ?? value.data ?? value.text;
+    if (inner !== undefined) return safeNumber(inner, fallback);
+  }
+  if (Array.isArray(value) && value.length > 0) {
+    return safeNumber(value[0], fallback);
+  }
+  return fallback;
+}
+
+/**
+ * Safely coerce any value to a string, falling back to `''`.
+ * Returns `''` for `[object Object]`, `undefined`, `null`, and
+ * non-finite numbers. Use for logoUrl/crestUrl, stream names, etc.
+ */
+export function safeString(value: unknown, fallback = ''): string {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === '[object Object]' || trimmed === 'undefined' || trimmed === 'null') {
+      return fallback;
+    }
+    return value;
+  }
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : fallback;
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (isRecord(value)) {
+    const inner = value.value ?? value.data ?? value.text;
+    if (inner !== undefined) return safeString(inner, fallback);
+  }
+  if (Array.isArray(value) && value.length > 0) {
+    return safeString(value[0], fallback);
+  }
+  return fallback;
+}
+
+/**
+ * Normalize a logoUrl/crestUrl value: returns `''` for any invalid,
+ * empty, or non-string value so callers fall back to the built-in SVG
+ * crest with the analogue clock. Never returns `[object Object]`,
+ * `undefined`, or `null`.
+ */
+export function safeLogoUrl(value: unknown): string {
+  const str = safeString(value, '');
+  if (str.trim() === '') return '';
+  // Reject obviously invalid values (not a URL, not a data URI, not a path).
+  const trimmed = str.trim();
+  if (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('./') ||
+    trimmed.startsWith('../')
+  ) {
+    return trimmed;
+  }
+  // Relative path without leading slash (e.g. "assets/crest.png") — accept.
+  if (/^[a-zA-Z0-9_./-]+$/.test(trimmed) && !trimmed.includes(' ')) {
+    return trimmed;
+  }
+  return '';
+}
+
+/**
  * Deep-normalize any settings-shaped value into a Firestore-safe plain
  * structure: nested per-field wrapper objects are unwrapped to their
  * primitive string, `undefined`/functions/symbols are dropped, non-finite
@@ -164,7 +243,12 @@ export function normalizeSettingsValue(value: unknown, depth = 0): unknown {
   if (value === null) return null;
   if (typeof value === 'string') {
     const trimmed = value.trim();
-    if (trimmed === '[object Object]' || trimmed === 'undefined' || trimmed === 'null') {
+    if (
+      trimmed === '[object Object]' ||
+      trimmed === 'undefined' ||
+      trimmed === 'null' ||
+      trimmed === 'NaN'
+    ) {
       return undefined;
     }
     return value;
@@ -507,6 +591,13 @@ export function normalizeSettings(raw: unknown): Record<string, string> {
       delete out.loginQuote;
     }
   }
+
+  // Logo/crest guard: invalid or empty logoUrl/crestUrl values become ""
+  // so the built-in SVG crest with the analogue clock is used as fallback.
+  if (out.logoUrl !== undefined) {
+    out.logoUrl = safeLogoUrl(out.logoUrl);
+  }
+
   return out;
 }
 

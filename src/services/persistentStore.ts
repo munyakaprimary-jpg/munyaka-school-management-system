@@ -37,6 +37,12 @@
 import { idbStore } from './idbStore';
 import { SCHEMA_META_KEY } from './schemaMigrations';
 import { getLocalStorage, safeParse, isQuotaExceeded, handleQuotaError } from '@/utils/storageUtils';
+import {
+  takePreOperationSnapshot,
+  isEmptyValue,
+  PROTECTED_STORAGE_KEYS,
+  type ProtectedKey,
+} from '@/utils/dataBackup';
 
 // ─── In-memory cache ────────────────────────────────────────────────────────
 
@@ -104,6 +110,11 @@ export async function idbRead<T>(storeName: string, key: string): Promise<T | un
 /**
  * Persist a value to both localStorage and IndexedDB.
  * Always fires `notifyDataChanged` so React hooks re-subscribe correctly.
+ *
+ * NON-DESTRUCTIVE GUARD: For protected keys (grades, streams, learners,
+ * transferred archive, staff, settings), an incoming empty payload ([] or {})
+ * never overwrites existing non-empty data. A pre-operation snapshot is taken
+ * before any write to a protected key so data can always be rolled back.
  */
 export function writeStorage<T>(key: string, value: T): boolean {
   // Prevent writing null or undefined values to persistent store
@@ -116,6 +127,43 @@ export function writeStorage<T>(key: string, value: T): boolean {
   let valueToPersist = value;
   if ((key === 'school_learners_data' || key === 'munyaka_students' || key === 'munyaka_learners_db') && !Array.isArray(value)) {
     valueToPersist = ([] as unknown) as T;
+  }
+
+  // ── Non-destructive guard for protected keys ─────────────────────────────
+  const protectedKey = PROTECTED_STORAGE_KEYS.includes(key as ProtectedKey);
+  if (protectedKey) {
+    // Take a safety snapshot before any write to a protected key.
+    takePreOperationSnapshot();
+
+    // Read the current value to compare.
+    const ls = getLocalStorage();
+    const currentRaw = ls ? ls.getItem(key) : null;
+    let current: any = null;
+    if (currentRaw) {
+      try { current = JSON.parse(currentRaw); } catch { current = null; }
+    }
+
+    const incoming = valueToPersist as any;
+
+    // If incoming is empty ([] or {}) and current is non-empty, BLOCK the write.
+    // This prevents remote snapshots, empty payloads, or partial updates from
+    // wiping grades, streams, learners, transferred archive, staff, or settings.
+    if (isEmptyValue(incoming) && !isEmptyValue(current)) {
+      console.warn(
+        `[persistentStore] BLOCKED destructive write to "${key}": incoming payload is empty but existing data is non-empty. Data preserved.`,
+      );
+      return false;
+    }
+
+    // If incoming is an array and current is a non-empty array, merge by id
+    // instead of replacing — preserves records that exist locally but not
+    // in the incoming payload (e.g. transferred learners, archived learners).
+    if (Array.isArray(incoming) && Array.isArray(current) && current.length > 0) {
+      const merged = mergeArraysById(current, incoming);
+      if (merged.length > 0) {
+        valueToPersist = merged as unknown as T;
+      }
+    }
   }
 
   const serialized = JSON.stringify(valueToPersist);
@@ -149,6 +197,66 @@ export function writeStorage<T>(key: string, value: T): boolean {
   notifyDataChanged(key);
 
   return true;
+}
+
+/**
+ * Merge two arrays of records by id, preserving all fields from both sides.
+ * Local records that are not in the incoming array are kept. Incoming records
+ * overwrite local records with the same id. New incoming records are appended.
+ * Transfer/archive flags (status, isTransferred, archived, transferDate),
+ * stream names, grade levels, and teacher references are all preserved.
+ */
+function mergeArraysById<T extends Record<string, any>>(
+  current: T[],
+  incoming: T[],
+): T[] {
+  const merged = new Map<string, T>();
+
+  // Start with all current records (preserves local-only data).
+  for (const rec of current) {
+    if (!rec || typeof rec !== 'object') continue;
+    const id = String(
+      rec.id ||
+      rec.admissionNumber ||
+      rec.admissionNo ||
+      rec.admNo ||
+      rec.learnerId ||
+      rec.studentId ||
+      rec.staffId ||
+      rec.name ||
+      '',
+    ).trim();
+    if (id) merged.set(id, rec);
+    else merged.set(`_idx_${merged.size}`, rec);
+  }
+
+  // Overlay incoming records — they win on id collision, but we preserve
+  // any fields the incoming record doesn't carry (defense against partial
+  // updates that only send a subset of fields).
+  for (const rec of incoming) {
+    if (!rec || typeof rec !== 'object') continue;
+    const id = String(
+      rec.id ||
+      rec.admissionNumber ||
+      rec.admissionNo ||
+      rec.admNo ||
+      rec.learnerId ||
+      rec.studentId ||
+      rec.staffId ||
+      rec.name ||
+      '',
+    ).trim();
+    if (id && merged.has(id)) {
+      const existing = merged.get(id)!;
+      merged.set(id, { ...existing, ...rec });
+    } else if (id) {
+      merged.set(id, rec);
+    } else {
+      merged.set(`_idx_${merged.size}`, rec);
+    }
+  }
+
+  return Array.from(merged.values());
 }
 
 /**

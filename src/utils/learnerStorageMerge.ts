@@ -124,7 +124,54 @@ export const mergeStoredLearners = (): any[] => {
 export const saveMergedLearners = (learners: any[]) => {
   try {
     const valid = (learners || []).map(normalizeLearnerRecord).filter(Boolean);
-    const serialized = JSON.stringify(valid);
+
+    // ── NON-DESTRUCTIVE GUARD ──────────────────────────────────────────────
+    // If the incoming list is empty but existing data is non-empty, BLOCK
+    // the write. This prevents a transient empty state (e.g. a component
+    // mounting before hydration) from wiping all learners.
+    if (valid.length === 0) {
+      const existing = mergeStoredLearners();
+      if (existing.length > 0) {
+        console.warn(
+          `[saveMergedLearners] BLOCKED empty write — ${existing.length} existing learner(s) preserved.`,
+        );
+        return;
+      }
+    }
+
+    // Merge with existing records by id/admissionNo to preserve fields that
+    // the incoming payload may not carry (transfer flags, stream, grade,
+    // teacher assignments, etc.).
+    const existing = mergeStoredLearners();
+    const mergedMap = new Map<string, any>();
+    for (const rec of existing) {
+      const key = String(rec.admissionNo || rec.id || rec.fullName || '').trim().toLowerCase();
+      if (key) mergedMap.set(key, rec);
+    }
+    for (const rec of valid) {
+      const key = String(rec.admissionNo || rec.id || rec.fullName || '').trim().toLowerCase();
+      if (key && mergedMap.has(key)) {
+        const prev = mergedMap.get(key);
+        mergedMap.set(key, {
+          ...prev,
+          ...rec,
+          // Preserve transfer/archive flags from the existing record when
+          // the incoming record doesn't explicitly set them.
+          status: rec.status || prev.status,
+          isTransferred: rec.isTransferred ?? prev.isTransferred,
+          archived: rec.archived ?? prev.archived,
+          transferDate: rec.transferDate || prev.transferDate,
+          stream: rec.stream || prev.stream,
+          grade: rec.grade || prev.grade,
+          classTeacher: rec.classTeacher || prev.classTeacher,
+          teacherId: rec.teacherId || prev.teacherId,
+        });
+      } else if (key) {
+        mergedMap.set(key, rec);
+      }
+    }
+    const finalList = Array.from(mergedMap.values());
+    const serialized = JSON.stringify(finalList);
 
     // Write to all primary keys to guarantee cross-component and offline sync
     localStorage.setItem('munyaka_learners_directory', serialized);
@@ -137,8 +184,8 @@ export const saveMergedLearners = (learners: any[]) => {
     try {
       const centralRaw = localStorage.getItem('munyaka_central_db');
       const centralDb = centralRaw ? JSON.parse(centralRaw) : {};
-      centralDb.learners = valid;
-      centralDb.students = valid;
+      centralDb.learners = finalList;
+      centralDb.students = finalList;
       centralDb.lastUpdated = new Date().toISOString();
       localStorage.setItem('munyaka_central_db', JSON.stringify(centralDb));
     } catch {}

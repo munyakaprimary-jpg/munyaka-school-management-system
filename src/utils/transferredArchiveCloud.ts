@@ -155,15 +155,29 @@ export function hydrateLocalTransferredArchive(
  * Pulls the transferred archive from Firestore and hydrates localStorage.
  * Returns how many records were pulled from the cloud and the resulting
  * local total.
+ *
+ * NON-DESTRUCTIVE GUARD: If the cloud pull returns zero records but local
+ * data exists, the local archive is preserved untouched. An empty cloud
+ * response (fresh tenant, permission error, transient failure) must never
+ * wipe the transferred learners archive.
  */
 export async function pullAndHydrateTransferredArchive(): Promise<{
   pulled: number;
   total: number;
 }> {
   const cloudRecords = await pullTransferredArchiveFromCloud();
+  const localCount = readLocalArchive().length;
+
+  if (cloudRecords.length === 0 && localCount > 0) {
+    console.warn(
+      `[transferredArchiveCloud] BLOCKED empty cloud pull — ${localCount} local archive record(s) preserved.`,
+    );
+    return { pulled: 0, total: localCount };
+  }
+
   const total =
     cloudRecords.length > 0
       ? hydrateLocalTransferredArchive(cloudRecords)
-      : readLocalArchive().length;
+      : localCount;
   return { pulled: cloudRecords.length, total };
 }

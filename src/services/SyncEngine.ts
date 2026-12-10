@@ -3,6 +3,9 @@
  */
 import { db } from '@/lib/firebaseClient';
 import { collection, doc, setDoc, getDocs, writeBatch, deleteDoc, getFirestore } from 'firebase/firestore';
+import {
+  isEmptyValue,
+} from '@/utils/dataBackup';
 
 export interface ConnectionStatus {
   isOnline: boolean;
@@ -103,6 +106,21 @@ export const flushOfflineQueue = async (): Promise<{ successCount: number; faile
       if (mut.action === 'delete') {
         await deleteDoc(docRef);
       } else if (mut.action === 'set' && mut.data) {
+        // NON-DESTRUCTIVE GUARD: Never push an empty payload ({} or []) to
+        // Firestore — that would wipe the remote document with merge: true.
+        const incoming = mut.data as any;
+        const isEmptyIncoming =
+          incoming == null ||
+          (Array.isArray(incoming) && incoming.length === 0) ||
+          (typeof incoming === 'object' && Object.keys(incoming).length === 0);
+        if (isEmptyIncoming) {
+          console.warn(
+            `[SyncEngine] BLOCKED empty payload push to ${mut.module}/${mut.docId}. Data preserved.`,
+          );
+          failedCount++;
+          remainingMutations.push(mut);
+          continue;
+        }
         await setDoc(docRef, { ...mut.data, lastSyncedAt: new Date().toISOString() }, { merge: true });
       }
       successCount++;
