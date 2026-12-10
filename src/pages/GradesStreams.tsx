@@ -32,22 +32,80 @@ const SCHOOL_INFO_KEY = 'munyaka_school_info';
 // "BETA" / "Blue" / "Green" — is treated as a placeholder and filtered
 // out. Real user-created entries (which have localStorage-only IDs and
 // were never part of the seed list) survive this filter untouched.
-const isSeedGrade = (_g: Grade): boolean => {
-  return false;
+const isSeedGrade = (g: Grade): boolean => {
+  return GRADES_DATA.some(
+    (sg) => sg.id === g.id || String(sg.name || '').trim() === String(g.name || '').trim()
+  );
 };
 
-const isSeedStream = (_g: Grade, _s: Stream): boolean => {
-  return false;
+const isSeedStream = (g: Grade, s: Stream): boolean => {
+  const seedGrade = GRADES_DATA.find(
+    (sg) => sg.id === g.id || String(sg.name || '').trim() === String(g.name || '').trim()
+  );
+  if (!seedGrade) return false;
+  return seedGrade.streams.some(
+    (ss) =>
+      ss.id === s.id ||
+      String(ss.name || '').trim() === String(s.name || '').trim()
+  );
+};
+
+// Normalize a stream value that may be a plain string (e.g. "Blue") or a
+// stream object (e.g. { id, name, teacher, studentsCount }) into a proper
+// StreamInfo object with safe defaults for every field.
+const normalizeStream = (s: any, fallbackId?: string): Stream => {
+  if (typeof s === 'string') {
+    return {
+      id: fallbackId || `s-${Date.now()}`,
+      name: s.trim() || 'Stream',
+      teacher: 'Unassigned',
+      studentsCount: 0,
+    };
+  }
+  if (s && typeof s === 'object') {
+    return {
+      id: s.id || fallbackId || `s-${Date.now()}`,
+      name: String(s.name || '').trim() || 'Stream',
+      teacher: String(s.teacher || '').trim() || 'Unassigned',
+      studentsCount: Number.isFinite(Number(s.studentsCount)) ? Number(s.studentsCount) : 0,
+    };
+  }
+  return {
+    id: fallbackId || `s-${Date.now()}`,
+    name: 'Stream',
+    teacher: 'Unassigned',
+    studentsCount: 0,
+  };
+};
+
+// Normalize a grade value to guarantee it has a category and properly
+// shaped streams array. Streams stored as strings or objects with missing
+// fields are normalized to full StreamInfo objects.
+const normalizeGrade = (g: any): Grade => {
+  const streams = Array.isArray(g.streams)
+    ? g.streams.map((s: any, i: number) => normalizeStream(s, `s-${g.id}-${i}`))
+    : [];
+
+  return {
+    id: g.id || `g-${Date.now()}`,
+    name: String(g.name || '').trim() || 'Grade',
+    category: g.category || 'Primary',
+    streams,
+    studentsCount: Number.isFinite(Number(g.studentsCount)) ? Number(g.studentsCount) : 0,
+    streamCount: streams.length,
+  };
 };
 
 const GradesStreams = () => {
   // Helper: filter out any grades / streams that originated from the
   // built-in mock seed. Only user-created entries (added via the "Add
-  // Stream" / "Add Grade Level" buttons) survive.
+  // Stream" / "Add Grade Level" buttons) survive. Also normalizes any
+  // stream stored as a plain string or an object with missing fields into
+  // a full StreamInfo object with safe defaults.
   const stripSeedData = (rawGrades: Grade[]): Grade[] => {
     return rawGrades
       .filter((g) => !isSeedGrade(g))
-      .map((g) => ({
+      .map((g) => normalizeGrade({
         ...g,
         streams: (g.streams || []).filter((s) => !isSeedStream(g, s)),
       }));
@@ -429,10 +487,10 @@ const GradesStreams = () => {
               <div>
                 <div className="flex items-center gap-3">
                   <CardTitle className="text-2xl font-black text-slate-900">{grade.name}</CardTitle>
-                  <Badge className="bg-indigo-50 text-indigo-700 font-bold">{grade.category}</Badge>
+                  <Badge className="bg-indigo-50 text-indigo-700 font-bold">{grade.category || 'Primary'}</Badge>
                 </div>
                 <CardDescription className="mt-1">
-                  Total Streams: {grade.streams.length} • Total Learners: {grade.streams.reduce((acc, s) => acc + s.studentsCount, 0)}
+                  Total Streams: {grade.streams.length} • Total Learners: {grade.streams.reduce((acc, s) => acc + (s.studentsCount || 0), 0)}
                 </CardDescription>
               </div>
               <div className="flex items-center gap-2">
@@ -509,13 +567,13 @@ const GradesStreams = () => {
                         <div className="flex items-center gap-2 text-slate-600">
                           <User size={14} className="text-slate-400 shrink-0" />
                           <span className="font-medium truncate">
-                            Teacher: <strong className="text-slate-800">{stream.teacher}</strong>
+                            Teacher: <strong className="text-slate-800">{stream.teacher || 'Unassigned'}</strong>
                           </span>
                         </div>
                         <div className="flex items-center gap-2 text-slate-600">
                           <Users size={14} className="text-slate-400 shrink-0" />
                           <span className="font-medium">
-                            Students: <strong className="text-slate-800">{stream.studentsCount} Learners</strong>
+                            Students: <strong className="text-slate-800">{stream.studentsCount || 0} Learners</strong>
                           </span>
                         </div>
                       </div>
