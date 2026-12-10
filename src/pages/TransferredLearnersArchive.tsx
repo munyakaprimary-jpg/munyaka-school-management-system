@@ -148,28 +148,38 @@ const TransferredLearnersArchive: React.FC = () => {
   // ── Load records on mount and whenever localStorage changes ────────────
   useEffect(() => {
     const load = () => {
-      // ── Roster visibility guard ───────────────────────────────────────
-      // Defensive cross-check: a learner whose `id` is already present in
-      // the active `school_learners_data` roster (regardless of how that
-      // happened — restore, direct seed, etc.) must NEVER appear here.
-      // The archive is historical; if the learner is back on the active
-      // roster, they are no longer "transferred".
-      let activeIds: Set<string>;
-      try {
-        const raw = window.localStorage.getItem('school_learners_data');
-        const arr = raw ? JSON.parse(raw) : [];
-        activeIds = new Set<string>(
-          Array.isArray(arr) ? arr.map((l: { id?: string }) => l.id).filter(Boolean) : []
-        );
-      } catch {
-        activeIds = new Set();
-      }
-
-      const all = getArchive().filter((r) => !activeIds.has(r.id));
-
-      const filtered = filterArchiveByYear(
-        yearFilter === 'ALL' ? null : yearFilter
-      ).filter((r) => !activeIds.has(r.id));
+        // ── Roster visibility guard ───────────────────────────────────────
+        // Defensive cross-check: a learner whose `id` is present in the
+        // active `school_learners_data` roster AND whose status is NOT
+        // 'TRANSFERRED' must NEVER appear here. The archive is historical;
+        // if the learner is back on the active roster with an active status,
+        // they are no longer "transferred". Learners whose roster status is
+        // already 'TRANSFERRED' belong in the archive and must be kept.
+        let rosterById: Map<string, string>;
+        try {
+          const raw = window.localStorage.getItem('school_learners_data');
+          const arr = raw ? JSON.parse(raw) : [];
+          rosterById = new Map<string, string>(
+            Array.isArray(arr)
+              ? arr
+                  .map((l: { id?: string; status?: string }) => [l.id, l.status])
+                  .filter(([id]) => Boolean(id))
+              : []
+          );
+        } catch {
+          rosterById = new Map();
+        }
+  
+        const isRosterActive = (id: string): boolean => {
+          const st = rosterById.get(id);
+          return st !== undefined && st !== 'TRANSFERRED';
+        };
+  
+        const all = getArchive().filter((r) => !isRosterActive(r.id));
+  
+        const filtered = filterArchiveByYear(
+          yearFilter === 'ALL' ? null : yearFilter
+        ).filter((r) => !isRosterActive(r.id));
 
       // Apply search as well
       const final = String(searchQuery || '').trim()
