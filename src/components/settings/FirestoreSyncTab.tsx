@@ -43,7 +43,18 @@ const hasZeroLearners = (): boolean => {
     if (raw) {
       try {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return false;
+        // Unwrap wrapper objects (munyaka_central_db / munyaka_master_state
+        // store the roster under .learners/.students/.data).
+        const list: any[] = Array.isArray(parsed)
+          ? parsed
+          : parsed && typeof parsed === 'object'
+            ? (Array.isArray(parsed.learners) ? parsed.learners
+              : Array.isArray(parsed.students) ? parsed.students
+              : Array.isArray(parsed.data) ? parsed.data
+              : Array.isArray(parsed.records) ? parsed.records
+              : [])
+            : [];
+        if (list.length > 0) return false;
       } catch {}
     }
   }
@@ -853,6 +864,9 @@ export default function FirestoreSyncTab() {
     });
     setAllModulesStatusMessage(message);
     setSyncProgressState('sync', 0, 'Connection check failed', message, 0, MODULE_REGISTRY.length);
+    // Unsuppress first — the runners suppress per-module toasts for the
+    // whole run, and this pre-flight failure must still reach the user.
+    setToastsSuppressed(false);
     showError(`Firestore connection check failed (${probe.code}). ${hint}`);
     return false;
   };
