@@ -35,8 +35,11 @@ import { onAuthStateChanged } from 'firebase/auth';
 import {
   doc,
   getDoc,
+  getDocFromServer,
   onSnapshot,
   setDoc,
+  type DocumentReference,
+  type DocumentSnapshot,
 } from 'firebase/firestore';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
@@ -45,6 +48,7 @@ import {
   applyLiveSchoolSettings,
   extractLiveQuoteSettings,
   extractLiveSchoolSettings,
+  extractQuoteTimestampMs,
   hasCorruptedSettingsFields,
   mergeLiveQuoteSettings,
   normalizeSettings,
@@ -246,6 +250,29 @@ export function isMalformedBrandingDocument(data: unknown): boolean {
 }
 
 /**
+ * Server-fresh document read for hydration. Plain `getDoc` may return a
+ * stale snapshot from the persistent IndexedDB cache without ever
+ * hitting the network — exactly how an old login quote stays pinned on
+ * a browser while another device shows the newly saved one. Prefer
+ * `getDocFromServer`; fall back to the cached `getDoc` only when the
+ * server is unreachable (`unavailable`) or the device is offline.
+ * Permission errors propagate so callers keep their existing handling.
+ */
+async function getDocServerFresh(
+  ref: DocumentReference,
+): Promise<DocumentSnapshot> {
+  if (!isOnline()) return getDoc(ref);
+  try {
+    return await getDocFromServer(ref);
+  } catch (err: any) {
+    if (err?.code === 'unavailable' || !isOnline()) {
+      return getDoc(ref);
+    }
+    throw err;
+  }
+}
+
+/**
  * Fetch the latest public institutional settings + login quote from
  * Firestore and merge them into localStorage/context. No-op (resolves
  * `false`) when offline — localStorage stays the instant fallback.
@@ -271,7 +298,7 @@ export async function hydratePublicBranding(
     //    schools/{schoolId}/settings/login_quote
     let canonicalQuoteApplied = false;
     try {
-      const quoteSnap = await getDoc(
+      const quoteSnap = await getDocServerFresh(
         doc(db, 'schools', schoolId, 'settings', PUBLIC_QUOTE_DOC_ID),
       );
       if (quoteSnap.exists()) {
@@ -301,7 +328,7 @@ export async function hydratePublicBranding(
     //     present; this never overwrites a fresher canonical quote.
     if (!canonicalQuoteApplied) {
       try {
-        const scalarSnap = await getDoc(
+        const scalarSnap = await getDocServerFresh(
           doc(db, 'schools', schoolId, 'settings', PUBLIC_QUOTE_SCALAR_DOC_ID),
         );
         if (scalarSnap.exists()) {
@@ -312,7 +339,16 @@ export async function hydratePublicBranding(
               ? resolveLoginQuoteText({ loginQuote: rawValue })
               : '';
           if (scalarText !== '') {
-            applyLiveQuoteSettings({ text: scalarText });
+            // Carry the scalar doc's save timestamp (when present) so
+            // the freshness guard in applyLiveQuoteSettings arbitrates
+            // against any newer quote already stored locally.
+            const scalarTsMs = extractQuoteTimestampMs(data);
+            applyLiveQuoteSettings({
+              text: scalarText,
+              ...(scalarTsMs > 0
+                ? { updatedAt: new Date(scalarTsMs).toISOString() }
+                : {}),
+            });
             applied = true;
           }
         }
@@ -330,7 +366,7 @@ export async function hydratePublicBranding(
     // 2. Institutional profile — the canonical document Settings writes:
     //    schools/{schoolId}/settings/school_profile
     try {
-      const snap = await getDoc(
+      const snap = await getDocServerFresh(
         doc(db, 'schools', schoolId, 'settings', PUBLIC_PROFILE_DOC_ID),
       );
       if (snap.exists()) {

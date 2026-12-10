@@ -61,9 +61,12 @@ import {
   findInvalidField,
 } from '@/utils/firestoreSanitize';
 import {
+  extractQuoteTimestampMs,
   hasCorruptedSettingsFields,
   isValidLoginQuoteText,
   normalizeSettings,
+  quoteTimestampMs,
+  readLiveQuoteSettings,
   resolveLoginQuoteText,
   unwrapSettingsValue,
 } from '@/utils/schoolSettings';
@@ -1272,7 +1275,21 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
       // ever carries a real quote string.
       if (mod.key === 'loginQuote') {
         if (nextVal !== prevVal && isValidLoginQuoteText(nextVal)) {
-          pushSet(mod.localKeys[0], { key: mod.localKeys[0], value: nextVal });
+          // Stamp the scalar doc with the quote's true save time (the
+          // live-settings `updatedAt` written by applyLiveQuoteSettings)
+          // so freshness comparisons on other devices arbitrate against
+          // the real save moment, not this push moment.
+          const savedTsMs = quoteTimestampMs(
+            readLiveQuoteSettings().updatedAt,
+          );
+          pushSet(mod.localKeys[0], {
+            key: mod.localKeys[0],
+            value: nextVal,
+            updatedAt:
+              savedTsMs > 0
+                ? new Date(savedTsMs).toISOString()
+                : new Date().toISOString(),
+          });
         }
       } else if (nextVal !== prevVal && nextVal !== '') {
         // Generic scalar settings (theme, idle minutes, active term,
@@ -1603,7 +1620,23 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
               : String(rawValue);
         const isQuoteScalar = mod.key === 'loginQuote';
         const usable = isQuoteScalar ? isValidLoginQuoteText(value) : value !== '';
-        if (usable && localStorage.getItem(mod.localKeys[0]) !== value) {
+        // Freshness guard (quote scalar only): never let a stale scalar
+        // doc overwrite a newer locally saved quote. When both sides
+        // carry timestamps and the incoming one is strictly older, skip
+        // the write entirely — the newer local quote stays authoritative
+        // and will push back up on the next diff.
+        const incomingTsMs = isQuoteScalar
+          ? extractQuoteTimestampMs(docEntry.data)
+          : 0;
+        const localTsMs = isQuoteScalar
+          ? quoteTimestampMs(readLiveQuoteSettings().updatedAt)
+          : 0;
+        const staleScalar =
+          isQuoteScalar &&
+          incomingTsMs > 0 &&
+          localTsMs > 0 &&
+          incomingTsMs < localTsMs;
+        if (usable && !staleScalar && localStorage.getItem(mod.localKeys[0]) !== value) {
           if (!pendingIds.has(docEntry.id)) {
             localStorage.setItem(mod.localKeys[0], value);
             // Mirror into alias keys (e.g. `activeTerm` alongside

@@ -1001,6 +1001,47 @@ export interface LiveQuoteSettings {
   isUppercase: boolean;
   isFlashing: boolean;
   author: string;
+  /**
+   * ISO timestamp of the save that produced `text`. Carried through
+   * extraction/merging so a stale cached quote (older timestamp) can
+   * never overwrite a newer saved one during hydration/sync. Absent on
+   * legacy/untimestamped values — those layer normally (back-compat).
+   */
+  updatedAt?: string;
+}
+
+/** Parse an ISO string / epoch-ms number into epoch ms (0 when unusable). */
+export function quoteTimestampMs(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    // Seconds-since-epoch values (< 1e11) are scaled to ms.
+    return value < 1e11 ? value * 1000 : value;
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const ms = Date.parse(value.trim());
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  // Firestore Timestamp-like objects ({ toMillis } / { seconds }).
+  if (value && typeof value === 'object') {
+    const rec = value as Record<string, any>;
+    if (typeof rec.toMillis === 'function') {
+      const ms = rec.toMillis();
+      return typeof ms === 'number' && Number.isFinite(ms) ? ms : 0;
+    }
+    if (typeof rec.seconds === 'number' && Number.isFinite(rec.seconds)) {
+      return rec.seconds * 1000;
+    }
+  }
+  return 0;
+}
+
+/** First usable save timestamp found on a quote-shaped record (epoch ms). */
+export function extractQuoteTimestampMs(source: unknown): number {
+  if (!isRecord(source)) return 0;
+  for (const key of ['updatedAt', 'updated_at', 'lastModified', 'modifiedAt', 'savedAt']) {
+    const ms = quoteTimestampMs(source[key]);
+    if (ms > 0) return ms;
+  }
+  return 0;
 }
 
 /** Clean fallback used only when no saved quote exists anywhere. */
@@ -1069,22 +1110,43 @@ export function extractLiveQuoteSettings(
   if (typeof record.isFlashing === 'boolean') {
     out.isFlashing = record.isFlashing;
   }
+  // Carry the save timestamp through so merges can arbitrate freshness:
+  // a newer saved quote must always beat an older cached one.
+  const tsMs = extractQuoteTimestampMs(source);
+  if (tsMs > 0) out.updatedAt = new Date(tsMs).toISOString();
   return out;
 }
 
-/** Merge layers left-to-right; the last non-empty value per field wins. */
+/**
+ * Merge layers left-to-right; the last non-empty value per field wins —
+ * EXCEPT the quote text, which is timestamp-arbitrated: when both the
+ * layer being merged and the accumulated result carry a save timestamp
+ * and the layer's timestamp is strictly older, its text is skipped so a
+ * stale cached quote can never overwrite a newer saved one. Styling
+ * fields still layer normally, and untimestamped layers (legacy saves,
+ * scalar fallbacks) keep the historical last-wins behavior.
+ */
 export function mergeLiveQuoteSettings(
   ...layers: Array<Partial<LiveQuoteSettings> | null | undefined>
 ): LiveQuoteSettings {
   const merged: LiveQuoteSettings = { ...DEFAULT_LIVE_QUOTE_SETTINGS };
+  let mergedTsMs = 0;
   for (const layer of layers) {
     if (!layer) continue;
+    const layerTsMs = quoteTimestampMs(layer.updatedAt);
+    const layerIsStale =
+      layerTsMs > 0 && mergedTsMs > 0 && layerTsMs < mergedTsMs;
     if (
+      !layerIsStale &&
       typeof layer.text === 'string' &&
       layer.text.trim() !== '' &&
       isValidLoginQuoteText(layer.text)
     ) {
       merged.text = layer.text.trim();
+    }
+    if (layerTsMs > mergedTsMs) {
+      mergedTsMs = layerTsMs;
+      merged.updatedAt = new Date(layerTsMs).toISOString();
     }
     if (typeof layer.colorId === 'string' && layer.colorId.trim() !== '') {
       merged.colorId = layer.colorId.trim();
@@ -1114,12 +1176,10 @@ export function mergeLiveQuoteSettings(
 export function readLiveQuoteSettings(): LiveQuoteSettings {
   const layers: Array<Partial<LiveQuoteSettings>> = [];
 
-  const configObj = readStorageObject(LOGIN_QUOTE_CONFIG_KEY);
-  if (configObj) layers.push(extractLiveQuoteSettings(configObj));
-
-  const settingsObj = readStorageObject(LOGIN_QUOTE_SETTINGS_KEY);
-  if (settingsObj) layers.push(extractLiveQuoteSettings(settingsObj));
-
+  // Scalar fallback keys FIRST: they carry no timestamp, so layering them
+  // last would let a stale scalar string beat a newer timestamped config
+  // object. The timestamped config/settings objects layer after them and
+  // win whenever they hold a valid quote.
   const scalarLayer: Partial<LiveQuoteSettings> = {};
   try {
     const text = asNonEmptyString(localStorage.getItem(LOGIN_QUOTE_TEXT_KEY));
@@ -1139,6 +1199,12 @@ export function readLiveQuoteSettings(): LiveQuoteSettings {
     /* localStorage unavailable — defaults below still apply */
   }
   layers.push(scalarLayer);
+
+  const configObj = readStorageObject(LOGIN_QUOTE_CONFIG_KEY);
+  if (configObj) layers.push(extractLiveQuoteSettings(configObj));
+
+  const settingsObj = readStorageObject(LOGIN_QUOTE_SETTINGS_KEY);
+  if (settingsObj) layers.push(extractLiveQuoteSettings(settingsObj));
 
   return mergeLiveQuoteSettings(...layers);
 }
@@ -1169,6 +1235,20 @@ export function applyLiveQuoteSettings(
 ): LiveQuoteSettings {
   const merged = mergeLiveQuoteSettings(readLiveQuoteSettings(), partial);
 
+  // Fresh save stamp: a genuine save (no incoming timestamp, or an
+  // incoming one that is not newer than what is already stored) is
+  // stamped NOW so it always wins future freshness comparisons. An
+  // incoming NEWER timestamp (a fresher Firestore doc) is preserved
+  // verbatim so other devices compare against the true save time.
+  const incomingTsMs = quoteTimestampMs(partial.updatedAt);
+  const storedTsMs = quoteTimestampMs(merged.updatedAt);
+  const effectiveTsMs =
+    incomingTsMs > 0 && incomingTsMs >= storedTsMs
+      ? incomingTsMs
+      : Math.max(Date.now(), storedTsMs);
+  const effectiveUpdatedAt = new Date(effectiveTsMs).toISOString();
+  merged.updatedAt = effectiveUpdatedAt;
+
   const config: SettingsRecord = {
     loginQuote: merged.text,
     activeLoginQuote: merged.text,
@@ -1181,7 +1261,8 @@ export function applyLiveQuoteSettings(
     isUppercase: merged.isUppercase,
     isFlashing: merged.isFlashing,
     author: merged.author,
-    updated_at: new Date().toISOString(),
+    updatedAt: effectiveUpdatedAt,
+    updated_at: effectiveUpdatedAt,
   };
 
   try {
