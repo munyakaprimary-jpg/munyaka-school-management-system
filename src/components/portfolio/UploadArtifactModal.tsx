@@ -14,6 +14,7 @@ import type { Student as LearnerRecord } from '@/services/persistentStore';
 import { getStudents } from '@/services/persistentStore';
 import { Artifact } from '@/types/portfolio';
 import { showError } from '@/utils/toast';
+import { keysEqual, isAllKey, dedupeCaseInsensitive } from '@/utils/caseNormalize';
 
 interface UploadArtifactModalProps {
   isOpen: boolean;
@@ -43,16 +44,16 @@ export const UploadArtifactModal: React.FC<UploadArtifactModalProps> = ({
   const [learners, setLearners] = useState<LearnerRecord[]>(() => getStudents());
 
   const uniqueStreams = useMemo(() => {
-    const streams = new Set<string>();
-    GRADES_DATA.forEach(g => (g.streams || []).forEach(s => streams.add(typeof s === 'string' ? s : s.name)));
-    learners.forEach(s => { if (s.stream) streams.add(String(s.stream)); });
-    return Array.from(streams).sort();
+    const raw: string[] = [];
+    GRADES_DATA.forEach(g => (g.streams || []).forEach(s => raw.push(typeof s === 'string' ? s : s.name)));
+    learners.forEach(s => { if (s.stream) raw.push(String(s.stream)); });
+    return dedupeCaseInsensitive(raw).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
   }, [learners]);
 
   const filteredStudents = useMemo(() => {
     return learners.filter(s => {
-      const matchesGrade = filterGrade === "all" || s.grade === filterGrade || s.grade === filterGrade.replace(/[^0-9]/g, '');
-      const matchesStream = filterStream === "all" || String(s.stream ?? "").toLowerCase() === filterStream.toLowerCase();
+      const matchesGrade = isAllKey(filterGrade) || keysEqual(s.grade, filterGrade) || keysEqual(s.grade, filterGrade.replace(/[^0-9]/g, ''));
+      const matchesStream = isAllKey(filterStream) || keysEqual(s.stream, filterStream);
       return matchesGrade && matchesStream;
     });
   }, [filterGrade, filterStream, learners]);

@@ -3,6 +3,7 @@ import { format } from "date-fns";
 import { downloadCSV } from '@/utils/downloadHelper';
 import { lsSet, notifyDataChanged, lsRead } from '@/utils/storage';
 import { getLocalStorage, tryParse } from '@/utils/storageUtils';
+import { normalizeKey, keysEqual } from '@/utils/caseNormalize';
 
 interface SessionAttendance {
   status: string;
@@ -135,7 +136,10 @@ export const useAttendance = (options: UseAttendanceOptions = {}) => {
       if (!Array.isArray(grades) || grades.length === 0) return ['All Streams'];
 
       const currentGradeObj = grades.find(
-        (g: any) => g?.name === selectedClass || g?.id === selectedClass || g?.code === selectedClass
+        (g: any) =>
+          keysEqual(g?.name, selectedClass) ||
+          keysEqual(g?.id, selectedClass) ||
+          keysEqual(g?.code, selectedClass)
       );
 
       if (currentGradeObj && Array.isArray(currentGradeObj?.streams) && currentGradeObj.streams.length > 0) {
@@ -145,17 +149,19 @@ export const useAttendance = (options: UseAttendanceOptions = {}) => {
         return ['All Streams', ...extractedStreams];
       }
 
-      const allUniqueStreams = new Set<string>();
+      // Case-insensitive dedupe: "Yellow" / "YELLOW" collapse to one entry.
+      const streamsByKey = new Map<string, string>();
       grades.forEach((g: any) => {
         if (Array.isArray(g?.streams)) {
           g.streams.forEach((s: any) => {
             const streamName = typeof s === 'string' ? s : s?.name || s?.label;
-            if (streamName) allUniqueStreams.add(streamName);
+            const k = normalizeKey(streamName);
+            if (streamName && k && !streamsByKey.has(k)) streamsByKey.set(k, streamName);
           });
         }
       });
 
-      return allUniqueStreams.size > 0 ? ['All Streams', ...Array.from(allUniqueStreams)] : ['All Streams'];
+      return streamsByKey.size > 0 ? ['All Streams', ...Array.from(streamsByKey.values())] : ['All Streams'];
     } catch (err) {
       console.error('Error loading streams from munyaka_grades:', err);
       return ['All Streams'];

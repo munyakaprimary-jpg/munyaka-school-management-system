@@ -43,6 +43,7 @@ import {
   PROTECTED_STORAGE_KEYS,
   type ProtectedKey,
 } from '@/utils/dataBackup';
+import { normalizeKey } from '@/utils/caseNormalize';
 
 // ─── In-memory cache ────────────────────────────────────────────────────────
 
@@ -212,10 +213,11 @@ function mergeArraysById<T extends Record<string, any>>(
 ): T[] {
   const merged = new Map<string, T>();
 
-  // Start with all current records (preserves local-only data).
-  for (const rec of current) {
-    if (!rec || typeof rec !== 'object') continue;
-    const id = String(
+  // Identity key is case-insensitive so "ADM-001" and "adm-001" (or a
+  // name differing only by case) merge into ONE record instead of
+  // creating a duplicate. The stored record keeps its original casing.
+  const identityKey = (rec: Record<string, any>): string =>
+    normalizeKey(
       rec.id ||
       rec.admissionNumber ||
       rec.admissionNo ||
@@ -225,7 +227,12 @@ function mergeArraysById<T extends Record<string, any>>(
       rec.staffId ||
       rec.name ||
       '',
-    ).trim();
+    );
+
+  // Start with all current records (preserves local-only data).
+  for (const rec of current) {
+    if (!rec || typeof rec !== 'object') continue;
+    const id = identityKey(rec);
     if (id) merged.set(id, rec);
     else merged.set(`_idx_${merged.size}`, rec);
   }
@@ -235,17 +242,7 @@ function mergeArraysById<T extends Record<string, any>>(
   // updates that only send a subset of fields).
   for (const rec of incoming) {
     if (!rec || typeof rec !== 'object') continue;
-    const id = String(
-      rec.id ||
-      rec.admissionNumber ||
-      rec.admissionNo ||
-      rec.admNo ||
-      rec.learnerId ||
-      rec.studentId ||
-      rec.staffId ||
-      rec.name ||
-      '',
-    ).trim();
+    const id = identityKey(rec);
     if (id && merged.has(id)) {
       const existing = merged.get(id)!;
       merged.set(id, { ...existing, ...rec });

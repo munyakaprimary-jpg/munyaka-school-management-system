@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useGradesStreamsConfig } from "@/hooks/useGradesStreams";
+import { isAllKey, keysEqual } from "@/utils/caseNormalize";
 
 interface FeeFiltersProps {
   year: string;
@@ -22,7 +23,7 @@ const FeeFilters = ({ year, setYear, term, setTerm, grade, setGrade, stream, set
 
   // Get available streams for the selected grade from Grades & Stream configuration
   const availableStreams = React.useMemo(() => {
-    if (!grade || grade === "all" || grade === "ALL") {
+    if (!grade || isAllKey(grade)) {
       return config.streams.slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     }
 
@@ -54,21 +55,20 @@ const FeeFilters = ({ year, setYear, term, setTerm, grade, setGrade, stream, set
 
   // Reset invalid stream selection when grade changes
   useEffect(() => {
-    if (!grade || grade === "all" || grade === "ALL") {
-      if (stream !== "all") {
+    if (!grade || isAllKey(grade)) {
+      if (!isAllKey(stream)) {
         setStream("all");
       }
       return;
     }
 
-    const normalizedCurrent = stream?.toLowerCase().trim();
     const streamExists = availableStreams.some(
-      s => s.toLowerCase().trim() === normalizedCurrent
+      s => keysEqual(s, stream)
     );
 
-    if (stream && stream !== "all" && !streamExists) {
+    if (stream && !isAllKey(stream) && !streamExists) {
       setStream("all");
-    } else if (availableStreams.length === 0 && stream && stream !== "all") {
+    } else if (availableStreams.length === 0 && stream && !isAllKey(stream)) {
       setStream("all");
     }
   }, [grade, availableStreams, stream, setStream]);

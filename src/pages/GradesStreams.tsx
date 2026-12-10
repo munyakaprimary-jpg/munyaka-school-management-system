@@ -15,6 +15,7 @@ import { GRADES_DATA, GradeInfo, StreamInfo } from '@/lib/mock-data';
 import { sortGrades, GRADE_ORDER } from '@/utils/gradeSort';
 import { notifyDataChanged } from '@/utils/storage';
 import { cn } from '@/lib/utils';
+import { normalizeKey, keysEqual } from '@/utils/caseNormalize';
 
 type Grade = GradeInfo;
 type Stream = StreamInfo;
@@ -34,19 +35,19 @@ const SCHOOL_INFO_KEY = 'munyaka_school_info';
 // were never part of the seed list) survive this filter untouched.
 const isSeedGrade = (g: Grade): boolean => {
   return GRADES_DATA.some(
-    (sg) => sg.id === g.id || String(sg.name || '').trim() === String(g.name || '').trim()
+    (sg) => sg.id === g.id || keysEqual(sg.name, g.name)
   );
 };
 
 const isSeedStream = (g: Grade, s: Stream): boolean => {
   const seedGrade = GRADES_DATA.find(
-    (sg) => sg.id === g.id || String(sg.name || '').trim() === String(g.name || '').trim()
+    (sg) => sg.id === g.id || keysEqual(sg.name, g.name)
   );
   if (!seedGrade) return false;
   return seedGrade.streams.some(
     (ss) =>
       ss.id === s.id ||
-      String(ss.name || '').trim() === String(s.name || '').trim()
+      keysEqual(ss.name, s.name)
   );
 };
 
@@ -228,9 +229,7 @@ const GradesStreams = () => {
     return sortGrades(grades);
   }, [grades]);
 
-  const normalizeGradeKey = (name: string) => {
-    return String(name || '').trim().toLowerCase();
-  };
+  const normalizeGradeKey = (name: string) => normalizeKey(name);
 
   const duplicateGradeExists = useMemo(() => {
     const trimmed = String(newGradeName || '').trim();
@@ -246,9 +245,8 @@ const GradesStreams = () => {
   const duplicateStreamExists = useMemo(() => {
     const trimmed = String(newStreamName || '').trim();
     if (!trimmed || !selectedParentGrade) return false;
-    const norm = trimmed.toLowerCase();
     return selectedParentGrade.streams.some(
-      s => String(s.name || '').trim().toLowerCase() === norm
+      s => keysEqual(s.name, trimmed)
     );
   }, [newStreamName, selectedParentGrade]);
 

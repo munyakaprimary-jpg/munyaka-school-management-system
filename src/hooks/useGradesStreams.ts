@@ -7,6 +7,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import { readGradesAndStreams, getStreamsForGrade as getStreamsForGradeService, GradesStreamsConfig } from '@/services/gradesStreamsConfig';
+import { isAllKey, keysEqual } from '@/utils/caseNormalize';
 
 const STORAGE_KEYS = [
   'configured_streams',
@@ -159,7 +160,7 @@ export function useGradeStreams(
   const [hasGrade, setHasGrade] = useState(false);
 
   const availableStreams = useMemo(() => {
-    if (!selectedGrade || selectedGrade === 'all' || selectedGrade === 'All') {
+    if (!selectedGrade || isAllKey(selectedGrade)) {
       setHasGrade(false);
       return config.streams.slice().sort((a, b) => a.localeCompare(b));
     }
@@ -169,21 +170,20 @@ export function useGradeStreams(
   }, [selectedGrade, config.streams, getStreamsForGrade]);
 
   useEffect(() => {
-    if (!selectedGrade || selectedGrade === 'all') {
-      if (selectedStream !== 'all') {
+    if (!selectedGrade || isAllKey(selectedGrade)) {
+      if (!isAllKey(selectedStream)) {
         onStreamChange('all');
       }
       return;
     }
 
-    const normalizedCurrent = selectedStream?.toLowerCase().trim();
     const isValidStream = availableStreams.some(
-      (s) => s.toLowerCase() === normalizedCurrent
+      (s) => keysEqual(s, selectedStream)
     );
 
     if (selectedStream && !isValidStream && availableStreams.length > 0) {
       onStreamChange(availableStreams[0]);
-    } else if (availableStreams.length === 0 && selectedStream && selectedStream !== 'all') {
+    } else if (availableStreams.length === 0 && selectedStream && !isAllKey(selectedStream)) {
       onStreamChange('');
     }
   }, [selectedGrade, availableStreams, selectedStream, onStreamChange]);
@@ -202,7 +202,7 @@ export function useStreamsForGrade(selectedGrade: string): string[] {
   const { config, getStreamsForGrade } = useGradesAndStreams();
 
   return useMemo(() => {
-    if (!selectedGrade || selectedGrade === 'all' || selectedGrade === 'All') {
+    if (!selectedGrade || isAllKey(selectedGrade)) {
       return config.streams.slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     }
 

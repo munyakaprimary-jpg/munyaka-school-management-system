@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { Search, X } from "lucide-react";
 import { useGradesStreamsConfig } from "@/hooks/useGradesStreams";
+import { isAllKey, keysEqual } from "@/utils/caseNormalize";
 
 interface LearnerFiltersProps {
   searchTerm: string;
@@ -31,13 +32,13 @@ const LearnerFilters: React.FC<LearnerFiltersProps> = ({
   const config = useGradesStreamsConfig();
   
   const filterGradeNumber = React.useMemo(() => {
-    if (filterGrade === "all" || !filterGrade) return null;
+    if (isAllKey(filterGrade) || !filterGrade) return null;
     const match = filterGrade.match(/\d+/);
     return match ? match[0] : null;
   }, [filterGrade]);
 
   const availableStreams = React.useMemo(() => {
-    if (filterGrade === "all" || !filterGrade) {
+    if (isAllKey(filterGrade) || !filterGrade) {
       return config.streams.slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     }
     
@@ -66,21 +67,20 @@ const LearnerFilters: React.FC<LearnerFiltersProps> = ({
   }, [filterGrade, config]);
   
   React.useEffect(() => {
-    if (filterGrade === "all" || !filterGrade) {
-      if (filterStream !== "all") {
+    if (isAllKey(filterGrade) || !filterGrade) {
+      if (!isAllKey(filterStream)) {
         setFilterStream("all");
       }
       return;
     }
     
-    const normalizedStream = filterStream?.toLowerCase().trim();
     const streamExists = availableStreams.some(
-      s => s.toLowerCase() === normalizedStream
+      s => keysEqual(s, filterStream)
     );
     
     if (filterStream && !streamExists && availableStreams.length > 0) {
       setFilterStream(availableStreams[0]);
-    } else if (availableStreams.length === 0 && filterStream && filterStream !== "all") {
+    } else if (availableStreams.length === 0 && filterStream && !isAllKey(filterStream)) {
       setFilterStream("all");
     }
   }, [filterGrade, availableStreams]);
@@ -124,10 +124,10 @@ const LearnerFilters: React.FC<LearnerFiltersProps> = ({
           <Select
             value={filterStream}
             onValueChange={setFilterStream}
-            disabled={!filterGrade || filterGrade === "all"}
+            disabled={!filterGrade || isAllKey(filterGrade)}
           >
             <SelectTrigger className="h-12 rounded-2xl bg-slate-50 border-none font-bold text-slate-700">
-              <SelectValue placeholder={!filterGrade || filterGrade === "all" ? "Select grade first..." : "All Streams"} />
+              <SelectValue placeholder={!filterGrade || isAllKey(filterGrade) ? "Select grade first..." : "All Streams"} />
             </SelectTrigger>
             <SelectContent className="rounded-2xl">
               <SelectItem value="all">All Streams</SelectItem>

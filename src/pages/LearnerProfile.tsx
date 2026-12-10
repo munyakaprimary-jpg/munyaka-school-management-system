@@ -43,6 +43,7 @@ import {
 import { getArchivedLearner } from '@/utils/archiveStorage';
 
 import { getStoredLearners, LEARNERS_DB_KEY } from '@/utils/learnersStore';
+import { keysEqual } from '@/utils/caseNormalize';
 const TRANSACTIONS_KEY = 'munyaka_transactions';
 const PAYMENT_RECORDS_KEY = 'munyaka_payment_records';
 const FEE_STRUCTURES_KEY = 'munyaka_fee_structures';
@@ -455,8 +456,8 @@ const StudentProfile = () => {
       const feeStructures: FeeStructure[] = Array.isArray(storedFeeStructures) ? storedFeeStructures : [];
       const matching = feeStructures.filter((fs) => {
         if (!fs) return false;
-        return (fs.gradeName && fs.gradeName === activeLearner.grade) ||
-               (fs.gradeId && fs.gradeId === activeLearner.grade);
+        return (fs.gradeName && keysEqual(fs.gradeName, activeLearner.grade)) ||
+               (fs.gradeId && keysEqual(fs.gradeId, activeLearner.grade));
       });
       totalBilled = matching.reduce(
         (acc, fs) => acc + (typeof fs.amount === 'number' ? fs.amount : 0),

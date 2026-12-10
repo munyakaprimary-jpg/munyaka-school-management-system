@@ -17,6 +17,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { keysEqual, isAllKey } from "@/utils/caseNormalize";
 
 export interface CbcGameSport {
   id: string;
@@ -182,8 +183,8 @@ export function useCbcGamesHub() {
         game.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
         game.competencies.some(c => c.toLowerCase().includes(searchQuery.toLowerCase()));
 
-      const matchesCategory = selectedCategory === "All" || game.category === selectedCategory;
-      const matchesGrade = selectedGrade === "All" || game.gradeLevel === selectedGrade || game.gradeLevel === "Grade 4-9";
+      const matchesCategory = isAllKey(selectedCategory) || keysEqual(game.category, selectedCategory);
+      const matchesGrade = isAllKey(selectedGrade) || keysEqual(game.gradeLevel, selectedGrade) || keysEqual(game.gradeLevel, "Grade 4-9");
 
       return matchesSearch && matchesCategory && matchesGrade;
     });

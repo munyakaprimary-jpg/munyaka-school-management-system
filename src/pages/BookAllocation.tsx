@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import { FileDown, Loader2, X } from 'lucide-react';
 import { BookAllocation, ConditionReturnStatus } from '@/types/library';
 import { MOCK_BOOK_ALLOCATIONS } from '@/lib/library-data';
+import { keysEqual, isAllKey } from '@/utils/caseNormalize';
 
 const BookAllocation = () => {
   // Filter states
@@ -41,8 +42,8 @@ const BookAllocation = () => {
         log.book_title.toLowerCase().includes(searchTerm.toLowerCase()) ||
         log.accession_no.toLowerCase().includes(searchTerm.toLowerCase());
       
-      const matchesGrade = gradeFilter === 'all' || log.grade === gradeFilter;
-      const matchesStream = streamFilter === 'all' || log.stream === streamFilter;
+      const matchesGrade = isAllKey(gradeFilter) || keysEqual(log.grade, gradeFilter);
+      const matchesStream = isAllKey(streamFilter) || keysEqual(log.stream, streamFilter);
       
       return matchesSearch && matchesGrade && matchesStream;
     });

@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useGradesAndStreams, cleanStreamLabel } from '@/hooks/useGradesStreams';
+import { isAllKey } from '@/utils/caseNormalize';
 
 interface GradeDropdownProps {
   selectedGrade: string;
@@ -63,16 +64,16 @@ export const StreamDropdown: React.FC<StreamDropdownProps> = ({
   const { streams, getStreamsForGrade } = useGradesAndStreams();
 
   const availableStreams = useMemo(() => {
-    if (!selectedGrade || selectedGrade === 'all' || selectedGrade === 'All') {
+    if (!selectedGrade || isAllKey(selectedGrade)) {
       return streams;
     }
     return getStreamsForGrade(selectedGrade);
   }, [selectedGrade, streams, getStreamsForGrade]);
 
-  const hasNoStreams = selectedGrade && selectedGrade !== 'all' && selectedGrade !== 'All' && availableStreams.length === 0;
+  const hasNoStreams = selectedGrade && !isAllKey(selectedGrade) && availableStreams.length === 0;
 
   const displayPlaceholder = useMemo(() => {
-    if (!selectedGrade || selectedGrade === 'all' || selectedGrade === 'All') {
+    if (!selectedGrade || isAllKey(selectedGrade)) {
       return placeholder || 'Select grade first...';
     }
     if (hasNoStreams) {
@@ -85,7 +86,7 @@ export const StreamDropdown: React.FC<StreamDropdownProps> = ({
     <Select
       value={selectedStream}
       onValueChange={setSelectedStream}
-      disabled={disabled || !selectedGrade || selectedGrade === 'all' || hasNoStreams}
+      disabled={disabled || !selectedGrade || isAllKey(selectedGrade) || hasNoStreams}
     >
       <SelectTrigger className={className}>
         <SelectValue placeholder={displayPlaceholder} />

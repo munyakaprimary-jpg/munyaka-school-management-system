@@ -27,16 +27,17 @@ const STORAGE_KEYS = [
   'school_grades_streams_data',
 ];
 
-function normaliseGradeName(name: string): string {
-  if (!name) return '';
-  const t = String(name || '').trim();
-  return t ? t.charAt(0).toUpperCase() + t.slice(1).toLowerCase() : '';
-}
+import { normalizeKey } from '../utils/caseNormalize';
 
-function normaliseStreamName(name: string): string {
+/**
+ * Clean a grade/stream display name WITHOUT destroying its casing.
+ * Only trims and collapses whitespace — "GRADE 1" stays "GRADE 1",
+ * "Yellow" stays "Yellow". Case-insensitive matching is handled
+ * separately via normalizeKey() / getGradeMatchKey().
+ */
+function cleanDisplayName(name: string): string {
   if (!name) return '';
-  const t = String(name || '').trim();
-  return t ? t.charAt(0).toUpperCase() + t.slice(1).toLowerCase() : '';
+  return String(name || '').trim().replace(/\s+/g, ' ');
 }
 
 function getGradeMatchKey(name: string): string {
@@ -69,7 +70,9 @@ export function readGradesAndStreams(): GradesStreamsConfig {
       }
     }
 
-    const gradesSet = new Set<string>();
+    // Case-insensitive dedupe: "Grade 1" and "GRADE 1" are the same grade.
+    // The first-seen display casing is kept for rendering.
+    const gradesByKey = new Map<string, string>();
     const gradeStreamMap: Record<string, string[]> = {};
 
     if (Array.isArray(raw)) {
@@ -78,43 +81,71 @@ export function readGradesAndStreams(): GradesStreamsConfig {
         const rawName = item.name || item.grade || item.label;
         if (!rawName) return;
 
-        const normalisedGrade = normaliseGradeName(String(rawName));
-        const matchKey = getGradeMatchKey(normalisedGrade);
-        gradesSet.add(normalisedGrade);
+        const displayGrade = cleanDisplayName(String(rawName));
+        if (!displayGrade) return;
+        const matchKey = getGradeMatchKey(displayGrade);
+        const gradeKey = normalizeKey(displayGrade);
+        if (!gradesByKey.has(gradeKey)) {
+          gradesByKey.set(gradeKey, displayGrade);
+        }
 
         const rawStreams: any[] = item.streams || item.classes || [];
         const perGradeStreams: string[] = [];
+        const seenStreamKeys = new Set<string>();
         rawStreams.forEach((s: any) => {
           const sName = typeof s === 'string' ? s : (s?.name ?? s?.label);
           if (sName) {
-            const n = normaliseStreamName(String(sName));
-            if (n) perGradeStreams.push(n);
+            const n = cleanDisplayName(String(sName));
+            const sKey = normalizeKey(n);
+            if (n && sKey && !seenStreamKeys.has(sKey)) {
+              seenStreamKeys.add(sKey);
+              perGradeStreams.push(n);
+            }
           }
         });
 
         if (perGradeStreams.length > 0) {
-          gradeStreamMap[matchKey] = perGradeStreams;
+          // Merge with any existing entry for the same grade key so
+          // case-variant duplicates ("Grade 1" / "GRADE 1") combine
+          // their streams instead of overwriting each other.
+          const existing = gradeStreamMap[matchKey] || [];
+          const mergedKeys = new Set(existing.map((st) => normalizeKey(st)));
+          perGradeStreams.forEach((st) => {
+            const k = normalizeKey(st);
+            if (!mergedKeys.has(k)) {
+              mergedKeys.add(k);
+              existing.push(st);
+            }
+          });
+          gradeStreamMap[matchKey] = existing;
         }
       });
     }
 
     // If no configuration found or empty in localStorage, seed with standard default streams & grades so fresh browsers get full streams
-    if (gradesSet.size === 0 || Object.keys(gradeStreamMap).length === 0) {
+    if (gradesByKey.size === 0 || Object.keys(gradeStreamMap).length === 0) {
       const defaultGrades = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8', 'Grade 9'];
       const defaultStreams = ['BLUE', 'RED', 'GREEN', 'YELLOW'];
       defaultGrades.forEach(g => {
-        gradesSet.add(g);
+        const k = normalizeKey(g);
+        if (!gradesByKey.has(k)) gradesByKey.set(k, g);
         gradeStreamMap[getGradeMatchKey(g)] = defaultStreams;
       });
     }
 
-    // Build the global unique streams list from gradeStreamMap
-    const streamsSet = new Set<string>();
-    Object.values(gradeStreamMap).forEach((s) => s.forEach((st) => streamsSet.add(st)));
+    // Build the global unique streams list from gradeStreamMap —
+    // deduped case-insensitively, first-seen display casing kept.
+    const streamsByKey = new Map<string, string>();
+    Object.values(gradeStreamMap).forEach((s) =>
+      s.forEach((st) => {
+        const k = normalizeKey(st);
+        if (k && !streamsByKey.has(k)) streamsByKey.set(k, st);
+      }),
+    );
 
     return {
-      grades: sortGradesAscending(Array.from(gradesSet)),
-      streams: Array.from(streamsSet).sort(sortCaseInsensitive),
+      grades: sortGradesAscending(Array.from(gradesByKey.values())),
+      streams: Array.from(streamsByKey.values()).sort(sortCaseInsensitive),
       gradeStreamMap,
     };
   } catch {

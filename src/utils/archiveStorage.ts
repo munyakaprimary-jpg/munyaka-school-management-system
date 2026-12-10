@@ -15,6 +15,7 @@ import type {
   TransferredLearnerArchive,
   ArchiveAuditMetadata,
 } from '@/types/archive';
+import { keyIncludes } from '@/utils/caseNormalize';
 
 const ARCHIVE_KEY = 'munyaka_transferred_archive';
 
@@ -163,8 +164,7 @@ export function searchArchive(
   query: string
 ): TransferredLearnerArchive[] {
   const all = getArchive();
-  const q = String(query || '').trim().toLowerCase();
-  if (!q) return all;
+  if (!String(query || '').trim()) return all;
   return all.filter((r) =>
     [
       r.name,
@@ -173,9 +173,7 @@ export function searchArchive(
       r.certificateNumber,
       r.destinationSchool,
       r.guardian,
-    ]
-      .filter(Boolean)
-      .some((field) => field.toLowerCase().includes(q))
+    ].some((field) => keyIncludes(field, query))
   );
 }
 

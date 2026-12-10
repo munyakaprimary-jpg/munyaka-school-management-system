@@ -33,6 +33,7 @@ import {
   X 
 } from 'lucide-react';
 import { cn } from "@/lib/utils";
+import { keysEqual, isAllKey } from '@/utils/caseNormalize';
 
 interface ProjectRecord {
   id: string;
@@ -276,8 +277,8 @@ const PracticalCompetencies = () => {
     return MOCK_PROJECTS.filter(project => {
       const matchesSearch = project.title.toLowerCase().includes(projectSearchTerm.toLowerCase()) ||
                            project.subject.toLowerCase().includes(projectSearchTerm.toLowerCase());
-      const matchesGrade = projectGradeFilter === "all" || project.grade === projectGradeFilter;
-      const matchesStatus = projectStatusFilter === "all" || project.status === projectStatusFilter;
+      const matchesGrade = isAllKey(projectGradeFilter) || keysEqual(project.grade, projectGradeFilter);
+      const matchesStatus = isAllKey(projectStatusFilter) || keysEqual(project.status, projectStatusFilter);
       return matchesSearch && matchesGrade && matchesStatus;
     });
   }, [projectSearchTerm, projectGradeFilter, projectStatusFilter]);
@@ -286,8 +287,8 @@ const PracticalCompetencies = () => {
     return MOCK_RUBRICS.filter(rubric => {
       const matchesSearch = rubric.studentName.toLowerCase().includes(rubricSearchTerm.toLowerCase()) ||
                            rubric.projectId.toLowerCase().includes(rubricSearchTerm.toLowerCase());
-      const matchesGrade = rubricGradeFilter === "all" || rubric.grade === rubricGradeFilter;
-      const matchesLevel = rubricLevelFilter === "all" || rubric.level === rubricLevelFilter;
+      const matchesGrade = isAllKey(rubricGradeFilter) || keysEqual(rubric.grade, rubricGradeFilter);
+      const matchesLevel = isAllKey(rubricLevelFilter) || keysEqual(rubric.level, rubricLevelFilter);
       return matchesSearch && matchesGrade && matchesLevel;
     });
   }, [rubricSearchTerm, rubricGradeFilter, rubricLevelFilter]);
@@ -297,8 +298,8 @@ const PracticalCompetencies = () => {
       const matchesSearch = obs.studentName.toLowerCase().includes(obsSearchTerm.toLowerCase()) ||
                            obs.activity.toLowerCase().includes(obsSearchTerm.toLowerCase()) ||
                            obs.competency.toLowerCase().includes(obsSearchTerm.toLowerCase());
-      const matchesGrade = obsGradeFilter === "all" || obs.grade === obsGradeFilter;
-      const matchesCompetency = obsCompetencyFilter === "all" || obs.competency === obsCompetencyFilter;
+      const matchesGrade = isAllKey(obsGradeFilter) || keysEqual(obs.grade, obsGradeFilter);
+      const matchesCompetency = isAllKey(obsCompetencyFilter) || keysEqual(obs.competency, obsCompetencyFilter);
       return matchesSearch && matchesGrade && matchesCompetency;
     });
   }, [obsSearchTerm, obsGradeFilter, obsCompetencyFilter]);

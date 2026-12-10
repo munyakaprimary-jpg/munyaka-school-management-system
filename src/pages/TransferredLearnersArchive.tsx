@@ -63,6 +63,7 @@ import {
   downloadArchiveCertificate,
 } from '@/utils/pdfDownloader';
 import { showSuccess, showError } from '@/utils/toast';
+import { keyIncludes, normalizeKey } from '@/utils/caseNormalize';
 import {
   exportToExcel,
   exportToCSV,
@@ -181,7 +182,8 @@ const TransferredLearnersArchive: React.FC = () => {
           yearFilter === 'ALL' ? null : yearFilter
         ).filter((r) => !isRosterActive(r.id));
 
-      // Apply search as well
+      // Apply search as well — case-insensitive across name, admission /
+      // NEMIS numbers, certificate number, and destination.
       const final = String(searchQuery || '').trim()
               ? filtered.filter((r) =>
                   [
@@ -191,11 +193,7 @@ const TransferredLearnersArchive: React.FC = () => {
                     r.certificateNumber,
                     r.destinationSchool,
                     r.guardian,
-                  ]
-                    .filter(Boolean)
-                    .some((f) =>
-                      f.toLowerCase().includes(String(searchQuery || '').trim().toLowerCase())
-                    )
+                  ].some((f) => keyIncludes(f, searchQuery))
                 )
         : filtered;
       setRecords(final);
@@ -1290,13 +1288,18 @@ const RestoreAuthorizationModal: React.FC<RestoreAuthorizationModalProps> = ({
   const [targetStream, setTargetStream] = useState<string>(record.stream);
   const [error, setError] = useState<string | null>(null);
 
-  // Derive the available streams for the currently-selected grade
+  // Derive the available streams for the currently-selected grade —
+  // case-insensitive key lookup so "GRADE 1" finds the "grade1" entry.
   const availableStreams = useMemo<string[]>(() => {
-    if (targetGrade && gradesConfig.gradeStreamMap[targetGrade]) {
-      return gradesConfig.gradeStreamMap[targetGrade];
-    }
-    if (targetGrade && gradesConfig.gradeStreamMap[targetGrade.toLowerCase()]) {
-      return gradesConfig.gradeStreamMap[targetGrade.toLowerCase()];
+    if (targetGrade) {
+      const map = gradesConfig.gradeStreamMap;
+      if (map[targetGrade]) return map[targetGrade];
+      const lower = targetGrade.toLowerCase();
+      if (map[lower]) return map[lower];
+      const squashed = normalizeKey(targetGrade).replace(/\s+/g, '');
+      if (map[squashed]) return map[squashed];
+      const digits = squashed.match(/\d+/)?.[0];
+      if (digits && map[`grade${digits}`]) return map[`grade${digits}`];
     }
     return gradesConfig.streams;
   }, [targetGrade, gradesConfig]);

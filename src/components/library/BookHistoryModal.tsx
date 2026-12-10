@@ -10,6 +10,7 @@ import { ProcessReturnModal } from './ProcessReturnModal';
 import { UserCheck, Calendar, RotateCcw, CheckCircle2, Clock, Filter, X, Download, Printer, FileSpreadsheet } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { showSuccess } from '@/utils/toast';
+import { keysEqual, isAllKey } from '@/utils/caseNormalize';
 
 interface BookHistoryModalProps {
   isOpen: boolean;
@@ -43,8 +44,8 @@ export const BookHistoryModal: React.FC<BookHistoryModalProps> = ({
     if (!book) return [];
     return historyLogs.filter(log => {
       if (log.bookId !== book.id) return false;
-      const matchesGrade = gradeFilter === "all" || log.grade === gradeFilter;
-      const matchesStream = streamFilter === "all" || log.stream === streamFilter;
+      const matchesGrade = isAllKey(gradeFilter) || keysEqual(log.grade, gradeFilter);
+      const matchesStream = isAllKey(streamFilter) || keysEqual(log.stream, streamFilter);
       return matchesGrade && matchesStream;
     });
   }, [book, historyLogs, gradeFilter, streamFilter]);

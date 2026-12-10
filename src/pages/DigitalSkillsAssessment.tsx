@@ -11,6 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { Award, Keyboard, FileCheck, Plus, Search, Download, Eye, Edit, CheckCircle2, AlertCircle, AlertTriangle, TrendingUp, Target, Activity, FileText, Layers, ClipboardCheck, Star, Monitor, Globe, Table, Presentation, Shield, BarChart3, Users, TrendingDown, TrendingUp as TrendingUpIcon, Trash2, X, Code, Zap, Database, Cpu } from 'lucide-react';
 import { cn } from "@/lib/utils";
+import { keysEqual, isAllKey } from '@/utils/caseNormalize';
 
 interface CompetencyRecord {
   id: string;
@@ -345,8 +346,8 @@ const DigitalSkillsAssessment = () => {
     return MOCK_DIGITAL_QUIZZES.filter(quiz => {
       const matchesSearch = quiz.title.toLowerCase().includes(quizSearchTerm.toLowerCase()) ||
                            quiz.subject.toLowerCase().includes(quizSearchTerm.toLowerCase());
-      const matchesGrade = quizGradeFilter === "all" || quiz.grade === quizGradeFilter;
-      const matchesStatus = quizStatusFilter === "all" || quiz.status === quizStatusFilter;
+      const matchesGrade = isAllKey(quizGradeFilter) || keysEqual(quiz.grade, quizGradeFilter);
+      const matchesStatus = isAllKey(quizStatusFilter) || keysEqual(quiz.status, quizStatusFilter);
       return matchesSearch && matchesGrade && matchesStatus;
     });
   }, [quizSearchTerm, quizGradeFilter, quizStatusFilter]);
@@ -355,10 +356,10 @@ const DigitalSkillsAssessment = () => {
     return records.filter(record => {
       const matchesSearch = record.studentName.toLowerCase().includes(softwareSearchTerm.toLowerCase()) ||
                            record.toolName.toLowerCase().includes(softwareSearchTerm.toLowerCase());
-      const matchesTool = softwareToolFilter === "all" || record.toolName === softwareToolFilter;
-      const matchesLevel = softwareLevelFilter === "all" || record.level === softwareLevelFilter;
-      const matchesGrade = selectedGrade === "All Grades" || record.grade === selectedGrade;
-      const matchesStream = selectedStream === "All Streams" || record.stream === selectedStream;
+      const matchesTool = isAllKey(softwareToolFilter) || keysEqual(record.toolName, softwareToolFilter);
+      const matchesLevel = isAllKey(softwareLevelFilter) || keysEqual(record.level, softwareLevelFilter);
+      const matchesGrade = isAllKey(selectedGrade) || keysEqual(record.grade, selectedGrade);
+      const matchesStream = isAllKey(selectedStream) || keysEqual(record.stream, selectedStream);
       return matchesSearch && matchesTool && matchesLevel && matchesGrade && matchesStream;
     });
   }, [records, softwareSearchTerm, softwareToolFilter, softwareLevelFilter, selectedGrade, selectedStream]);

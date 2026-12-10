@@ -26,6 +26,7 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { getLocalStorage, tryParse } from '@/utils/storageUtils';
+import { normalizeKey, isAllKey } from '@/utils/caseNormalize';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -57,10 +58,10 @@ const ATTENDANCE_RECORDS_KEY = 'munyaka_attendance_records';
 const STUDENTS_KEY = 'school_learners_data';
 
 const normalizeStream = (s: string): string =>
-  String(s || '').trim().toLowerCase().replace(/\s+/g, '');
+  normalizeKey(s).replace(/\s+/g, '');
 
 const streamMatchesFilter = (registerStream: string, filterStream: string): boolean => {
-  if (filterStream === 'all') return true;
+  if (isAllKey(filterStream)) return true;
   return normalizeStream(registerStream) === normalizeStream(filterStream);
 };
 
@@ -325,18 +326,18 @@ export const useLiveStreamAttendance = (
     const getDigits = (val: any) => String(val ?? '').replace(/[^0-9]/g, '');
 
     return rawStreams.filter((s) => {
-      let gradeMatch = filterGrade === 'all';
+      let gradeMatch = isAllKey(filterGrade);
       if (!gradeMatch) {
         const targetDigits = getDigits(filterGrade);
         const itemDigits = getDigits(s.grade);
         if (targetDigits !== '' && itemDigits !== '') {
           gradeMatch = targetDigits === itemDigits;
         } else {
-          gradeMatch = String(s.grade || '').toLowerCase().trim() === String(filterGrade || '').toLowerCase().trim();
+          gradeMatch = normalizeKey(s.grade) === normalizeKey(filterGrade);
         }
       }
 
-      const streamMatch = filterStream === 'all' ||
+      const streamMatch = isAllKey(filterStream) ||
         normalizeStream(s.stream) === normalizeStream(filterStream);
       const searchMatch = !q
         || s.grade.toLowerCase().includes(q)

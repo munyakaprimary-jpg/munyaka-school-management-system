@@ -13,6 +13,7 @@ import { ArtifactViewerModal } from '@/components/portfolio/ArtifactViewerModal'
 import { GRADES_DATA } from '@/lib/mock-data';
 import { getStudents } from '@/services/persistentStore';
 import { showSuccess } from '@/utils/toast';
+import { keysEqual, isAllKey } from '@/utils/caseNormalize';
 
 const Portfolio = () => {
   const [artifacts, setArtifacts] = useState<Artifact[]>(INITIAL_ARTIFACTS);
@@ -51,11 +52,11 @@ const Portfolio = () => {
 
       // Grade matching
       let matchesGrade = true;
-      if (selectedGrade !== "all") {
+      if (!isAllKey(selectedGrade)) {
         if (studentObj) {
           const stdGradeNum = studentObj.grade.replace(/[^0-9]/g, '');
           const selGradeNum = selectedGrade.replace(/[^0-9]/g, '');
-          matchesGrade = stdGradeNum === selGradeNum || studentObj.grade === selectedGrade;
+          matchesGrade = stdGradeNum === selGradeNum || keysEqual(studentObj.grade, selectedGrade);
         } else {
           matchesGrade = false;
         }
@@ -63,16 +64,16 @@ const Portfolio = () => {
 
       // Stream matching
       let matchesStream = true;
-      if (selectedStream !== "all") {
+      if (!isAllKey(selectedStream)) {
         if (studentObj) {
-          matchesStream = studentObj.stream.toLowerCase() === selectedStream.toLowerCase();
+          matchesStream = keysEqual(studentObj.stream, selectedStream);
         } else {
           matchesStream = false;
         }
       }
 
       // Learning Area matching
-      const matchesArea = selectedArea === "all" || art.learningArea.toLowerCase() === selectedArea.toLowerCase();
+      const matchesArea = isAllKey(selectedArea) || keysEqual(art.learningArea, selectedArea);
 
       return matchesSearch && matchesGrade && matchesStream && matchesArea;
     });

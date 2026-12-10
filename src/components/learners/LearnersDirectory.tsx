@@ -10,6 +10,7 @@ import { getActiveAdminPassword } from '@/services/adminCredentials';
 import { findAssessmentBirthCertDuplicate, formatAssessmentDuplicateError } from '@/utils/learnerIdentity';
 import { matchesBoundClass, getTeacherBoundClass, parseBoundClass } from '@/utils/classLockUtils';
 import { useAuth } from '@/context/AuthContext';
+import { normalizeKey, keysEqual, isAllKey, dedupeCaseInsensitive } from '@/utils/caseNormalize';
 
 interface Learner {
   id: string;
@@ -296,22 +297,24 @@ export default function LearnersDirectory() {
     }
   };
 
-  // Extract unique grades and streams for filters
+  // Extract unique grades and streams for filters — deduped
+  // case-insensitively ("Grade 1" / "GRADE 1" collapse to one entry,
+  // first-seen display casing kept).
   const gradesList = useMemo(() => {
-    const set = new Set<string>();
+    const raw: string[] = [];
     learners.forEach(l => {
       const g = l.grade || l.gradeLevel;
-      if (g) set.add(g);
+      if (g) raw.push(g);
     });
-    return Array.from(set).sort();
+    return dedupeCaseInsensitive(raw).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
   }, [learners]);
 
   const streamsList = useMemo(() => {
-    const set = new Set<string>();
+    const raw: string[] = [];
     learners.forEach(l => {
-      if (l.stream) set.add(l.stream);
+      if (l.stream) raw.push(l.stream);
     });
-    return Array.from(set).sort();
+    return dedupeCaseInsensitive(raw).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
   }, [learners]);
 
   // Filtered learners
@@ -325,10 +328,10 @@ export default function LearnersDirectory() {
       const matchesSearch = !query || fullName.includes(query) || adm.includes(query) || assess.includes(query);
       
       const gradeVal = l.grade || l.gradeLevel || '';
-      const matchesGrade = selectedGrade === 'all' || gradeVal === selectedGrade;
-      const matchesStream = selectedStream === 'all' || l.stream === selectedStream;
-      const genderVal = (l.gender || '').toLowerCase();
-      const matchesGender = selectedGender === 'all' || genderVal === selectedGender.toLowerCase();
+      const matchesGrade = isAllKey(selectedGrade) || keysEqual(gradeVal, selectedGrade);
+      const matchesStream = isAllKey(selectedStream) || keysEqual(l.stream, selectedStream);
+      const genderVal = normalizeKey(l.gender);
+      const matchesGender = isAllKey(selectedGender) || genderVal === normalizeKey(selectedGender);
 
       return matchesSearch && matchesGrade && matchesStream && matchesGender;
     });
