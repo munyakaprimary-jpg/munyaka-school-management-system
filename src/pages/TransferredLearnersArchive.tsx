@@ -60,7 +60,7 @@ import type {
   TransferredLearnerArchive,
 } from '@/types/archive';
 import {
-  redownloadCertificate,
+  downloadArchiveCertificate,
 } from '@/utils/pdfDownloader';
 import { showSuccess, showError } from '@/utils/toast';
 import {
@@ -217,7 +217,10 @@ const TransferredLearnersArchive: React.FC = () => {
 
   // ── Handlers ───────────────────────────────────────────────────────────
   const handleDownload = (record: TransferredLearnerArchive) => {
-    const result = redownloadCertificate(record.id, record.name);
+    // Downloads the stored certificate when one is on file; otherwise
+    // generates the clearance certificate on demand from the archive
+    // record's stored details. Never blocks with "No certificate on file".
+    const result = downloadArchiveCertificate(record);
     if (result.success) {
       showSuccess(`Certificate ${record.certificateNumber} downloaded.`);
     } else {
@@ -1192,7 +1195,9 @@ const ExitProfileModal: React.FC<ExitProfileModalProps> = ({
           </Button>
           <Button
             onClick={() => {
-              const result = redownloadCertificate(record.id, record.name);
+              // Stored certificate if on file, otherwise generated on
+              // demand from the archive record — never blocked.
+              const result = downloadArchiveCertificate(record);
               if (result.success) {
                 showSuccess('Certificate downloaded.');
               } else {
