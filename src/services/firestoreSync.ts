@@ -154,24 +154,27 @@ export async function flushOfflineQueue(): Promise<void> {
 
   for (const item of queue) {
     try {
+      // Re-sanitize immediately before every write — queued payloads may
+      // predate the deep sanitizer and must never poison the offline
+      // write queue with undefined/NaN/nested-array values.
       if (item.type === 'attendance') {
         const ref = doc(db, 'schools', schoolId, 'attendance', item.date);
-        await setDoc(ref, item.data, { merge: true });
+        await setDoc(ref, sanitizeDocument(item.data || {}, `schools/${schoolId}/attendance/${item.date}`), { merge: true });
       } else if (item.type === 'assessment_submission') {
         const subId = item.data.id || `${item.data.learnerId || item.data.studentId || 'std'}_${Date.now()}`;
         const ref = doc(db, 'schools', schoolId, 'submissions', subId);
-        await setDoc(ref, item.data, { merge: true });
+        await setDoc(ref, sanitizeDocument(item.data || {}, `schools/${schoolId}/submissions/${subId}`), { merge: true });
       } else if (item.type === 'learner_profile') {
         const learnerId = item.data.id || item.data.admissionNumber || `learner_${Date.now()}`;
         const ref = doc(db, 'schools', schoolId, 'learners', learnerId);
-        await setDoc(ref, item.data, { merge: true });
+        await setDoc(ref, sanitizeDocument(item.data || {}, `schools/${schoolId}/learners/${learnerId}`), { merge: true });
       } else if (item.type === 'marks') {
         const marksId = item.data.id || `${item.data.learnerId || item.data.studentId || 'std'}_${item.data.examId || 'exam'}_${Date.now()}`;
         const ref = doc(db, 'schools', schoolId, 'marks', marksId);
-        await setDoc(ref, item.data, { merge: true });
+        await setDoc(ref, sanitizeDocument(item.data || {}, `schools/${schoolId}/marks/${marksId}`), { merge: true });
       } else if (item.type === 'quote_settings') {
         const ref = doc(db, 'schools', schoolId, 'settings', 'login_quote');
-        await setDoc(ref, item.data, { merge: true });
+        await setDoc(ref, sanitizeDocument(item.data || {}, `schools/${schoolId}/settings/login_quote`), { merge: true });
       }
     } catch (e: any) {
       console.error('Failed to flush queue item:', e);
@@ -334,7 +337,7 @@ export async function saveAssessmentSubmission(sub: AssessmentSubmissionPayload)
     }
     setSyncState({ state: 'syncing', errorMessage: null });
     const ref = doc(db, 'schools', schoolId, 'submissions', subId);
-    await setDoc(ref, enhancedSub, { merge: true });
+    await setDoc(ref, sanitizeDocument(enhancedSub, `schools/${schoolId}/submissions/${subId}`), { merge: true });
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } catch (e: any) {
     const queue = getOfflineQueue();
@@ -450,7 +453,7 @@ export async function saveLearnerProfile(learner: LearnerProfilePayload): Promis
     }
     setSyncState({ state: 'syncing', errorMessage: null });
     const ref = doc(db, 'schools', schoolId, 'learners', learnerId);
-    await setDoc(ref, enhancedLearner, { merge: true });
+    await setDoc(ref, sanitizeDocument(enhancedLearner, `schools/${schoolId}/learners/${learnerId}`), { merge: true });
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } catch (e: any) {
     const queue = getOfflineQueue();
@@ -574,7 +577,7 @@ export async function saveMarks(marks: MarksPayload): Promise<void> {
     }
     setSyncState({ state: 'syncing', errorMessage: null });
     const ref = doc(db, 'schools', schoolId, 'marks', marksId);
-    await setDoc(ref, enhancedMarks, { merge: true });
+    await setDoc(ref, sanitizeDocument(enhancedMarks, `schools/${schoolId}/marks/${marksId}`), { merge: true });
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } catch (e: any) {
     const queue = getOfflineQueue();

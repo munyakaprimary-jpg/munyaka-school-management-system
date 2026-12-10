@@ -2,6 +2,7 @@ import { db } from '@/config/firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { attendanceKey, marksKey, checkInKey } from '@/utils/firestoreKeys';
+import { sanitizeDocument } from '@/utils/firestoreSanitize';
 
 export interface TeacherExportPackage {
   packageType?: string;
@@ -113,7 +114,7 @@ export async function mergeTeacherPackage(json: TeacherExportPackage): Promise<M
     // Push to granular Firestore path: schools/{schoolId}/attendance/{date}_{gradeSlug}_{streamSlug}
     const docKey = attendanceKey(date, grade, stream);
     try {
-      await setDoc(doc(db, 'schools', schoolId, 'attendance', docKey), {
+      await setDoc(doc(db, 'schools', schoolId, 'attendance', docKey), sanitizeDocument({
         schoolId,
         date,
         grade,
@@ -121,7 +122,7 @@ export async function mergeTeacherPackage(json: TeacherExportPackage): Promise<M
         records: mergedRollCall,
         mergedBy: summary.teacherName,
         mergedAt: new Date().toISOString()
-      }, { merge: true });
+      }, `schools/${schoolId}/attendance/${docKey}`), { merge: true });
     } catch (e) {}
 
     attendanceCount = mergedRollCall.length;
@@ -158,7 +159,7 @@ export async function mergeTeacherPackage(json: TeacherExportPackage): Promise<M
     const subject = json.subject || 'General';
     const docKey = marksKey(term, exam, grade, stream, subject);
     try {
-      await setDoc(doc(db, 'schools', schoolId, 'marks', docKey), {
+      await setDoc(doc(db, 'schools', schoolId, 'marks', docKey), sanitizeDocument({
         schoolId,
         term,
         exam,
@@ -168,7 +169,7 @@ export async function mergeTeacherPackage(json: TeacherExportPackage): Promise<M
         marksRecords: mergedMarks,
         mergedBy: summary.teacherName,
         mergedAt: new Date().toISOString()
-      }, { merge: true });
+      }, `schools/${schoolId}/marks/${docKey}`), { merge: true });
     } catch (e) {}
 
     marksCount = rawMarks.length;
@@ -182,13 +183,13 @@ export async function mergeTeacherPackage(json: TeacherExportPackage): Promise<M
     // Push to granular Firestore checkins path: schools/{schoolId}/checkins/{date}_{staffSlug}
     const docKey = checkInKey(date, checkInData.staffName || staffId || 'staff');
     try {
-      await setDoc(doc(db, 'schools', schoolId, 'checkins', docKey), {
+      await setDoc(doc(db, 'schools', schoolId, 'checkins', docKey), sanitizeDocument({
         schoolId,
         date,
         staffId,
         ...checkInData,
         mergedAt: new Date().toISOString()
-      }, { merge: true });
+      }, `schools/${schoolId}/checkins/${docKey}`), { merge: true });
     } catch (e) {}
 
     checkInsCount = rawCheckIns.length;

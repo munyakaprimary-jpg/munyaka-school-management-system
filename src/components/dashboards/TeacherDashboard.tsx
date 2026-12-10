@@ -33,6 +33,7 @@ import { db } from '@/config/firebase';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
 import { useTeacherPortalLockState } from '@/hooks/useTeacherPortalLockState';
 import TeacherPortalLockedScreen from '@/components/teacher/TeacherPortalLockedScreen';
+import { sanitizeDocument } from '@/utils/firestoreSanitize';
 
 export default function TeacherDashboard() {
   const isLocked = useTeacherPortalLockState();
@@ -918,12 +919,12 @@ export default function TeacherDashboard() {
     try {
       const staffDocId = String(matchedStaffRecord?.id || matchedStaffRecord?.staffId || currentUserObj.id || user?.id || '');
       if (staffDocId) {
-        await setDoc(doc(db, 'staff', staffDocId), {
+        await setDoc(doc(db, 'staff', staffDocId), sanitizeDocument({
           assignedClass: val,
           lockedClass: val,
           isClassLocked: true,
           updatedAt: new Date().toISOString()
-        }, { merge: true });
+        }, `staff/${staffDocId}`), { merge: true });
       }
     } catch (e) {
       console.warn('Failed to persist class lock to Firestore:', e);

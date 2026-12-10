@@ -1,6 +1,7 @@
 import { db } from "../config/firebase";
 import { doc, setDoc, onSnapshot, getDoc } from "firebase/firestore";
 import { getActiveSchoolId } from "./firestoreSync";
+import { sanitizeDocument } from "@/utils/firestoreSanitize";
 
 export interface AppAccessLocksPayload {
   teacherAppLocked?: boolean;
@@ -81,11 +82,16 @@ export async function saveAppAccessLocks(payload: AppAccessLocksPayload): Promis
     const mirrorRef2 = doc(db, "schools", schoolId, "system_settings", "global_lock");
     const legacySystemSettingsRef = doc(db, "system_settings", "global_lock");
 
+    const cleanEnhanced = sanitizeDocument(enhanced, `schools/${schoolId}/app_access_locks/default`);
+    const cleanMirror = sanitizeDocument(
+      { isTeacherAppLocked: enhanced.teacherAppLocked ?? enhanced.appLocked, ...enhanced },
+      `schools/${schoolId}/system_settings/global_lock`,
+    );
     await Promise.all([
-      setDoc(mainRef, enhanced, { merge: true }),
-      setDoc(mirrorRef1, enhanced, { merge: true }),
-      setDoc(mirrorRef2, { isTeacherAppLocked: enhanced.teacherAppLocked ?? enhanced.appLocked, ...enhanced }, { merge: true }),
-      setDoc(legacySystemSettingsRef, { isTeacherAppLocked: enhanced.teacherAppLocked ?? enhanced.appLocked, ...enhanced }, { merge: true }).catch(() => {}),
+      setDoc(mainRef, cleanEnhanced, { merge: true }),
+      setDoc(mirrorRef1, cleanEnhanced, { merge: true }),
+      setDoc(mirrorRef2, cleanMirror, { merge: true }),
+      setDoc(legacySystemSettingsRef, cleanMirror, { merge: true }).catch(() => {}),
     ]);
   } catch (e) {
     console.error("Error persisting app access locks to Firestore:", e);

@@ -58,6 +58,7 @@ import { doc, setDoc } from 'firebase/firestore';
 import { getLearningAreas } from '@/utils/storage';
 import { normalizeKey, dedupeCaseInsensitive } from '@/utils/caseNormalize';
 import { comprehensiveCbcLearningAreas } from '@/data/defaultCbcLearningAreas';
+import { sanitizeDocument } from '@/utils/firestoreSanitize';
 
 export type StaffCategoryRole =
   | 'Class Teacher'
@@ -752,13 +753,13 @@ export default function StaffRegistry() {
     try {
       const staffDocId = String(staffRecord.id || '');
       if (staffDocId && db) {
-        await setDoc(doc(db, 'staff', staffDocId), {
+        await setDoc(doc(db, 'staff', staffDocId), sanitizeDocument({
           ...staffRecord,
           homeroomGrade: category === 'Class Teacher' ? homeroomGrade : '',
           homeroomStream: category === 'Class Teacher' ? homeroomStream : '',
           isClassLocked: category === 'Class Teacher' ? isClassLocked : false,
           updatedAt: new Date().toISOString()
-        }, { merge: true });
+        }, `staff/${staffDocId}`), { merge: true });
       }
     } catch (e) {
       console.warn('Failed to sync staff class lock to Firestore:', e);
@@ -900,7 +901,7 @@ export default function StaffRegistry() {
 
     try {
       const canonicalId = getCanonicalStaffId(updatedData) || updatedData.id;
-      await setDoc(doc(db, 'staff', canonicalId), updatedData, { merge: true });
+      await setDoc(doc(db, 'staff', canonicalId), sanitizeDocument(updatedData, `staff/${canonicalId}`), { merge: true });
     } catch {}
 
     setStaffList(prev => prev.map(s => (getCanonicalStaffId(s) === staffId || s.id === staffId ? updatedData : s)));

@@ -6,6 +6,7 @@ import { collection, doc, setDoc, getDocs, writeBatch, deleteDoc, getFirestore }
 import {
   isEmptyValue,
 } from '@/utils/dataBackup';
+import { sanitizeDocument } from '@/utils/firestoreSanitize';
 
 export interface ConnectionStatus {
   isOnline: boolean;
@@ -121,7 +122,7 @@ export const flushOfflineQueue = async (): Promise<{ successCount: number; faile
           remainingMutations.push(mut);
           continue;
         }
-        await setDoc(docRef, { ...mut.data, lastSyncedAt: new Date().toISOString() }, { merge: true });
+        await setDoc(docRef, sanitizeDocument({ ...mut.data, lastSyncedAt: new Date().toISOString() }, `${colName}/${mut.docId}`), { merge: true });
       }
       successCount++;
     } catch (err) {
@@ -253,7 +254,7 @@ export const syncUsersToCloud = async (): Promise<{ success: boolean; count: num
       if (dbInstance) {
         for (const authUser of recordsToSync) {
           const docRef = doc(dbInstance, 'users', authUser.id);
-          await setDoc(docRef, authUser, { merge: true });
+          await setDoc(docRef, sanitizeDocument(authUser, `users/${authUser.id}`), { merge: true });
         }
       }
     } catch (fbErr) {
@@ -317,7 +318,7 @@ export const syncEventsNoticesToCloud = async (): Promise<{ success: boolean; co
       const docId = `event_${cleanDate}_${cleanCat}_${idx}`;
 
       const docRef = doc(dbInstance, 'events_notices', docId);
-      batch.set(docRef, { ...item, syncedAt: new Date().toISOString() }, { merge: true });
+      batch.set(docRef, sanitizeDocument({ ...item, syncedAt: new Date().toISOString() }, `events_notices/${docId}`), { merge: true });
     });
 
     if (recordsToSync.length > 0) {
@@ -366,7 +367,7 @@ export const syncTimetablesToCloud = async (): Promise<{ success: boolean; count
     const dbInstance = db || getFirestore();
     const batch = writeBatch(dbInstance);
     records.forEach(({ docId, payload }) => {
-      batch.set(doc(dbInstance, 'timetables', docId), payload, { merge: true });
+      batch.set(doc(dbInstance, 'timetables', docId), sanitizeDocument(payload, `timetables/${docId}`), { merge: true });
     });
 
     await batch.commit();

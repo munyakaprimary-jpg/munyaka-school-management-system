@@ -15,6 +15,7 @@
 
 import { db } from '@/config/firebase';
 import { doc, setDoc } from 'firebase/firestore';
+import { sanitizeDocument } from '@/utils/firestoreSanitize';
 
 export const TEACHER_APP_LOCK_KEY = 'isTeacherAppLocked';
 
@@ -72,7 +73,7 @@ export function setTeacherAppLock(locked: boolean): void {
     try {
       const docRef = doc(db, 'system_settings', 'global_lock');
       // Fire-and-forget with merge so we don't clobber other fields
-      setDoc(docRef, { isTeacherAppLocked: locked }, { merge: true }).catch(
+      setDoc(docRef, sanitizeDocument({ isTeacherAppLocked: locked }, 'system_settings/global_lock'), { merge: true }).catch(
         (err) => {
           console.warn('[teacherAppLock] Firestore sync failed:', err);
         }

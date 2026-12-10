@@ -7,6 +7,7 @@ import { db } from '@/config/firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { attendanceKey, marksKey, checkInKey } from '@/utils/firestoreKeys';
+import { sanitizeDocument } from '@/utils/firestoreSanitize';
 
 interface ImportTeacherPackageModalProps {
   isOpen: boolean;
@@ -64,14 +65,14 @@ export function ImportTeacherPackageModal({ isOpen, onClose, onImportComplete }:
 
         // Sync to granular Firestore path
                 const docKey = attendanceKey(date, grade, stream);
-                await setDoc(doc(db, "schools", schoolId, "attendance", docKey), {
+                await setDoc(doc(db, "schools", schoolId, "attendance", docKey), sanitizeDocument({
           schoolId,
           date,
           grade,
           stream,
           records,
           mergedAt: new Date().toISOString()
-        }, { merge: true });
+        }, `schools/${schoolId}/attendance/${docKey}`), { merge: true });
       }
 
       // 2. Merge CBC Marks
@@ -100,7 +101,7 @@ export function ImportTeacherPackageModal({ isOpen, onClose, onImportComplete }:
         const exam = fileContent.exam || 'MidTerm';
         const subject = fileContent.subject || 'General';
         const markDocKey = marksKey(term, exam, grade, stream, subject);
-        await setDoc(doc(db, "schools", schoolId, "marks", markDocKey), {
+        await setDoc(doc(db, "schools", schoolId, "marks", markDocKey), sanitizeDocument({
           schoolId,
           term,
           exam,
@@ -109,7 +110,7 @@ export function ImportTeacherPackageModal({ isOpen, onClose, onImportComplete }:
           subject,
           marksRecords: marks,
           mergedAt: new Date().toISOString()
-        }, { merge: true });
+        }, `schools/${schoolId}/marks/${markDocKey}`), { merge: true });
       }
 
       // 3. Merge Staff Check-ins if present
@@ -118,13 +119,13 @@ export function ImportTeacherPackageModal({ isOpen, onClose, onImportComplete }:
         const staffId = fileContent.staffId || fileContent.metadata?.staffId || 'staff_001';
         const checkInDocKey = checkInKey(date, staffId);
         localStorage.setItem(`munyaka_checkin_${checkInDocKey}`, JSON.stringify(checkIn));
-        await setDoc(doc(db, "schools", schoolId, "checkins", checkInDocKey), {
+        await setDoc(doc(db, "schools", schoolId, "checkins", checkInDocKey), sanitizeDocument({
           schoolId,
           date,
           staffId,
           ...checkIn,
           mergedAt: new Date().toISOString()
-        }, { merge: true });
+        }, `schools/${schoolId}/checkins/${checkInDocKey}`), { merge: true });
       }
 
       showSuccess(`Successfully merged teacher package for ${grade} ${stream}!`);

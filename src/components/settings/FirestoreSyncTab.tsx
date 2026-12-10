@@ -9,6 +9,13 @@ import { Database, Cloud, RefreshCw, CheckCircle2, ShieldCheck, Server, Table as
 import { db } from '@/config/firebase';
 import { getAuth, signInAnonymously } from 'firebase/auth';
 import { collection, doc, setDoc, getDocs, writeBatch, query } from 'firebase/firestore';
+import { sanitizeDocument as sanitizeDocumentShared, sanitizeForFirestore as sanitizeForFirestoreShared } from '@/utils/firestoreSanitize';
+import {
+  probeFirestoreConnection,
+  firestoreErrorHint,
+  resetLocalFirestoreCache,
+  countPendingSyncQueueItems,
+} from '@/services/firestoreTransport';
 import { readGradesAndStreams } from '@/services/gradesStreamsConfig';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -84,6 +91,62 @@ export default function FirestoreSyncTab() {
       showError(`Flush failed: ${e?.message || 'Unknown error'}`);
     } finally {
       setIsFlushingQueue(false);
+    }
+  };
+
+  // ── Safe recovery: reset local Firestore cache / clear pending queue ──
+  // For a stalled transport or a poisoned offline mutation blocking all
+  // writes. Clears the app-level retry queues + the Firestore IndexedDB
+  // cache, then reloads so Firestore re-initializes cleanly. NEVER
+  // deletes localStorage school data or any cloud documents — the next
+  // Universal Sync re-pushes the local copy.
+  const [isResettingCache, setIsResettingCache] = useState<boolean>(false);
+  const [pendingQueueCount, setPendingQueueCount] = useState<number>(0);
+
+  useEffect(() => {
+    const refresh = () => {
+      try {
+        setPendingQueueCount(countPendingSyncQueueItems());
+      } catch {
+        setPendingQueueCount(0);
+      }
+    };
+    refresh();
+    window.addEventListener('munyaka:pending-mutations-updated', refresh as any);
+    window.addEventListener('storage', refresh as any);
+    return () => {
+      window.removeEventListener('munyaka:pending-mutations-updated', refresh as any);
+      window.removeEventListener('storage', refresh as any);
+    };
+  }, []);
+
+  const handleResetLocalFirestoreCache = async () => {
+    const queued = countPendingSyncQueueItems();
+    const confirmed = confirm(
+      `Reset the local Firestore cache and clear the pending sync queue?\n\n` +
+        `• Clears ${queued} queued offline mutation(s) that may be blocking writes\n` +
+        `• Clears the local Firestore cache (IndexedDB) and reloads the app\n` +
+        `• Does NOT delete any localStorage school data or cloud records — ` +
+        `your workstation data stays intact and the next Universal Sync re-pushes it\n\n` +
+        `Use this when every module times out (stalled transport / poisoned queue).`,
+    );
+    if (!confirmed) return;
+    setIsResettingCache(true);
+    try {
+      const result = await resetLocalFirestoreCache();
+      setPendingQueueCount(0);
+      setPendingCount(0);
+      if (!result.reloaded) {
+        showSuccess(
+          `Local Firestore cache reset — cleared ${result.clearedQueueItems} queued mutation(s) across ${result.deletedDatabases} cache database(s). Reload the page to reconnect.`,
+        );
+      }
+      // When reloaded, the page refreshes itself — nothing else to do.
+    } catch (e: any) {
+      console.error('Reset local Firestore cache failed:', e);
+      showError(`Cache reset failed: ${e?.message || 'Unknown error'}`);
+    } finally {
+      setIsResettingCache(false);
     }
   };
 
@@ -365,21 +428,27 @@ export default function FirestoreSyncTab() {
 
   /**
    * ── Universal Sync performance constants ────────────────────────────────
-   * SYNC_BATCH_SIZE: ops per WriteBatch commit during a push. 400 leaves
-   *   headroom under Firestore's 500-op limit for modules that mirror each
-   *   record to two collections (e.g. Transferred Archive, Assessment
-   *   Marks) — those callers pass a halved size so the TOTAL ops per
-   *   commit still stay ≤ 400.
+   * SYNC_BATCH_SIZE: ops per WriteBatch commit during a push. 250 keeps
+   *   each commit small enough to complete quickly on unstable
+   *   connections (a stalled 400-op commit blocks the whole module) and
+   *   leaves headroom under Firestore's 500-op limit for modules that
+   *   mirror each record to two collections (e.g. Transferred Archive,
+   *   Assessment Marks) — those callers pass a halved size so the TOTAL
+   *   ops per commit still stay ≤ 250.
    * SYNC_MODULE_CONCURRENCY: how many of the 27 modules push at once.
    *   4 balances speed against Firestore quota / browser connection
    *   limits; a failing module never blocks the others.
    * SYNC_MODULE_TIMEOUT_MS: per-module watchdog. A module that hangs
    *   (e.g. a stalled network read) is abandoned after this long so the
    *   run always reaches Module 27 instead of freezing at Module 0.
+   * SYNC_COMMIT_TIMEOUT_MS: per-batch commit watchdog. A single stalled
+   *   batch.commit() fails fast (and is retried once) instead of eating
+   *   the whole 120s module budget.
    */
-  const SYNC_BATCH_SIZE = 400;
+  const SYNC_BATCH_SIZE = 250;
   const SYNC_MODULE_CONCURRENCY = 4;
   const SYNC_MODULE_TIMEOUT_MS = 120_000;
+  const SYNC_COMMIT_TIMEOUT_MS = 30_000;
 
   /**
    * Commit records to Firestore in chunked WriteBatches of at most
@@ -398,10 +467,23 @@ export default function FirestoreSyncTab() {
     if (total <= 0) return;
     const size = Math.max(1, Math.min(batchSize, SYNC_BATCH_SIZE));
     for (let start = 0; start < total; start += size) {
-      const batch = writeBatch(db);
       const end = Math.min(start + size, total);
-      for (let i = start; i < end; i++) writeOp(batch, i);
-      await batch.commit();
+      // Build the chunk once so a retry replays the exact same ops.
+      const buildBatch = () => {
+        const batch = writeBatch(db);
+        for (let i = start; i < end; i++) writeOp(batch, i);
+        return batch;
+      };
+      try {
+        await withModuleTimeout(buildBatch().commit(), `batch ${start + 1}-${end}`, SYNC_COMMIT_TIMEOUT_MS);
+      } catch (firstErr) {
+        // One retry with a fresh batch — a transient transport hiccup
+        // (or a single stalled commit) must not fail the whole module.
+        // If the retry also fails, the error propagates with its exact
+        // Firebase code so the module summary shows the real reason.
+        console.warn(`[UniversalSync] Batch ${start + 1}-${end} failed (${(firstErr as any)?.code || firstErr}) — retrying once.`);
+        await withModuleTimeout(buildBatch().commit(), `batch ${start + 1}-${end} (retry)`, SYNC_COMMIT_TIMEOUT_MS);
+      }
       onProgress?.(end);
       // Yield to the event loop between commits so the progress bar
       // repaints and the tab stays responsive on large learner pushes.
@@ -465,87 +547,19 @@ export default function FirestoreSyncTab() {
   /**
    * Deep-sanitizes any payload before it is written to Firestore.
    *
-   * Firestore rejects documents containing:
-   *   - arrays nested directly inside other arrays ("Property array contains
-   *     an invalid nested entity") — e.g. Exam Creator questions whose
-   *     `options`/`answers` fields are themselves arrays.
-   *   - `undefined` values, functions, symbols, and class instances.
-   *   - non-finite numbers (`NaN`, `Infinity`, `-Infinity`).
-   *
-   * Rules applied recursively:
-   *   - `undefined` object keys are stripped; `undefined` array items → `null`.
-   *   - functions/symbols/bigints are stripped (objects) or → `null` (arrays).
-   *   - non-finite numbers → `0`.
-   *   - an array directly inside an array is JSON-serialized to a string.
-   *   - `Date` → ISO string; non-plain objects (class instances, Firestore
-   *     sentinels like FieldValue) are JSON round-tripped when possible,
-   *     otherwise dropped/`null`.
-   *   - circular references are broken by replacing the repeat with `null`.
+   * Delegates to the shared `@/utils/firestoreSanitize` implementation so
+   * EVERY write path in the app applies identical rules: `undefined` /
+   * functions / symbols stripped, non-finite numbers → `null`, arrays
+   * nested directly inside arrays wrapped as `{ items: [...] }` (never
+   * JSON-stringified away), invalid field keys sanitized, oversized
+   * strings/documents truncated to Firestore's 1 MiB limit. A single
+   * invalid mutation must never poison Firestore's offline write queue.
    */
-  const sanitizeForFirestore = (value: any, seen: WeakSet<object> = new WeakSet()): any => {
-    if (value === null || value === undefined) return null;
-
-    const t = typeof value;
-    if (t === 'string' || t === 'boolean') return value;
-    if (t === 'number') return Number.isFinite(value) ? value : 0;
-    if (t === 'bigint') return Number(value);
-    if (t === 'function' || t === 'symbol') return null;
-
-    if (value instanceof Date) return value.toISOString();
-
-    if (Array.isArray(value)) {
-      if (seen.has(value)) return null;
-      seen.add(value);
-      return value.map((item) => {
-        // Firestore forbids arrays directly inside arrays — serialize them.
-        if (Array.isArray(item)) {
-          try {
-            return JSON.stringify(item);
-          } catch {
-            return null;
-          }
-        }
-        const sanitized = sanitizeForFirestore(item, seen);
-        return sanitized === undefined ? null : sanitized;
-      });
-    }
-
-    if (t === 'object') {
-      if (seen.has(value)) return null;
-      seen.add(value);
-
-      const proto = Object.getPrototypeOf(value);
-      const isPlain = proto === Object.prototype || proto === null;
-      if (!isPlain) {
-        // Class instance / Firestore sentinel — try a JSON round-trip.
-        try {
-          const roundTripped = JSON.parse(JSON.stringify(value));
-          return sanitizeForFirestore(roundTripped, seen);
-        } catch {
-          return null;
-        }
-      }
-
-      const out: Record<string, any> = {};
-      for (const [k, v] of Object.entries(value)) {
-        if (v === undefined) continue; // strip undefined keys
-        if (typeof v === 'function' || typeof v === 'symbol') continue;
-        const sanitized = sanitizeForFirestore(v, seen);
-        if (sanitized !== undefined) out[k] = sanitized;
-      }
-      return out;
-    }
-
-    return null;
-  };
+  const sanitizeForFirestore = (value: any): any => sanitizeForFirestoreShared(value);
 
   /** Sanitizes a whole document payload and guarantees a plain object result. */
-  const sanitizeDocument = (payload: Record<string, any>): Record<string, any> => {
-    const sanitized = sanitizeForFirestore(payload);
-    return sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized)
-      ? sanitized
-      : {};
-  };
+  const sanitizeDocument = (payload: Record<string, any>): Record<string, any> =>
+    sanitizeDocumentShared(payload, 'document');
 
   /**
    * Generic normalized push used for registry modules without a dedicated sync
@@ -576,17 +590,18 @@ export default function FirestoreSyncTab() {
       } catch {}
     }
 
-    for (let i = 0; i < records.length; i += CLEAR_BATCH_SIZE) {
-      const batch = writeBatch(db);
-      records.slice(i, i + CLEAR_BATCH_SIZE).forEach(({ docId, item }) => {
-        batch.set(doc(db, primaryCollection, docId), sanitizeDocument({
-          ...item,
-          syncedAt: new Date().toISOString(),
-          source: 'Cloud DB Sync',
-        }), { merge: true });
-      });
-      await batch.commit();
-    }
+    // 0 local records → skip entirely (never touch the cloud collection,
+    // so an empty workstation can never wipe existing cloud data).
+    if (records.length === 0) return 0;
+
+    await commitInBatches(records.length, SYNC_BATCH_SIZE, (batch, i) => {
+      const { docId, item } = records[i];
+      batch.set(doc(db, primaryCollection, docId), sanitizeDocument({
+        ...item,
+        syncedAt: new Date().toISOString(),
+        source: 'Cloud DB Sync',
+      }), { merge: true });
+    });
 
     return records.length;
   };
@@ -660,6 +675,72 @@ export default function FirestoreSyncTab() {
     }
   };
 
+  /**
+   * Count local records for a registry module WITHOUT writing anything.
+   * Used by the pre-flight empty-module skip: a module with 0 local
+   * records is skipped entirely so it can never wipe its cloud
+   * collection (and never burns a 120s watchdog slot). Grades/Streams
+   * read the shared `readGradesAndStreams()` config (canonical
+   * `configured_streams` / `munyaka_grades` keys) so their counts match
+   * what their dedicated sync functions actually push.
+   */
+  const countLocalModuleRecords = (mod: SyncModuleEntry): number => {
+    try {
+      if (mod.key === 'grades') return readGradesAndStreams().grades.length;
+      if (mod.key === 'streams') return readGradesAndStreams().streams.length;
+      let total = 0;
+      const seen = new Set<string>();
+      for (const key of mod.localKeys) {
+        try {
+          const raw = localStorage.getItem(key);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((item: any, idx: number) => {
+              if (!item || typeof item !== 'object') return;
+              const docId = String(item.id || item.admNo || item.admissionNumber || `${mod.key}_${idx}`).trim();
+              if (!docId || seen.has(docId)) return;
+              seen.add(docId);
+              total++;
+            });
+          } else if (parsed && typeof parsed === 'object') {
+            // Object-shaped local data (e.g. timetable per-grade map):
+            // count non-empty entries so the module is not wrongly skipped.
+            total += Object.values(parsed).filter((v) => v != null && !(Array.isArray(v) && v.length === 0)).length;
+          }
+        } catch {}
+      }
+      return total;
+    } catch {
+      return 0;
+    }
+  };
+
+  /**
+   * Pre-flight Firestore health probe (5s budget). Writes + reads back a
+   * tiny `_sync_ping` doc so a stalled transport / permission problem is
+   * reported ONCE with the exact Firebase error code — instead of 27
+   * modules each hanging for the full 120s watchdog. Returns true when
+   * Firestore is reachable; on failure it sets the status message (with
+   * the exact code + hint) and returns false so the caller aborts fast.
+   */
+  const runSyncPreflight = async (): Promise<boolean> => {
+    setAllModulesStatusMessage('Checking Firestore connection (5s probe)…');
+    setSyncProgressState('sync', 0, 'Checking connection…', 'Running Firestore health probe (_sync_ping)…', 0, MODULE_REGISTRY.length);
+    const probe = await probeFirestoreConnection();
+    if (probe.ok) {
+      console.log(`[UniversalSync] Pre-flight probe OK in ${probe.latencyMs}ms.`);
+      return true;
+    }
+    const hint = firestoreErrorHint(probe.code);
+    const message = `Firestore connection check failed (${probe.code}): ${probe.message} ${hint}`;
+    console.error('[UniversalSync] Pre-flight probe failed:', probe.code, probe.message);
+    setAllModulesStatusMessage(message);
+    setSyncProgressState('sync', 0, 'Connection check failed', message, 0, MODULE_REGISTRY.length);
+    showError(`Firestore connection check failed (${probe.code}). ${hint}`);
+    return false;
+  };
+
   const handleSyncAllModulesToFirestore = async () => {
     setIsSyncingAllModules(true);
     setAllModulesStatusMessage('Reading offline local storage modules...');
@@ -675,10 +756,34 @@ export default function FirestoreSyncTab() {
     setToastsSuppressed(true);
 
     try {
+      // ── Pre-flight: 5s Firestore health/write probe ──────────────────
+      // If the transport is stalled or rules reject writes, fail fast
+      // with the exact Firebase error code instead of letting all 27
+      // modules hang for 120s each.
+      if (!(await runSyncPreflight())) {
+        return;
+      }
+
+      // ── Fast-path: skip modules with 0 local records ─────────────────
+      // An empty module never touches Firestore (cannot wipe cloud data)
+      // and never consumes a watchdog slot.
+      const activeModules = MODULE_REGISTRY.filter((mod) => countLocalModuleRecords(mod) > 0);
+      const skippedCount = totalModules - activeModules.length;
+      if (skippedCount > 0) {
+        console.log(`[UniversalSync] Skipping ${skippedCount} empty module(s): ${MODULE_REGISTRY.filter((m) => !activeModules.includes(m)).map((m) => m.label).join(', ')}`);
+      }
+      if (activeModules.length === 0) {
+        setAllModulesStatusMessage('No local records found in any module — nothing to sync (cloud data untouched).');
+        setSyncProgressState('sync', 100, 'Complete', 'No local records to sync', totalModules, totalModules);
+        setToastsSuppressed(false);
+        showSuccess('No local records to sync — cloud data untouched.');
+        return;
+      }
+      setAllModulesStatusMessage(`Pushing ${activeModules.length} non-empty module(s) to Firestore (${skippedCount} empty skipped)…`);
       // Run up to SYNC_MODULE_CONCURRENCY modules at a time. Progress
       // advances the instant ANY module settles, so the bar moves
       // smoothly and a single slow/failing module never stalls the run.
-      const tasks = MODULE_REGISTRY.map((mod) => async (): Promise<number> => {
+      const tasks = activeModules.map((mod) => async (): Promise<number> => {
         const run = mod.sync ? mod.sync() : syncGenericModuleToCloud(mod);
         return (await withModuleTimeout(run, mod.label)) || 0;
       });
@@ -697,7 +802,7 @@ export default function FirestoreSyncTab() {
         } else {
           console.error('Sync All: module sync error:', result.reason);
         }
-        const pct = Math.round((completed / totalModules) * 100);
+        const pct = Math.round((completed / Math.max(1, activeModules.length)) * 100);
         setSyncProgressState(
           'sync',
           pct,
@@ -722,7 +827,7 @@ export default function FirestoreSyncTab() {
         0,
       );
       results.forEach((r, i) => {
-        if (r.status === 'rejected') failedModules.push(MODULE_REGISTRY[i].label);
+        if (r.status === 'rejected') failedModules.push(activeModules[i].label);
       });
 
       setSyncProgressState('sync', 100, 'Complete', `Synced ${totalRecordsSynced} records across all modules`, totalModules, totalModules);
@@ -2090,7 +2195,18 @@ export default function FirestoreSyncTab() {
     const failedModules: string[] = [];
     setToastsSuppressed(true);
     try {
-      const tasks = MODULE_REGISTRY.map((mod) => async (): Promise<number> => {
+      // Same fast-path as the main runner: 5s pre-flight probe, then
+      // skip modules with 0 local records entirely.
+      if (!(await runSyncPreflight())) {
+        return;
+      }
+      const activeModules = MODULE_REGISTRY.filter((mod) => countLocalModuleRecords(mod) > 0);
+      if (activeModules.length === 0) {
+        setToastsSuppressed(false);
+        showSuccess('No local records to sync — cloud data untouched.');
+        return;
+      }
+      const tasks = activeModules.map((mod) => async (): Promise<number> => {
         const run = mod.sync ? mod.sync() : syncGenericModuleToCloud(mod);
         return (await withModuleTimeout(run, mod.label)) || 0;
       });
@@ -2099,8 +2215,8 @@ export default function FirestoreSyncTab() {
       });
       results.forEach((r, i) => {
         if (r.status === 'rejected') {
-          console.error(`${MODULE_REGISTRY[i].label} sync error in master sequence:`, r.reason);
-          failedModules.push(MODULE_REGISTRY[i].label);
+          console.error(`${activeModules[i].label} sync error in master sequence:`, r.reason);
+          failedModules.push(activeModules[i].label);
         }
       });
 
@@ -4235,6 +4351,42 @@ export default function FirestoreSyncTab() {
                 {allModulesStatusMessage}
               </div>
             )}
+
+            {/* Safe recovery for a stalled transport / poisoned offline queue.
+                Clears ONLY the local Firestore cache + pending retry queues —
+                never localStorage school data or cloud records. */}
+            <div className="p-4 rounded-2xl border border-amber-200 bg-amber-50 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-bold text-amber-900">Sync stuck? Reset the local Firestore cache</p>
+                  <p className="text-xs text-amber-800 mt-1">
+                    If every module times out after 120s, the Firestore transport or its offline write queue is stalled.
+                    This clears the local cache and {pendingQueueCount} pending queued mutation(s), then reloads the app.
+                    Your localStorage school data and all cloud records stay untouched — the next Universal Sync re-pushes them.
+                  </p>
+                </div>
+                <Button
+                  onClick={handleResetLocalFirestoreCache}
+                  disabled={isResettingCache || isSyncingAllModules || isClearingAllCloudModules}
+                  variant="outline"
+                  className={`shrink-0 px-4 py-2 rounded-xl font-bold text-sm border-amber-300 text-amber-800 hover:bg-amber-100 transition-all ${
+                    isResettingCache ? 'opacity-60 cursor-not-allowed' : 'active:scale-95'
+                  }`}
+                >
+                  {isResettingCache ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
+                      <span>Resetting Cache…</span>
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCw className="w-4 h-4 mr-2" />
+                      <span>Reset Local Firestore Cache / Clear Pending Sync Queue</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
 
             {/* Live progress bar for Sync All / Clear All */}
             {syncProgress.mode && (

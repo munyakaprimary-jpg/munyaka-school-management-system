@@ -1,5 +1,6 @@
 import { db } from '@/config/firebase';
 import { doc, setDoc } from 'firebase/firestore';
+import { sanitizeDocument } from '@/utils/firestoreSanitize';
 
 /**
  * Sanitizes a learner object to ensure single field names instead of duplicated aliases
@@ -49,7 +50,7 @@ export const syncLearnerToFirestore = async (learner: any): Promise<void> => {
   const docId = `learner-${cleanLearner.id}`;
   
   try {
-    await setDoc(doc(db, 'learners', docId), cleanLearner, { merge: true });
+    await setDoc(doc(db, 'learners', docId), sanitizeDocument(cleanLearner, `learners/${docId}`), { merge: true });
     console.log(`[firebaseSync] Synced learner ${cleanLearner.id} to Firestore`);
   } catch (error) {
     console.error('[firebaseSync] Failed to sync learner to Firestore:', error);

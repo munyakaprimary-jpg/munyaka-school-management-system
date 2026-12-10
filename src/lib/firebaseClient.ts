@@ -1,19 +1,15 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
-
-const firebaseConfig = {
-  apiKey: "AIzaSyAEBVxqYzzBA191xqb74TzAYqo9-ud9f0s",
-  authDomain: "munyaka-school-portal.firebaseapp.com",
-  projectId: "munyaka-school-portal",
-  storageBucket: "munyaka-school-portal.firebasestorage.app",
-  messagingSenderId: "440190897416",
-  appId: "1:440190897416:web:bf1145daa13aa1d268f0bd",
-  measurementId: "G-JN0CH8HD8X"
-};
-
-// Initialize Firebase app safely
-const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
-export const auth = getAuth(app);
-export const db = getFirestore(app);
+/**
+ * firebaseClient.ts — legacy import path kept for compatibility.
+ *
+ * This module previously created a SECOND, unconfigured Firestore
+ * instance via `getFirestore(app)` (no offline persistence, no
+ * long-polling transport). Two instances for one app means writes from
+ * `SyncEngine.ts` used a different transport/cache than the rest of the
+ * app — a prime suspect for the global "every module times out at 120s"
+ * stall. It now simply re-exports the single configured instance from
+ * `@/config/firebase` so every caller shares one transport, one cache,
+ * and one offline write queue.
+ */
+export { db, auth } from '@/config/firebase';
+import app from '@/config/firebase';
 export default app;

@@ -10,6 +10,7 @@ import { doc, setDoc } from 'firebase/firestore';
 import { useAuth } from '@/context/AuthContext';
 import { saveAdminPassword } from '@/services/adminCredentials';
 import { getStaffMaster } from '@/services/staffMasterService';
+import { sanitizeDocument } from '@/utils/firestoreSanitize';
 
 interface ForgotPasswordModalProps {
   open: boolean;
@@ -140,10 +141,10 @@ const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({ open, onClose
       // 3. Save to Firestore if connected
       if (db) {
         try {
-          await setDoc(doc(db, 'system_config', 'admin_credentials'), {
+          await setDoc(doc(db, 'system_config', 'admin_credentials'), sanitizeDocument({
             admin_pin: trimmedPin,
             updatedAt: new Date().toISOString()
-          }, { merge: true });
+          }, 'system_config/admin_credentials'), { merge: true });
         } catch (fsErr) {
           console.warn('Firestore admin config sync warning:', fsErr);
         }

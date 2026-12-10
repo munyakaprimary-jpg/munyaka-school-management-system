@@ -21,8 +21,18 @@ export const auth = getAuth(app);
 // `ignoreUndefinedProperties` is a second layer of protection: any
 // `undefined` that slips past the deep sanitizer (src/utils/firestoreSanitize.ts)
 // is dropped instead of rejecting the whole write with `invalid-argument`.
+//
+// TRANSPORT: `experimentalForceLongPolling: true` forces the long-polling
+// transport instead of WebChannel. On unstable networks (and in some
+// corporate/school proxies) the WebChannel stream can hang indefinitely —
+// every commit then stalls until the 120s module watchdog fires, even for
+// tiny modules. Long polling trades a little latency for commits that
+// actually complete. (The SDK rejects enabling both force + auto-detect,
+// so only force is set.) This is the SINGLE Firestore instance for the
+// whole app — src/lib/firebaseClient.ts re-exports it.
 export const db = initializeFirestore(app, {
   ignoreUndefinedProperties: true,
+  experimentalForceLongPolling: true,
   localCache: persistentLocalCache({
     tabManager: persistentMultipleTabManager()
   })

@@ -97,11 +97,12 @@ const SUMMARY_TOAST_MIN_GAP_MS = 60000;
  * `setDoc` at a time, sequentially — a 2,000-learner backlog meant 2,000
  * sequential round-trips and a visibly frozen sync. We now commit
  * WriteBatches of up to FLUSH_BATCH_SIZE ops (Firestore allows 500;
- * 400 leaves headroom) and run up to FLUSH_CONCURRENCY batches in
- * parallel. A failed batch falls back to per-document pushes so one
- * poison record cannot block its healthy neighbours.
+ * 250 keeps each commit small enough to complete quickly on unstable
+ * connections) and run up to FLUSH_CONCURRENCY batches in parallel. A
+ * failed batch falls back to per-document pushes so one poison record
+ * cannot block its healthy neighbours.
  */
-const FLUSH_BATCH_SIZE = 400;
+const FLUSH_BATCH_SIZE = 250;
 const FLUSH_CONCURRENCY = 4;
 
 /** Keys that must never be synced (auth/session/device-local state). */

@@ -13,6 +13,7 @@ import { doc, setDoc } from 'firebase/firestore';
 import { MUNYAKA_ADMIN_PASSWORD, saveAdminPassword, saveOwnerPassword } from '@/services/adminCredentials';
 import { saveSettingsSubmenu } from '@/services/settingsSync';
 import { normalizeSecuritySettings } from '@/utils/schoolSettings';
+import { sanitizeDocument } from '@/utils/firestoreSanitize';
 import {
   Shield,
   Key,
@@ -334,20 +335,20 @@ export default function SecurityAuthTab() {
       // 3. Save/Merge to Firestore school_settings/credentials and settings/security
       try {
         const credRef = doc(db, 'school_settings', 'credentials');
-        await setDoc(credRef, {
+        await setDoc(credRef, sanitizeDocument({
           admin_email: trimmedEmail,
           admin_pin: trimmedPass,
           admin_password: trimmedPass,
           deleteAdminPassword: trimmedPass,
           updatedAt: new Date().toISOString()
-        }, { merge: true });
+        }, 'school_settings/credentials'), { merge: true });
 
         const secRef = doc(db, 'settings', 'security');
-        await setDoc(secRef, {
+        await setDoc(secRef, sanitizeDocument({
           deleteAdminPassword: trimmedPass,
           adminPassword: trimmedPass,
           updatedAt: new Date().toISOString()
-        }, { merge: true });
+        }, 'settings/security'), { merge: true });
       } catch (fsErr) {
         console.warn('[SecurityAuthTab] Firestore credentials sync notice:', fsErr);
       }
@@ -399,12 +400,12 @@ export default function SecurityAuthTab() {
 
       try {
         const credRef = doc(db, 'school_settings', 'credentials');
-        await setDoc(credRef, {
+        await setDoc(credRef, sanitizeDocument({
           owner_email: trimmedEmail,
           owner_pin: trimmedPass,
           owner_password: trimmedPass,
           updatedAt: new Date().toISOString()
-        }, { merge: true });
+        }, 'school_settings/credentials'), { merge: true });
       } catch (fsErr) {
         console.warn('[SecurityAuthTab] Firestore owner credentials sync notice:', fsErr);
       }

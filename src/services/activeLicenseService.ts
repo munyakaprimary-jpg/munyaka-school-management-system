@@ -1,6 +1,7 @@
 import { db } from "../config/firebase";
 import { doc, setDoc, onSnapshot } from "firebase/firestore";
 import { getActiveSchoolId } from "./firestoreSync";
+import { sanitizeDocument } from "@/utils/firestoreSanitize";
 
 export interface ActiveLicensePayload {
   schoolId: string;
@@ -202,11 +203,12 @@ export async function saveActiveLicenseState(payload: Partial<ActiveLicensePaylo
     const mirrorRef2 = doc(db, "schools", schoolId, "subscription", "main");
     const legacyGlobalRef = doc(db, "system_settings", "active_license");
 
+    const cleanEnhanced = sanitizeDocument(enhanced, `schools/${schoolId}/subscriptions/active_license`);
     await Promise.all([
-      setDoc(mainRef, enhanced, { merge: true }),
-      setDoc(mirrorRef1, enhanced, { merge: true }),
-      setDoc(mirrorRef2, enhanced, { merge: true }),
-      setDoc(legacyGlobalRef, enhanced, { merge: true }).catch(() => {})
+      setDoc(mainRef, cleanEnhanced, { merge: true }),
+      setDoc(mirrorRef1, cleanEnhanced, { merge: true }),
+      setDoc(mirrorRef2, cleanEnhanced, { merge: true }),
+      setDoc(legacyGlobalRef, cleanEnhanced, { merge: true }).catch(() => {})
     ]);
   } catch (e) {
     console.error("Error saving active license state to Firestore:", e);
