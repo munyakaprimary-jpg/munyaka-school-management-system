@@ -37,8 +37,10 @@ import { StudentTransferInfo } from '@/types/transfer';
 import {
   getCertificateRef,
   redownloadCertificate,
+  downloadArchiveCertificate,
   type ClearanceCertificateRef,
 } from '@/utils/pdfDownloader';
+import { getArchivedLearner } from '@/utils/archiveStorage';
 
 import { getStoredLearners, LEARNERS_DB_KEY } from '@/utils/learnersStore';
 const TRANSACTIONS_KEY = 'munyaka_transactions';
@@ -283,21 +285,29 @@ const StudentProfile = () => {
 
   // Manually re-download a previously-issued certificate. Used by the
   // "Download Clearance Certificate" button on the profile header.
+  // Regenerates from the stored archive record via the shared official
+  // template when available, so the re-downloaded certificate always
+  // matches the original layout exactly.
   const handleRedownloadCertificate = async () => {
     if (!activeLearner) return;
     setIsRedownloading(true);
     try {
       // Refresh from storage first so the latest persisted ref is used.
       const latest = getCertificateRef(activeLearner.id);
-      if (!latest) {
+      const archived = getArchivedLearner(activeLearner.id);
+      if (!latest && !archived) {
         showError('No clearance certificate on file for this learner.');
         return;
       }
-      const result = redownloadCertificate(activeLearner.id, activeLearner.name);
+      const result = archived
+        ? downloadArchiveCertificate(archived)
+        : redownloadCertificate(activeLearner.id, activeLearner.name);
       if (!result.success) {
         showError(result.error ?? 'Could not re-download the certificate.');
       } else {
-        showSuccess(`Certificate ${latest.certificateNumber} downloaded.`);
+        showSuccess(
+          `Certificate ${archived?.certificateNumber || latest?.certificateNumber || ''} downloaded.`,
+        );
       }
     } finally {
       setIsRedownloading(false);
