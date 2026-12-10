@@ -413,7 +413,7 @@ export default function FirestoreSyncTab() {
       key: 'eventsNotices',
       label: 'Events & Notices',
       collections: ['events_notices'],
-      localKeys: ['munyaka_events_v2', 'munyaka_events', 'munyaka_notices'],
+      localKeys: ['munyaka_events_v2', 'munyaka_events', 'munyaka_notices', 'munyaka_notices_v2', 'munyaka_notices_board'],
       sync: async () => (await handleSyncEventsNotices()) || 0,
     },
     {
