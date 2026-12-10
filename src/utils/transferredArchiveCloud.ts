@@ -24,6 +24,7 @@ import { db } from '@/config/firebase';
 import { collection, getDocs } from 'firebase/firestore';
 import type { TransferredLearnerArchive } from '@/types/archive';
 import { ARCHIVE_UPDATED_EVENT } from '@/utils/archiveStorage';
+import { normalizeKey } from '@/utils/caseNormalize';
 
 /** Firestore collections holding transferred learner archive records. */
 export const TRANSFERRED_ARCHIVE_COLLECTIONS = [
@@ -72,6 +73,10 @@ export function stripArchiveCloudMetadata(
 export async function pullTransferredArchiveFromCloud(): Promise<
   TransferredLearnerArchive[]
 > {
+  // Keyed by the case-insensitive learner id so the same learner synced
+  // under "ADM-001" in one collection and "adm-001" in the mirror merges
+  // into ONE record — while two distinct learners (different ids) are
+  // never merged together.
   const byId = new Map<string, TransferredLearnerArchive>();
   for (const collectionName of TRANSFERRED_ARCHIVE_COLLECTIONS) {
     try {
@@ -80,7 +85,9 @@ export async function pullTransferredArchiveFromCloud(): Promise<
         const data = (d.data() || {}) as Record<string, any>;
         const id = String(data.id || d.id || '').trim();
         if (!id) return;
-        byId.set(id, stripArchiveCloudMetadata({ ...data, id }));
+        const key = normalizeKey(id);
+        if (!key) return;
+        byId.set(key, stripArchiveCloudMetadata({ ...data, id }));
       });
     } catch (err) {
       console.warn(
@@ -123,12 +130,17 @@ export function hydrateLocalTransferredArchive(
   cloudRecords: TransferredLearnerArchive[]
 ): number {
   if (typeof window === 'undefined') return 0;
+  // Case-insensitive id keys: the same learner stored under different
+  // id casing locally vs. in the cloud merges into one record; distinct
+  // learners (different ids) are never merged together.
   const merged = new Map<string, TransferredLearnerArchive>();
   for (const record of readLocalArchive()) {
-    if (record?.id) merged.set(record.id, record);
+    const key = normalizeKey(record?.id);
+    if (key) merged.set(key, record);
   }
   for (const record of cloudRecords) {
-    if (record?.id) merged.set(record.id, record);
+    const key = normalizeKey(record?.id);
+    if (key) merged.set(key, record);
   }
   const sorted = sortByDateDesc(Array.from(merged.values()));
   try {

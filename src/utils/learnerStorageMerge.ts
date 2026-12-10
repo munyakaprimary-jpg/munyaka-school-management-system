@@ -48,7 +48,9 @@ export const mergeStoredLearners = (): any[] => {
           if (r.id) archivedIds.add(String(r.id).trim().toLowerCase());
           if (r.admNo) archivedAdmNos.add(String(r.admNo).trim().toLowerCase());
           if (r.admissionNumber) archivedAdmNos.add(String(r.admissionNumber).trim().toLowerCase());
-          if (r.fullName) archivedAdmNos.add(`name_${String(r.fullName).trim().toLowerCase()}`);
+          // NOTE: deliberately NOT keying by name — two distinct learners
+          // can share a name; only exact id/admission matches exclude a
+          // roster record as transferred.
         });
       }
     }
@@ -76,16 +78,17 @@ export const mergeStoredLearners = (): any[] => {
         const normalized = normalizeLearnerRecord(item);
         if (!normalized) continue;
 
-        // Check if learner is in transferred archive or has transferred status
+        // Check if learner is in transferred archive or has transferred status.
+        // Exclusion is by exact id/admission number ONLY (case-insensitive) —
+        // never by name, so a distinct learner who happens to share a name
+        // with a transferred learner is never wrongly excluded or merged.
         const lid = String(normalized.id || '').trim().toLowerCase();
         const adm = String(normalized.admissionNo || normalized.admissionNumber || normalized.admNo || '').trim().toLowerCase();
-        const nameKey = `name_${normalized.fullName.toLowerCase()}`;
         const st = String(normalized.status || normalized.enrollmentStatus || '').toLowerCase();
 
         if (
           archivedIds.has(lid) ||
           (adm && archivedAdmNos.has(adm)) ||
-          archivedAdmNos.has(nameKey) ||
           st === 'transferred' ||
           st === 'transferred_out' ||
           st === 'archived' ||
@@ -94,8 +97,15 @@ export const mergeStoredLearners = (): any[] => {
           continue; // Skip transferred/archived learners entirely from the active merge list
         }
 
-        // Create a robust uniqueness key (AdmissionNo first, then ID, then AssessmentNo, then Name)
-        const uniqueKey = adm ? `adm_${adm}` : (normalized.assessmentNo ? `assess_${normalized.assessmentNo}` : (lid && lid.length > 3 ? `id_${lid}` : nameKey));
+        // Create a robust uniqueness key (AdmissionNo first, then ID, then
+        // AssessmentNo). Records with NO identifier at all get a unique
+        // per-record key — they are never merged with another learner by
+        // name, since two distinct learners can share a name.
+        const uniqueKey = adm
+          ? `adm_${adm}`
+          : (normalized.assessmentNo
+            ? `assess_${normalized.assessmentNo}`
+            : (lid && lid.length > 3 ? `id_${lid}` : `noid_${mergedMap.size}_${lid || 'x'}`));
 
         // If we already have this record, merge properties (keeping non-empty fields)
         if (mergedMap.has(uniqueKey)) {
@@ -141,15 +151,19 @@ export const saveMergedLearners = (learners: any[]) => {
 
     // Merge with existing records by id/admissionNo to preserve fields that
     // the incoming payload may not carry (transfer flags, stream, grade,
-    // teacher assignments, etc.).
+    // teacher assignments, etc.). Records without any identifier are kept
+    // as distinct entries — never merged by name.
     const existing = mergeStoredLearners();
     const mergedMap = new Map<string, any>();
+    const identityOf = (rec: any): string =>
+      String(rec.admissionNo || rec.admissionNumber || rec.admNo || rec.id || '').trim().toLowerCase();
     for (const rec of existing) {
-      const key = String(rec.admissionNo || rec.id || rec.fullName || '').trim().toLowerCase();
+      const key = identityOf(rec);
       if (key) mergedMap.set(key, rec);
+      else mergedMap.set(`noid_existing_${mergedMap.size}`, rec);
     }
     for (const rec of valid) {
-      const key = String(rec.admissionNo || rec.id || rec.fullName || '').trim().toLowerCase();
+      const key = identityOf(rec);
       if (key && mergedMap.has(key)) {
         const prev = mergedMap.get(key);
         mergedMap.set(key, {
@@ -168,6 +182,9 @@ export const saveMergedLearners = (learners: any[]) => {
         });
       } else if (key) {
         mergedMap.set(key, rec);
+      } else {
+        // No identifier — keep as a distinct record, never merge by name.
+        mergedMap.set(`noid_incoming_${mergedMap.size}`, rec);
       }
     }
     const finalList = Array.from(mergedMap.values());

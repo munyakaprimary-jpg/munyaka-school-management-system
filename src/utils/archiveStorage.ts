@@ -15,7 +15,7 @@ import type {
   TransferredLearnerArchive,
   ArchiveAuditMetadata,
 } from '@/types/archive';
-import { keyIncludes } from '@/utils/caseNormalize';
+import { keyIncludes, normalizeKey } from '@/utils/caseNormalize';
 
 const ARCHIVE_KEY = 'munyaka_transferred_archive';
 
@@ -196,6 +196,287 @@ export function getArchiveYears(): number[] {
 /** Total number of archived transfers (used for the sidebar badge). */
 export function getArchiveCount(): number {
   return readArchive().length;
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+//  Recovery sweep — restore transferred learners that fell out of the
+//  primary archive key
+// ──────────────────────────────────────────────────────────────────────────
+//
+// A transferred learner can end up missing from `munyaka_transferred_archive`
+// when:
+//   • an older build wrote the transfer to the legacy
+//     `munyaka_transferred_learners` key (transferArchiveService) instead,
+//   • a sync/normalization pass stripped the archive record while the
+//     roster record kept its TRANSFERRED status,
+//   • the record exists only in a rolling safety snapshot, or
+//   • the roster record was marked transferred on another device and the
+//     archive record never synced down.
+//
+// `recoverTransferredLearners()` sweeps every local source, merges records
+// back into the primary archive key, and returns how many were recovered.
+// Deduplication is STRICTLY by learner `id` (case-insensitive) — two
+// distinct learners are never merged unless they share the exact same
+// unique id. Existing archive records are never modified or removed.
+
+/** Legacy archive key written by `transferArchiveService` (older builds). */
+const LEGACY_ARCHIVE_KEY = 'munyaka_transferred_learners';
+
+/** Roster status values (any casing) that mark a learner as transferred out. */
+const TRANSFERRED_STATUS_KEYS = new Set([
+  'transferred',
+  'transferred_out',
+  'transferred out',
+  'archived',
+  'exited',
+  'left',
+]);
+
+function isTransferredStatus(status: unknown): boolean {
+  return TRANSFERRED_STATUS_KEYS.has(normalizeKey(String(status ?? '')));
+}
+
+/** Read a JSON array from any localStorage key; [] on any failure. */
+function readJsonArray(key: string): any[] {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Map a legacy `TransferredLearnerRecord` onto the archive shape. */
+function legacyRecordToArchive(rec: any): TransferredLearnerArchive | null {
+  if (!rec || typeof rec !== 'object') return null;
+  const id = String(rec.id || '').trim();
+  if (!id) return null;
+  const transferDate =
+    String(rec.transferDate || rec.audit?.executedAt || '').trim() ||
+    new Date().toISOString().split('T')[0];
+  const year = Number(rec.transferYear) || new Date(transferDate).getFullYear();
+  return {
+    id,
+    admNo: String(rec.admNo || rec.admissionNo || rec.admissionNumber || ''),
+    name: String(rec.name || rec.fullName || ''),
+    grade: String(rec.grade || ''),
+    stream: String(rec.stream || ''),
+    gender: (rec.gender === 'M' || rec.gender === 'Male'
+      ? 'Male'
+      : rec.gender === 'F' || rec.gender === 'Female'
+        ? 'Female'
+        : 'Other') as TransferredLearnerArchive['gender'],
+    guardian: String(rec.guardian || ''),
+    phone: String(rec.phone || ''),
+    email: rec.email ? String(rec.email) : undefined,
+    dob: rec.dob ? String(rec.dob) : undefined,
+    birthCertificateNo: rec.birthCertificateNo
+      ? String(rec.birthCertificateNo)
+      : undefined,
+    assessmentNumber: rec.assessmentNumber
+      ? String(rec.assessmentNumber)
+      : undefined,
+    dateOfAdmission: rec.dateOfAdmission
+      ? String(rec.dateOfAdmission)
+      : undefined,
+    transferDate,
+    transferYear: Number.isNaN(year) ? new Date().getFullYear() : year,
+    destinationSchool: String(rec.destinationSchool || '—'),
+    uliNumber: rec.uliNumber ? String(rec.uliNumber) : undefined,
+    reason: String(rec.reason || 'Other'),
+    reasonNotes: rec.reasonNotes ? String(rec.reasonNotes) : undefined,
+    headteacherRemarks: String(rec.headteacherRemarks || '—'),
+    coCurricularActivities: rec.coCurricularActivities
+      ? String(rec.coCurricularActivities)
+      : undefined,
+    certificateNumber: String(rec.certificateNumber || ''),
+    feeBalanceAtExit: Number(rec.feeBalanceAtExit ?? rec.feeBalance ?? 0) || 0,
+    isFeeCleared: Boolean(rec.isFeeCleared ?? (Number(rec.feeBalance ?? 0) <= 0)),
+    feesStatus: rec.feesStatus ? String(rec.feesStatus) : undefined,
+    feesBalance: rec.feesBalance ? String(rec.feesBalance) : undefined,
+    textbookStatus: rec.textbookStatus ? String(rec.textbookStatus) : undefined,
+    textbookDetails: rec.textbookDetails
+      ? String(rec.textbookDetails)
+      : undefined,
+    propertyNotes: rec.propertyNotes ? String(rec.propertyNotes) : undefined,
+    audit: {
+      executedBy: String(rec.audit?.executedBy || 'Admin'),
+      executedAt: String(rec.audit?.executedAt || new Date().toISOString()),
+      authorizedVia:
+        rec.audit?.authorizedVia === 'superadmin' ||
+        rec.audit?.authorizedVia === 'import'
+          ? rec.audit.authorizedVia
+          : 'admin_password',
+      notes: rec.audit?.notes
+        ? `${String(rec.audit.notes)} [Recovered from legacy archive store]`
+        : 'Recovered from legacy archive store',
+    },
+  };
+}
+
+/** Synthesize an archive record from a roster learner marked transferred. */
+function rosterLearnerToArchive(l: any): TransferredLearnerArchive | null {
+  if (!l || typeof l !== 'object') return null;
+  const id = String(l.id || l._id || l.learnerId || '').trim();
+  if (!id) return null;
+  const transferDate =
+    String(l.transferDate || l.dateOfExit || l.exitedAt || '').trim() ||
+    new Date().toISOString().split('T')[0];
+  const year = new Date(transferDate).getFullYear();
+  const feeBalance = Number(l.feeBalance ?? l.feesBalance ?? 0) || 0;
+  return {
+    id,
+    admNo: String(l.admNo || l.admissionNo || l.admissionNumber || ''),
+    name: String(l.fullName || l.name || l.studentName || l.learnerName || ''),
+    grade: String(l.grade || ''),
+    stream: String(l.stream || ''),
+    gender: (l.gender === 'M' || l.gender === 'Male'
+      ? 'Male'
+      : l.gender === 'F' || l.gender === 'Female'
+        ? 'Female'
+        : 'Other') as TransferredLearnerArchive['gender'],
+    guardian: String(l.guardian || l.parentName || ''),
+    phone: String(l.phone || l.phoneNumber || l.parentPhone || ''),
+    email: l.email ? String(l.email) : undefined,
+    dob: l.dob ? String(l.dob) : undefined,
+    birthCertificateNo: l.birthCertificateNo
+      ? String(l.birthCertificateNo)
+      : undefined,
+    assessmentNumber: l.assessmentNumber || l.assessmentNo || l.upi
+      ? String(l.assessmentNumber || l.assessmentNo || l.upi)
+      : undefined,
+    dateOfAdmission: l.dateOfAdmission ? String(l.dateOfAdmission) : undefined,
+    transferDate,
+    transferYear: Number.isNaN(year) ? new Date().getFullYear() : year,
+    destinationSchool: String(l.destinationSchool || l.transferDestination || '—'),
+    uliNumber: l.uliNumber || l.uli || l.upiNumber
+      ? String(l.uliNumber || l.uli || l.upiNumber)
+      : undefined,
+    reason: String(l.transferReason || l.reason || 'Other'),
+    reasonNotes: l.reasonNotes ? String(l.reasonNotes) : undefined,
+    headteacherRemarks: String(l.headteacherRemarks || l.remarks || '—'),
+    coCurricularActivities: l.coCurricularActivities
+      ? String(l.coCurricularActivities)
+      : undefined,
+    certificateNumber: String(l.certificateNumber || l.transferCertificateNumber || ''),
+    feeBalanceAtExit: feeBalance,
+    isFeeCleared: feeBalance <= 0,
+    feesStatus: l.feesStatus ? String(l.feesStatus) : undefined,
+    feesBalance: l.feesBalance ? String(l.feesBalance) : undefined,
+    textbookStatus: l.textbookStatus ? String(l.textbookStatus) : undefined,
+    textbookDetails: l.textbookDetails ? String(l.textbookDetails) : undefined,
+    propertyNotes: l.propertyNotes ? String(l.propertyNotes) : undefined,
+    audit: {
+      executedBy: String(l.audit?.executedBy || 'Admin'),
+      executedAt: String(l.audit?.executedAt || new Date().toISOString()),
+      authorizedVia: 'admin_password',
+      notes: 'Recovered from active roster (transferred status, archive record missing)',
+    },
+  };
+}
+
+/**
+ * Sweep every local source for transferred learners missing from the
+ * primary archive and merge them back in. Sources checked, in order:
+ *   1. Legacy key `munyaka_transferred_learners`
+ *   2. Rolling safety snapshots of the archive key
+ *   3. Active roster keys — learners whose status/flags mark them
+ *      transferred/archived/exited but who have no archive record
+ *
+ * Dedupe is by exact learner `id` only (case-insensitive). Returns the
+ * number of records recovered. Never removes or alters existing records.
+ */
+export function recoverTransferredLearners(): number {
+  if (typeof window === 'undefined') return 0;
+
+  const existing = readArchive();
+  const byId = new Map<string, TransferredLearnerArchive>();
+  for (const rec of existing) {
+    const key = normalizeKey(rec?.id);
+    if (key) byId.set(key, rec);
+  }
+  const before = byId.size;
+
+  const consider = (candidate: TransferredLearnerArchive | null) => {
+    if (!candidate) return;
+    const key = normalizeKey(candidate.id);
+    if (!key || byId.has(key)) return;
+    byId.set(key, candidate);
+  };
+
+  // 1. Legacy archive key (older builds wrote transfers here).
+  for (const rec of readJsonArray(LEGACY_ARCHIVE_KEY)) {
+    consider(legacyRecordToArchive(rec));
+  }
+
+  // 2. Rolling safety snapshots of the primary archive key.
+  try {
+    const indexRaw = window.localStorage.getItem(
+      `munyaka_backup_index_${ARCHIVE_KEY}`,
+    );
+    const index = indexRaw ? JSON.parse(indexRaw) : [];
+    if (Array.isArray(index)) {
+      for (const ts of index) {
+        for (const rec of readJsonArray(`munyaka_backup_${ARCHIVE_KEY}_${ts}`)) {
+          consider(rec as TransferredLearnerArchive);
+        }
+      }
+    }
+  } catch {
+    /* snapshots are best-effort */
+  }
+
+  // 3. Roster learners marked transferred/archived/exited with no
+  //    archive record (status may have arrived via Firestore sync while
+  //    the archive record did not).
+  const rosterKeys = [
+    'school_learners_data',
+    'munyaka_learners_directory',
+    'munyaka_learners',
+    'munyaka_learners_v2',
+    'munyaka_students',
+    'munyaka_central_db',
+    'munyaka_master_learners',
+  ];
+  for (const key of rosterKeys) {
+    let list: any[] = [];
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed;
+      else if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.learners)) list = parsed.learners;
+        else if (Array.isArray(parsed.students)) list = parsed.students;
+        else if (Array.isArray(parsed.data)) list = parsed.data;
+        else if (Array.isArray(parsed.records)) list = parsed.records;
+      }
+    } catch {
+      continue;
+    }
+    for (const l of list) {
+      if (!l || typeof l !== 'object') continue;
+      const marked =
+        isTransferredStatus(l.status) ||
+        isTransferredStatus(l.enrollmentStatus) ||
+        l.isTransferred === true ||
+        l.archived === true;
+      if (!marked) continue;
+      consider(rosterLearnerToArchive(l));
+    }
+  }
+
+  const recovered = byId.size - before;
+  if (recovered > 0) {
+    writeArchive(sortByDateDesc(Array.from(byId.values())));
+    emitArchiveUpdated();
+    console.warn(
+      `[archiveStorage] Recovered ${recovered} transferred learner(s) into the archive.`,
+    );
+  }
+  return recovered;
 }
 
 /**

@@ -1409,7 +1409,10 @@ export default function FirestoreSyncTab() {
             if (!item) continue;
             const adm = String(item.admissionNumber || item.admissionNo || item.admNo || item.admission_no || '').trim();
             const id = String(item.id || '').trim();
-            const dedupeKey = adm ? `adm_${adm.toLowerCase()}` : (id && id.length > 3 ? `id_${id.toLowerCase()}` : `name_${String(item.fullName || item.name || '').toLowerCase()}`);
+            // Dedupe strictly by admission number / id — never by name, so
+            // two distinct learners sharing a name are both kept. Records
+            // with no identifier get a unique key and are always kept.
+            const dedupeKey = adm ? `adm_${adm.toLowerCase()}` : (id && id.length > 3 ? `id_${id.toLowerCase()}` : `noid_${seen.size}`);
             if (!seen.has(dedupeKey)) {
               seen.add(dedupeKey);
               allLearners.push(item);

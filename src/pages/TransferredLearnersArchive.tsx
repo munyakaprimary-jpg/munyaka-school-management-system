@@ -52,6 +52,7 @@ import {
   getArchiveYears,
   restoreLearnerToActiveRoster,
   batchRestoreLearnersToActiveRoster,
+  recoverTransferredLearners,
   ARCHIVE_UPDATED_EVENT,
   type RestoredLearner,
   type BatchRestoreResult,
@@ -124,16 +125,25 @@ const TransferredLearnersArchive: React.FC = () => {
     }
   }, []);
 
-  // ── Cloud hydration ────────────────────────────────────────────────────
+  // ── Local recovery + cloud hydration ───────────────────────────────────
   // The archive is localStorage-backed, so a fresh environment (e.g. the
   // Vercel build) starts empty even when records were synced to Firestore
-  // from another workstation. When the local archive is empty, pull the
-  // synced records from Firestore once; hydration writes them to
-  // localStorage and dispatches `archive_updated`, which the load effect
-  // below already listens for.
+  // from another workstation. On mount we:
+  //   1. Run the local recovery sweep (legacy key, safety snapshots, and
+  //      roster learners marked transferred) so any record that fell out
+  //      of the primary archive key is merged back in.
+  //   2. Always pull from Firestore and merge (cloud copy wins per id;
+  //      local-only records are preserved). Previously this only ran when
+  //      the local archive was completely empty, so a second transferred
+  //      learner that existed only in Firestore never appeared when one
+  //      local record was already present.
   useEffect(() => {
     let cancelled = false;
-    if (getArchive().length > 0) return;
+    try {
+      recoverTransferredLearners();
+    } catch (err) {
+      console.warn('[TransferredLearnersArchive] Local recovery skipped:', err);
+    }
     setIsHydratingFromCloud(true);
     pullAndHydrateTransferredArchive()
       .catch((err) => {
@@ -152,11 +162,26 @@ const TransferredLearnersArchive: React.FC = () => {
     const load = () => {
         // ── Roster visibility guard ───────────────────────────────────────
         // Defensive cross-check: a learner whose `id` is present in the
-        // active `school_learners_data` roster AND whose status is NOT
-        // 'TRANSFERRED' must NEVER appear here. The archive is historical;
-        // if the learner is back on the active roster with an active status,
-        // they are no longer "transferred". Learners whose roster status is
-        // already 'TRANSFERRED' belong in the archive and must be kept.
+        // active `school_learners_data` roster AND whose status is NOT a
+        // transferred/archived/exited status must NEVER appear here. The
+        // archive is historical; if the learner is back on the active
+        // roster with an active status, they are no longer "transferred".
+        // Learners whose roster status already marks them transferred
+        // belong in the archive and must be kept.
+        //
+        // Status comparison is CASE-INSENSITIVE: roster records carry
+        // 'TRANSFERRED', 'Transferred', or 'transferred' depending on the
+        // write path (LearnerProfile, Firestore sync, imports). The old
+        // exact `!== 'TRANSFERRED'` check hid archive records whose
+        // roster status was title-case 'Transferred'.
+        const TRANSFERRED_KEYS = new Set([
+          'transferred',
+          'transferred_out',
+          'transferred out',
+          'archived',
+          'exited',
+          'left',
+        ]);
         let rosterById: Map<string, string>;
         try {
           const raw = window.localStorage.getItem('school_learners_data');
@@ -164,17 +189,20 @@ const TransferredLearnersArchive: React.FC = () => {
           rosterById = new Map<string, string>(
             Array.isArray(arr)
               ? arr
-                  .map((l: { id?: string; status?: string }) => [l.id, l.status])
+                  .map((l: { id?: string; status?: string }) => [
+                    normalizeKey(l.id),
+                    normalizeKey(l.status),
+                  ])
                   .filter(([id]) => Boolean(id))
               : []
           );
         } catch {
           rosterById = new Map();
         }
-  
+
         const isRosterActive = (id: string): boolean => {
-          const st = rosterById.get(id);
-          return st !== undefined && st !== 'TRANSFERRED';
+          const st = rosterById.get(normalizeKey(id));
+          return st !== undefined && !TRANSFERRED_KEYS.has(st);
         };
   
         const all = getArchive().filter((r) => !isRosterActive(r.id));
