@@ -25,6 +25,15 @@
  *  - Quote:      schools/{schoolId}/settings/login_quote
  *  - Branding:   schools/{schoolId}/settings/school_profile
  *
+ * Every quote save ALSO mirrors the quote fields (merge:true, quote
+ * fields only) into the actively-used settings documents
+ * (`munyaka_system_settings`, `system_settings`, `munyaka_settings`,
+ * `school_profile`) — see `mirrorQuoteToActiveSettingsDocs` — so the
+ * quote is captured in Firestore through proven write paths even if a
+ * ruleset rejects the standalone `login_quote` doc. Hydration falls
+ * back to those documents (step 1c) and the Login page subscribes to
+ * `munyaka_system_settings` for live mirrored updates.
+ *
  * All writes go through `sanitizeDocument` so a malformed payload can
  * never reject with `invalid-argument`.
  */
@@ -89,6 +98,84 @@ export function publicQuoteDocPath(schoolId: string): string {
 
 export function publicProfileDocPath(schoolId: string): string {
   return `schools/${schoolId}/settings/${PUBLIC_PROFILE_DOC_ID}`;
+}
+
+/**
+ * Settings documents that are ACTIVELY written by the app's settings
+ * sync (Settings → Save All Changes / per-submenu saves) and therefore
+ * demonstrably accept writes under the project's live Firestore rules:
+ *  - `munyaka_system_settings` — canonical whole-settings blob
+ *    (settingsSync SETTINGS_DOC_IDS.systemSettings)
+ *  - `system_settings` / `munyaka_settings` — legacy whole-settings docs
+ *    still present in the collection and read by older flows
+ *  - `school_profile` — canonical public branding doc (also a mirror
+ *    target so the quote rides along with the crest/name payload)
+ *
+ * Every quote save ALSO merges the quote fields into these docs
+ * (`merge: true`, quote fields only — no other field is touched), so
+ * the login quote is captured in Firestore through paths that are
+ * proven to work even if a ruleset ever rejects the standalone
+ * `login_quote` doc. Hydration reads them back as a fallback (see
+ * `hydratePublicBranding` step 1c) and the Login page subscribes to
+ * `munyaka_system_settings` for live quote updates.
+ */
+export const ACTIVE_SETTINGS_DOC_IDS = [
+  'munyaka_system_settings',
+  'system_settings',
+  'munyaka_settings',
+  PUBLIC_PROFILE_DOC_ID,
+] as const;
+
+/**
+ * Mirror the login-quote fields into every actively-used settings doc
+ * with `{ merge: true }`. Only the quote fields (`loginQuote`,
+ * `activeLoginQuote`, `quote`, `text`, styling aliases, timestamps)
+ * are written — all other fields in those documents are preserved
+ * untouched. Each write is independent (`allSettled`): one denied path
+ * never blocks the others. Resolves `true` when at least one mirror
+ * write succeeded. Never throws.
+ */
+export async function mirrorQuoteToActiveSettingsDocs(
+  quoteFields: Record<string, any>,
+  schoolId?: string,
+): Promise<boolean> {
+  if (typeof window === 'undefined' || !isOnline()) return false;
+  const resolvedSchoolId = schoolId ?? getActiveSchoolId();
+  const clean = sanitizeDocument(
+    { ...quoteFields },
+    `schools/${resolvedSchoolId}/settings (quote mirror)`,
+  );
+  if (Object.keys(clean).length === 0) return false;
+
+  const results = await Promise.allSettled(
+    ACTIVE_SETTINGS_DOC_IDS.map((docId) =>
+      setDoc(
+        doc(db, 'schools', resolvedSchoolId, 'settings', docId),
+        clean,
+        { merge: true },
+      ),
+    ),
+  );
+
+  let anySucceeded = false;
+  results.forEach((result, i) => {
+    const docId = ACTIVE_SETTINGS_DOC_IDS[i];
+    if (result.status === 'fulfilled') {
+      anySucceeded = true;
+      console.log(
+        '[SettingsSync] Mirrored login quote to settings doc:',
+        `schools/${resolvedSchoolId}/settings/${docId}`,
+      );
+    } else {
+      const err: any = result.reason;
+      console.warn(
+        `[SettingsSync] Quote mirror to settings/${docId} failed:`,
+        err?.code,
+        err?.message,
+      );
+    }
+  });
+  return anySucceeded;
 }
 
 /** Exact Firestore rule snippet that unblocks pre-login reads/writes. */
@@ -363,6 +450,49 @@ export async function hydratePublicBranding(
       }
     }
 
+    // 1c. Active-settings fallback — every quote save also mirrors the
+    //     quote fields into the actively-used settings documents
+    //     (munyaka_system_settings / system_settings / munyaka_settings).
+    //     Read them (server-fresh) ONLY when neither the canonical nor
+    //     the scalar doc yielded a quote, so a save captured through
+    //     those proven write paths still reaches every Login page. The
+    //     timestamp guard in applyLiveQuoteSettings arbitrates against
+    //     any newer quote already stored locally.
+    if (!canonicalQuoteApplied) {
+      for (const docId of ACTIVE_SETTINGS_DOC_IDS) {
+        if (docId === PUBLIC_PROFILE_DOC_ID) continue; // read in step 2
+        try {
+          const snap = await getDocServerFresh(
+            doc(db, 'schools', schoolId, 'settings', docId),
+          );
+          if (!snap.exists()) continue;
+          const data = snap.data() as Record<string, any>;
+          if (!data || !hasQuoteFields(data)) continue;
+          const extracted = extractLiveQuoteSettings(data);
+          if (extracted.text) {
+            applyLiveQuoteSettings(extracted);
+            applied = true;
+            console.log(
+              '[PublicBranding] Login quote hydrated from active settings doc:',
+              `schools/${schoolId}/settings/${docId}`,
+            );
+            break;
+          }
+        } catch (err) {
+          if (isPermissionDenied(err)) {
+            logPublicBrandingPermissionDenied(
+              `getDoc schools/${schoolId}/settings/${docId}`,
+            );
+          } else {
+            console.warn(
+              `[PublicBranding] Active-settings quote fallback (${docId}) skipped:`,
+              err,
+            );
+          }
+        }
+      }
+    }
+
     // 2. Institutional profile — the canonical document Settings writes:
     //    schools/{schoolId}/settings/school_profile
     try {
@@ -374,6 +504,15 @@ export async function hydratePublicBranding(
         if (data && hasBrandingFields(data)) {
           applyLiveSchoolSettings(extractLiveSchoolSettings(data));
           applied = true;
+          // The profile doc is also a quote-mirror target — apply any
+          // mirrored quote fields it carries (timestamp-guarded, so a
+          // stale mirror can never beat a newer canonical quote).
+          if (hasQuoteFields(data)) {
+            const mirroredQuote = extractLiveQuoteSettings(data);
+            if (mirroredQuote.text) {
+              applyLiveQuoteSettings(mirroredQuote);
+            }
+          }
           // Auto-repair: a malformed (nested-wrapper) Firestore doc is
           // overwritten with the normalized flat payload so the
           // corruption cannot keep spreading to other devices.
@@ -475,6 +614,13 @@ export function subscribePublicBranding(
 
   watchDoc(doc(db, 'schools', schoolId, 'settings', PUBLIC_QUOTE_DOC_ID), 'quote');
   watchDoc(doc(db, 'schools', schoolId, 'settings', PUBLIC_PROFILE_DOC_ID), 'branding');
+  // Live mirror watch: quote saves also merge the quote fields into the
+  // canonical whole-settings blob, so an open Login page picks up a new
+  // quote from another device even if the standalone `login_quote` doc
+  // write was rejected. `extractLiveQuoteSettings` reads ONLY the
+  // explicit quote keys, and the timestamp guard in
+  // `applyLiveQuoteSettings` ignores stale blob values.
+  watchDoc(doc(db, 'schools', schoolId, 'settings', 'munyaka_system_settings'), 'quote');
 
   return () => {
     for (const unsubscribe of unsubscribers) {
@@ -575,6 +721,7 @@ export async function pushPublicQuoteToFirestore(
     path,
   );
 
+  let canonicalSaved = false;
   try {
     await setDoc(
       doc(db, 'schools', schoolId, 'settings', PUBLIC_QUOTE_DOC_ID),
@@ -582,14 +729,20 @@ export async function pushPublicQuoteToFirestore(
       { merge: true },
     );
     console.log('[SettingsSync] Saved public branding to Firestore:', path, payload);
-    return true;
+    canonicalSaved = true;
   } catch (err: any) {
     console.error('[SettingsSync] Save failed:', err?.code, err?.message);
     if (isPermissionDenied(err)) {
       logPublicBrandingPermissionDenied(`setDoc ${path}`);
     }
-    return false;
   }
+
+  // Mirror into the actively-used settings documents (merge:true,
+  // quote fields only) so the quote is captured in Firestore even if
+  // the standalone `login_quote` doc write above was rejected. The
+  // mirror carries the SAME payload/timestamps as the canonical write.
+  const mirrored = await mirrorQuoteToActiveSettingsDocs(payload, schoolId);
+  return canonicalSaved || mirrored;
 }
 
 /**

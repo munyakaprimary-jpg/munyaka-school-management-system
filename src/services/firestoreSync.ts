@@ -24,6 +24,7 @@ import {
   extractLiveQuoteSettings,
   isValidLoginQuoteText,
 } from '@/utils/schoolSettings';
+import { mirrorQuoteToActiveSettingsDocs } from '@/services/publicBrandingSync';
 
 export { getActiveSchoolId };
 
@@ -798,6 +799,40 @@ export async function saveQuoteSettings(payload: QuoteSettingsPayload): Promise<
       state: !navigator.onLine ? 'offline' : 'error',
       errorMessage: !navigator.onLine ? null : (e?.code || e?.message || 'Sync failed'),
     });
+  }
+
+  // Mirror the quote fields into the actively-used settings documents
+  // (munyaka_system_settings / system_settings / munyaka_settings /
+  // school_profile) with merge:true so the quote is captured in
+  // Firestore through proven write paths even if the standalone
+  // `login_quote` doc write above was rejected. Quote fields only —
+  // no other field in those documents is touched. Best-effort: the
+  // local save already succeeded and failures only log.
+  if (canonicalQuote !== '') {
+    try {
+      await mirrorQuoteToActiveSettingsDocs(
+        {
+          loginQuote: canonicalQuote,
+          activeLoginQuote: canonicalQuote,
+          quote: canonicalQuote,
+          text: canonicalQuote,
+          accentColor: cleanPayload.accentColor,
+          colorId: cleanPayload.colorId,
+          textTransform: cleanPayload.textTransform,
+          isUppercase: cleanPayload.isUppercase,
+          isFlashing: cleanPayload.isFlashing,
+          updatedAt: cleanPayload.updatedAt,
+          updated_at: cleanPayload.updatedAt,
+        },
+        schoolId,
+      );
+    } catch (mirrorErr: any) {
+      console.warn(
+        '[SettingsSync] Quote mirror to active settings docs failed:',
+        mirrorErr?.code,
+        mirrorErr?.message,
+      );
+    }
   }
 }
 
