@@ -37,7 +37,7 @@ import {
  * Used to prevent sync modules from creating fallback/default records when there are zero learners.
  */
 const hasZeroLearners = (): boolean => {
-  const keys = ['munyaka_learners', 'munyaka_learners_v2', 'learners'];
+  const keys = ['munyaka_learners', 'munyaka_learners_v2', 'learners', 'school_learners_data', 'munyaka_app_learners_v1', 'munyaka_learners_directory', 'munyaka_students', 'munyaka_learners_db', 'munyaka_central_db', 'munyaka_master_state'];
   for (const key of keys) {
     const raw = localStorage.getItem(key);
     if (raw) {
@@ -160,6 +160,74 @@ export default function FirestoreSyncTab() {
   const [allModulesStatusMessage, setAllModulesStatusMessage] = useState<string | null>(null);
   const [lastSyncInfo, setLastSyncInfo] = useState<{ count: number; time: string } | null>(null);
 
+  // ── System Messages log (Universal Sync diagnostics) ────────────────────
+  // Every module outcome is recorded here with the module name, the exact
+  // Firebase error code + message (or the precise reason it synced 0), and
+  // how many local records were found — so a failed module never fails
+  // silently again. Persisted to localStorage so the log survives reloads.
+  interface SystemMessage {
+    id: string;
+    at: string;
+    module: string;
+    level: 'info' | 'success' | 'warning' | 'error';
+    localRecords: number;
+    syncedRecords: number;
+    code?: string;
+    message: string;
+  }
+  const SYSTEM_MESSAGES_KEY = 'munyaka_system_messages';
+  const [systemMessages, setSystemMessages] = useState<SystemMessage[]>(() => {
+    try {
+      const raw = localStorage.getItem(SYSTEM_MESSAGES_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, 200) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const addSystemMessage = (entry: Omit<SystemMessage, 'id' | 'at'>) => {
+    const full: SystemMessage = {
+      ...entry,
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      at: new Date().toISOString(),
+    };
+    setSystemMessages((prev) => {
+      const next = [full, ...prev].slice(0, 200);
+      try {
+        localStorage.setItem(SYSTEM_MESSAGES_KEY, JSON.stringify(next));
+      } catch {
+        /* quota — in-memory log still shows */
+      }
+      return next;
+    });
+    // Mirror to the shared activity log (Dashboard "Recent Alerts" feed).
+    try {
+      const raw = localStorage.getItem('munyaka_activity_log');
+      const log: any[] = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(log)) {
+        log.unshift({
+          id: full.id,
+          type: 'system',
+          title: `[Universal Sync] ${full.module}: ${full.message}`,
+          timestamp: full.at,
+          schoolId: null,
+          metadata: {
+            module: full.module,
+            level: full.level,
+            localRecords: full.localRecords,
+            syncedRecords: full.syncedRecords,
+            code: full.code || null,
+          },
+        });
+        localStorage.setItem('munyaka_activity_log', JSON.stringify(log.slice(0, 500)));
+      }
+    } catch {
+      /* best-effort */
+    }
+    return full;
+  };
+
   /**
    * ─────────────────────────────────────────────────────────────────────────────
    * SHARED MODULE REGISTRY — single source of truth for cloud sync.
@@ -236,21 +304,21 @@ export default function FirestoreSyncTab() {
       key: 'learners',
       label: 'Learners',
       collections: ['learners'],
-      localKeys: ['munyaka_learners', 'munyaka_learners_v2', 'munyaka_learners_directory', 'learners', 'school_students', 'munyaka_students', 'students'],
+      localKeys: ['munyaka_learners', 'munyaka_learners_v2', 'munyaka_learners_directory', 'learners', 'school_students', 'munyaka_students', 'students', 'school_learners_data', 'munyaka_app_learners_v1', 'munyaka_learners_db', 'munyaka_master_learners', 'munyaka_central_db', 'munyaka_master_state', 'cached_learners'],
       sync: async () => (await handleSyncToCloud()) || 0,
     },
     {
       key: 'assessmentMarks',
       label: 'Assessment Marks',
       collections: ['schools/munyaka-primary-js/marks', 'marks', 'assessment_marks'],
-      localKeys: ['munyaka_assessment_scores', 'munyaka_marks_records', 'assessment_marks_data', 'assessment_marks', 'marks'],
+      localKeys: ['munyaka_assessment_scores', 'munyaka_marks_records', 'assessment_marks_data', 'assessment_marks', 'marks', 'munyaka_marks', 'marked_student_submissions', 'student_submissions', 'munyaka_assessments', 'munyaka_completed_assessments'],
       sync: async () => { const a = await handleSyncAssessmentMarks(); const b = await handleSyncMarksToCloud(); return (a || 0) + (b || 0); },
     },
     {
       key: 'library',
       label: 'Library & E-Resources',
       collections: ['library_records', 'library'],
-      localKeys: ['munyaka_library_inventory', 'munyaka_library_books', 'library_inventory', 'library_books'],
+      localKeys: ['munyaka_library_inventory', 'munyaka_library_books', 'library_inventory', 'library_books', 'munyaka_library_circulation', 'munyaka_library_loans', 'school_library_inventory_v1', 'school_library_logs_v1', 'textbook_inventory', 'munyaka_library_borrowings'],
       sync: async () => (await handleSyncLibraryToCloud()) || 0,
     },
     {
@@ -264,28 +332,28 @@ export default function FirestoreSyncTab() {
       key: 'fees',
       label: 'Fees',
       collections: ['fees', 'finance'],
-      localKeys: ['munyaka_fees_records', 'munyaka_fees', 'munyaka_payments', 'munyaka_fee_transactions', 'fee_records', 'payments', 'munyaka_fees_finance'],
+      localKeys: ['munyaka_fees_records', 'munyaka_fees', 'munyaka_payments', 'munyaka_fee_transactions', 'fee_records', 'payments', 'munyaka_fees_finance', 'munyaka_transactions', 'munyaka_fee_payments_db', 'munyaka_student_fees', 'munyaka_payment_records', 'munyaka_fee_structures', 'munyaka_fee_structures_db'],
       sync: async () => (await syncFeesToCloud()) || 0,
     },
     {
       key: 'staff',
       label: 'Staff Registry',
       collections: ['staff'],
-      localKeys: ['munyaka_staff', 'staff_registry', 'staff', 'teachers', 'employees'],
+      localKeys: ['munyaka_staff', 'staff_registry', 'staff', 'teachers', 'employees', 'munyaka_staff_directory', 'munyaka_staff_db', 'munyaka_staff_v2', 'munyaka_staff_registry', 'munyaka_staff_master_v2', 'munyaka_master_staff_list', 'munyaka_staff_backup', 'staff_list', 'munyaka_staff_prereg'],
       sync: async () => (await syncStaffToCloud()) || 0,
     },
     {
       key: 'users',
       label: 'User Management & Auth',
       collections: ['users'],
-      localKeys: ['munyaka_staff', 'munyaka_staff_registry', 'staff_registry', 'staff_list'],
+      localKeys: ['munyaka_staff', 'munyaka_staff_registry', 'staff_registry', 'staff_list', 'munyaka_user_accounts', 'munyaka_users', 'munyaka_staff_directory', 'munyaka_staff_db', 'munyaka_staff_master_v2', 'munyaka_master_staff_list'],
       sync: async () => (await handleSyncUsers()) || 0,
     },
     {
       key: 'gamesHub',
       label: 'Games Hub',
       collections: ['games_hub', 'games'],
-      localKeys: ['munyaka_games_v1'],
+      localKeys: ['munyaka_games_v1', 'munyaka:games:meta'],
       sync: async () => (await handleSyncGamesHub()) || 0,
     },
     {
@@ -299,7 +367,7 @@ export default function FirestoreSyncTab() {
       key: 'ictLab',
       label: 'ICT Lab',
       collections: ['ict_lab_records', 'ict_lab'],
-      localKeys: ['munyaka_ict_lab', 'ict_hardware_inventory', 'munyaka_lab_accessories', 'ict_accessories', 'munyaka_ict_maintenance', 'ict_maintenance_logs', 'munyaka_station_allocations', 'ict_student_stations', 'munyaka_ict_assets'],
+      localKeys: ['munyaka_ict_lab', 'ict_hardware_inventory', 'munyaka_lab_accessories', 'ict_accessories', 'munyaka_ict_maintenance', 'ict_maintenance_logs', 'munyaka_station_allocations', 'ict_student_stations', 'munyaka_ict_assets', 'munyaka_ict_logs', 'munyaka_lab_reservations', 'munyaka_system_devices', 'munyaka_system_users'],
       sync: async () => (await syncIctLabToCloud()) || 0,
     },
     {
@@ -320,7 +388,7 @@ export default function FirestoreSyncTab() {
       key: 'attendance',
       label: 'Attendance',
       collections: ['attendance_records'],
-      localKeys: ['munyaka_attendance', 'attendance_records', 'student_attendance', 'attendance', 'daily_roll_call'],
+      localKeys: ['munyaka_attendance', 'attendance_records', 'student_attendance', 'attendance', 'daily_roll_call', 'munyaka_attendance_records', 'roll_call_records', 'munyaka_roll_call', 'school_attendance_v1', 'roll_call', 'munyaka_teacher_checkins', 'munyaka_staff_checkins', 'school_attendance_logs'],
       sync: async () => (await handleSyncAttendance()) || 0,
     },
     {
@@ -362,14 +430,14 @@ export default function FirestoreSyncTab() {
       key: 'learningAreas',
       label: 'Learning Areas',
       collections: ['learning_areas'],
-      localKeys: ['munyaka_flat_learning_areas_v2', 'munyaka_learning_areas', 'learning_areas', 'cbc_learning_areas'],
+      localKeys: ['munyaka_flat_learning_areas_v2', 'munyaka_learning_areas', 'learning_areas', 'cbc_learning_areas', 'munyaka_cbc_learning_area_clusters'],
       sync: async () => (await syncLearningAreasToCloud()) || 0,
     },
     {
       key: 'store',
       label: 'Store & Inventory',
       collections: ['store_records', 'store'],
-      localKeys: ['munyaka_store', 'store_inventory', 'munyaka_stationery', 'stationery', 'munyaka_consumables', 'consumables', 'munyaka_equipment', 'equipment'],
+      localKeys: ['munyaka_store', 'store_inventory', 'munyaka_stationery', 'stationery', 'munyaka_consumables', 'consumables', 'munyaka_equipment', 'equipment', 'munyaka_store_items', 'munyaka_inventory', 'munyaka_asset_logs'],
       sync: async () => (await syncStoreToCloud()) || 0,
     },
     {
@@ -418,7 +486,7 @@ export default function FirestoreSyncTab() {
       key: 'transferredArchive',
       label: 'Transferred Archive',
       collections: ['transferred_learners', 'transfer_archive'],
-      localKeys: ['munyaka_transferred_archive'],
+      localKeys: ['munyaka_transferred_archive', 'munyaka_transferred_learners'],
       sync: async () => (await handleSyncTransferredArchiveToCloud()) || 0,
     },
   ];
@@ -578,15 +646,27 @@ export default function FirestoreSyncTab() {
         const raw = localStorage.getItem(key);
         if (!raw) continue;
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          parsed.forEach((item: any, idx: number) => {
-            if (!item || typeof item !== 'object') return;
-            const docId = String(item.id || item.admNo || item.admissionNumber || `${mod.key}_${idx}`).trim();
-            if (!docId || seen.has(docId)) return;
-            seen.add(docId);
-            records.push({ docId, item });
-          });
-        }
+        // Unwrap wrapper objects ({learners:[...]}, {data:[...]}, …) and
+        // object maps ({id: record, …}) so records stored in either shape
+        // are pushed instead of being silently skipped.
+        const list: any[] = Array.isArray(parsed)
+          ? parsed
+          : parsed && typeof parsed === 'object'
+            ? (Array.isArray(parsed.learners) ? parsed.learners
+              : Array.isArray(parsed.students) ? parsed.students
+              : Array.isArray(parsed.data) ? parsed.data
+              : Array.isArray(parsed.records) ? parsed.records
+              : Object.entries(parsed)
+                  .filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v))
+                  .map(([k, v]: [string, any]) => ({ id: k, ...v })))
+            : [];
+        list.forEach((item: any, idx: number) => {
+          if (!item || typeof item !== 'object') return;
+          const docId = String(item.id || item.admNo || item.admissionNumber || item.admission_number || item.staffId || item.email || `${mod.key}_${idx}`).trim();
+          if (!docId || seen.has(docId)) return;
+          seen.add(docId);
+          records.push({ docId, item });
+        });
       } catch {}
     }
 
@@ -688,6 +768,21 @@ export default function FirestoreSyncTab() {
     try {
       if (mod.key === 'grades') return readGradesAndStreams().grades.length;
       if (mod.key === 'streams') return readGradesAndStreams().streams.length;
+      // Games Hub stats live under `munyaka:games:*` keys (gameStats.ts).
+      if (mod.key === 'gamesHub') {
+        let n = 0;
+        try {
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith('munyaka:games:')) n++;
+          }
+        } catch {}
+        if (n > 0) return n;
+      }
+      // Learners: use the canonical merged roster (covers wrapper objects
+      // like munyaka_central_db / munyaka_master_state that a plain
+      // array-only scan would miss).
+      if (mod.key === 'learners') return gatherAllLocalLearners().length;
       let total = 0;
       const seen = new Set<string>();
       for (const key of mod.localKeys) {
@@ -695,17 +790,30 @@ export default function FirestoreSyncTab() {
           const raw = localStorage.getItem(key);
           if (!raw) continue;
           const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            parsed.forEach((item: any, idx: number) => {
+          // Unwrap wrapper objects ({learners:[...]}, {data:[...]}, …) so
+          // records stored inside munyaka_central_db-style envelopes are
+          // counted instead of being treated as a single opaque object.
+          const list: any[] | null = Array.isArray(parsed)
+            ? parsed
+            : parsed && typeof parsed === 'object'
+              ? (Array.isArray(parsed.learners) ? parsed.learners
+                : Array.isArray(parsed.students) ? parsed.students
+                : Array.isArray(parsed.data) ? parsed.data
+                : Array.isArray(parsed.records) ? parsed.records
+                : null)
+              : null;
+          if (list) {
+            list.forEach((item: any, idx: number) => {
               if (!item || typeof item !== 'object') return;
-              const docId = String(item.id || item.admNo || item.admissionNumber || `${mod.key}_${idx}`).trim();
+              const docId = String(item.id || item.admNo || item.admissionNumber || item.admission_number || item.staffId || item.email || `${mod.key}_${idx}`).trim();
               if (!docId || seen.has(docId)) return;
               seen.add(docId);
               total++;
             });
           } else if (parsed && typeof parsed === 'object') {
-            // Object-shaped local data (e.g. timetable per-grade map):
-            // count non-empty entries so the module is not wrongly skipped.
+            // Object-shaped local data (e.g. timetable per-grade map,
+            // assessment-scores matrix): count non-empty entries so the
+            // module is not wrongly skipped.
             total += Object.values(parsed).filter((v) => v != null && !(Array.isArray(v) && v.length === 0)).length;
           }
         } catch {}
@@ -735,6 +843,14 @@ export default function FirestoreSyncTab() {
     const hint = firestoreErrorHint(probe.code);
     const message = `Firestore connection check failed (${probe.code}): ${probe.message} ${hint}`;
     console.error('[UniversalSync] Pre-flight probe failed:', probe.code, probe.message);
+    addSystemMessage({
+      module: 'Firestore Connection (pre-flight probe)',
+      level: 'error',
+      localRecords: 0,
+      syncedRecords: 0,
+      code: probe.code,
+      message: `${probe.message} ${hint}`,
+    });
     setAllModulesStatusMessage(message);
     setSyncProgressState('sync', 0, 'Connection check failed', message, 0, MODULE_REGISTRY.length);
     showError(`Firestore connection check failed (${probe.code}). ${hint}`);
@@ -766,14 +882,24 @@ export default function FirestoreSyncTab() {
 
       // ── Fast-path: skip modules with 0 local records ─────────────────
       // An empty module never touches Firestore (cannot wipe cloud data)
-      // and never consumes a watchdog slot.
-      const activeModules = MODULE_REGISTRY.filter((mod) => countLocalModuleRecords(mod) > 0);
+      // and never consumes a watchdog slot. Every skip is logged to
+      // System Messages with the exact keys that were checked, so a
+      // "0 records" outcome is always explainable.
+      const localCounts = new Map<string, number>();
+      MODULE_REGISTRY.forEach((mod) => localCounts.set(mod.key, countLocalModuleRecords(mod)));
+      const activeModules = MODULE_REGISTRY.filter((mod) => (localCounts.get(mod.key) || 0) > 0);
       const skippedCount = totalModules - activeModules.length;
-      if (skippedCount > 0) {
-        console.log(`[UniversalSync] Skipping ${skippedCount} empty module(s): ${MODULE_REGISTRY.filter((m) => !activeModules.includes(m)).map((m) => m.label).join(', ')}`);
-      }
+      MODULE_REGISTRY.filter((m) => !activeModules.includes(m)).forEach((m) => {
+        addSystemMessage({
+          module: m.label,
+          level: 'warning',
+          localRecords: 0,
+          syncedRecords: 0,
+          message: `Skipped — 0 local records found in keys [${m.localKeys.join(', ')}]. Cloud collection untouched.`,
+        });
+      });
       if (activeModules.length === 0) {
-        setAllModulesStatusMessage('No local records found in any module — nothing to sync (cloud data untouched).');
+        setAllModulesStatusMessage('No local records found in any module — nothing to sync (cloud data untouched). See System Messages below for the keys checked per module.');
         setSyncProgressState('sync', 100, 'Complete', 'No local records to sync', totalModules, totalModules);
         setToastsSuppressed(false);
         showSuccess('No local records to sync — cloud data untouched.');
@@ -802,6 +928,9 @@ export default function FirestoreSyncTab() {
         } else {
           console.error('Sync All: module sync error:', result.reason);
         }
+        // NOTE: per-module System Messages entries are written once,
+        // authoritatively, from the settled results below (the callback
+        // only drives the live progress bar).
         const pct = Math.round((completed / Math.max(1, activeModules.length)) * 100);
         setSyncProgressState(
           'sync',
@@ -822,12 +951,50 @@ export default function FirestoreSyncTab() {
 
       // Authoritative recount from settled results (callbacks only drive
       // the live progress bar; this guarantees exact totals + failures).
+      // Every module outcome is logged to System Messages with its exact
+      // error code/message and local record count — nothing fails silently.
       totalRecordsSynced = results.reduce(
         (sum, r) => sum + (r.status === 'fulfilled' ? r.value || 0 : 0),
         0,
       );
       results.forEach((r, i) => {
-        if (r.status === 'rejected') failedModules.push(activeModules[i].label);
+        const mod = activeModules[i];
+        const localCount = localCounts.get(mod.key) || 0;
+        if (r.status === 'rejected') {
+          failedModules.push(mod.label);
+          const err: any = r.reason;
+          const code = String(err?.code || 'unknown').replace(/^firestore\//, '');
+          const message = String(err?.message || err || 'Unknown error');
+          addSystemMessage({
+            module: mod.label,
+            level: 'error',
+            localRecords: localCount,
+            syncedRecords: 0,
+            code,
+            message: `FAILED (${code}): ${message} — ${localCount} local record(s) found in [${mod.localKeys.join(', ')}]. ${firestoreErrorHint(code)}`,
+          });
+        } else {
+          const synced = r.value || 0;
+          if (synced === 0 && localCount > 0) {
+            // Found records but wrote none — surface the exact reason
+            // instead of silently reporting "Synced 0 records".
+            addSystemMessage({
+              module: mod.label,
+              level: 'warning',
+              localRecords: localCount,
+              syncedRecords: 0,
+              message: `Found ${localCount} local record(s) in [${mod.localKeys.join(', ')}] but synced 0 — the module's sync function returned 0 (empty after normalization/dedupe, or its guard returned early). Cloud collection untouched.`,
+            });
+          } else {
+            addSystemMessage({
+              module: mod.label,
+              level: 'success',
+              localRecords: localCount,
+              syncedRecords: synced,
+              message: `Synced ${synced} record(s) to Firestore (${mod.collections.join(', ')}).`,
+            });
+          }
+        }
       });
 
       setSyncProgressState('sync', 100, 'Complete', `Synced ${totalRecordsSynced} records across all modules`, totalModules, totalModules);
@@ -837,7 +1004,7 @@ export default function FirestoreSyncTab() {
       });
       setAllModulesStatusMessage(
         failedModules.length > 0
-          ? `Sync complete with warnings — ${failedModules.length} module(s) failed: ${failedModules.join(', ')}.`
+          ? `Sync complete with warnings — ${failedModules.length} module(s) failed: ${failedModules.join(', ')}. Exact reasons are listed in System Messages below.`
           : `Sync complete! All ${totalModules} modules pushed to Firestore.`
       );
       setToastsSuppressed(false);
@@ -850,7 +1017,15 @@ export default function FirestoreSyncTab() {
       await refreshAllCloudCounters();
     } catch (err: any) {
       console.error('Firestore sync error:', err);
-      setAllModulesStatusMessage('Sync failed. Please check internet connectivity or Firestore rules.');
+      addSystemMessage({
+        module: 'Universal Sync (runner)',
+        level: 'error',
+        localRecords: 0,
+        syncedRecords: totalRecordsSynced,
+        code: String(err?.code || 'unknown').replace(/^firestore\//, ''),
+        message: `Runner failed: ${String(err?.message || err || 'Unknown error')}`,
+      });
+      setAllModulesStatusMessage('Sync failed. Please check internet connectivity or Firestore rules. Exact reason is in System Messages below.');
       setToastsSuppressed(false);
       showError('Firestore universal batch sync failed');
     } finally {
@@ -1179,7 +1354,11 @@ export default function FirestoreSyncTab() {
         'assessment_marks_data',
         'assessment_marks',
         'marks',
-        'munyaka_assessment_scores'
+        'munyaka_assessment_scores',
+        'munyaka_marks',
+        'student_submissions',
+        'munyaka_assessments',
+        'munyaka_completed_assessments'
       ];
       for (const src of assessmentMarksSources) {
         const raw = localStorage.getItem(src);
@@ -1490,7 +1669,7 @@ export default function FirestoreSyncTab() {
       const recordsToSync: any[] = [];
       const seen = new Set<string>();
 
-      const archiveSources = ['munyaka_transferred_archive'];
+      const archiveSources = ['munyaka_transferred_archive', 'munyaka_transferred_learners'];
       for (const key of archiveSources) {
         try {
           const raw = localStorage.getItem(key);
@@ -1576,7 +1755,14 @@ export default function FirestoreSyncTab() {
     try {
       const raw = localStorage.getItem('munyaka_games_v1');
       const items = raw ? JSON.parse(raw) : [];
-      setGamesCount(Array.isArray(items) ? items.length : 0);
+      let statCount = 0;
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('munyaka:games:')) statCount++;
+        }
+      } catch {}
+      setGamesCount((Array.isArray(items) ? items.length : 0) + statCount);
     } catch (e) {
       setGamesCount(0);
     }
@@ -1588,7 +1774,31 @@ export default function FirestoreSyncTab() {
       const raw = localStorage.getItem('munyaka_games_v1');
       const items = raw ? JSON.parse(raw) : [];
 
-      const gamesArray = Array.isArray(items) ? items : [];
+      // Games Hub stats actually live under `munyaka:games:*` keys
+      // (see src/lib/gameStats.ts) — fold them in so the module syncs
+      // real local data instead of reporting 0.
+      const gamesArray: any[] = Array.isArray(items) ? [...items] : [];
+      try {
+        const metaRaw = localStorage.getItem('munyaka:games:meta');
+        const meta = metaRaw ? JSON.parse(metaRaw) : null;
+        if (meta && typeof meta === 'object') {
+          gamesArray.push({ id: 'games_meta', recordType: 'games_meta', ...meta, lastSyncedAt: new Date().toISOString() });
+        }
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('munyaka:games:') && k !== 'munyaka:games:meta') {
+            const v = localStorage.getItem(k);
+            const num = v != null ? Number(v) : NaN;
+            gamesArray.push({
+              id: k.replace(/[^a-z0-9_.-]/gi, '_'),
+              recordType: 'game_stat',
+              statKey: k,
+              value: Number.isFinite(num) ? num : v,
+              lastSyncedAt: new Date().toISOString(),
+            });
+          }
+        }
+      } catch {}
       await commitInBatches(gamesArray.length, SYNC_BATCH_SIZE, (batch, i) => {
         const game = gamesArray[i];
         const docId = String(game.id || game.gameId || `game_${Date.now()}`);
@@ -1643,6 +1853,13 @@ export default function FirestoreSyncTab() {
       'school_students',
       'munyaka_students',
       'students',
+      'school_learners_data',
+      'munyaka_app_learners_v1',
+      'munyaka_learners_db',
+      'munyaka_master_learners',
+      'munyaka_central_db',
+      'munyaka_master_state',
+      'cached_learners',
     ];
     const seen = new Set<string>();
     const allLearners: any[] = [];
@@ -1652,8 +1869,20 @@ export default function FirestoreSyncTab() {
         const raw = localStorage.getItem(key);
         if (!raw) continue;
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          for (const item of parsed) {
+        // Unwrap wrapper objects (munyaka_central_db / munyaka_master_state
+        // store the roster under .learners/.students/.data) so learners
+        // living only inside those envelopes are found too.
+        const list: any[] = Array.isArray(parsed)
+          ? parsed
+          : parsed && typeof parsed === 'object'
+            ? (Array.isArray(parsed.learners) ? parsed.learners
+              : Array.isArray(parsed.students) ? parsed.students
+              : Array.isArray(parsed.data) ? parsed.data
+              : Array.isArray(parsed.records) ? parsed.records
+              : [])
+            : [];
+        if (list.length > 0) {
+          for (const item of list) {
             if (!item) continue;
             const adm = String(item.admissionNumber || item.admissionNo || item.admNo || item.admission_no || '').trim();
             const id = String(item.id || '').trim();
@@ -2200,7 +2429,9 @@ export default function FirestoreSyncTab() {
       if (!(await runSyncPreflight())) {
         return;
       }
-      const activeModules = MODULE_REGISTRY.filter((mod) => countLocalModuleRecords(mod) > 0);
+      const localCounts = new Map<string, number>();
+      MODULE_REGISTRY.forEach((mod) => localCounts.set(mod.key, countLocalModuleRecords(mod)));
+      const activeModules = MODULE_REGISTRY.filter((mod) => (localCounts.get(mod.key) || 0) > 0);
       if (activeModules.length === 0) {
         setToastsSuppressed(false);
         showSuccess('No local records to sync — cloud data untouched.');
@@ -2214,9 +2445,33 @@ export default function FirestoreSyncTab() {
         setSyncProgressText(`Syncing... ${completed} of ${totalModules} modules done`);
       });
       results.forEach((r, i) => {
+        const mod = activeModules[i];
+        const localCount = localCounts.get(mod.key) || 0;
         if (r.status === 'rejected') {
-          console.error(`${activeModules[i].label} sync error in master sequence:`, r.reason);
-          failedModules.push(activeModules[i].label);
+          console.error(`${mod.label} sync error in master sequence:`, r.reason);
+          failedModules.push(mod.label);
+          const err: any = r.reason;
+          const code = String(err?.code || 'unknown').replace(/^firestore\//, '');
+          const message = String(err?.message || err || 'Unknown error');
+          addSystemMessage({
+            module: mod.label,
+            level: 'error',
+            localRecords: localCount,
+            syncedRecords: 0,
+            code,
+            message: `FAILED (${code}): ${message} — ${localCount} local record(s) found in [${mod.localKeys.join(', ')}]. ${firestoreErrorHint(code)}`,
+          });
+        } else {
+          const synced = r.value || 0;
+          addSystemMessage({
+            module: mod.label,
+            level: synced === 0 && localCount > 0 ? 'warning' : 'success',
+            localRecords: localCount,
+            syncedRecords: synced,
+            message: synced === 0 && localCount > 0
+              ? `Found ${localCount} local record(s) in [${mod.localKeys.join(', ')}] but synced 0 — the module's sync function returned 0. Cloud collection untouched.`
+              : `Synced ${synced} record(s) to Firestore (${mod.collections.join(', ')}).`,
+          });
         }
       });
 
@@ -2525,7 +2780,7 @@ export default function FirestoreSyncTab() {
 
     try {
       // Pull all registered subjects, learning area definitions, sub-strand competencies, and assessment rubrics from local storage/state
-      const sources = ['munyaka_flat_learning_areas_v2', 'munyaka_learning_areas', 'learning_areas', 'cbc_learning_areas'];
+      const sources = ['munyaka_flat_learning_areas_v2', 'munyaka_learning_areas', 'learning_areas', 'cbc_learning_areas', 'munyaka_cbc_learning_area_clusters'];
       let rawData: any[] = [];
       for (const key of sources) {
         const item = localStorage.getItem(key);
@@ -2680,7 +2935,7 @@ export default function FirestoreSyncTab() {
         }
       }
 
-      const transactionSources = ['munyaka_fees_records', 'munyaka_fees', 'munyaka_payments', 'munyaka_fee_transactions', 'fee_records', 'payments'];
+      const transactionSources = ['munyaka_fees_records', 'munyaka_fees', 'munyaka_payments', 'munyaka_fee_transactions', 'fee_records', 'payments', 'munyaka_transactions', 'munyaka_fee_payments_db', 'munyaka_student_fees', 'munyaka_payment_records'];
       let transactions: any[] = [];
       for (const key of transactionSources) {
         const raw = localStorage.getItem(key);
@@ -2695,7 +2950,7 @@ export default function FirestoreSyncTab() {
       }
 
       // Also gather learners for balance / payment summaries
-      const learnersRaw = localStorage.getItem('munyaka_learners') || localStorage.getItem('learners') || '[]';
+      const learnersRaw = localStorage.getItem('munyaka_learners') || localStorage.getItem('learners') || localStorage.getItem('school_learners_data') || localStorage.getItem('munyaka_learners_v2') || '[]';
       let learners: any[] = [];
       try {
         learners = JSON.parse(learnersRaw);
@@ -2821,7 +3076,7 @@ export default function FirestoreSyncTab() {
       let studentAllocations: any[] = [];
 
       try {
-        const rawHw = localStorage.getItem('munyaka_ict_lab') || localStorage.getItem('ict_hardware_inventory');
+        const rawHw = localStorage.getItem('munyaka_ict_lab') || localStorage.getItem('ict_hardware_inventory') || localStorage.getItem('munyaka_ict_assets');
         if (rawHw) hardwareItems = JSON.parse(rawHw);
       } catch (e) {
         console.error("Error reading ICT hardware from localStorage:", e);
@@ -2835,14 +3090,14 @@ export default function FirestoreSyncTab() {
       }
 
       try {
-        const rawMaint = localStorage.getItem('munyaka_ict_maintenance') || localStorage.getItem('ict_maintenance_logs');
+        const rawMaint = localStorage.getItem('munyaka_ict_maintenance') || localStorage.getItem('ict_maintenance_logs') || localStorage.getItem('munyaka_ict_logs');
         if (rawMaint) maintenanceLogs = JSON.parse(rawMaint);
       } catch (e) {
         console.error("Error reading ICT maintenance logs from localStorage:", e);
       }
 
       try {
-        const rawAlloc = localStorage.getItem('munyaka_station_allocations') || localStorage.getItem('ict_student_stations');
+        const rawAlloc = localStorage.getItem('munyaka_station_allocations') || localStorage.getItem('ict_student_stations') || localStorage.getItem('munyaka_lab_reservations');
         if (rawAlloc) studentAllocations = JSON.parse(rawAlloc);
       } catch (e) {
         console.error("Error reading student station allocations from localStorage:", e);
@@ -2931,7 +3186,7 @@ export default function FirestoreSyncTab() {
       let equipment: any[] = [];
 
       try {
-        const rawStore = localStorage.getItem('munyaka_store') || localStorage.getItem('store_inventory');
+        const rawStore = localStorage.getItem('munyaka_store') || localStorage.getItem('store_inventory') || localStorage.getItem('munyaka_store_items') || localStorage.getItem('munyaka_inventory');
         if (rawStore) storeItems = JSON.parse(rawStore);
       } catch (e) {
         console.error("Error reading store items from localStorage:", e);
@@ -2952,7 +3207,7 @@ export default function FirestoreSyncTab() {
       }
 
       try {
-        const rawEq = localStorage.getItem('munyaka_equipment') || localStorage.getItem('equipment');
+        const rawEq = localStorage.getItem('munyaka_equipment') || localStorage.getItem('equipment') || localStorage.getItem('munyaka_asset_logs');
         if (rawEq) equipment = JSON.parse(rawEq);
       } catch (e) {
         console.error("Error reading equipment from localStorage:", e);
@@ -3033,7 +3288,7 @@ export default function FirestoreSyncTab() {
 
     try {
       let staffMembers: any[] = [];
-      const staffSources = ['munyaka_staff', 'staff_registry', 'staff', 'teachers', 'employees'];
+      const staffSources = ['munyaka_staff', 'staff_registry', 'staff', 'teachers', 'employees', 'munyaka_staff_directory', 'munyaka_staff_db', 'munyaka_staff_v2', 'munyaka_staff_registry', 'munyaka_staff_master_v2', 'munyaka_master_staff_list', 'munyaka_staff_backup', 'staff_list', 'munyaka_staff_prereg'];
       for (const src of staffSources) {
         try {
           const raw = localStorage.getItem(src);
@@ -3302,7 +3557,7 @@ export default function FirestoreSyncTab() {
       // 1. Gather all learners from storage to map IDs/admission numbers to real names
       let allLearners: any[] = [];
       try {
-        const learnersRaw = localStorage.getItem('munyaka_learners_v2') || localStorage.getItem('munyaka_learners') || localStorage.getItem('students');
+        const learnersRaw = localStorage.getItem('munyaka_learners_v2') || localStorage.getItem('munyaka_learners') || localStorage.getItem('students') || localStorage.getItem('school_learners_data') || localStorage.getItem('munyaka_app_learners_v1');
         if (learnersRaw) {
           const parsed = JSON.parse(learnersRaw);
           if (Array.isArray(parsed)) allLearners = parsed;
@@ -3835,7 +4090,15 @@ export default function FirestoreSyncTab() {
         'attendance_records',
         'student_attendance',
         'attendance',
-        'daily_roll_call'
+        'daily_roll_call',
+        'munyaka_attendance_records',
+        'roll_call_records',
+        'munyaka_roll_call',
+        'school_attendance_v1',
+        'roll_call',
+        'munyaka_teacher_checkins',
+        'munyaka_staff_checkins',
+        'school_attendance_logs'
       ];
 
       let localAttendance: any[] = [];
@@ -4163,7 +4426,51 @@ export default function FirestoreSyncTab() {
 
     try {
       const recordsToSync: any[] = [];
-      
+
+      // 0. Real local library data first — inventory + circulation/loans
+      //    from every key the Library pages actually write. (Previously
+      //    this handler ignored local data entirely and only pushed
+      //    hardcoded samples, so real books never reached Firestore.)
+      const librarySources = [
+        'munyaka_library_inventory',
+        'munyaka_library_books',
+        'library_inventory',
+        'library_books',
+        'munyaka_library_circulation',
+        'munyaka_library_loans',
+        'school_library_inventory_v1',
+        'school_library_logs_v1',
+        'textbook_inventory',
+        'munyaka_library_borrowings',
+      ];
+      const seenLibrary = new Set<string>();
+      for (const key of librarySources) {
+        try {
+          const raw = localStorage.getItem(key);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          const list: any[] = Array.isArray(parsed)
+            ? parsed
+            : parsed && typeof parsed === 'object'
+              ? (Array.isArray(parsed.books) ? parsed.books
+                : Array.isArray(parsed.data) ? parsed.data
+                : Array.isArray(parsed.records) ? parsed.records
+                : [])
+              : [];
+          list.forEach((item: any, idx: number) => {
+            if (!item || typeof item !== 'object') return;
+            const docId = String(item.id || item.book_id || item.bookId || item.isbn || `${key}_${idx}`).trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
+            if (!docId || seenLibrary.has(docId)) return;
+            seenLibrary.add(docId);
+            recordsToSync.push({
+              ...item,
+              id: docId,
+              synced_at: new Date().toISOString(),
+            });
+          });
+        } catch {}
+      }
+
       // Create sample books
       const bookDocId = 'book_bk001_to_kill_a_mockingbird'.toLowerCase().replace(/\s+/g, '_');
       recordsToSync.push({
@@ -4387,6 +4694,67 @@ export default function FirestoreSyncTab() {
                 </Button>
               </div>
             </div>
+
+            {/* System Messages — exact per-module Universal Sync outcomes.
+                Every failure shows the module name, exact Firebase error
+                code/message, and how many local records were found, so
+                nothing ever fails silently with "Synced 0 records". */}
+            {systemMessages.length > 0 && (
+              <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-3" data-testid="universal-sync-system-messages">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-bold text-slate-900">System Messages</p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="shrink-0 px-3 py-1 rounded-lg text-xs font-bold border-slate-300 text-slate-700 hover:bg-slate-100"
+                    onClick={() => {
+                      setSystemMessages([]);
+                      try {
+                        localStorage.removeItem(SYSTEM_MESSAGES_KEY);
+                      } catch {
+                        /* ignore */
+                      }
+                    }}
+                  >
+                    Clear Log
+                  </Button>
+                </div>
+                <ScrollArea className="max-h-64">
+                  <div className="space-y-2 pr-3">
+                    {systemMessages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`p-3 rounded-xl border text-xs ${
+                          m.level === 'error'
+                            ? 'bg-red-50 border-red-200 text-red-900'
+                            : m.level === 'warning'
+                              ? 'bg-amber-50 border-amber-200 text-amber-900'
+                              : m.level === 'success'
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                : 'bg-white border-slate-200 text-slate-800'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="font-bold">{m.module}</span>
+                          <span className="text-[10px] font-semibold uppercase tracking-wide opacity-70">
+                            {new Date(m.at).toLocaleTimeString()}
+                          </span>
+                          <span className="text-[10px] font-semibold opacity-80">
+                            Local: {m.localRecords} · Synced: {m.syncedRecords}
+                          </span>
+                          {m.code && (
+                            <span className="text-[10px] font-mono font-bold bg-white/70 border border-current/20 rounded px-1.5 py-0.5">
+                              {m.code}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 break-words">{m.message}</p>
+                      </div>
+                    ))}
+                  </div>
+                </ScrollArea>
+              </div>
+            )}
 
             {/* Live progress bar for Sync All / Clear All */}
             {syncProgress.mode && (

@@ -212,12 +212,18 @@ const EXCLUDED_KEYS = new Set<string>([
   'lastSystemTab',
   'munyaka_portal_mode',
   'munyaka_active_portal',
-  'munyaka_completed_assessments',
+  // NOTE: `munyaka_completed_assessments` was previously excluded here,
+  // which kept completed learner assessments device-local only. It is now
+  // registered under the Marks module above so it syncs like every other
+  // marks source.
   'assessment_published_munyaka_selected_target_exam',
 ]);
 
-/** Prefixes that are always device-local (per-device game stats, locks…). */
-const EXCLUDED_PREFIXES = ['munyaka:games', 'revoked_', 'submitted_', 'munyaka_checkin_'];
+/** Prefixes that are always device-local (locks…). NOTE: `munyaka:games`
+ *  stats were previously excluded here, which kept Games Hub progress
+ *  device-local only; the Games Hub module now owns `munyaka:games:meta`
+ *  explicitly, so the prefix exclusion was removed. */
+const EXCLUDED_PREFIXES = ['revoked_', 'submitted_', 'munyaka_checkin_'];
 
 /** Keys whose values are plain strings/numbers — synced as single docs. */
 const SCALAR_KEYS = new Set<string>([
@@ -275,6 +281,10 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
       'munyaka_app_learners_v1',
       'munyaka_master_learner_list',
       'cached_learners',
+      'munyaka_learners_db',
+      'munyaka_master_learners',
+      'munyaka_central_db',
+      'munyaka_master_state',
     ],
     shape: 'array',
     aliases: ['munyaka_learners_directory', 'munyaka_learners', 'munyaka_learners_v2', 'school_learners_data', 'munyaka_students'],
@@ -294,6 +304,8 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
       'munyaka_master_staff_list',
       'staff_list',
       'munyaka_staff_backup',
+      'munyaka_staff_master_v2',
+      'munyaka_staff_prereg',
     ],
     shape: 'array',
     aliases: ['munyaka_staff_registry', 'munyaka_staff', 'munyaka_staff_directory', 'munyaka_staff_db'],
@@ -304,7 +316,7 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     label: 'User Management & Auth',
     collection: 'users',
     schoolScoped: true,
-    localKeys: ['munyaka_user_accounts'],
+    localKeys: ['munyaka_user_accounts', 'munyaka_users'],
     shape: 'array',
     events: ['munyaka:data-changed', 'storage'],
   },
@@ -320,6 +332,8 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
       'marked_student_submissions',
       'assessment_submissions',
       'student_submissions',
+      'munyaka_assessments',
+      'munyaka_completed_assessments',
     ],
     shape: 'object',
     events: ['munyaka:data-changed', 'munyaka_learners_updated', 'storage'],
@@ -368,6 +382,8 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
       'attendance',
       'daily_roll_call',
       'munyaka_teacher_checkins',
+      'munyaka_staff_checkins',
+      'school_attendance_logs',
     ],
     shape: 'object',
     events: ['munyaka:data-changed', 'munyaka_learners_updated', 'storage'],
@@ -493,6 +509,7 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
       'equipment',
       'munyaka_inventory',
       'munyaka_asset_logs',
+      'munyaka_store_items',
     ],
     shape: 'array',
     events: ['munyaka:data-changed', 'storage'],
@@ -511,7 +528,7 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     label: 'Transferred Archive',
     collection: 'transferred_learners',
     schoolScoped: true,
-    localKeys: ['munyaka_transferred_archive'],
+    localKeys: ['munyaka_transferred_archive', 'munyaka_transferred_learners'],
     shape: 'array',
     aliases: ['munyaka_transferred_archive'],
     events: ['archive_updated', 'munyaka:data-changed', 'storage'],
@@ -618,6 +635,7 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
       'munyaka_learning_areas',
       'learning_areas',
       'cbc_learning_areas',
+      'munyaka_cbc_learning_area_clusters',
     ],
     shape: 'array',
     events: ['munyaka:data-changed', 'storage'],
@@ -636,7 +654,7 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     label: 'Events & Notices',
     collection: 'events_notices',
     schoolScoped: true,
-    localKeys: ['munyaka_events_v2', 'munyaka_events', 'munyaka_notices', 'munyaka_notices_v2'],
+    localKeys: ['munyaka_events_v2', 'munyaka_events', 'munyaka_notices', 'munyaka_notices_v2', 'munyaka_notices_board'],
     shape: 'array',
     events: ['munyaka:data-changed', 'storage'],
   },
@@ -645,7 +663,7 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     label: 'Games Hub',
     collection: 'games_hub',
     schoolScoped: true,
-    localKeys: ['munyaka_games_v1'],
+    localKeys: ['munyaka_games_v1', 'munyaka:games:meta'],
     shape: 'array',
     events: ['munyaka:data-changed', 'storage'],
   },

@@ -220,6 +220,11 @@ export const syncUsersToCloud = async (): Promise<{ success: boolean; count: num
       localStorage.getItem('munyaka_staff_registry') ||
       localStorage.getItem('staff_registry') ||
       localStorage.getItem('staff_list') ||
+      localStorage.getItem('munyaka_staff_directory') ||
+      localStorage.getItem('munyaka_staff_db') ||
+      localStorage.getItem('munyaka_staff_master_v2') ||
+      localStorage.getItem('munyaka_master_staff_list') ||
+      localStorage.getItem('munyaka_user_accounts') ||
       '[]';
     
     let staffList = JSON.parse(rawStaffData);
@@ -274,7 +279,7 @@ export const syncUsersToCloud = async (): Promise<{ success: boolean; count: num
 export const syncEventsNoticesToCloud = async (): Promise<{ success: boolean; count: number; error?: string }> => {
   try {
     const rawEvents = localStorage.getItem('munyaka_events_v2') || localStorage.getItem('munyaka_events') || '[]';
-    const rawNotices = localStorage.getItem('munyaka_notices') || '[]';
+    const rawNotices = localStorage.getItem('munyaka_notices_v2') || localStorage.getItem('munyaka_notices') || localStorage.getItem('munyaka_notices_board') || '[]';
     
     let eventsList: any[] = [];
     let noticesList: any[] = [];
