@@ -202,8 +202,8 @@ const ReportCardGenerator = () => {
                         return getGradeRank(nameA) - getGradeRank(nameB);
                       });
                       
-                      return sortedGrades.map(g => (
-                        <SelectItem key={g.id} value={g.name.replace(/[^0-9]/g, '') || g.name}>
+                      return sortedGrades.map((g, gIdx) => (
+                        <SelectItem key={`${g.id ?? g.name ?? 'grade'}-${gIdx}`} value={g.name.replace(/[^0-9]/g, '') || g.name}>
                           {g.name}
                         </SelectItem>
                       ));
@@ -222,8 +222,8 @@ const ReportCardGenerator = () => {
                     <SelectValue placeholder="Select stream" />
                   </SelectTrigger>
                   <SelectContent>
-                    {availableStreams.map(s => (
-                      <SelectItem key={s.name} value={s.name}>
+                    {availableStreams.map((s, sIdx) => (
+                      <SelectItem key={`${s.name}-${sIdx}`} value={s.name}>
                         {s.name}
                       </SelectItem>
                     ))}

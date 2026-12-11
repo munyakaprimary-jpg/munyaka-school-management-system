@@ -635,7 +635,7 @@ export default function LibraryDashboard() {
                   const category = book.category || 'Textbook';
                   const isbn = book.isbn || 'N/A';
                   return (
-                    <Card key={book.id || idx} className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6 flex flex-col justify-between">
+                    <Card key={`${book.id ?? book.title ?? book.name ?? 'book'}-${idx}`} className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6 flex flex-col justify-between">
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
                           <Badge className="bg-emerald-50 text-emerald-700 border-none font-bold text-[10px]">{category}</Badge>

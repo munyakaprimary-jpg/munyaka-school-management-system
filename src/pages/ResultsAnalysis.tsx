@@ -782,7 +782,7 @@ const ResultsAnalysis = () => {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {sortedGrades.map(g => <SelectItem key={g.id} value={g.id}>{g.name} ({g.category || 'Primary'})</SelectItem>)}
+                {sortedGrades.map((g, gIdx) => <SelectItem key={`${g.id ?? g.name ?? 'grade'}-${gIdx}`} value={g.id}>{g.name} ({g.category || 'Primary'})</SelectItem>)}
               </SelectContent>
             </Select>
           </div>

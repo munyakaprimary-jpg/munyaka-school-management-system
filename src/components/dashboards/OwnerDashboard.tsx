@@ -1329,7 +1329,7 @@ const OwnerDashboard: React.FC = () => {
                   <Bar dataKey="amount" radius={[8, 8, 0, 0]}>
                                       {billingTrend.map((entry, idx) => (
                                         <Cell
-                                          key={entry.label}
+                                          key={`${entry.label}-${idx}`}
                                           fill={entry.amount > 0
                                             ? (idx === billingTrend.length - 1 ? '#6366f1' : '#a5b4fc')
                                             : '#f1f5f9'}

@@ -59,8 +59,8 @@ const PromotionFilters: React.FC<PromotionFiltersProps> = ({
             <SelectValue placeholder="Filter by Grade" />
           </SelectTrigger>
           <SelectContent>
-            {grades.map(item => (
-              <SelectItem key={item.grade} value={item.grade}>{item.grade}</SelectItem>
+            {grades.map((item, itemIdx) => (
+              <SelectItem key={`${item.grade}-${itemIdx}`} value={item.grade}>{item.grade}</SelectItem>
             ))}
           </SelectContent>
         </Select>
@@ -70,8 +70,8 @@ const PromotionFilters: React.FC<PromotionFiltersProps> = ({
             <SelectValue placeholder="Filter by Stream" />
           </SelectTrigger>
           <SelectContent>
-            {streams.map(item => (
-              <SelectItem key={item.stream} value={item.stream}>{item.stream}</SelectItem>
+            {streams.map((item, itemIdx) => (
+              <SelectItem key={`${item.stream}-${itemIdx}`} value={item.stream}>{item.stream}</SelectItem>
             ))}
           </SelectContent>
         </Select>

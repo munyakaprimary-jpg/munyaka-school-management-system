@@ -705,8 +705,8 @@ const ExamViewModal: React.FC<ExamViewModalProps> = ({ examId, examTitle, onClos
                   { label: "Class", value: exam.classLevel },
                   { label: "Duration", value: `${exam.duration} min` },
                   { label: "Total Marks", value: totalMarks },
-                ].map((m) => (
-                  <div key={m.label} className="bg-slate-50 rounded-xl p-3 text-center border border-slate-100">
+                ].map((m, mIdx) => (
+                  <div key={`${m.label}-${mIdx}`} className="bg-slate-50 rounded-xl p-3 text-center border border-slate-100">
                     <div className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">
                       {m.label}
                     </div>

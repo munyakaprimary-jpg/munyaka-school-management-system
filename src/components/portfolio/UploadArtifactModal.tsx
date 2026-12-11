@@ -194,8 +194,8 @@ export const UploadArtifactModal: React.FC<UploadArtifactModalProps> = ({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Grades</SelectItem>
-                {GRADES_DATA.map(g => (
-                  <SelectItem key={g.id} value={g.name.replace(/[^0-9]/g, '') || g.name}>
+                {GRADES_DATA.map((g, gIdx) => (
+                  <SelectItem key={`${g.id ?? g.name ?? 'grade'}-${gIdx}`} value={g.name.replace(/[^0-9]/g, '') || g.name}>
                     {g.name}
                   </SelectItem>
                 ))}

@@ -886,11 +886,11 @@ export default function Settings() {
             </CardHeader>
             <CardContent className="px-0 pt-6 space-y-6">
               <div className="space-y-6">
-                {EXACT_RBAC_ROLES.map(roleId => {
+                {EXACT_RBAC_ROLES.map((roleId, roleIdx) => {
                   const role = SYSTEM_ROLES.find(r => r.id === roleId);
                   if (!role) return null;
                   return (
-                    <div key={role.id} className="p-5 bg-slate-50/80 rounded-2xl border space-y-4">
+                    <div key={`${role.id}-${roleIdx}`} className="p-5 bg-slate-50/80 rounded-2xl border space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div>
                           <div className="flex items-center gap-2">
@@ -902,11 +902,11 @@ export default function Settings() {
                       </div>
                 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-                        {MODULE_PERMISSIONS.map(mod => {
+                        {MODULE_PERMISSIONS.map((mod, modIdx) => {
                           const isAllowed = Boolean(rbacMatrix[role.id]?.[mod.id]);
                           return (
                             <div
-                              key={mod.id}
+                              key={`${role.id}-${mod.id}-${modIdx}`}
                               onClick={() => handlePermissionToggle(role.id, mod.id)}
                               className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
                                 isAllowed

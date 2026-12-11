@@ -113,7 +113,7 @@ const Inventory = () => {
   const activeLoans = useMemo(() => {
     return assetLogs
       .filter(log => log.status === 'In Use')
-      .map(log => ({
+      .map((log, logIdx) => ({
         id: log.id,
         item: log.item,
         issuedTo: log.issuedTo,
@@ -202,7 +202,7 @@ const Inventory = () => {
     }
 
     // Update the Log Entry
-    setAssetLogs(prev => prev.map(log => {
+    setAssetLogs(prev => prev.map((log, logIdx) => {
       if (log.id.toString() === data.logId.toString()) {
         const remaining = log.qty - data.qtyReturned;
         return {
@@ -365,8 +365,8 @@ const Inventory = () => {
                   </thead>
                   <tbody className="divide-y">
                     {assetLogs.length > 0 ? (
-                      assetLogs.map((log) => (
-                        <tr key={log.id} className="hover:bg-slate-50 transition-colors">
+                      assetLogs.map((log, logIdx) => (
+                        <tr key={`${log.id ?? 'log'}-${logIdx}`} className="hover:bg-slate-50 transition-colors">
                           <td className="px-8 py-6">
                             <p className="font-bold text-slate-900">{log.item}</p>
                             <p className="text-[10px] font-bold text-slate-400 uppercase">Quantity: {log.qty}</p>

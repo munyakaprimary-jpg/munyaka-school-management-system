@@ -48,7 +48,7 @@ export function StaffDirectory({ staffList: externalStaffList = [] }: StaffDirec
           </thead>
           <tbody>
             {staffList.map((staff, idx) => (
-              <tr key={staff.id || idx} className="border-b">
+              <tr key={`${staff.id ?? staff.fullName ?? staff.name ?? 'staff'}-${idx}`} className="border-b">
                 <td className="p-3">{staff.fullName || staff.name || '—'}</td>
                 <td className="p-3 whitespace-nowrap text-sm">
                   {staff.assignedClasses && staff.assignedClasses.length > 0

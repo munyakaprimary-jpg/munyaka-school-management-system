@@ -336,10 +336,10 @@ export const LibrarianPortalView: React.FC = () => {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {historyLogs.map((log) => {
+                  {historyLogs.map((log, logIdx) => {
                     const statusInfo = getLogStatusInfo(log);
                     return (
-                      <div key={log.id} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-2xl bg-slate-50 border border-slate-100 gap-3">
+                      <div key={`${log.id ?? 'log'}-${logIdx}`} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-2xl bg-slate-50 border border-slate-100 gap-3">
                         <div className="space-y-0.5">
                           <p className="font-bold text-slate-900 text-sm">{log.bookTitle}</p>
                           <p className="text-xs text-slate-500">

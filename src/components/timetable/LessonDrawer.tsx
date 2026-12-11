@@ -174,9 +174,9 @@ const LessonDrawer: React.FC<LessonDrawerProps> = ({
             <div>
               <Label className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Choose a Subject</Label>
               <div className="mt-3 grid grid-cols-2 gap-2">
-                {PRESET_SUBJECTS.map((preset) => (
+                {PRESET_SUBJECTS.map((preset, presetIdx) => (
                   <button
-                    key={preset.name}
+                    key={`${preset.name}-${presetIdx}`}
                     onClick={() => {
                       setSubject(preset.name);
                       setIsCustom(false);

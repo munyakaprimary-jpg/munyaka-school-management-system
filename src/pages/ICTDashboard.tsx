@@ -274,8 +274,8 @@ export default function ICTDashboard() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/40">
-                      {maintenanceLogs.map(log => (
-                        <tr key={log.id} className="hover:bg-muted/30 transition-colors">
+                      {maintenanceLogs.map((log, logIdx) => (
+                        <tr key={`${log.id ?? 'log'}-${logIdx}`} className="hover:bg-muted/30 transition-colors">
                           <td className="p-3 font-mono text-xs font-semibold text-violet-600">{log.id}</td>
                           <td className="p-3 font-medium text-foreground">{log.device}</td>
                           <td className="p-3 text-muted-foreground">{log.issue}</td>

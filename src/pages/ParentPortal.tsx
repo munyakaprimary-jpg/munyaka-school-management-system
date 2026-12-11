@@ -171,7 +171,7 @@ function InboxSection({ student }: { student?: string }) {
         ) : (
           <div className="space-y-3">
             {filteredMessages.map((msg, idx) => (
-              <Card key={msg.id || idx} className="rounded-2xl border-0 shadow-sm hover:shadow-md transition-all border-l-4 border-l-indigo-600 bg-white dark:bg-slate-900">
+              <Card key={`${msg.id ?? msg.title ?? 'msg'}-${idx}`} className="rounded-2xl border-0 shadow-sm hover:shadow-md transition-all border-l-4 border-l-indigo-600 bg-white dark:bg-slate-900">
                 <CardContent className="p-5">
                   <div className="flex items-start justify-between gap-4 mb-2">
                     <div>

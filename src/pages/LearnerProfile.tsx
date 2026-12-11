@@ -799,12 +799,12 @@ const StudentProfile = () => {
               </div>
 
               <div className="space-y-3">
-                {performanceRows.map((row) => {
+                {performanceRows.map((row, rowIdx) => {
                   const delta = getDeltaMeta(row.diff);
                   const DeltaIcon = delta.icon;
                   return (
                     <div
-                      key={row.subject}
+                      key={`${row.subject}-${rowIdx}`}
                       className="p-4 rounded-2xl border border-slate-200 bg-white hover:border-slate-300 transition-colors"
                     >
                       <div className="flex items-center justify-between mb-3">
@@ -915,7 +915,7 @@ const StudentProfile = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y">
-                    {performanceRows.map((row) => {
+                    {performanceRows.map((row, rowIdx) => {
                       const pct = row.studentScore.toFixed(1);
                       const level = (() => {
                         if (row.studentScore >= 80) return { code: 'EE', color: 'bg-emerald-50 text-emerald-700 border-emerald-100' };
@@ -924,7 +924,7 @@ const StudentProfile = () => {
                         return { code: 'BE', color: 'bg-rose-50 text-rose-700 border-rose-100' };
                       })();
                       return (
-                        <tr key={row.subject}>
+                        <tr key={`${row.subject}-${rowIdx}`}>
                           <td className="px-8 py-5 font-bold text-slate-900">{row.subject}</td>
                           <td className="px-8 py-5 text-center font-medium text-slate-600">{pct}%</td>
                           <td className="px-8 py-5 text-right">

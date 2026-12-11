@@ -706,8 +706,8 @@ const UnifiedRecordPaymentModal: React.FC<UnifiedRecordPaymentModalProps> = ({
                   <SelectValue placeholder="Choose Grade Level..." />
                 </SelectTrigger>
                 <SelectContent>
-                  {gradesData.map(g => (
-                    <SelectItem key={g.id} value={g.id}>{g?.name ?? ''} ({g?.category ?? ''})</SelectItem>
+                  {gradesData.map((g, gIdx) => (
+                    <SelectItem key={`${g.id ?? g.name ?? 'grade'}-${gIdx}`} value={g.id}>{g?.name ?? ''} ({g?.category ?? ''})</SelectItem>
                   ))}
                 </SelectContent>
               </Select>

@@ -520,8 +520,8 @@ const LearnerFeePaymentModal: React.FC<LearnerFeePaymentModalProps> = ({
               </SelectTrigger>
               <SelectContent className="max-h-60">
                 <SelectItem value="all">All Grades ({learnersList.length})</SelectItem>
-                {gradesData.map(g => (
-                  <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>
+                {gradesData.map((g, gIdx) => (
+                  <SelectItem key={`${g.id ?? g.name ?? 'grade'}-${gIdx}`} value={g.id}>{g.name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>

@@ -1304,8 +1304,8 @@ export default function PaymentManagement() {
                         }}
                         className="w-full h-10 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800"
                       >
-                        {billingPeriodOptions.map(opt => (
-                          <option key={opt.label} value={opt.label}>{opt.label}</option>
+                        {billingPeriodOptions.map((opt, optIdx) => (
+                          <option key={`${opt.label}-${optIdx}`} value={opt.label}>{opt.label}</option>
                         ))}
                       </select>
                     </div>

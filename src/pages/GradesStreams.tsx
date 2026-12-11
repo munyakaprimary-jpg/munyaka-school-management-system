@@ -556,9 +556,9 @@ const GradesStreams = () => {
       )}
 
       <div className="grid grid-cols-1 gap-8">
-        {sortedGrades.map((grade) => (
+        {sortedGrades.map((grade, gradeIdx) => (
           <Card
-            key={grade.id}
+            key={`${grade.id ?? grade.name ?? 'grade'}-${gradeIdx}`}
             id={`grade-card-${grade.id}`}
             className={cn(
               "border-none shadow-sm rounded-[2rem] bg-white overflow-hidden group transition-shadow duration-300",
@@ -612,9 +612,9 @@ const GradesStreams = () => {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                  {grade.streams.map((stream) => (
+                  {grade.streams.map((stream, streamIdx) => (
                     <div
-                      key={stream.id}
+                      key={`${grade.id ?? 'grade'}-${stream.id ?? stream.name ?? 'stream'}-${streamIdx}`}
                       className="p-4 rounded-2xl border border-slate-100 bg-slate-50/50 hover:bg-slate-50 transition-all relative group/stream"
                     >
                       <div className="flex justify-between items-start mb-3">
@@ -750,8 +750,8 @@ const GradesStreams = () => {
                 <SelectValue placeholder={grades.length === 0 ? "Create a grade first" : "Choose grade"} />
               </SelectTrigger>
               <SelectContent>
-                {sortedGrades.map(g => (
-                  <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>
+                {sortedGrades.map((g, gIdx) => (
+                  <SelectItem key={`${g.id ?? g.name ?? 'grade'}-${gIdx}`} value={g.id}>{g.name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>

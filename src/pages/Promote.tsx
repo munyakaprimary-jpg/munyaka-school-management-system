@@ -488,7 +488,7 @@ export default function PromotePage() {
                     const currentStream = learner.streamId || learner.stream || learner.currentStream || learner.classStream || '';
 
                     return (
-                      <TableRow key={studentKey || idx} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors">
+                      <TableRow key={`${studentKey ?? learner.name ?? learner.fullName ?? 'learner'}-${idx}`} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors">
                         <TableCell className="py-2.5 px-3">
                           <Checkbox
                             checked={isChecked}

@@ -1387,8 +1387,8 @@ const Fees = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {auditLogs.length > 0 ? (
-                    auditLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-slate-50/60 transition-colors">
+                    auditLogs.map((log, logIdx) => (
+                      <tr key={`${log.id ?? 'log'}-${logIdx}`} className="hover:bg-slate-50/60 transition-colors">
                         <td className="px-5 py-3 font-mono text-xs text-slate-600">
                           {new Date(log.timestamp).toLocaleString()}
                         </td>
@@ -1455,8 +1455,8 @@ const Fees = () => {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Grades (Bulk Set)</SelectItem>
-                {GRADES_DATA.map(g => (
-                  <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>
+                {GRADES_DATA.map((g, gIdx) => (
+                  <SelectItem key={`${g.id ?? g.name ?? 'grade'}-${gIdx}`} value={g.id}>{g.name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>

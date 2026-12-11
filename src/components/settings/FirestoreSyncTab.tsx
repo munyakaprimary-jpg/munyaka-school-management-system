@@ -4739,9 +4739,9 @@ export default function FirestoreSyncTab() {
                 </div>
                 <ScrollArea className="max-h-64">
                   <div className="space-y-2 pr-3">
-                    {systemMessages.map((m) => (
+                    {systemMessages.map((m, mIdx) => (
                       <div
-                        key={m.id}
+                        key={`${m.id ?? m.module ?? 'msg'}-${mIdx}`}
                         className={`p-3 rounded-xl border text-xs ${
                           m.level === 'error'
                             ? 'bg-red-50 border-red-200 text-red-900'
@@ -5192,7 +5192,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudFeesList.map((f, idx) => (
-                        <TableRow key={f.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${f.id ?? f.key ?? f.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 whitespace-nowrap truncate max-w-[150px] sm:max-w-none">
                             <div className="font-semibold text-slate-900 truncate">{f.student_name || '—'}</div>
                             <div className="font-mono text-xs text-muted-foreground">{f.admission_number || f.id}</div>
@@ -5283,7 +5283,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudPromoteList.map((p, idx) => (
-                        <TableRow key={p.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${p.id ?? p.key ?? p.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 whitespace-nowrap truncate max-w-[150px] sm:max-w-none">
                             <div className="font-semibold text-slate-900 truncate">{p.learner_name || p.learnerName || p.promotedBy || '—'}</div>
                             <div className="font-mono text-xs text-muted-foreground">{p.admission_number || p.admissionNumber || p.id}</div>
@@ -5413,7 +5413,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudSettingsList.map((s, idx) => (
-                        <TableRow key={s.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${s.id ?? s.key ?? s.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 whitespace-nowrap truncate max-w-[150px] sm:max-w-none">
                             <div className="font-semibold text-slate-900 truncate">{s.schoolName || s.school_name || s.sourceKey || '—'}</div>
                             <div className="font-mono text-xs text-muted-foreground">{s.sourceKey || s.id}</div>
@@ -5499,7 +5499,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudArchiveList.map((r, idx) => (
-                        <TableRow key={r.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${r.id ?? r.key ?? r.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 whitespace-nowrap truncate max-w-[150px] sm:max-w-none">
                             <div className="font-semibold text-slate-900 truncate">{r.name || '—'}</div>
                             <div className="font-mono text-xs text-muted-foreground">{r.admNo || r.id}</div>
@@ -5579,7 +5579,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudAttendanceList.map((a, idx) => (
-                        <TableRow key={a.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${a.id ?? a.key ?? a.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-mono text-xs">{a.admission_number}</TableCell>
                           <TableCell className="p-2 font-medium">{a.learner_name || '—'}</TableCell>
                           <TableCell className="p-2 text-xs text-muted-foreground">{a.date}</TableCell>
@@ -5659,7 +5659,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudExamsList.map((ex, idx) => (
-                        <TableRow key={ex.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${ex.id ?? ex.key ?? ex.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-mono text-xs">{ex.exam_id || ex.id || '—'}</TableCell>
                           <TableCell className="p-2 font-semibold text-slate-900">{ex.title || ex.exam_title || '—'}</TableCell>
                           <TableCell className="p-2 text-xs">
@@ -5734,7 +5734,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudGradesList.map((g, idx) => (
-                        <TableRow key={g.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${g.id ?? g.key ?? g.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-mono text-xs">{g.id}</TableCell>
                           <TableCell className="p-2 font-semibold text-slate-900">{g.name}</TableCell>
                           <TableCell className="p-2">
@@ -5805,7 +5805,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudStreamsList.map((s, idx) => (
-                        <TableRow key={s.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${s.id ?? s.key ?? s.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-semibold text-slate-900">{s.grade}</TableCell>
                           <TableCell className="p-2">
                             <Badge variant="outline" className="bg-purple-50 text-purple-700 border-purple-200">
@@ -6090,7 +6090,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {groupedList.map((g, idx) => (
-                        <TableRow key={g.admNo || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${g.admNo ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-mono text-xs font-semibold">{g.admNo}</TableCell>
                           <TableCell className="p-2 font-medium text-slate-900">{g.learnerName ? g.learnerName : <span className="text-muted-foreground italic">—</span>}</TableCell>
                           <TableCell className="p-2 text-xs">
@@ -6171,7 +6171,7 @@ export default function FirestoreSyncTab() {
                     <TableBody>
                       {validCloudLibraryList.length > 0 ? (
                         validCloudLibraryList.map((lib, idx) => (
-                          <TableRow key={lib.id || idx} className="hover:bg-muted/20">
+                          <TableRow key={`${lib.id ?? lib.key ?? lib.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                             <TableCell className="p-2 font-semibold text-slate-900">{lib.title || lib.name || lib.bookTitle || '—'}</TableCell>
                             <TableCell className="p-2 text-xs">
                               <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200">
@@ -6253,7 +6253,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudStaffList.map((st, idx) => (
-                        <TableRow key={st.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${st.id ?? st.key ?? st.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-semibold text-slate-900">{st.name || st.fullName || '—'}</TableCell>
                           <TableCell className="p-2 text-xs">
                             <Badge variant="outline" className="bg-indigo-50 text-indigo-700 border-indigo-200">
@@ -6328,7 +6328,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudReportCardsList.map((rep, idx) => (
-                        <TableRow key={rep.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${rep.id ?? rep.key ?? rep.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-semibold text-slate-900">
                             {rep.studentName || '—'}
                             <div className="text-[10px] font-mono text-muted-foreground">{rep.studentAdmission || ''}</div>
@@ -6410,7 +6410,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudEventsNoticesList.map((item, idx) => (
-                        <TableRow key={item.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${item.id ?? item.key ?? item.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-semibold text-slate-900">
                             {item.title || '—'}
                           </TableCell>
@@ -6491,7 +6491,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudTimetablesList.map((t, idx) => (
-                        <TableRow key={t.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${t.id ?? t.key ?? t.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-mono text-xs">{t.grade_id || t.id}</TableCell>
                           <TableCell className="p-2 text-xs">
                             <Badge variant="outline" className="bg-purple-50 text-purple-700 border-purple-200">
@@ -6570,7 +6570,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudExamTypesList.map((et, idx) => (
-                        <TableRow key={et.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${et.id ?? et.key ?? et.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-semibold text-slate-900">
                             {et.name || '—'}
                           </TableCell>
@@ -6653,7 +6653,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudCommunicationList.map((comm, idx) => (
-                        <TableRow key={comm.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${comm.id ?? comm.key ?? comm.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-semibold text-slate-900">
                             {comm.title || '—'}
                             <div className="text-[10px] text-muted-foreground">{comm.category || comm.senderName || ''}</div>
@@ -6732,7 +6732,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudLearningAreasList.map((la, idx) => (
-                        <TableRow key={la.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${la.id ?? la.key ?? la.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-semibold text-slate-900">
                             {la.subjectName || la.name || '—'}
                             <div className="text-[10px] font-mono text-muted-foreground">{la.sectionName || ''}</div>
@@ -6810,7 +6810,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudStoreList.map((item, idx) => (
-                        <TableRow key={item.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${item.id ?? item.key ?? item.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-semibold text-slate-900">
                             {item.itemName || item.name || '—'}
                             <div className="text-[10px] font-mono text-muted-foreground">{item.itemId || item.id || ''}</div>
@@ -6887,7 +6887,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudIctLabList.map((item, idx) => (
-                        <TableRow key={item.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${item.id ?? item.key ?? item.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-mono text-xs">{item.id || item.code || `DEV-${idx+1}`}</TableCell>
                           <TableCell className="p-2 font-semibold text-slate-900">{item.name || item.owner || '—'}</TableCell>
                           <TableCell className="p-2 text-xs">
@@ -6963,7 +6963,7 @@ export default function FirestoreSyncTab() {
                               </TableHeader>
                               <TableBody>
                                 {cloudUsersList.map((u, idx) => (
-                                  <TableRow key={u.id || idx} className="hover:bg-muted/20">
+                                  <TableRow key={`${u.id ?? u.key ?? u.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                                     <TableCell className="p-2 font-mono text-xs">{u.staffId || u.id || '—'}</TableCell>
                                     <TableCell className="p-2 font-semibold text-slate-900">{u.fullName || u.name || '—'}</TableCell>
                                     <TableCell className="p-2 text-xs font-mono text-slate-700">{u.email || '—'}</TableCell>
@@ -7039,7 +7039,7 @@ export default function FirestoreSyncTab() {
                     </TableHeader>
                     <TableBody>
                       {cloudGamesList.map((g, idx) => (
-                        <TableRow key={g.id || idx} className="hover:bg-muted/20">
+                        <TableRow key={`${g.id ?? g.key ?? g.name ?? 'row'}-${idx}`} className="hover:bg-muted/20">
                           <TableCell className="p-2 font-mono text-xs">{g.id || g.gameId || `game_${idx+1}`}</TableCell>
                           <TableCell className="p-2 font-semibold text-slate-900">{g.title || g.name || 'Untitled Game'}</TableCell>
                           <TableCell className="p-2 text-xs">
@@ -7095,7 +7095,7 @@ export default function FirestoreSyncTab() {
                 <TableBody>
                   {cloudLearnersList.length > 0 ? (
                     cloudLearnersList.map((learner, idx) => (
-                      <TableRow key={learner.id || idx} className="hover:bg-slate-50/80">
+                      <TableRow key={`${learner.id ?? learner.key ?? learner.name ?? 'row'}-${idx}`} className="hover:bg-slate-50/80">
                         <TableCell className="font-mono text-xs text-slate-600">
                           {learner.admission_number || learner.admissionNo || learner.admNo || learner.admission_no || learner.id || 'N/A'}
                         </TableCell>

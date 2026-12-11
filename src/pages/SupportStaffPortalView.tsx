@@ -163,8 +163,8 @@ export const SupportStaffPortalView: React.FC = () => {
             </CardHeader>
             <CardContent className="p-6">
               <div className="space-y-3">
-                {maintenanceLogs.map((log) => (
-                  <div key={log.id} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-2xl bg-slate-50 border border-slate-100 gap-3">
+                {maintenanceLogs.map((log, logIdx) => (
+                  <div key={`${log.id ?? 'log'}-${logIdx}`} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-2xl bg-slate-50 border border-slate-100 gap-3">
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-slate-900 text-sm">{log.item}</span>

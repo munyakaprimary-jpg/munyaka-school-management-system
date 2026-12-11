@@ -405,7 +405,7 @@ export const AdminHarmonizationHub: React.FC = () => {
           ) : (
             <div className="space-y-3">
               {recentActivities.map((act, idx) => (
-                <div key={act.id || idx} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-2xl bg-slate-50 border border-slate-100 gap-3">
+                <div key={`${act.id ?? act.packageType ?? 'act'}-${idx}`} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 rounded-2xl bg-slate-50 border border-slate-100 gap-3">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-slate-900 text-xs font-mono">{act.packageType}</span>

@@ -1055,7 +1055,7 @@ export default function ReportCards() {
                     const asm = student.assessmentNumber || student.assessmentNo || 'N/A';
                     return (
                       <div
-                        key={student.id || idx}
+                        key={`${student.id ?? student.fullName ?? student.name ?? 'student'}-${idx}`}
                         onClick={() => handleSelectLearner(student)}
                         className="px-4 py-2.5 hover:bg-slate-50 cursor-pointer border-b border-slate-100 last:border-b-0 flex items-center justify-between transition"
                       >

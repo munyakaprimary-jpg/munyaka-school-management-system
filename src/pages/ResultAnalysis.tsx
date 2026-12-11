@@ -259,8 +259,8 @@ const ResultAnalysis: React.FC = () => {
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                {filteredData.gradeDistribution.map((item) => (
-                  <div key={item.grade} className="flex items-center gap-4">
+                {filteredData.gradeDistribution.map((item, itemIdx) => (
+                  <div key={`${item.grade}-${itemIdx}`} className="flex items-center gap-4">
                     <span className="w-8 font-medium">{item.grade}</span>
                     <div className="flex-1 bg-gray-200 rounded-full h-4">
                       <div
@@ -280,8 +280,8 @@ const ResultAnalysis: React.FC = () => {
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                {filteredData.subjectPerformance.map((item) => (
-                  <div key={item.subject} className="flex items-center justify-between">
+                {filteredData.subjectPerformance.map((item, itemIdx) => (
+                  <div key={`${item.subject}-${itemIdx}`} className="flex items-center justify-between">
                     <span className="font-medium">{item.subject}</span>
                     <div className="text-right">
                       <p className="font-bold">{item.average}%</p>

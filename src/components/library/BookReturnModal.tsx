@@ -123,8 +123,8 @@ export const BookReturnModal: React.FC<BookReturnModalProps> = ({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="rounded-2xl">
-                {filteredLogs.map(log => (
-                  <SelectItem key={log.id} value={log.id}>
+                {filteredLogs.map((log, logIdx) => (
+                  <SelectItem key={`${log.id ?? 'log'}-${logIdx}`} value={log.id}>
                     {log.borrower_name} — {log.book_title} ({log.grade} {log.stream})
                   </SelectItem>
                 ))}

@@ -986,8 +986,8 @@ const ICTLabManagement = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-slate-50/50 transition-colors group">
+                    {filteredLogs.map((log, logIdx) => (
+                      <tr key={`${log.id ?? 'log'}-${logIdx}`} className="hover:bg-slate-50/50 transition-colors group">
                         <td className="px-8 py-5 font-black text-slate-400 text-[10px]">{log.id}</td>
                         <td className="px-8 py-5">
                           <p className="font-bold text-slate-900">{log.deviceName}</p>
@@ -1488,8 +1488,8 @@ const ICTLabManagement = () => {
                 </SelectTrigger>
                 <SelectContent className="rounded-xl">
                   {activeCheckouts.length > 0 ? (
-                    activeCheckouts.map(log => (
-                      <SelectItem key={log.id} value={log.id}>
+                    activeCheckouts.map((log, logIdx) => (
+                      <SelectItem key={`${log.id ?? 'log'}-${logIdx}`} value={log.id}>
                         {log.borrower}: {log.deviceName} ({log.assetTag}) — Qty Out: {log.quantityIssued} / In: {log.quantityReturned} — Due: {log.expectedReturn}
                       </SelectItem>
                     ))

@@ -687,9 +687,9 @@ export default function SecurityAuthTab() {
             <span>1000m</span>
           </div>
           <div className="flex flex-wrap gap-2 pt-2">
-            {[25, 50, 100, 150, 200, 500, 1000].map(m => (
+            {[25, 50, 100, 150, 200, 500, 1000].map((m, mIdx) => (
               <button
-                key={m}
+                key={`${m}-${mIdx}`}
                 onClick={() => handleRadiusChange(m)}
                 disabled={isSettingsLocked}
                 className={`text-xs px-3 py-1.5 rounded-xl border font-bold transition-colors disabled:opacity-50 ${
@@ -759,8 +759,8 @@ export default function SecurityAuthTab() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
-                  {auditLogs.map(log => (
-                    <tr key={log.id} className="hover:bg-slate-50/50 transition-colors">
+                  {auditLogs.map((log, logIdx) => (
+                    <tr key={`${log.id ?? 'log'}-${logIdx}`} className="hover:bg-slate-50/50 transition-colors">
                       <td className="py-4 px-4 font-mono text-xs">
                         <div className="font-bold text-slate-900">{log.id}</div>
                         <div className="text-slate-400 text-[11px]">{log.timestamp}</div>

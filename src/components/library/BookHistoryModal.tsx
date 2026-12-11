@@ -66,7 +66,7 @@ export const BookHistoryModal: React.FC<BookHistoryModalProps> = ({
       "Issue Condition", "Return Condition", "Status"
     ];
 
-    const rows = filteredLogs.map(log => {
+    const rows = filteredLogs.map((log, logIdx) => {
       const balance = getLogBalance(log.qty_issued, log.qty_returned || 0, log.qty_lost || 0);
       const statusInfo = getLogStatusInfo(log);
       return [
@@ -119,7 +119,7 @@ export const BookHistoryModal: React.FC<BookHistoryModalProps> = ({
     const gradeLabel = gradeFilter === 'all' ? 'All Grades' : gradeFilter;
     const streamLabel = streamFilter === 'all' ? 'All Streams' : streamFilter;
 
-    const tableRows = filteredLogs.map(log => {
+    const tableRows = filteredLogs.map((log, logIdx) => {
       const balance = getLogBalance(log.qty_issued, log.qty_returned || 0, log.qty_lost || 0);
       const statusInfo = getLogStatusInfo(log);
       return `
@@ -312,7 +312,7 @@ export const BookHistoryModal: React.FC<BookHistoryModalProps> = ({
                 </SelectTrigger>
                 <SelectContent className="rounded-xl">
                   <SelectItem value="all">All Grade Levels</SelectItem>
-                  {gradeOptions.map(g => <SelectItem key={g} value={g}>{g}</SelectItem>)}
+                  {gradeOptions.map((g, gIdx) => <SelectItem key={g} value={g}>{g}</SelectItem>)}
                 </SelectContent>
               </Select>
 
@@ -358,12 +358,12 @@ export const BookHistoryModal: React.FC<BookHistoryModalProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredLogs.length > 0 ? (
-                    filteredLogs.map((log) => {
+                    filteredLogs.map((log, logIdx) => {
                       const balance = getLogBalance(log.qty_issued, log.qty_returned || 0, log.qty_lost || 0);
                       const statusInfo = getLogStatusInfo(log);
 
                       return (
-                        <tr key={log.id} className="hover:bg-slate-50/50 transition-colors">
+                        <tr key={`${log.id ?? 'log'}-${logIdx}`} className="hover:bg-slate-50/50 transition-colors">
                           <td className="px-4 py-3.5">
                             <div className="flex items-center gap-3">
                               <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
