@@ -365,16 +365,17 @@ export function clearPendingSyncQueues(): number {
  * Delete the Firestore IndexedDB databases (local cache + offline
  * mutation queue). Firestore names its databases
  * `firestore/<projectId>/<appName>` (plus multi-tab leader variants);
- * we delete every database whose name starts with `firestore/` so the
- * reset works regardless of project/app naming. Cloud data and
- * localStorage school data are unaffected.
+ * we delete every database whose name starts with `firestore/` plus the
+ * `firebaseLocalStorageDb` database so the reset works regardless of
+ * project/app naming. Cloud data and localStorage school data are
+ * unaffected.
  */
 async function deleteFirestoreIndexedDbDatabases(): Promise<number> {
   if (typeof indexedDB === 'undefined' || typeof indexedDB.databases !== 'function') return 0;
   let names: string[] = [];
   try {
     const dbs = await indexedDB.databases();
-    names = (dbs || []).map((d) => d.name).filter((n): n is string => typeof n === 'string' && n.startsWith('firestore/'));
+    names = (dbs || []).map((d) => d.name).filter((n): n is string => typeof n === 'string' && (n.startsWith('firestore/') || n === 'firebaseLocalStorageDb'));
   } catch {
     return 0;
   }

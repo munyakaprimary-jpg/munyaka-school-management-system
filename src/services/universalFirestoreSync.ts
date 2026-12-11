@@ -42,7 +42,7 @@
  * per document, so re-saving an unchanged array never re-writes Firestore.
  */
 
-import { db } from '@/config/firebase';
+import { db, firebaseConfig } from '@/config/firebase';
 import {
   collection,
   doc,
@@ -92,6 +92,14 @@ const RETRY_BASE_DELAY_MS = 5000;
 const MAX_DEAD_LETTER_ENTRIES = 50;
 /** Minimum gap between summary error toasts. */
 const SUMMARY_TOAST_MIN_GAP_MS = 60000;
+/**
+ * SDK write budget for the REST fallback path. When `setDoc` stalls
+ * (deadline-exceeded / unavailable) we abandon it after this many
+ * milliseconds and write the same sanitized document directly through
+ * the Firestore REST API, which bypasses the SDK's WebChannel transport
+ * and offline queue entirely.
+ */
+const FIRESTORE_REST_WRITE_TIMEOUT_MS = 6000;
 /**
  * Flush performance tuning. The queue previously pushed mutations one
  * `setDoc` at a time, sequentially — a 2,000-learner backlog meant 2,000
@@ -1157,6 +1165,133 @@ function prepareMutation(mutation: QueuedMutation): { ref: any; data: Record<str
   return { ref, data: { ...cleanData, updatedAt: serverTimestamp() } };
 }
 
+/**
+ * Convert a sanitized JavaScript value into a Firestore REST API
+ * `Value` object (`{ stringValue, integerValue, doubleValue, booleanValue,
+ * nullValue, arrayValue, mapValue, ... }`). The input has already been
+ * run through `sanitizeDocument` so it contains only plain JSON-safe
+ * values (strings, finite numbers, booleans, null, arrays, plain objects).
+ * ISO date strings (from Date/Timestamp conversion) are sent as
+ * `stringValue` — the REST fallback is about getting the write through,
+ * not about preserving serverTimestamp semantics.
+ */
+function toFirestoreRestValue(value: any): any {
+  if (value === null || value === undefined) return { nullValue: null };
+  const t = typeof value;
+  if (t === 'string') return { stringValue: value };
+  if (t === 'number') {
+    if (Number.isInteger(value)) return { integerValue: String(value) };
+    return { doubleValue: value };
+  }
+  if (t === 'boolean') return { booleanValue: value };
+  if (Array.isArray(value)) {
+    return { arrayValue: { values: value.map(toFirestoreRestValue) } };
+  }
+  if (t === 'object') {
+    const fields: Record<string, any> = {};
+    for (const k of Object.keys(value)) {
+      fields[k] = toFirestoreRestValue(value[k]);
+    }
+    return { mapValue: { fields } };
+  }
+  return { nullValue: null };
+}
+
+/**
+ * Write a single sanitized document directly through the Firestore REST
+ * API (PATCH), completely bypassing the SDK's WebChannel transport and
+ * offline write queue. Used as a fallback when `setDoc` stalls with
+ * `deadline-exceeded` / `unavailable` while the network is fine
+ * (REST diagnostic passes HTTP 200).
+ *
+ * PATCH https://firestore.googleapis.com/v1/projects/{projectId}/databases/(default)/documents/{collectionPath}/{docId}?key={apiKey}
+ */
+async function restWriteDocument(
+  collectionPath: string,
+  docId: string,
+  data: Record<string, any>,
+): Promise<void> {
+  const projectId = String(firebaseConfig?.projectId || '').trim();
+  const apiKey = String(firebaseConfig?.apiKey || '').trim();
+  if (!projectId || !apiKey) {
+    throw new Error('Firebase config incomplete — cannot fall back to REST write.');
+  }
+
+  const url =
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
+    `/databases/(default)/documents/${encodeURIComponent(collectionPath)}/${encodeURIComponent(docId)}` +
+    `?key=${encodeURIComponent(apiKey)}`;
+
+  const fields: Record<string, any> = {};
+  for (const k of Object.keys(data)) {
+    fields[k] = toFirestoreRestValue(data[k]);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FIRESTORE_REST_WRITE_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const body = await res.json();
+        detail = String(body?.error?.message || res.statusText);
+      } catch {
+        /* non-JSON error body */
+      }
+      throw new Error(`REST write failed: HTTP ${res.status} ${detail}`);
+    }
+  } catch (err: any) {
+    clearTimeout(timer);
+    throw err;
+  }
+}
+
+/**
+ * Try `setDoc` with a short timeout; if the SDK transport stalls
+ * (`deadline-exceeded` / `unavailable`) fall back to a direct Firestore
+ * REST write of the same sanitized document. Permanent errors
+ * (`invalid-argument`, `permission-denied`, …) are re-thrown so the
+ * caller dead-letters them instead of retrying forever.
+ */
+async function setDocWithRestFallback(
+  ref: any,
+  data: Record<string, any>,
+  collectionPath: string,
+  docId: string,
+): Promise<void> {
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const err: any = new Error(`Firestore setDoc timed out after ${Math.round(FIRESTORE_REST_WRITE_TIMEOUT_MS / 1000)}s`);
+        err.code = 'deadline-exceeded';
+        reject(err);
+      }, FIRESTORE_REST_WRITE_TIMEOUT_MS);
+      setDoc(ref, data, { merge: true }).then(
+        () => { clearTimeout(timer); resolve(); },
+        (err) => { clearTimeout(timer); reject(err); },
+      );
+    });
+  } catch (sdkErr: any) {
+    const code = errorCodeOf(sdkErr);
+    // Only fall back on transport stalls / timeouts — never on permanent
+    // errors (those would just fail again via REST and waste time).
+    if (code !== 'deadline-exceeded' && code !== 'unavailable') {
+      throw sdkErr;
+    }
+    console.warn(
+      `[RealtimeSync] SDK setDoc stalled (${code}) — falling back to Firestore REST write for ${collectionPath}/${docId}`,
+    );
+    await restWriteDocument(collectionPath, docId, data);
+  }
+}
+
 async function pushMutation(mutation: QueuedMutation): Promise<void> {
   const path = `${mutation.collectionPath}/${mutation.docId}`;
   const { ref, data } = prepareMutation(mutation);
@@ -1165,7 +1300,7 @@ async function pushMutation(mutation: QueuedMutation): Promise<void> {
     return;
   }
   try {
-    await setDoc(ref, data, { merge: true });
+    await setDocWithRestFallback(ref, data, mutation.collectionPath, mutation.docId);
   } catch (err: any) {
     // Log the exact Firebase SDK reason + rejected document ONCE per
     // failed path so the bad field is visible in DevTools if anything
@@ -1285,7 +1420,17 @@ export async function flushUniversalQueue(): Promise<{ successCount: number; fai
         if (item.action === 'delete' || data === null) batch.delete(ref);
         else batch.set(ref, data, { merge: true });
       }
-      await batch.commit();
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          const err: any = new Error(`Firestore batch.commit() timed out after ${Math.round(FIRESTORE_REST_WRITE_TIMEOUT_MS / 1000)}s`);
+          err.code = 'deadline-exceeded';
+          reject(err);
+        }, FIRESTORE_REST_WRITE_TIMEOUT_MS);
+        batch.commit().then(
+          () => { clearTimeout(timer); resolve(); },
+          (err) => { clearTimeout(timer); reject(err); },
+        );
+      });
       successCount += chunk.length;
     } catch (batchErr) {
       for (const entry of chunk) {

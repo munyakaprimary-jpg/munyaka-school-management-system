@@ -1,6 +1,6 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
+import { initializeFirestore, memoryLocalCache } from 'firebase/firestore';
 
 // Firebase web config. These values are public identifiers (not secrets) —
 // the Firestore security rules are the real access control. They are
@@ -35,8 +35,10 @@ for (const requiredKey of ['apiKey', 'projectId', 'appId'] as const) {
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 export const auth = getAuth(app);
 
-// Initialize Firestore with offline persistence enabled
-// Uses IndexedDB for local cache and supports multi-tab synchronization.
+// Initialize Firestore with an in-memory (non-persistent) local cache.
+// `memoryLocalCache()` keeps the write queue and document cache in RAM
+// only — no IndexedDB, no locked persistence files, no poisoned offline
+// mutations that survive a reload and re-queue forever.
 // `ignoreUndefinedProperties` is a second layer of protection: any
 // `undefined` that slips past the deep sanitizer (src/utils/firestoreSanitize.ts)
 // is dropped instead of rejecting the whole write with `invalid-argument`.
@@ -57,9 +59,7 @@ export const db = initializeFirestore(app, {
   ignoreUndefinedProperties: true,
   experimentalForceLongPolling: true,
   useFetchStreams: false,
-  localCache: persistentLocalCache({
-    tabManager: persistentMultipleTabManager()
-  })
+  localCache: memoryLocalCache()
 });
 
 // Automatically sign in anonymously on startup so request.auth != null is satisfied for Firestore rules
