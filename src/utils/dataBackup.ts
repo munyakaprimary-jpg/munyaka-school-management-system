@@ -36,7 +36,7 @@ export const PROTECTED_STORAGE_KEYS = [
   'munyaka_school_profile',
 ] as const;
 
-type ProtectedKey = (typeof PROTECTED_STORAGE_KEYS)[number];
+export type ProtectedKey = (typeof PROTECTED_STORAGE_KEYS)[number];
 
 /** Read the ordered timestamp index for a protected key. */
 function readIndex(key: ProtectedKey): number[] {

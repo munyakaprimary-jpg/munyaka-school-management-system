@@ -58,7 +58,10 @@ export const auth = getAuth(app);
 export const db = initializeFirestore(app, {
   ignoreUndefinedProperties: true,
   experimentalForceLongPolling: true,
-  useFetchStreams: false,
+  // `useFetchStreams` is a valid runtime setting in newer SDKs but is
+  // missing from this version's `FirestoreSettings` type — cast through
+  // `unknown` so the runtime behavior is preserved without a TS error.
+  ...( { useFetchStreams: false } as unknown as Record<string, unknown> ),
   localCache: memoryLocalCache()
 });
 

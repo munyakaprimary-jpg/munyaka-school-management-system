@@ -189,10 +189,12 @@ const TransferredLearnersArchive: React.FC = () => {
           rosterById = new Map<string, string>(
             Array.isArray(arr)
               ? arr
-                  .map((l: { id?: string; status?: string }) => [
-                    normalizeKey(l.id),
-                    normalizeKey(l.status),
-                  ])
+                  .map(
+                    (l: { id?: string; status?: string }): [string, string] => [
+                      normalizeKey(l.id),
+                      normalizeKey(l.status),
+                    ]
+                  )
                   .filter(([id]) => Boolean(id))
               : []
           );
