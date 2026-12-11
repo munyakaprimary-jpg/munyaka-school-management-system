@@ -760,13 +760,15 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
         </div>
       </aside>
 
-      {/* Main Content Wrapper */}
+      {/* Main Content Wrapper — min-w-0 lets this flex child shrink below
+          its content's intrinsic width so wide tables scroll inside their
+          own containers instead of pushing the header/buttons off-screen. */}
       <div className={cn(
-        "flex-1 flex flex-col min-h-screen transition-all duration-300 w-full",
+        "flex-1 min-w-0 max-w-full overflow-x-hidden flex flex-col min-h-screen transition-all duration-300 w-full",
         isCollapsed ? "lg:ml-20" : "lg:ml-72 md:ml-64"
       )}>
         {/* Top Navbar */}
-        <header className="sticky top-0 z-30 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3 min-h-[64px]">
+        <header className="sticky top-0 z-30 w-full max-w-full bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3 min-h-[64px]">
           <div className="flex items-center gap-3 shrink-0">
             <button
               onClick={() => setIsOpen(true)}
@@ -804,7 +806,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
         </header>
 
         {/* Page Body */}
-        <main className="flex-1 pb-16 lg:pb-6 overflow-x-hidden" ref={scrollContainerRef}>
+        <main className="flex-1 min-w-0 w-full max-w-full pb-16 lg:pb-6 overflow-x-hidden" ref={scrollContainerRef}>
           {children}
         </main>
       </div>

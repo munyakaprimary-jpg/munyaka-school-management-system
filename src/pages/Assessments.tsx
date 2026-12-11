@@ -1068,7 +1068,7 @@ ${filteredStudents.length} learner(s) included.
   };
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden px-4 py-3 space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
+    <div className="w-full min-w-0 max-w-full overflow-x-hidden px-4 sm:px-6 py-3 space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
       {/* Term Locked Warning Banner */}
       {isLocked && (
         <div className="bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400 px-4 py-3 rounded-xl flex items-center gap-3 shadow-sm">
@@ -1341,9 +1341,11 @@ ${filteredStudents.length} learner(s) included.
         </div>
       </Card>
 
-      {/* 4. Educational Tier-Based Mark Sheet Table Matrix */}
-      <Card className="border-none shadow-sm rounded-[2rem] bg-white overflow-hidden">
-        <div className="overflow-x-auto scrollbar-thin">
+      {/* 4. Educational Tier-Based Mark Sheet Table Matrix — horizontal
+          scrolling stays strictly inside this card so the page itself
+          never widens past the viewport. */}
+      <Card className="w-full min-w-0 max-w-full border-none shadow-sm rounded-[2rem] bg-white overflow-hidden">
+        <div className="w-full overflow-x-auto scrollbar-thin">
           <table className="w-full text-sm text-left border-collapse min-w-max">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>

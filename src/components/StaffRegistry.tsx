@@ -1047,16 +1047,16 @@ export default function StaffRegistry() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 max-w-full space-y-6 px-4 sm:px-6 py-4">
       {/* Upper Control Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-150 shadow-sm shadow-slate-100/50">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-5 rounded-2xl border border-slate-150 shadow-sm shadow-slate-100/50">
+        <div className="min-w-0">
           <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
-            <User className="w-5 h-5 text-indigo-600" /> Staff & Teacher Registry
+            <User className="w-5 h-5 text-indigo-600 shrink-0" /> Staff & Teacher Registry
           </h2>
           <p className="text-slate-500 text-xs mt-1">Manage teaching assignments, access codes, passwords, TSC registration, and system roles.</p>
         </div>
-        <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto">
+        <div className="flex flex-wrap gap-3 w-full sm:w-auto">
           <button
             onClick={handleOpenAddModal}
             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white text-sm font-semibold rounded-xl hover:from-indigo-700 hover:to-indigo-800 transition-all duration-200 shadow-sm shadow-indigo-100 border border-indigo-700"
@@ -1074,8 +1074,8 @@ export default function StaffRegistry() {
       </div>
 
       {/* Filters and Search Dashboard */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-150">
-        <div className="relative md:col-span-2">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-150 min-w-0">
+        <div className="relative md:col-span-2 min-w-0">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-slate-400" />
           <input 
             type="text" 
@@ -1119,13 +1119,15 @@ export default function StaffRegistry() {
         </div>
       </div>
 
-      {/* Table Wrapper with Synchronized Double-Scrollbars */}
-      <div className="bg-white rounded-2xl border border-slate-150 shadow-sm shadow-slate-100 overflow-hidden">
+      {/* Table Wrapper with Synchronized Double-Scrollbars — horizontal
+          scrolling stays strictly inside this card (w-full + overflow-x-auto
+          + min-w-0) so the page itself never widens past the viewport. */}
+      <div className="w-full min-w-0 max-w-full bg-white rounded-2xl border border-slate-150 shadow-sm shadow-slate-100 overflow-hidden">
         {/* Top Scrollbar (Visible only when overflowing) */}
-        <div 
+        <div
           ref={topScrollRef}
           onScroll={handleTopScroll}
-          className="overflow-x-auto border-b border-slate-100 bg-slate-50/50 custom-scrollbar"
+          className="w-full overflow-x-auto border-b border-slate-100 bg-slate-50/50 custom-scrollbar"
         >
           <div className="h-2 min-w-[1300px]"></div>
         </div>
@@ -1133,7 +1135,7 @@ export default function StaffRegistry() {
         <div
           ref={bottomScrollRef}
           onScroll={handleBottomScroll}
-          className="overflow-x-auto custom-scrollbar"
+          className="w-full overflow-x-auto custom-scrollbar"
         >
           <table className="w-full text-left border-collapse min-w-[1300px]">
             <thead>

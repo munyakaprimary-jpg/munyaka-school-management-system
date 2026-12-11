@@ -1121,14 +1121,14 @@ const Fees = () => {
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden px-4 py-3 space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-16">
+    <div className="w-full min-w-0 max-w-full overflow-x-hidden px-4 sm:px-6 py-3 space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-16">
       {/* Page Header - stacks on mobile */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 action-bar w-full max-w-full">
+      <div className="flex flex-wrap items-center justify-between gap-3 action-bar w-full max-w-full min-w-0">
         <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 whitespace-normal break-words">Finance & Fees</h1>
           <p className="text-sm text-slate-500 break-words hyphens-auto">Manage fee structures and student account ledgers.</p>
         </div>
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <Button
             variant="outline"
             className="h-10 px-4 rounded-lg border-slate-200 bg-white text-sm font-medium gap-2 text-slate-700 hover:bg-slate-50 w-full sm:w-auto"
@@ -1228,9 +1228,9 @@ const Fees = () => {
               </div>
             </Card>
           ) : (
-            <Card className="rounded-xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
+            <Card className="w-full min-w-0 max-w-full rounded-xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
+              <div className="w-full overflow-x-auto">
+                <table className="w-full text-sm text-left min-w-[720px]">
                   <thead className="bg-slate-50/80 border-b border-slate-200/80">
                     <tr>
                       <th className="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider min-w-[220px] w-1/3">Student Details</th>
@@ -1308,8 +1308,8 @@ const Fees = () => {
 
         {/* Transaction Ledger Table */}
         <TabsContent value="ledger" className="m-0">
-          <Card className="rounded-xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
+          <Card className="w-full min-w-0 max-w-full rounded-xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
+            <div className="w-full overflow-x-auto">
             <table className="w-full text-sm text-left min-w-max">
               <thead className="bg-slate-50/80 border-b border-slate-200/80">
                 <tr>
@@ -1368,12 +1368,12 @@ const Fees = () => {
 
         {/* Audit Trail Tab */}
         <TabsContent value="audit" className="m-0">
-          <Card className="rounded-xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-200/80 flex items-center justify-between">
+          <Card className="w-full min-w-0 max-w-full rounded-xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
               <h3 className="font-bold text-slate-900">Fee Modification Audit Trail</h3>
               <Badge variant="outline" className="text-xs font-medium">Immutable Log</Badge>
             </div>
-            <div className="overflow-x-auto">
+            <div className="w-full overflow-x-auto">
               <table className="w-full text-sm text-left">
                 <thead className="bg-slate-50/80 border-b border-slate-200/80">
                   <tr>
