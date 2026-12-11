@@ -778,9 +778,26 @@ export function usePublicBrandingHydration(): void {
     };
     window.addEventListener('online', handleOnline);
 
+    // Focus / tab-visible re-hydration: returning to the Login/Cover tab
+    // (or the Dyad window regaining focus) refreshes the branding and
+    // quote from Firestore immediately, without waiting for the SDK
+    // stream — which can stall silently in Electron.
+    const handleFocus = () => {
+      if (!cancelled) void hydratePublicBranding({ force: true });
+    };
+    window.addEventListener('focus', handleFocus);
+    const handleVisibility = () => {
+      if (!cancelled && document.visibilityState === 'visible') {
+        void hydratePublicBranding({ force: true });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
       cancelled = true;
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
       unsubscribe();
       unsubscribeAuth();
     };
@@ -822,8 +839,18 @@ export function useLiveQuoteSettingsFromCloud(): LiveQuoteSettings {
       void hydratePublicBranding({ force: true }).then(() => update());
     });
 
+    // Focus / online re-hydration so the banner refreshes the moment the
+    // tab regains focus or connectivity returns (SDK-stall-proof).
+    const handleFocus = () => {
+      void hydratePublicBranding({ force: true }).then(() => update());
+    };
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleFocus);
+
     return () => {
       events.forEach((eventName) => window.removeEventListener(eventName, update));
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleFocus);
       unsubscribe();
       unsubscribeAuth();
     };

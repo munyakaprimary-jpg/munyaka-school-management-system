@@ -26,6 +26,11 @@
  *    localStorage under a suppression flag (no infinite write loop), and
  *    the active screens re-render via the same events the app already
  *    listens to (`munyaka:data-changed`, `storage`, `archive_updated`, …).
+ *    Because the SDK stream can stall silently in Electron (Dyad), a
+ *    REST cloud pull (`pullCloudUpdatesViaRest`) ALSO runs on startup /
+ *    login, on window focus / tab-visible / `online`, and every 20
+ *    seconds while online — feeding the same merge path, so entries
+ *    made on the live browser/Vercel app appear here automatically.
  *
  * 3. ERROR SURFACING: Every outgoing payload is deep-sanitized
  *    (`@/utils/firestoreSanitize`) before queueing AND again immediately
@@ -52,6 +57,7 @@ import {
   serverTimestamp,
   Timestamp,
   writeBatch,
+  getDocsFromServer,
 } from 'firebase/firestore';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { setSyncState } from '@/services/firestoreSync';
@@ -112,6 +118,24 @@ const FIRESTORE_REST_WRITE_TIMEOUT_MS = 6000;
  */
 const FLUSH_BATCH_SIZE = 250;
 const FLUSH_CONCURRENCY = 4;
+
+/**
+ * Background REST cloud-sync poll interval. The Firestore SDK's
+ * WebChannel/long-polling stream can stall silently in Electron (Dyad)
+ * and behind some proxies — `onSnapshot` then never fires again and the
+ * app never sees entries made on the live browser/Vercel app. A
+ * lightweight REST `GET` of every shared collection every 20 seconds
+ * (plus on startup, login, window focus and the `online` event) keeps
+ * Dyad and every browser current even when the SDK stream is dead.
+ * The poll is a no-op while offline or signed out, and merges through
+ * the exact same `mergeRemoteSnapshot` path as the live listeners, so
+ * all anti-wipe guards and `updatedAt` arbitration apply identically.
+ */
+const REST_POLL_INTERVAL_MS = 20000;
+/** Per-collection REST read budget — a stalled read must never block the poll loop. */
+const REST_PULL_TIMEOUT_MS = 8000;
+/** Minimum gap between full REST pulls (focus/online bursts coalesce). */
+const REST_PULL_MIN_GAP_MS = 5000;
 
 /** Keys that must never be synced (auth/session/device-local state). */
 const EXCLUDED_KEYS = new Set<string>([
@@ -2061,16 +2085,222 @@ function installStorageInterceptor(): void {
   };
 }
 
-// ─── Reconnect / focus flushing ─────────────────────────────────────────────
+// ─── REST cloud pull (SDK-stall-proof live sync) ────────────────────────────
+//
+// The Firestore SDK transport (WebChannel / long-polling) can stall
+// silently — most notably inside Electron (Dyad) — after which
+// `onSnapshot` listeners never fire again and entries made on the live
+// browser/Vercel app never reach this device. The REST pull below is
+// the safety net: a direct `fetch` against the Firestore REST API
+// (bypassing the SDK entirely) reads every shared collection and feeds
+// the results through the SAME `mergeRemoteSnapshot` used by the live
+// listeners, so `updatedAt` arbitration, pending-mutation protection
+// and every anti-wipe guard apply identically. It runs:
+//   • on activation (app startup with a restored session / login),
+//   • every 20 seconds while online and signed in,
+//   • on window focus / tab visible / `online` (coalesced, min gap 5s).
+// An empty or failed collection read NEVER wipes local data —
+// `mergeRemoteSnapshot` blocks empty remote snapshots when local data
+// exists, and failed reads are simply skipped.
+
+/** Convert a Firestore REST `Value` object back to a plain JS value. */
+function fromFirestoreRestValue(value: any): any {
+  if (!value || typeof value !== 'object') return null;
+  if ('stringValue' in value) return value.stringValue;
+  if ('integerValue' in value) {
+    const n = Number(value.integerValue);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if ('doubleValue' in value) {
+    const n = Number(value.doubleValue);
+    return Number.isFinite(n) ? n : null;
+  }
+  if ('booleanValue' in value) return Boolean(value.booleanValue);
+  if ('nullValue' in value) return null;
+  if ('timestampValue' in value) return value.timestampValue;
+  if ('arrayValue' in value) {
+    const values = Array.isArray(value.arrayValue?.values) ? value.arrayValue.values : [];
+    return values.map(fromFirestoreRestValue);
+  }
+  if ('mapValue' in value) {
+    const fields = value.mapValue?.fields || {};
+    const out: Record<string, any> = {};
+    for (const k of Object.keys(fields)) out[k] = fromFirestoreRestValue(fields[k]);
+    return out;
+  }
+  return null;
+}
+
+/** Convert a REST document (`{ name, fields, updateTime }`) to `{ id, data }`. */
+function restDocumentToPlain(docJson: any): { id: string; data: Record<string, any> } | null {
+  if (!docJson || typeof docJson !== 'object') return null;
+  const name = String(docJson.name || '');
+  const id = name.split('/').pop() || '';
+  if (!id) return null;
+  const fields = docJson.fields || {};
+  const data: Record<string, any> = {};
+  for (const k of Object.keys(fields)) data[k] = fromFirestoreRestValue(fields[k]);
+  // Carry the server update time so `updatedAt` arbitration works even
+  // for documents whose payload has no client-side timestamp.
+  if (docJson.updateTime && data.updatedAt === undefined) data.updatedAt = docJson.updateTime;
+  return { id, data };
+}
+
+/**
+ * Read one collection directly through the Firestore REST API.
+ * Resolves with the plain documents, or `null` when the read failed /
+ * timed out (caller skips the merge — local data is never touched).
+ */
+async function restListCollection(collectionPath: string): Promise<Array<{ id: string; data: Record<string, any> }> | null> {
+  const projectId = String(firebaseConfig?.projectId || '').trim();
+  const apiKey = String(firebaseConfig?.apiKey || '').trim();
+  if (!projectId || !apiKey) return null;
+
+  const url =
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
+    `/databases/(default)/documents/${encodeURIComponent(collectionPath)}` +
+    `?key=${encodeURIComponent(apiKey)}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REST_PULL_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const body: any = await res.json();
+    const docsJson: any[] = Array.isArray(body?.documents) ? body.documents : [];
+    const docs: Array<{ id: string; data: Record<string, any> }> = [];
+    for (const d of docsJson) {
+      const plain = restDocumentToPlain(d);
+      if (plain) docs.push(plain);
+    }
+    return docs;
+  } catch {
+    clearTimeout(timer);
+    return null;
+  }
+}
+
+/**
+ * SDK server-fresh read of one collection (`getDocsFromServer`).
+ * Used as the first attempt because it reuses the configured transport
+ * when healthy; falls back to REST when the SDK stream is stalled.
+ * Resolves `null` on any failure (caller then tries REST / skips).
+ */
+async function sdkListCollection(collectionPath: string): Promise<Array<{ id: string; data: Record<string, any> }> | null> {
+  const segments = collectionPath.split('/');
+  let colRef: any;
+  try {
+    colRef = collection(db, ...(segments as [string, ...string[]]));
+  } catch {
+    return null;
+  }
+  try {
+    const snap: any = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const err: any = new Error(`Firestore getDocs timed out after ${Math.round(REST_PULL_TIMEOUT_MS / 1000)}s`);
+        err.code = 'deadline-exceeded';
+        reject(err);
+      }, REST_PULL_TIMEOUT_MS);
+      getDocsFromServer(colRef).then(
+        (s) => { clearTimeout(timer); resolve(s); },
+        (err) => { clearTimeout(timer); reject(err); },
+      );
+    });
+    const docs: Array<{ id: string; data: Record<string, any> }> = [];
+    snap.forEach((d: any) => {
+      docs.push({ id: d.id, data: (d.data() || {}) as Record<string, any> });
+    });
+    return docs;
+  } catch {
+    return null;
+  }
+}
+
+let restPullInFlight = false;
+let lastRestPullAt = 0;
+let restPollTimer: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * Pull every shared collection from Firestore and merge newer cloud
+ * records into localStorage (refreshing React state via the module
+ * events). SDK server-fresh read first; REST fallback per collection
+ * when the SDK stream stalls. No-op while offline or signed out.
+ * Never throws.
+ */
+export async function pullCloudUpdatesViaRest(options?: { force?: boolean }): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (!syncActivated) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (restPullInFlight) return;
+  const now = Date.now();
+  if (!options?.force && lastRestPullAt > 0 && now - lastRestPullAt < REST_PULL_MIN_GAP_MS) return;
+
+  restPullInFlight = true;
+  lastRestPullAt = now;
+  try {
+    for (const mod of UNIVERSAL_SYNC_MODULES) {
+      if (!syncActivated) break;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) break;
+      const collectionPath = collectionPathFor(mod);
+      let docs = await sdkListCollection(collectionPath);
+      if (docs === null) {
+        docs = await restListCollection(collectionPath);
+      }
+      // Failed read (null) → skip this collection entirely; local data
+      // is untouched. An EMPTY successful read is handed to
+      // mergeRemoteSnapshot, whose anti-wipe guard blocks it whenever
+      // local data exists.
+      if (docs === null) continue;
+      try {
+        mergeRemoteSnapshot(mod, docs);
+      } catch (err) {
+        reportSyncError(`REST pull ${mod.key}`, err);
+      }
+    }
+  } catch {
+    /* pull is best-effort — the next poll retries */
+  } finally {
+    restPullInFlight = false;
+  }
+}
+
+/** Start the 20-second background REST poll (idempotent). */
+function startRestPoll(): void {
+  if (restPollTimer) return;
+  restPollTimer = setInterval(() => {
+    if (syncActivated && navigator.onLine) {
+      void pullCloudUpdatesViaRest({ force: true });
+    }
+  }, REST_POLL_INTERVAL_MS);
+}
+
+/** Stop the background REST poll (logout). */
+function stopRestPoll(): void {
+  if (restPollTimer) {
+    clearInterval(restPollTimer);
+    restPollTimer = null;
+  }
+}
+
+// ─── Reconnect / focus flushing + pulling ───────────────────────────────────
 
 function installReconnectHandlers(): void {
-  const flush = () => {
-    if (navigator.onLine) void flushUniversalQueue();
+  const flushAndPull = () => {
+    if (!navigator.onLine) return;
+    // Push anything queued locally first, then pull newer cloud records
+    // so this device converges in both directions on every focus.
+    void flushUniversalQueue().then(() => pullCloudUpdatesViaRest());
   };
-  window.addEventListener('online', flush);
-  window.addEventListener('focus', flush);
+  window.addEventListener('online', flushAndPull);
+  window.addEventListener('focus', flushAndPull);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') flush();
+    if (document.visibilityState === 'visible') flushAndPull();
   });
   window.addEventListener('offline', () => {
     try {
@@ -2116,6 +2346,11 @@ export function ensureUniversalSyncStarted(): void {
     syncActivated = true;
     // Flush anything queued from a previous session / while signed out.
     scheduleFlush(600);
+    // Immediate cloud pull on startup/login so entries made on the live
+    // browser/Vercel app appear here without any manual sync run, then
+    // keep polling every 20 seconds (SDK-stall-proof).
+    void pullCloudUpdatesViaRest({ force: true });
+    startRestPoll();
   }
 }
 
@@ -2127,6 +2362,7 @@ export function ensureUniversalSyncStarted(): void {
 export function deactivateUniversalSync(): void {
   syncActivated = false;
   stopUniversalSyncListeners();
+  stopRestPoll();
 }
 
 /** Manual "Sync now" used by the top-bar Sync button. */
