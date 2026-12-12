@@ -51,11 +51,15 @@ interface AttendanceRecord {
   arrival: string;
   departure: string;
   status: MonitorStatus;
+  /** True when arrival exceeded expected arrival + late threshold. */
+  isLate?: boolean;
   earlyDepartureReason?: string;
   avatarUrl?: string;
   /** Source labels that supplied evidence for this row (diagnostics). */
   sources?: string[];
 }
+
+type MonitorView = 'staff' | 'learners';
 
 type MonitorTheme = 'midnight' | 'light' | 'emerald';
 
@@ -350,6 +354,9 @@ export default function AttendanceMonitor() {
   const [monitorTheme, setMonitorTheme] = useState<MonitorTheme>('midnight');
   const [showDiagnostics, setShowDiagnostics] = useState(true);
   const [syncNote, setSyncNote] = useState<string>('');
+  // Staff vs learner attendance view toggle (learner roll-call is a
+  // separate bucket — never mixed into the staff PRESENT/DEPARTED counts).
+  const [monitorView, setMonitorView] = useState<MonitorView>('staff');
 
   // Canonical query date (EAT). Defaults to today; the date selector and
   // recent-date chips below let the user verify which bucket is being read.
@@ -412,14 +419,18 @@ export default function AttendanceMonitor() {
   }, [recompute]);
 
   // Same-tab writes (check-in page, roll call) fire `munyaka:data-changed`;
-  // other tabs fire `storage`. Re-read local state on either.
+  // other tabs fire `storage`. Re-read local state on either. Settings
+  // saves (attendance rules) also recompute so the monitor re-evaluates
+  // PRESENT / DEPARTED / EARLY DEPARTURE against the new determinants.
   useEffect(() => {
     const onChanged = () => recompute(queryDateRef.current);
     window.addEventListener('storage', onChanged);
     window.addEventListener('munyaka:data-changed', onChanged);
+    window.addEventListener('munyaka:school-settings-updated', onChanged);
     return () => {
       window.removeEventListener('storage', onChanged);
       window.removeEventListener('munyaka:data-changed', onChanged);
+      window.removeEventListener('munyaka:school-settings-updated', onChanged);
     };
   }, [recompute]);
 
@@ -481,6 +492,14 @@ export default function AttendanceMonitor() {
     return Array.from(dates).sort((a, b) => b.localeCompare(a)).slice(0, 7);
   }, [snapshot]);
   const hasAnyEvidence = (snapshot?.evidenceCount ?? 0) > 0 || (snapshot?.learners.marked ?? 0) > 0;
+  const lateCount = snapshot?.lateCount ?? 0;
+  const activeRules = snapshot?.attendanceRules;
+  // Matching-records count for the ACTIVE view (staff evidence or learner
+  // roll-call) so a 0 is only ever shown when that selection is truly empty.
+  const activeViewMatchedCount =
+    monitorView === 'learners'
+      ? (snapshot?.learners.marked ?? 0)
+      : (snapshot?.evidenceCount ?? 0);
 
   // ── Instant React calendar popover (replaces the slow native picker) ──
   // Dates that already have saved attendance records get an emerald dot.
@@ -1057,6 +1076,51 @@ export default function AttendanceMonitor() {
           </button>
         </div>
 
+        {/* Staff / Learner attendance view toggle + active-date indicator */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <div
+            role="group"
+            aria-label="Attendance view"
+            className={cn("inline-flex items-center gap-1.5 p-1.5 rounded-2xl w-fit", theme.toggleGroup)}
+          >
+            <button
+              type="button"
+              data-testid="attendance-monitor-view-staff"
+              onClick={() => setMonitorView('staff')}
+              aria-pressed={monitorView === 'staff'}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all duration-300",
+                monitorView === 'staff' ? theme.toggleActive : theme.toggleInactive
+              )}
+            >
+              <Users size={14} /> Staff attendance
+            </button>
+            <button
+              type="button"
+              data-testid="attendance-monitor-view-learners"
+              onClick={() => setMonitorView('learners')}
+              aria-pressed={monitorView === 'learners'}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all duration-300",
+                monitorView === 'learners' ? theme.toggleActive : theme.toggleInactive
+              )}
+            >
+              <GraduationCap size={14} /> Learner attendance
+            </button>
+          </div>
+
+          <span
+            data-testid="attendance-monitor-active-date"
+            className={cn("text-xs font-semibold", theme.subtitleText)}
+          >
+            Viewing <strong className={theme.cardText}>{monitorView === 'learners' ? 'learner' : 'staff'} attendance</strong> for{' '}
+            <strong className={theme.cardText}>{activeQueryDate}</strong>
+            <span className="opacity-70"> ({formatDisplayDate(activeQueryDate)}, EAT)</span>
+            {' • '}
+            <strong className={theme.cardText}>{activeViewMatchedCount}</strong> matching record{activeViewMatchedCount === 1 ? '' : 's'}
+          </span>
+        </div>
+
         {showDiagnostics && snapshot && (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-semibold">
@@ -1072,9 +1136,31 @@ export default function AttendanceMonitor() {
                 Not marked: <strong className={theme.cardText}>{notMarkedCount}</strong>
               </span>
               <span className={theme.subtitleText}>
+                Late arrivals: <strong className={theme.cardText}>{lateCount}</strong>
+              </span>
+              <span className={theme.subtitleText}>
                 Available dates with records: <strong className={theme.cardText}>{snapshot.availableDates.length}</strong>
               </span>
             </div>
+
+            {activeRules && (
+              <div
+                data-testid="attendance-monitor-rules"
+                className={cn("flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-semibold border-t pt-3", theme.tableBorder)}
+              >
+                <span className={cn("inline-flex items-center gap-1.5 font-black uppercase tracking-widest text-[10px]", theme.subtitleText)}>
+                  <Clock size={14} /> Active staff rules (Settings → Security &amp; Auth)
+                </span>
+                <span className={theme.subtitleText}>
+                  Expected arrival <strong className={theme.cardText}>{activeRules.expectedArrivalTime}</strong>
+                  <span className="opacity-70"> (+{activeRules.lateThresholdMinutes} min late threshold)</span>
+                </span>
+                <span className={theme.subtitleText}>
+                  Shift end <strong className={theme.cardText}>{activeRules.shiftEndTime}</strong>
+                  <span className="opacity-70"> (early departure if out before {activeRules.earlyDepartureThresholdMinutes} min prior)</span>
+                </span>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-1.5">
               {snapshot.staffSources.map((src) => (
@@ -1192,6 +1278,56 @@ export default function AttendanceMonitor() {
         </div>
       </div>
 
+      {/* Learner attendance view (separate bucket — staff counts above are
+          computed only from staff check-in records) */}
+      {monitorView === 'learners' && snapshot && (
+        <div
+          data-testid="attendance-monitor-learners"
+          className={cn(
+            "rounded-2xl shadow-2xl overflow-hidden transition-all duration-300",
+            theme.tableContainerBg,
+            theme.tableContainerBorder
+          )}
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className={cn("border-b", theme.tableHeadBg, theme.tableBorder)}>
+                  <th className={cn("py-4 px-6 font-black text-[11px] uppercase tracking-widest whitespace-nowrap", theme.tableHeadText)}>Learner attendance</th>
+                  <th className={cn("py-4 px-6 font-black text-[11px] uppercase tracking-widest whitespace-nowrap", theme.tableHeadText)}>Present</th>
+                  <th className={cn("py-4 px-6 font-black text-[11px] uppercase tracking-widest whitespace-nowrap", theme.tableHeadText)}>Late</th>
+                  <th className={cn("py-4 px-6 font-black text-[11px] uppercase tracking-widest whitespace-nowrap", theme.tableHeadText)}>Absent</th>
+                  <th className={cn("py-4 px-6 font-black text-[11px] uppercase tracking-widest whitespace-nowrap", theme.tableHeadText)}>Excused</th>
+                  <th className={cn("py-4 px-6 font-black text-[11px] uppercase tracking-widest whitespace-nowrap", theme.tableHeadText)}>Marked learners</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className={cn("py-4 px-6 text-xs font-semibold whitespace-nowrap", theme.tableSubText)}>
+                    Roll-call for {activeQueryDate}
+                  </td>
+                  <td className={cn("py-4 px-6 font-black text-lg", theme.valueText.present)}>{snapshot.learners.present}</td>
+                  <td className={cn("py-4 px-6 font-black text-lg", theme.valueText.earlyDeparture)}>{snapshot.learners.late}</td>
+                  <td className={cn("py-4 px-6 font-black text-lg", theme.valueText.absent)}>{snapshot.learners.absent}</td>
+                  <td className={cn("py-4 px-6 font-black text-lg", theme.tableRowText)}>{snapshot.learners.excused}</td>
+                  <td className={cn("py-4 px-6 font-black text-lg", theme.tableRowText)}>
+                    {snapshot.learners.marked}
+                    <span className={cn("block text-[11px] font-semibold", theme.tableSubText)}>
+                      {snapshot.learners.registers} register record(s)
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          {snapshot.learners.marked === 0 && (
+            <p className={cn("px-6 py-4 text-xs font-semibold border-t", theme.tableBorder, theme.subtitleText)}>
+              No learner roll-call records found for {activeQueryDate}. Pick a recent date chip above to view a date that has records.
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Table Section */}
       <div className={cn(
         "rounded-2xl shadow-2xl overflow-hidden transition-all duration-300",
@@ -1305,6 +1441,21 @@ export default function AttendanceMonitor() {
                     </td>
                     <td className={cn("py-4 px-6 font-mono text-xs whitespace-nowrap", theme.tableRowText)}>
                       {record.arrival}
+                      {record.isLate && (
+                        <span
+                          data-testid={`attendance-monitor-late-${record.id}`}
+                          className={cn(
+                            "ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide",
+                            monitorTheme === 'light'
+                              ? "bg-amber-50 text-amber-700 border border-amber-200"
+                              : monitorTheme === 'emerald'
+                              ? "bg-amber-500/20 text-amber-300 border border-amber-400/30"
+                              : "bg-amber-500/10 text-amber-400 border border-amber-500/20"
+                          )}
+                        >
+                          Late
+                        </span>
+                      )}
                     </td>
                     <td className={cn("py-4 px-6 font-mono text-xs whitespace-nowrap", theme.tableRowText)}>
                       {record.departure}

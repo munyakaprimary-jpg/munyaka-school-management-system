@@ -333,6 +333,129 @@ export const ACTIVE_TERM_STORAGE_KEY = 'munyaka_active_term';
 /** localStorage key for the term-lock flag (Academic Setup). */
 export const TERM_LOCKED_STORAGE_KEY = 'munyaka_term_locked';
 
+/*────────────────────────────────────────────────────────────────────────────
+  Staff Arrival, Departure & Early Departure Rules
+ ────────────────────────────────────────────────────────────────────────────
+ The rules live INSIDE the single settings blob as
+ `settings.attendanceRules` (synced as the one
+ `schools/{schoolId}/settings/general` document — never as individual
+ per-field queue keys). They drive the Attendance Monitor's
+ PRESENT / DEPARTED / EARLY DEPARTURE derivation:
+
+   • arrival after expectedArrivalTime + lateThresholdMinutes → late
+   • checkout before (shiftEndTime − earlyDepartureThresholdMinutes)
+     → Early Departure
+   • checkout at/after shiftEndTime → Departed
+   • checked in with no checkout → Present
+*/
+
+/** Configurable staff arrival / departure determinant rules. */
+export interface AttendanceRules {
+  /** Expected staff arrival time, 24h "HH:MM" (e.g. "07:30"). */
+  expectedArrivalTime: string;
+  /** Minutes after expected arrival before an arrival counts as late. */
+  lateThresholdMinutes: number;
+  /** Official departure / shift-end time, 24h "HH:MM" (e.g. "16:00"). */
+  shiftEndTime: string;
+  /** Minutes before shift end: leaving earlier than this counts as early. */
+  earlyDepartureThresholdMinutes: number;
+}
+
+/** Clean defaults used when no rules have been saved yet. */
+export const DEFAULT_ATTENDANCE_RULES: AttendanceRules = {
+  expectedArrivalTime: '07:30',
+  lateThresholdMinutes: 15,
+  shiftEndTime: '16:00',
+  earlyDepartureThresholdMinutes: 30,
+};
+
+/** Normalize a "HH:MM" (24h) time string; returns null when unusable. */
+function normalizeClockTime(value: unknown): string | null {
+  const s = unwrapSettingsValue(value);
+  const m = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp][Mm])?$/);
+  if (!m) return null;
+  let hour = Number(m[1]);
+  const minute = Number(m[2]);
+  if (minute > 59) return null;
+  const meridiem = m[3]?.toUpperCase();
+  if (meridiem === 'AM') {
+    if (hour === 12) hour = 0;
+  } else if (meridiem === 'PM') {
+    if (hour !== 12) hour += 12;
+  } else if (hour > 23) {
+    return null;
+  }
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+/** Coerce a threshold to a whole number of minutes clamped to [0, 720]. */
+function normalizeThresholdMinutes(value: unknown, fallback: number): number {
+  const n = Math.round(safeNumber(value, NaN));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(720, Math.max(0, n));
+}
+
+/**
+ * Normalize any attendance-rules-shaped value (saved blob, Firestore doc,
+ * or partial input) into a clean `AttendanceRules`. Missing/invalid
+ * fields fall back to `DEFAULT_ATTENDANCE_RULES` so the monitor always
+ * has usable determinants.
+ */
+export function normalizeAttendanceRules(raw: unknown): AttendanceRules {
+  const src: SettingsRecord = isRecord(raw) ? raw : {};
+  return {
+    expectedArrivalTime:
+      normalizeClockTime(src.expectedArrivalTime) ??
+      DEFAULT_ATTENDANCE_RULES.expectedArrivalTime,
+    lateThresholdMinutes: normalizeThresholdMinutes(
+      src.lateThresholdMinutes,
+      DEFAULT_ATTENDANCE_RULES.lateThresholdMinutes,
+    ),
+    shiftEndTime:
+      normalizeClockTime(src.shiftEndTime) ??
+      DEFAULT_ATTENDANCE_RULES.shiftEndTime,
+    earlyDepartureThresholdMinutes: normalizeThresholdMinutes(
+      src.earlyDepartureThresholdMinutes,
+      DEFAULT_ATTENDANCE_RULES.earlyDepartureThresholdMinutes,
+    ),
+  };
+}
+
+/**
+ * Read the saved `settings.attendanceRules` from any settings-shaped
+ * source (blob, Firestore `general` doc, or nested `general.*` /
+ * `settings.*` wrappers). Returns null when no rules object exists
+ * anywhere so callers can fall back to defaults.
+ */
+export function extractAttendanceRules(source: unknown): AttendanceRules | null {
+  if (!isRecord(source)) return null;
+  const candidates: unknown[] = [
+    source.attendanceRules,
+    isRecord(source.general) ? source.general.attendanceRules : undefined,
+    isRecord(source.settings) ? source.settings.attendanceRules : undefined,
+    isRecord(source.profile) ? source.profile.attendanceRules : undefined,
+  ];
+  for (const candidate of candidates) {
+    if (isRecord(candidate)) return normalizeAttendanceRules(candidate);
+  }
+  return null;
+}
+
+/**
+ * Read the currently saved attendance rules from localStorage (every
+ * known settings key, highest-priority last), falling back to defaults.
+ */
+export function readAttendanceRules(): AttendanceRules {
+  let found: AttendanceRules | null = null;
+  for (const key of SCHOOL_SETTINGS_STORAGE_KEYS) {
+    const obj = readStorageObject(key);
+    if (!obj) continue;
+    const rules = extractAttendanceRules(obj);
+    if (rules) found = rules;
+  }
+  return found ?? { ...DEFAULT_ATTENDANCE_RULES };
+}
+
 /**
  * Normalize an RBAC matrix (`{ role: { module: boolean } }`) into a clean
  * record: only boolean permission values survive, non-object roles are
@@ -832,7 +955,9 @@ export function repairCorruptedSettingsStorage(): boolean {
       const cleaned: SettingsRecord = { ...parsed };
       // Drop nested wrapper fields entirely, then write the unwrapped
       // primitives back under both camelCase and snake_case aliases.
+      // (`attendanceRules` is a legitimate nested rules object — kept.)
       for (const fieldKey of Object.keys(cleaned)) {
+        if (fieldKey === 'attendanceRules') continue;
         if (isWrappedSettingsValue(cleaned[fieldKey])) delete cleaned[fieldKey];
       }
       if (isRecord(cleaned.general)) {
@@ -944,6 +1069,9 @@ export function applyLiveSchoolSettings(
       // previously corrupted entry can never resurrect `[object Object]`.
       const cleanedExisting: SettingsRecord = { ...existing };
       for (const fieldKey of Object.keys(cleanedExisting)) {
+        // `attendanceRules` is a legitimate nested rules object inside
+        // the single settings blob — never strip it as a "wrapper".
+        if (fieldKey === 'attendanceRules') continue;
         if (isWrappedSettingsValue(cleanedExisting[fieldKey])) {
           delete cleanedExisting[fieldKey];
         }

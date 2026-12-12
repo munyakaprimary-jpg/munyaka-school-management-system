@@ -50,19 +50,24 @@ import {
   APP_THEME_STORAGE_KEY,
   IDLE_AUTO_LOGOUT_STORAGE_KEY,
   RBAC_MATRIX_STORAGE_KEY,
+  SCHOOL_SETTINGS_STORAGE_KEYS,
   SECURITY_SETTINGS_STORAGE_KEY,
   TERM_LOCKED_STORAGE_KEY,
   applyLiveQuoteSettings,
   applyLiveSchoolSettings,
+  extractAttendanceRules,
   extractLiveQuoteSettings,
   extractLiveSchoolSettings,
   isValidLoginQuoteText,
+  normalizeAttendanceRules,
   normalizeRbacMatrix,
   normalizeSecuritySettings,
   normalizeSettingsPayload,
+  readAttendanceRules,
   readLiveQuoteSettings,
   readLiveSchoolSettings,
   resolveLoginQuoteText,
+  type AttendanceRules,
   type LiveQuoteSettings,
   type LiveSchoolSettings,
 } from '@/utils/schoolSettings';
@@ -178,6 +183,17 @@ export async function saveAllSettings(input: SaveAllSettingsInput): Promise<Save
   // ── 1. System settings blob (School Profile + Academic Setup +
   //       Security flags + idle timeout) ────────────────────────────────
   const cleanSettings = normalizeSettingsPayload(input.settings ?? {});
+  // Attendance rules guard: `attendanceRules` is a legitimate nested
+  // rules object inside the single settings blob. If the incoming blob
+  // doesn't carry it (e.g. the Settings page's Save All builds its
+  // payload from branding fields only), preserve the currently saved
+  // rules so a Save All can never wipe them. When present, normalize.
+  if (cleanSettings.attendanceRules !== undefined && cleanSettings.attendanceRules !== null) {
+    cleanSettings.attendanceRules = normalizeAttendanceRules(cleanSettings.attendanceRules);
+  } else {
+    const existingRules = extractAttendanceRules(cleanSettings) ?? readAttendanceRules();
+    cleanSettings.attendanceRules = existingRules;
+  }
   // Quote guard: the blob must never carry a postal address / bare year
   // as its loginQuote — drop invalid quote fields from the push payload.
   for (const quoteKey of ['loginQuote', 'activeLoginQuote', 'quoteText', 'quote', 'text']) {
@@ -317,6 +333,41 @@ export async function saveAllSettings(input: SaveAllSettingsInput): Promise<Save
 }
 
 /**
+ * Save the Staff Arrival, Departure & Early Departure Rules into the
+ * single settings blob (`settings.attendanceRules`) and push the whole
+ * blob to the single `schools/{schoolId}/settings/general` document.
+ * The rules are NEVER queued as individual per-field keys. Never throws.
+ */
+export async function saveAttendanceRules(rules: AttendanceRules): Promise<boolean> {
+  const schoolId = getActiveSchoolId();
+  const cleanRules = normalizeAttendanceRules(rules);
+
+  // Merge into every known settings blob key (preserving all other
+  // fields) so every reader sees the new rules immediately.
+  let mergedBlob: Record<string, any> = {};
+  for (const key of SCHOOL_SETTINGS_STORAGE_KEYS) {
+    try {
+      const raw = localStorage.getItem(key);
+      const parsed = raw ? JSON.parse(raw) : null;
+      const base: Record<string, any> =
+        parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      const next = { ...base, attendanceRules: cleanRules };
+      persistLocal(key, next);
+      if (Object.keys(mergedBlob).length === 0) mergedBlob = next;
+    } catch {
+      /* best effort per key */
+    }
+  }
+  if (Object.keys(mergedBlob).length === 0) {
+    mergedBlob = { attendanceRules: cleanRules };
+    persistLocal(SYSTEM_SETTINGS_STORAGE_KEY, mergedBlob);
+  }
+
+  // Push the whole blob as the single `settings/general` document.
+  return pushSettingsDoc(schoolId, SETTINGS_DOC_IDS.systemSettings, mergedBlob);
+}
+
+/**
  * Save a single submenu payload (used by individual tab save buttons).
  * Normalizes, persists locally via persistentStore, and pushes the
  * sanitized document to Firestore immediately. Never throws.
@@ -384,6 +435,8 @@ export interface HydratedSettings {
   termLocked: boolean | null;
   branding: Partial<LiveSchoolSettings>;
   quote: Partial<LiveQuoteSettings>;
+  /** Staff arrival/departure rules from the single settings blob. */
+  attendanceRules: AttendanceRules;
 }
 
 /**
@@ -431,6 +484,15 @@ export async function hydrateSettingsFromFirestore(): Promise<HydratedSettings |
     ...normalizeSettingsPayload(blobDoc ?? {}),
     ...normalizeSettingsPayload(profileDoc ?? {}),
   };
+  // Attendance rules: the nested object must survive hydration as an
+  // object (never unwrapped to a string). Prefer the blob's rules;
+  // fall back to whatever is already saved locally.
+  const hydratedRules =
+    extractAttendanceRules(blobDoc) ??
+    extractAttendanceRules(profileDoc) ??
+    extractAttendanceRules(mergedSettings) ??
+    readAttendanceRules();
+  mergedSettings.attendanceRules = hydratedRules;
 
   const branding = extractLiveSchoolSettings(mergedSettings);
   if (Object.keys(branding).length > 0) {
@@ -498,6 +560,7 @@ export async function hydrateSettingsFromFirestore(): Promise<HydratedSettings |
     termLocked,
     branding,
     quote,
+    attendanceRules: hydratedRules,
   };
 }
 

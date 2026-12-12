@@ -68,9 +68,11 @@ import {
   findInvalidField,
 } from '@/utils/firestoreSanitize';
 import {
+  extractAttendanceRules,
   extractQuoteTimestampMs,
   hasCorruptedSettingsFields,
   isValidLoginQuoteText,
+  normalizeAttendanceRules,
   normalizeSettings,
   quoteTimestampMs,
   readLiveQuoteSettings,
@@ -2187,9 +2189,17 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
       // (`{ schoolName: { id, key, value } }`) to Firestore — that shape
       // is what renders as `[object Object]` on other devices. Unwrap
       // every field to a primitive string before diffing/pushing.
+      // EXCEPTION: `attendanceRules` is a legitimate nested rules object
+      // (Staff Arrival / Departure / Early Departure determinants) that
+      // must survive as an object inside the single `settings/general`
+      // document — normalize it instead of unwrapping it to a string.
       for (const k of Object.keys(nextMap)) {
         const v = nextMap[k];
         if (v !== null && typeof v === 'object') {
+          if (k === 'attendanceRules') {
+            nextMap[k] = normalizeAttendanceRules(v);
+            continue;
+          }
           const unwrapped = unwrapSettingsValue(v);
           if (unwrapped !== '') nextMap[k] = unwrapped;
         }
@@ -2540,6 +2550,14 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
           if (fieldKey === 'id' || SETTINGS_VOLATILE_FIELDS.has(fieldKey)) continue;
           const rawVal = clean[fieldKey];
           if (rawVal === null || rawVal === undefined) continue;
+          // `attendanceRules` is a legitimate nested rules object inside
+          // the single `settings/general` document — merge it as an
+          // object (normalized), never unwrap it to a primitive string.
+          if (fieldKey === 'attendanceRules') {
+            const rules = extractAttendanceRules(clean);
+            if (rules) mergedObj.attendanceRules = rules;
+            continue;
+          }
           const unwrapped =
             rawVal !== null && typeof rawVal === 'object'
               ? unwrapSettingsValue(rawVal)

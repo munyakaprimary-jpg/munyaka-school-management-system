@@ -11,8 +11,13 @@ import { auth, db } from '@/config/firebase';
 import { updatePassword, updateEmail } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
 import { MUNYAKA_ADMIN_PASSWORD, saveAdminPassword, saveOwnerPassword } from '@/services/adminCredentials';
-import { saveSettingsSubmenu } from '@/services/settingsSync';
-import { normalizeSecuritySettings } from '@/utils/schoolSettings';
+import { saveAttendanceRules, saveSettingsSubmenu } from '@/services/settingsSync';
+import {
+  normalizeAttendanceRules,
+  normalizeSecuritySettings,
+  readAttendanceRules,
+  type AttendanceRules,
+} from '@/utils/schoolSettings';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
 import {
   Shield,
@@ -23,7 +28,10 @@ import {
   Navigation,
   Radio,
   Eye,
-  EyeOff
+  EyeOff,
+  Clock,
+  LogIn,
+  LogOut
 } from 'lucide-react';
 
 import L from 'leaflet';
@@ -79,6 +87,14 @@ export default function SecurityAuthTab() {
       return false;
     }
   });
+
+  // Staff Arrival, Departure & Early Departure Rules — persisted inside
+  // the single settings blob as `settings.attendanceRules` (never as
+  // individual per-field sync keys) and governed by the same
+  // Unlock Settings lock as the Geofence card above.
+  const [attendanceRules, setAttendanceRules] = useState<AttendanceRules>(() =>
+    readAttendanceRules(),
+  );
 
   const [isLiveTracking, setIsLiveTracking] = useState(false);
   const watchIdRef = useRef<number | null>(null);
@@ -148,6 +164,13 @@ export default function SecurityAuthTab() {
       CentralDataService.setData(SECURITY_SETTINGS_KEY, cleanSecurity);
       localStorage.setItem(SECURITY_SETTINGS_KEY, JSON.stringify(cleanSecurity));
       void saveSettingsSubmenu('security', cleanSecurity);
+      // Staff arrival/departure rules ride along in the same lock/save:
+      // normalized, merged into the single settings blob as
+      // `settings.attendanceRules`, and pushed as the one
+      // `settings/general` document (never per-field queue keys).
+      const cleanRules = normalizeAttendanceRules(attendanceRules);
+      setAttendanceRules(cleanRules);
+      void saveAttendanceRules(cleanRules);
       const nextLockState = !isSettingsLocked;
       setIsSettingsLocked(nextLockState);
       localStorage.setItem('munyaka_geofence_locked', JSON.stringify(nextLockState));
@@ -440,6 +463,23 @@ export default function SecurityAuthTab() {
     logSecurityEvent('System Administrator', adminUsername, `Localhost GPS Bypass ${val ? 'Enabled' : 'Disabled'}`);
   };
 
+  const handleAttendanceRuleChange = (field: keyof AttendanceRules, value: string) => {
+    if (isSettingsLocked) return;
+    setAttendanceRules(prev => ({ ...prev, [field]: value }));
+  };
+
+  const handleAttendanceRuleBlur = (field: keyof AttendanceRules) => {
+    if (isSettingsLocked) return;
+    setAttendanceRules(prev => normalizeAttendanceRules(prev));
+    if (field === 'expectedArrivalTime' || field === 'shiftEndTime') {
+      logSecurityEvent(
+        'System Administrator',
+        adminUsername,
+        `Attendance Rule Updated (${field === 'expectedArrivalTime' ? 'Expected Arrival' : 'Shift End'}: ${attendanceRules[field]})`,
+      );
+    }
+  };
+
   return (
     <div className="space-y-8 animate-in fade-in pb-12">
       {/* 1. Admin Credentials Card */}
@@ -718,11 +758,107 @@ export default function SecurityAuthTab() {
             <h4 className="font-bold text-slate-900 text-sm">Development / Localhost GPS Bypass</h4>
             <p className="text-xs text-muted-foreground mt-0.5">Skip GPS distance enforcement during local testing and simulation.</p>
           </div>
-          <Switch 
-            checked={security.localhostBypass} 
-            onCheckedChange={handleBypassToggle} 
+          <Switch
+            checked={security.localhostBypass}
+            onCheckedChange={handleBypassToggle}
             disabled={isSettingsLocked}
           />
+        </div>
+      </div>
+
+      {/* 2b. Staff Arrival, Departure & Early Departure Rules */}
+      <div className="bg-white rounded-[2.5rem] p-6 sm:p-8 shadow-sm border border-slate-100 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-100 pb-5">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 flex-shrink-0">
+              <Clock size={24} />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-slate-800">Staff Arrival, Departure & Early Departure Rules</h3>
+              <p className="text-xs text-slate-500">Time determinants the Attendance Monitor uses to classify PRESENT, DEPARTED and EARLY DEPARTURE.</p>
+            </div>
+          </div>
+          <Badge className={isSettingsLocked ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-amber-100 text-amber-800 border-amber-200'}>
+            {isSettingsLocked ? 'Locked — saved' : 'Unlocked — edit & Lock to save'}
+          </Badge>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <Label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+              <LogIn size={13} className="text-emerald-600" /> Expected Arrival Time
+            </Label>
+            <Input
+              type="time"
+              data-testid="settings-attendance-expected-arrival"
+              value={attendanceRules.expectedArrivalTime}
+              disabled={isSettingsLocked}
+              onChange={e => handleAttendanceRuleChange('expectedArrivalTime', e.target.value)}
+              onBlur={() => handleAttendanceRuleBlur('expectedArrivalTime')}
+              className="bg-white font-mono"
+            />
+            <p className="text-[11px] text-slate-400">Staff are expected on campus by this time (e.g. 07:30).</p>
+          </div>
+          <div className="space-y-2">
+            <Label className="text-xs font-bold text-slate-800">Late Threshold (minutes)</Label>
+            <Input
+              type="number"
+              min={0}
+              max={720}
+              step={1}
+              data-testid="settings-attendance-late-threshold"
+              value={attendanceRules.lateThresholdMinutes}
+              disabled={isSettingsLocked}
+              onChange={e => handleAttendanceRuleChange('lateThresholdMinutes', e.target.value)}
+              onBlur={() => handleAttendanceRuleBlur('lateThresholdMinutes')}
+              className="bg-white font-mono"
+            />
+            <p className="text-[11px] text-slate-400">Arriving more than this many minutes after the expected time counts as late (e.g. 15).</p>
+          </div>
+          <div className="space-y-2">
+            <Label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+              <LogOut size={13} className="text-blue-600" /> Official Departure / Shift End Time
+            </Label>
+            <Input
+              type="time"
+              data-testid="settings-attendance-shift-end"
+              value={attendanceRules.shiftEndTime}
+              disabled={isSettingsLocked}
+              onChange={e => handleAttendanceRuleChange('shiftEndTime', e.target.value)}
+              onBlur={() => handleAttendanceRuleBlur('shiftEndTime')}
+              className="bg-white font-mono"
+            />
+            <p className="text-[11px] text-slate-400">Official end of the staff shift (e.g. 16:00 or 17:00). Checking out at/after this counts as Departed.</p>
+          </div>
+          <div className="space-y-2">
+            <Label className="text-xs font-bold text-slate-800">Early Departure Threshold (minutes before shift end)</Label>
+            <Input
+              type="number"
+              min={0}
+              max={720}
+              step={1}
+              data-testid="settings-attendance-early-threshold"
+              value={attendanceRules.earlyDepartureThresholdMinutes}
+              disabled={isSettingsLocked}
+              onChange={e => handleAttendanceRuleChange('earlyDepartureThresholdMinutes', e.target.value)}
+              onBlur={() => handleAttendanceRuleBlur('earlyDepartureThresholdMinutes')}
+              className="bg-white font-mono"
+            />
+            <p className="text-[11px] text-slate-400">Checking out earlier than shift end minus this threshold counts as Early Departure (e.g. 30).</p>
+          </div>
+        </div>
+
+        <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-2xl text-xs text-indigo-900 space-y-1">
+          <p className="font-bold">How the Attendance Monitor applies these rules</p>
+          <p>
+            Arrival after <strong>{attendanceRules.expectedArrivalTime}</strong> + {attendanceRules.lateThresholdMinutes} min is flagged <strong>Late</strong>.
+            Checkout before <strong>{attendanceRules.shiftEndTime}</strong> − {attendanceRules.earlyDepartureThresholdMinutes} min counts as <strong>Early Departure</strong>;
+            checkout at/after <strong>{attendanceRules.shiftEndTime}</strong> counts as <strong>Departed</strong>;
+            an active check-in with no checkout counts as <strong>Present</strong>.
+          </p>
+          <p className="text-indigo-700">
+            Saved under <span className="font-mono font-bold">settings.attendanceRules</span> in the single settings document — use “Lock &amp; Save Settings” above to persist.
+          </p>
         </div>
       </div>
 

@@ -34,11 +34,15 @@
  * datetimes (EAT + UTC), compact YYYYMMDD and dates embedded in
  * composite storage keys all match the canonical query date.
  *
- * Status derivation (per staff member, highest-precedence evidence wins):
+ * Status derivation (per staff member, highest-precedence evidence wins),
+ * driven by the configurable `settings.attendanceRules` (Settings →
+ * Security & Auth → Staff Arrival, Departure & Early Departure Rules):
  *   • EARLY DEPARTURE — flagged early departure, or a checkout before
- *     the 15:30 shift end, or an explicit early-departure reason.
- *   • DEPARTED        — checked out / departed normally (at/after 15:30).
+ *     (shift end − early-departure threshold), or an explicit
+ *     early-departure reason.
+ *   • DEPARTED        — checked out at/after the configured shift end.
  *   • PRESENT         — checked in / marked present or late, no checkout.
+ *     (Arrival after expected arrival + late threshold is flagged late.)
  *   • ABSENT          — explicitly marked absent/excused.
  *   • NOT MARKED      — no evidence for the queried date.
  *
@@ -52,7 +56,8 @@ import {
   extractDateKey,
   eatTodayKey,
   formatTimeDisplay,
-  isBeforeShiftEnd,
+  isBeforeEarlyDepartureCutoff,
+  isLateArrival,
   parseTimeToMinutes,
   SHIFT_END_MINUTES,
 } from '@/utils/dateKeys';
@@ -60,6 +65,10 @@ import { normalizeKey } from '@/utils/caseNormalize';
 import { capitalizeWords } from '@/utils/capitalize';
 import { getStaffMaster, isTeachingRole, type MasterStaffRecord } from '@/services/staffMasterService';
 import { getLocalStorage, tryParse } from '@/utils/storageUtils';
+import {
+  readAttendanceRules,
+  type AttendanceRules,
+} from '@/utils/schoolSettings';
 
 // ─── Public types ─────────────────────────────────────────────────────────────
 
@@ -75,6 +84,8 @@ export interface MonitorRow {
   arrival: string;
   departure: string;
   status: MonitorStatus;
+  /** True when arrival was after expected arrival + late threshold. */
+  isLate?: boolean;
   earlyDepartureReason?: string;
   /** Which source(s) supplied evidence for this row (diagnostics). */
   sources: string[];
@@ -111,6 +122,10 @@ export interface MonitorSnapshot {
   earlyDepartureCount: number;
   absentCount: number;
   notMarkedCount: number;
+  /** Staff whose arrival exceeded expected arrival + late threshold. */
+  lateCount: number;
+  /** The configured rules this snapshot was evaluated against. */
+  attendanceRules: AttendanceRules;
   /** Teaching staff in the directory (rows before evidence-only extras). */
   directoryCount: number;
   /** Staff with any evidence for the queried date. */
@@ -162,6 +177,12 @@ interface StaffBucket {
   /** Display name fallback from evidence. */
   evidenceName?: string;
   evidence: StaffEvidence[];
+}
+
+/** Attendance rules with pre-parsed minute-of-day determinants. */
+interface ResolvedRules extends AttendanceRules {
+  expectedArrivalMinutes: number;
+  shiftEndMinutes: number;
 }
 
 const MASTER_REGISTER_PREFIX = 'munyaka_master_staff_register_';
@@ -316,6 +337,7 @@ function sessionEvidence(
   session: unknown,
   sessionName: 'morning' | 'afternoon',
   source: string,
+  rules: ResolvedRules,
 ): StaffEvidence | null {
   const rec = asRecord(session);
   if (!rec) {
@@ -331,8 +353,13 @@ function sessionEvidence(
     return { kind: 'early_departure', precedence: 1, departure: time || undefined, earlyReason: earlyReason || undefined, source };
   }
   if (kind === 'departed') {
-    // Afternoon "departed" is a normal checkout unless the time is early.
-    if (sessionName === 'afternoon' && time && isBeforeShiftEnd(time)) {
+    // Afternoon "departed" is a normal checkout unless the time is early
+    // (before shift end − early-departure threshold, per configured rules).
+    if (
+      sessionName === 'afternoon' &&
+      time &&
+      isBeforeEarlyDepartureCutoff(time, rules.shiftEndMinutes, rules.earlyDepartureThresholdMinutes)
+    ) {
       return { kind: 'early_departure', precedence: 2, departure: time, earlyReason: earlyReason || undefined, source };
     }
     return { kind: 'departed', precedence: 3, departure: time || undefined, source };
@@ -359,7 +386,7 @@ function sessionEvidence(
 }
 
 /** Evidence from a flat clock-in/out record (teacher attendance / check-ins). */
-function flatRecordEvidence(rec: Record<string, any>, source: string): StaffEvidence[] {
+function flatRecordEvidence(rec: Record<string, any>, source: string, rules: ResolvedRules): StaffEvidence[] {
   const out: StaffEvidence[] = [];
   const arrivalRaw = rec.arrivalTime || rec.arrival_time || rec.checkInTime || rec.checkinTime || rec.checkIn || rec.clockInTime || rec.inTime;
   const departureRaw = rec.departureTime || rec.departure_time || rec.checkOutTime || rec.checkoutTime || rec.checkOut || rec.clockOutTime || rec.outTime;
@@ -382,7 +409,7 @@ function flatRecordEvidence(rec: Record<string, any>, source: string): StaffEvid
   }
 
   if (departure) {
-    if (isBeforeShiftEnd(departure)) {
+    if (isBeforeEarlyDepartureCutoff(departure, rules.shiftEndMinutes, rules.earlyDepartureThresholdMinutes)) {
       out.push({
         kind: 'early_departure',
         precedence: 2,
@@ -426,10 +453,11 @@ function flatRecordEvidence(rec: Record<string, any>, source: string): StaffEvid
 }
 
 /** Resolve the winning status + times from all evidence for one person. */
-function resolveBucket(bucket: StaffBucket): {
+function resolveBucket(bucket: StaffBucket, rules: ResolvedRules): {
   status: MonitorStatus;
   arrival: string;
   departure: string;
+  isLate: boolean;
   earlyDepartureReason?: string;
   sources: string[];
 } {
@@ -448,8 +476,16 @@ function resolveBucket(bucket: StaffBucket): {
   const departure = firstTime((e) => e.departure);
   const winner = sorted[0];
 
+  // Late determinant: arrival after expected arrival + late threshold
+  // (or an explicit "late" evidence kind) — flagged on the row while the
+  // status itself stays Present/Departed per the checkout evidence.
+  const arrivalRaw = sorted.find((e) => e.arrival)?.arrival;
+  const isLate =
+    sorted.some((e) => e.kind === 'late') ||
+    isLateArrival(arrivalRaw, rules.expectedArrivalMinutes, rules.lateThresholdMinutes);
+
   if (!winner) {
-    return { status: 'Not Marked', arrival: '-', departure: '-', sources };
+    return { status: 'Not Marked', arrival: '-', departure: '-', isLate: false, sources };
   }
 
   switch (winner.kind) {
@@ -459,22 +495,23 @@ function resolveBucket(bucket: StaffBucket): {
         status: 'Early Departure',
         arrival,
         departure,
+        isLate,
         earlyDepartureReason: reasonEv?.earlyReason,
         sources,
       };
     }
     case 'departed':
     case 'checked_out':
-      return { status: 'Departed', arrival, departure, sources };
+      return { status: 'Departed', arrival, departure, isLate, sources };
     case 'present':
     case 'late':
     case 'checked_in':
-      return { status: 'Present', arrival, departure, sources };
+      return { status: 'Present', arrival, departure, isLate, sources };
     case 'absent':
     case 'excused':
-      return { status: 'Absent', arrival, departure, sources };
+      return { status: 'Absent', arrival, departure, isLate, sources };
     default:
-      return { status: 'Not Marked', arrival, departure, sources };
+      return { status: 'Not Marked', arrival, departure, isLate, sources };
   }
 }
 
@@ -607,12 +644,24 @@ function dateKeysInclude(candidates: string[], effectiveDate: string, queryDate:
 export function buildAttendanceMonitorSnapshot(
   queryDateInput: string,
   extraCheckIns: ExtraCheckIn[] = [],
+  rulesOverride?: AttendanceRules,
 ): MonitorSnapshot {
   const queryDate = normalizeDateKey(queryDateInput) ?? eatTodayKey();
   const ls = getLocalStorage();
   const availableDates = new Set<string>();
   const staffSources: SourceDiagnostic[] = [];
   const buckets = new Map<string, StaffBucket>();
+
+  // Configured determinants (settings.attendanceRules) — read fresh on
+  // every snapshot so a Settings save takes effect immediately.
+  const attendanceRules = rulesOverride ?? readAttendanceRules();
+  const rules: ResolvedRules = {
+    ...attendanceRules,
+    expectedArrivalMinutes:
+      parseTimeToMinutes(attendanceRules.expectedArrivalTime) ?? 7 * 60 + 30,
+    shiftEndMinutes:
+      parseTimeToMinutes(attendanceRules.shiftEndTime) ?? SHIFT_END_MINUTES,
+  };
 
   const noteDates = (value: unknown) => {
     for (const c of dateKeyCandidates(value)) availableDates.add(c);
@@ -632,7 +681,7 @@ export function buildAttendanceMonitorSnapshot(
   }
 
   if (!ls) {
-    return finalizeSnapshot(queryDate, buckets, directory.length, staffSources, emptyLearners(), availableDates);
+    return finalizeSnapshot(queryDate, buckets, directory.length, staffSources, emptyLearners(), availableDates, rules);
   }
 
   // ── 2. Master staff register for the queried date ────────────────────────
@@ -659,9 +708,9 @@ export function buildAttendanceMonitorSnapshot(
         if (!rec) continue;
         noteDates(rec.date);
         if (rec.date && !onDate(rec.date) && extractDateKey(key) !== queryDate) continue;
-        const morning = sessionEvidence(rec.morning, 'morning', 'Master register');
-        const afternoon = sessionEvidence(rec.afternoon, 'afternoon', 'Master register');
-        const flat = flatRecordEvidence(rec, 'Master register');
+        const morning = sessionEvidence(rec.morning, 'morning', 'Master register', rules);
+        const afternoon = sessionEvidence(rec.afternoon, 'afternoon', 'Master register', rules);
+        const flat = flatRecordEvidence(rec, 'Master register', rules);
         const evs = [...(morning ? [morning] : []), ...(afternoon ? [afternoon] : []), ...flat];
         if (evs.length === 0) continue;
         matched += 1;
@@ -690,8 +739,8 @@ export function buildAttendanceMonitorSnapshot(
         if (canonical !== queryDate) continue;
         const day = asRecord(dayValue);
         if (!day) continue;
-        const morning = sessionEvidence(day.morning, 'morning', 'Personal check-in');
-        const afternoon = sessionEvidence(day.afternoon, 'afternoon', 'Personal check-in');
+        const morning = sessionEvidence(day.morning, 'morning', 'Personal check-in', rules);
+        const afternoon = sessionEvidence(day.afternoon, 'afternoon', 'Personal check-in', rules);
         const evs = [...(morning ? [morning] : []), ...(afternoon ? [afternoon] : [])];
         if (evs.length === 0) continue;
         matched += 1;
@@ -714,7 +763,7 @@ export function buildAttendanceMonitorSnapshot(
       total += 1;
       noteDates(rec.date);
       if (!onDate(rec.date)) continue;
-      const evs = flatRecordEvidence(rec, 'Teacher attendance');
+      const evs = flatRecordEvidence(rec, 'Teacher attendance', rules);
       if (evs.length === 0) continue;
       matched += 1;
       for (const ev of evs) pushEvidence(buckets, rec, ev);
@@ -737,10 +786,10 @@ export function buildAttendanceMonitorSnapshot(
       const recDate = rec.date || rec.checkInDate || rec.timestamp || rec.updatedAt || rec.createdAt;
       noteDates(recDate);
       if (!onDate(recDate)) continue;
-      const evs = flatRecordEvidence(rec, label);
+      const evs = flatRecordEvidence(rec, label, rules);
       // Check-in arrays sometimes carry morning/afternoon sessions instead.
-      const morning = sessionEvidence(rec.morning, 'morning', label);
-      const afternoon = sessionEvidence(rec.afternoon, 'afternoon', label);
+      const morning = sessionEvidence(rec.morning, 'morning', label, rules);
+      const afternoon = sessionEvidence(rec.afternoon, 'afternoon', label, rules);
       const all = [...evs, ...(morning ? [morning] : []), ...(afternoon ? [afternoon] : [])];
       if (all.length === 0) continue;
       matched += 1;
@@ -764,7 +813,7 @@ export function buildAttendanceMonitorSnapshot(
       const recDate = rec.date || keyDate;
       noteDates(recDate);
       if (!onDate(recDate)) continue;
-      const evs = flatRecordEvidence(rec, 'Granular check-in');
+      const evs = flatRecordEvidence(rec, 'Granular check-in', rules);
       if (evs.length === 0) continue;
       matched += 1;
       for (const ev of evs) pushEvidence(buckets, rec, ev);
@@ -781,7 +830,7 @@ export function buildAttendanceMonitorSnapshot(
       total += 1;
       noteDates(rec.date);
       if (!onDate(rec.date)) continue;
-      const evs = flatRecordEvidence(rec, 'Firestore check-ins');
+      const evs = flatRecordEvidence(rec, 'Firestore check-ins', rules);
       if (evs.length === 0) continue;
       matched += 1;
       for (const ev of evs) pushEvidence(buckets, rec, ev);
@@ -831,7 +880,7 @@ export function buildAttendanceMonitorSnapshot(
       total += 1;
       noteDates(rec.date);
       if (!onDate(rec.date)) continue;
-      const evs = flatRecordEvidence(rec, 'Central DB');
+      const evs = flatRecordEvidence(rec, 'Central DB', rules);
       if (evs.length === 0) continue;
       matched += 1;
       for (const ev of evs) pushEvidence(buckets, rec, ev);
@@ -842,7 +891,7 @@ export function buildAttendanceMonitorSnapshot(
   // ── 10. Learner roll-call diagnostics (separate bucket) ──────────────────
   const learners = collectLearnerDiagnostics(ls, queryDate, availableDates);
 
-  return finalizeSnapshot(queryDate, buckets, directory.length, staffSources, learners, availableDates);
+  return finalizeSnapshot(queryDate, buckets, directory.length, staffSources, learners, availableDates, rules);
 }
 
 function emptyLearners(): LearnerDiagnostic {
@@ -960,12 +1009,13 @@ function finalizeSnapshot(
   staffSources: SourceDiagnostic[],
   learners: LearnerDiagnostic,
   availableDates: Set<string>,
+  rules: ResolvedRules,
 ): MonitorSnapshot {
   const uniqueBuckets = new Set<StaffBucket>(buckets.values());
   const rows: MonitorRow[] = [];
 
   for (const bucket of uniqueBuckets) {
-    const resolved = resolveBucket(bucket);
+    const resolved = resolveBucket(bucket, rules);
     const person = bucket.directory;
     const teacherName = person?.name || bucket.evidenceName || 'Staff Member';
     const department = person?.department || person?.role || 'School Administration';
@@ -978,6 +1028,7 @@ function finalizeSnapshot(
       arrival: resolved.arrival,
       departure: resolved.departure,
       status: resolved.status,
+      isLate: resolved.isLate,
       earlyDepartureReason: resolved.earlyDepartureReason,
       sources: resolved.sources,
     });
@@ -1003,6 +1054,13 @@ function finalizeSnapshot(
     earlyDepartureCount: rows.filter((r) => r.status === 'Early Departure').length,
     absentCount: rows.filter((r) => r.status === 'Absent').length,
     notMarkedCount: rows.filter((r) => r.status === 'Not Marked').length,
+    lateCount: rows.filter((r) => r.isLate).length,
+    attendanceRules: {
+      expectedArrivalTime: rules.expectedArrivalTime,
+      lateThresholdMinutes: rules.lateThresholdMinutes,
+      shiftEndTime: rules.shiftEndTime,
+      earlyDepartureThresholdMinutes: rules.earlyDepartureThresholdMinutes,
+    },
     directoryCount,
     evidenceCount: rows.filter((r) => r.status !== 'Not Marked').length,
     staffSources,
@@ -1024,3 +1082,4 @@ function firstIdentityKey(bucket: StaffBucket): string {
 
 /** Re-exported for the monitor page (shift-end cutoff display). */
 export { SHIFT_END_MINUTES, parseTimeToMinutes };
+export type { AttendanceRules };

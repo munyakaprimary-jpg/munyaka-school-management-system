@@ -11,10 +11,13 @@ import { test, expect } from "@playwright/test";
  * writes (master staff register, teacher attendance clock-in/out with a
  * DD/MM/YYYY date, granular check-in, learner roll-call) and verifies:
  *   • PRESENT counts checked-in staff without checkout
- *   • DEPARTED counts staff checked out at/after the 15:30 shift end
- *   • EARLY DEPARTURE counts staff who left before shift end
+ *   • DEPARTED counts staff checked out at/after the configured shift end
+ *   • EARLY DEPARTURE counts staff who left before shift end − threshold
  *   • date formats are normalized (DD/MM/YYYY matches the YYYY-MM-DD query)
  *   • the diagnostics panel shows the active query date + per-source counts
+ *   • the active staff rules (settings.attendanceRules) are displayed and
+ *     drive the classification (custom shift end / early threshold)
+ *   • the staff/learner view toggle + active-date indicator are shown
  *   • Refresh re-reads local state and runs a sync check
  *   • an empty date shows clear fallback guidance instead of silent zeros
  */
@@ -82,8 +85,27 @@ const seedMonitorData = async (page: import("@playwright/test").Page, today: str
         }),
       );
 
-      // 2) Teacher attendance: Diana departed normally at 4:30 PM (after
-      //    the 15:30 shift end) — date stored as DD/MM/YYYY.
+      // 1b) Configured staff rules (settings.attendanceRules): shift end
+      //     17:00 with a 30-min early threshold → early cutoff 16:30.
+      //     Diana's 4:45 PM checkout is AFTER the legacy 15:30 cutoff but
+      //     BEFORE 16:30, so she must classify as Early Departure under
+      //     the configured rules — proving the monitor reads them.
+      localStorage.setItem(
+        "munyaka_system_settings",
+        JSON.stringify({
+          schoolName: "Munyaka Primary",
+          attendanceRules: {
+            expectedArrivalTime: "07:30",
+            lateThresholdMinutes: 15,
+            shiftEndTime: "17:00",
+            earlyDepartureThresholdMinutes: 30,
+          },
+        }),
+      );
+
+      // 2) Teacher attendance: Diana checked out at 4:45 PM — before the
+      //    configured 16:30 early cutoff (Early Departure) — date stored
+      //    as DD/MM/YYYY.
       localStorage.setItem(
         "munyaka_teacher_attendance",
         JSON.stringify([
@@ -93,7 +115,7 @@ const seedMonitorData = async (page: import("@playwright/test").Page, today: str
             date: dmy,
             status: "present",
             arrivalTime: "07:50 AM",
-            departureTime: "04:30 PM",
+            departureTime: "04:45 PM",
           },
           // Adam explicitly absent.
           {
@@ -161,11 +183,32 @@ test("Attendance Monitor aggregates real records into PRESENT / DEPARTED / EARLY
   await expect(diagnostics).toContainText(/Learner roll-call/);
   await expect(diagnostics).toContainText(/Marked learners/);
 
+  // Active rules panel shows the configured determinants.
+  const rulesPanel = page.getByTestId("attendance-monitor-rules");
+  await expect(rulesPanel).toBeVisible();
+  await expect(rulesPanel).toContainText("17:00");
+  await expect(rulesPanel).toContainText("07:30");
+
+  // Active-date indicator + matching-records count (staff view).
+  const activeDate = page.getByTestId("attendance-monitor-active-date");
+  await expect(activeDate).toContainText(today);
+  await expect(activeDate).toContainText(/4 matching records/);
+
   // Stat cards reflect the seeded records (previously all stuck at 0).
+  // Diana (4:45 PM) is EARLY under the configured 17:00/30-min rules, so
+  // Early Departure = 2 (Diana + Eve) and Departed = 0.
   await expect(page.getByTestId("attendance-monitor-present-count")).toHaveText("1");
-  await expect(page.getByTestId("attendance-monitor-departed-count")).toHaveText("1");
-  await expect(page.getByTestId("attendance-monitor-early-count")).toHaveText("1");
+  await expect(page.getByTestId("attendance-monitor-departed-count")).toHaveText("0");
+  await expect(page.getByTestId("attendance-monitor-early-count")).toHaveText("2");
   await expect(page.getByTestId("attendance-monitor-absent-count")).toHaveText("1");
+
+  // Learner view toggle shows the separate roll-call bucket.
+  await page.getByTestId("attendance-monitor-view-learners").click();
+  const learnersPanel = page.getByTestId("attendance-monitor-learners");
+  await expect(learnersPanel).toBeVisible();
+  await expect(learnersPanel).toContainText("3");
+  await page.getByTestId("attendance-monitor-view-staff").click();
+  await expect(page.getByTestId("attendance-monitor-learners")).toBeHidden();
 
   // Rows show the derived statuses and times.
   await expect(page.getByText("Peter Present")).toBeVisible();
@@ -178,8 +221,8 @@ test("Attendance Monitor aggregates real records into PRESENT / DEPARTED / EARLY
   await page.getByRole("button", { name: /^Refresh$/i }).click();
   await expect(page.getByTestId("attendance-monitor-sync-note")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("attendance-monitor-present-count")).toHaveText("1");
-  await expect(page.getByTestId("attendance-monitor-departed-count")).toHaveText("1");
-  await expect(page.getByTestId("attendance-monitor-early-count")).toHaveText("1");
+  await expect(page.getByTestId("attendance-monitor-departed-count")).toHaveText("0");
+  await expect(page.getByTestId("attendance-monitor-early-count")).toHaveText("2");
 });
 
 test("Attendance Monitor shows clear fallback guidance for a date with no records", async ({ page }) => {
@@ -210,5 +253,5 @@ test("Attendance Monitor shows clear fallback guidance for a date with no record
   // The recent-date chip for today brings the records back.
   await page.getByTestId(`attendance-monitor-recent-${today}`).click();
   await expect(page.getByTestId("attendance-monitor-present-count")).toHaveText("1");
-  await expect(page.getByTestId("attendance-monitor-early-count")).toHaveText("1");
+  await expect(page.getByTestId("attendance-monitor-early-count")).toHaveText("2");
 });

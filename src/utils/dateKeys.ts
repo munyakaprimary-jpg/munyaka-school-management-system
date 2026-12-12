@@ -339,3 +339,31 @@ export function isBeforeShiftEnd(value: unknown): boolean {
   const minutes = parseTimeToMinutes(value);
   return minutes !== null && minutes < SHIFT_END_MINUTES;
 }
+
+/**
+ * True when a departure time falls before the early-departure cutoff
+ * (shift end − early-departure threshold). `shiftEndMinutes` defaults to
+ * the legacy 15:30 cutoff; the Attendance Monitor passes the configured
+ * `settings.attendanceRules` values instead.
+ */
+export function isBeforeEarlyDepartureCutoff(
+  value: unknown,
+  shiftEndMinutes: number = SHIFT_END_MINUTES,
+  earlyThresholdMinutes = 0,
+): boolean {
+  const minutes = parseTimeToMinutes(value);
+  if (minutes === null) return false;
+  const cutoff = shiftEndMinutes - Math.max(0, earlyThresholdMinutes || 0);
+  return minutes < cutoff;
+}
+
+/** True when an arrival time is later than expected arrival + late threshold. */
+export function isLateArrival(
+  value: unknown,
+  expectedArrivalMinutes: number,
+  lateThresholdMinutes = 0,
+): boolean {
+  const minutes = parseTimeToMinutes(value);
+  if (minutes === null || !Number.isFinite(expectedArrivalMinutes)) return false;
+  return minutes > expectedArrivalMinutes + Math.max(0, lateThresholdMinutes || 0);
+}
