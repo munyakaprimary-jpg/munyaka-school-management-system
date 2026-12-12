@@ -1,16 +1,19 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Users, 
-  Clock, 
-  AlertTriangle, 
-  UserX, 
-  Search, 
-  RefreshCw, 
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import {
+  Users,
+  Clock,
+  AlertTriangle,
+  UserX,
+  Search,
+  RefreshCw,
   Activity,
   CheckCircle2,
   Calendar,
+  CalendarDays,
+  GraduationCap,
+  Info,
   ShieldAlert,
   ArrowUpRight,
   Filter
@@ -21,7 +24,22 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
-import { getStaffMaster, initializeStaffMaster, isTeachingRole } from '@/services/staffMasterService';
+import { initializeStaffMaster } from '@/services/staffMasterService';
+import {
+  buildAttendanceMonitorSnapshot,
+  type ExtraCheckIn,
+  type MonitorSnapshot,
+  type MonitorStatus,
+} from '@/services/attendanceMonitorService';
+import {
+  eatTodayKey,
+  normalizeDateKey,
+  addDaysToKey,
+  formatDisplayDate,
+  formatTimeDisplay,
+} from '@/utils/dateKeys';
+import { subscribeStaffCheckIns } from '@/services/granularFirestoreSync';
+import { pullCloudUpdatesViaRest, flushUniversalQueue } from '@/services/universalFirestoreSync';
 
 interface AttendanceRecord {
   id: string;
@@ -30,9 +48,11 @@ interface AttendanceRecord {
   date: string;
   arrival: string;
   departure: string;
-  status: 'Present' | 'Departed' | 'Early Departure' | 'Absent' | 'Not Marked';
+  status: MonitorStatus;
   earlyDepartureReason?: string;
   avatarUrl?: string;
+  /** Source labels that supplied evidence for this row (diagnostics). */
+  sources?: string[];
 }
 
 type MonitorTheme = 'midnight' | 'light' | 'emerald';
@@ -317,108 +337,152 @@ const getInitials = (name: string): string => {
 };
 
 export default function AttendanceMonitor() {
-  const [attendanceData, setAttendanceData] = useState<Record<string, any>>(() => {
-    try {
-      const saved = localStorage.getItem('school_attendance_v1') || localStorage.getItem('roll_call_records') || localStorage.getItem('munyaka_attendance');
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
-
-  useEffect(() => {
-    const handleStorage = () => {
-      try {
-        const saved = localStorage.getItem('school_attendance_v1') || localStorage.getItem('roll_call_records') || localStorage.getItem('munyaka_attendance');
-        if (saved) setAttendanceData(JSON.parse(saved));
-      } catch {}
-    };
-    window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
-  }, []);
   const [isLive, setIsLive] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [snapshot, setSnapshot] = useState<MonitorSnapshot | null>(null);
   const [lastRefresh, setLastRefresh] = useState<string>(
     new Date().toLocaleTimeString('en-US', { hour12: false })
   );
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [monitorTheme, setMonitorTheme] = useState<MonitorTheme>('midnight');
+  const [showDiagnostics, setShowDiagnostics] = useState(true);
+  const [syncNote, setSyncNote] = useState<string>('');
+
+  // Canonical query date (EAT). Defaults to today; the date selector and
+  // recent-date chips below let the user verify which bucket is being read.
+  const [queryDate, setQueryDate] = useState<string>(() => eatTodayKey());
+  const queryDateRef = useRef(queryDate);
+  queryDateRef.current = queryDate;
+
+  // Firestore granular check-ins (schools/{schoolId}/checkins), merged into
+  // the local aggregation. Kept in a ref so the snapshot builder always
+  // reads the latest cloud evidence without re-subscribing.
+  const firestoreCheckInsRef = useRef<ExtraCheckIn[]>([]);
 
   const theme = THEME_CONFIGS[monitorTheme];
 
-  // Load staff from staffMasterService
-  useEffect(() => {
+  /**
+   * Re-read ALL attendance sources from localStorage (fresh, bypassing any
+   * stale component state) plus the latest Firestore check-ins, and rebuild
+   * the rows + counts for the active query date.
+   */
+  const recompute = useCallback((dateKey: string) => {
     initializeStaffMaster();
-    const staff = getStaffMaster();
-    
-    // Filter only teaching staff and map to attendance records
-    const today = new Date().toISOString().split('T')[0];
-    const attendanceRecords: AttendanceRecord[] = staff
-      .filter(s => isTeachingRole(s.systemRole))
-      .map((s, idx) => ({
-        id: s.id,
-        teacherName: s.name,
-        department: s.department || 'School Administration',
-        date: today,
-        arrival: '-',
-        departure: '-',
-        status: 'Not Marked' as const,
-      }));
-    
-    setRecords(attendanceRecords);
+    const snap = buildAttendanceMonitorSnapshot(dateKey, firestoreCheckInsRef.current);
+    setSnapshot(snap);
+    setRecords(snap.rows);
+    setLastRefresh(formatTimeDisplay(snap.computedAt));
+    return snap;
   }, []);
 
-  // Handle manual refresh
-  const handleRefresh = () => {
-    setIsRefreshing(true);
-    setTimeout(() => {
-      // Re-read from staffMasterService
-      const staff = getStaffMaster();
-      const today = new Date().toISOString().split('T')[0];
-      const attendanceRecords: AttendanceRecord[] = staff
-        .filter(s => isTeachingRole(s.systemRole))
-        .map((s) => ({
-          id: s.id,
-          teacherName: s.name,
-          department: s.department || 'School Administration',
-          date: today,
-          arrival: '-',
-          departure: '-',
-          status: 'Not Marked' as const,
-        }));
-      
-      setRecords(attendanceRecords);
-      setLastRefresh(new Date().toLocaleTimeString('en-US', { hour12: false }));
-      setIsRefreshing(false);
-    }, 600);
-  };
+  // Initial load + whenever the query date changes.
+  useEffect(() => {
+    recompute(queryDate);
+  }, [queryDate, recompute]);
 
-  // Auto refresh every 8s when live is enabled
+  // Live Firestore check-in subscription (best-effort; local sources still
+  // drive the monitor when offline or signed out).
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = subscribeStaffCheckIns((items) => {
+        firestoreCheckInsRef.current = items as ExtraCheckIn[];
+        recompute(queryDateRef.current);
+      });
+    } catch {
+      unsubscribe = undefined;
+    }
+    return () => {
+      try {
+        unsubscribe?.();
+      } catch {}
+    };
+  }, [recompute]);
+
+  // Same-tab writes (check-in page, roll call) fire `munyaka:data-changed`;
+  // other tabs fire `storage`. Re-read local state on either.
+  useEffect(() => {
+    const onChanged = () => recompute(queryDateRef.current);
+    window.addEventListener('storage', onChanged);
+    window.addEventListener('munyaka:data-changed', onChanged);
+    return () => {
+      window.removeEventListener('storage', onChanged);
+      window.removeEventListener('munyaka:data-changed', onChanged);
+    };
+  }, [recompute]);
+
+  /**
+   * Refresh: (1) re-read the latest local/hydrated attendance state,
+   * (2) trigger a fresh sync check — flush the universal queue, then pull
+   * newer cloud records via the REST/SDK pull — and (3) recompute again
+   * once the pull lands so cloud-only records appear immediately.
+   */
+  const handleRefresh = useCallback(async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    setSyncNote('Re-reading local attendance…');
+    try {
+      recompute(queryDateRef.current);
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        setSyncNote('Sync check: flushing queue & pulling cloud records…');
+        try {
+          await flushUniversalQueue();
+        } catch {}
+        try {
+          await pullCloudUpdatesViaRest({ force: true });
+        } catch {}
+        recompute(queryDateRef.current);
+        setSyncNote('Sync check complete — showing latest local + cloud records.');
+      } else {
+        setSyncNote('Offline — showing latest local records.');
+      }
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [isRefreshing, recompute]);
+
+  // Auto refresh every 8s when live is enabled: re-read local state (and
+  // bump the visible refresh clock) so new check-ins appear without a reload.
   useEffect(() => {
     if (!isLive) return;
 
     const interval = setInterval(() => {
-      setLastRefresh(new Date().toLocaleTimeString('en-US', { hour12: false }));
+      recompute(queryDateRef.current);
     }, 8000);
 
     return () => clearInterval(interval);
-  }, [isLive]);
+  }, [isLive, recompute]);
 
-  // Compute stats
-  const presentCount = records.filter(r => r.status === 'Present').length;
-  const departedCount = records.filter(r => r.status === 'Departed').length;
-  const earlyDepartureCount = records.filter(r => r.status === 'Early Departure').length;
-  const absentCount = records.filter(r => r.status === 'Absent').length;
+  // Compute stats from the aggregated snapshot (real records, not zeros).
+  const presentCount = snapshot?.presentCount ?? records.filter(r => r.status === 'Present').length;
+  const departedCount = snapshot?.departedCount ?? records.filter(r => r.status === 'Departed').length;
+  const earlyDepartureCount = snapshot?.earlyDepartureCount ?? records.filter(r => r.status === 'Early Departure').length;
+  const absentCount = snapshot?.absentCount ?? records.filter(r => r.status === 'Absent').length;
+  const notMarkedCount = snapshot?.notMarkedCount ?? records.filter(r => r.status === 'Not Marked').length;
   const totalActiveTeachers = records.length;
+  const activeQueryDate = snapshot?.queryDate ?? normalizeDateKey(queryDate) ?? queryDate;
+  const recentDates = useMemo(() => {
+    const dates = new Set<string>(snapshot?.availableDates ?? []);
+    dates.add(eatTodayKey());
+    dates.add(addDaysToKey(eatTodayKey(), -1));
+    dates.add(addDaysToKey(eatTodayKey(), -2));
+    return Array.from(dates).sort((a, b) => b.localeCompare(a)).slice(0, 7);
+  }, [snapshot]);
+  const hasAnyEvidence = (snapshot?.evidenceCount ?? 0) > 0 || (snapshot?.learners.marked ?? 0) > 0;
 
-  // Filter records in real time
-  const filteredRecords = records.filter(r => 
-    r.teacherName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    r.department.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    r.status.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (r.earlyDepartureReason && r.earlyDepartureReason.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  // Filter records in real time (case-insensitive, incl. evidence sources)
+  const filteredRecords = records.filter(r => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      r.teacherName.toLowerCase().includes(q) ||
+      r.department.toLowerCase().includes(q) ||
+      r.status.toLowerCase().includes(q) ||
+      (r.earlyDepartureReason && r.earlyDepartureReason.toLowerCase().includes(q)) ||
+      (r.sources || []).some(s => s.toLowerCase().includes(q))
+    );
+  });
 
   const statusBadge = (status: AttendanceRecord['status']) => {
     switch (status) {
@@ -461,7 +525,7 @@ export default function AttendanceMonitor() {
             Early Departure
           </span>
         );
-      default:
+      case 'Absent':
         return (
           <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
             monitorTheme === 'light'
@@ -472,6 +536,19 @@ export default function AttendanceMonitor() {
           }`}>
             <span className={`w-1.5 h-1.5 rounded-full bg-rose-500 ${monitorTheme === 'emerald' ? 'shadow-[0_0_6px_rgba(244,63,94,0.8)]' : ''}`} />
             Absent
+          </span>
+        );
+      default:
+        return (
+          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
+            monitorTheme === 'light'
+              ? "bg-slate-100 text-slate-600 border border-slate-200"
+              : monitorTheme === 'emerald'
+              ? "bg-emerald-950/40 text-emerald-200/80 border border-emerald-500/20"
+              : "bg-slate-500/10 text-slate-400 border border-slate-500/20"
+          }`}>
+            <span className={`w-1.5 h-1.5 rounded-full bg-slate-400 ${monitorTheme === 'emerald' ? 'shadow-[0_0_6px_rgba(148,163,184,0.8)]' : ''}`} />
+            Not Marked
           </span>
         );
     }
@@ -526,7 +603,7 @@ export default function AttendanceMonitor() {
             </span>
           </div>
           <p className={cn("text-sm font-medium", theme.subtitleText)}>
-            Registered teaching staff directory <span className="mx-1.5 opacity-60">•</span> Last refresh: {lastRefresh}
+            Registered teaching staff directory <span className="mx-1.5 opacity-60">•</span> Viewing {formatDisplayDate(activeQueryDate)} ({activeQueryDate}) <span className="mx-1.5 opacity-60">•</span> Last refresh: {lastRefresh}
           </p>
         </div>
 
@@ -565,7 +642,7 @@ export default function AttendanceMonitor() {
             <div className="flex items-center justify-between">
               <div className="space-y-1">
                 <p className={cn("text-[10px] font-black uppercase tracking-widest", theme.labelText.present)}>Present</p>
-                <h3 className={cn("text-3xl font-black mt-1", theme.valueText.present)}>{presentCount}</h3>
+                <h3 data-testid="attendance-monitor-present-count" className={cn("text-3xl font-black mt-1", theme.valueText.present)}>{presentCount}</h3>
                 <p className={cn("text-[11px] font-semibold flex items-center gap-1", theme.labelText.present)}>
                   <span>Active on campus</span>
                 </p>
@@ -594,7 +671,7 @@ export default function AttendanceMonitor() {
             <div className="flex items-center justify-between">
               <div className="space-y-1">
                 <p className={cn("text-[10px] font-black uppercase tracking-widest", theme.labelText.departed)}>Departed</p>
-                <h3 className={cn("text-3xl font-black mt-1", theme.valueText.departed)}>{departedCount}</h3>
+                <h3 data-testid="attendance-monitor-departed-count" className={cn("text-3xl font-black mt-1", theme.valueText.departed)}>{departedCount}</h3>
                 <p className={cn("text-[11px] font-semibold flex items-center gap-1", theme.labelText.departed)}>
                   <span>Checked out normally</span>
                 </p>
@@ -623,7 +700,7 @@ export default function AttendanceMonitor() {
             <div className="flex items-center justify-between">
               <div className="space-y-1">
                 <p className={cn("text-[10px] font-black uppercase tracking-widest", theme.labelText.earlyDeparture)}>Early Departure</p>
-                <h3 className={cn("text-3xl font-black mt-1", theme.valueText.earlyDeparture)}>{earlyDepartureCount}</h3>
+                <h3 data-testid="attendance-monitor-early-count" className={cn("text-3xl font-black mt-1", theme.valueText.earlyDeparture)}>{earlyDepartureCount}</h3>
                 <p className={cn("text-[11px] font-semibold flex items-center gap-1", theme.labelText.earlyDeparture)}>
                   <span>Left before shift end</span>
                 </p>
@@ -652,7 +729,7 @@ export default function AttendanceMonitor() {
             <div className="flex items-center justify-between">
               <div className="space-y-1">
                 <p className={cn("text-[10px] font-black uppercase tracking-widest", theme.labelText.absent)}>Absent</p>
-                <h3 className={cn("text-3xl font-black mt-1", theme.valueText.absent)}>{absentCount}</h3>
+                <h3 data-testid="attendance-monitor-absent-count" className={cn("text-3xl font-black mt-1", theme.valueText.absent)}>{absentCount}</h3>
                 <p className={cn("text-[11px] font-semibold flex items-center gap-1", theme.labelText.absent)}>
                   <span>Not checked in</span>
                 </p>
@@ -666,6 +743,163 @@ export default function AttendanceMonitor() {
             </div>
           </CardContent>
         </Card>
+      </div>
+
+      {/* Date selector + diagnostics: verify exactly which date bucket is being read */}
+      <div
+        data-testid="attendance-monitor-diagnostics"
+        className={cn(
+          "border rounded-2xl p-4 shadow-sm space-y-3 transition-all duration-300",
+          theme.searchBg,
+          theme.searchBorder
+        )}
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <CalendarDays size={18} className={theme.subtitleText} />
+            <span className={cn("text-xs font-black uppercase tracking-widest whitespace-nowrap", theme.subtitleText)}>
+              Query date
+            </span>
+            <input
+              type="date"
+              data-testid="attendance-monitor-date"
+              aria-label="Attendance query date"
+              value={activeQueryDate}
+              onChange={(e) => {
+                const next = normalizeDateKey(e.target.value);
+                if (next) setQueryDate(next);
+              }}
+              className={cn(
+                "rounded-xl px-3 py-2 text-sm font-bold border focus-visible:outline-none focus-visible:ring-2",
+                monitorTheme === 'light'
+                  ? "bg-white border-slate-200 text-slate-900"
+                  : monitorTheme === 'emerald'
+                  ? "bg-emerald-950/40 border-emerald-500/30 text-emerald-50"
+                  : "bg-slate-800/80 border-slate-700 text-slate-100"
+              )}
+            />
+            <span className={cn("text-xs font-semibold whitespace-nowrap", theme.subtitleText)}>
+              {formatDisplayDate(activeQueryDate)}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            {recentDates.map((d) => (
+              <button
+                key={d}
+                type="button"
+                data-testid={`attendance-monitor-recent-${d}`}
+                onClick={() => setQueryDate(d)}
+                aria-pressed={d === activeQueryDate}
+                className={cn(
+                  "px-2.5 py-1.5 rounded-lg text-[11px] font-bold font-mono transition-all",
+                  d === activeQueryDate
+                    ? theme.toggleActive
+                    : theme.toggleInactive
+                )}
+              >
+                {d === eatTodayKey() ? `Today · ${d}` : d}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowDiagnostics((v) => !v)}
+            aria-expanded={showDiagnostics}
+            className={cn(
+              "inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all shrink-0",
+              theme.toggleInactive
+            )}
+          >
+            <Info size={14} />
+            {showDiagnostics ? 'Hide diagnostics' : 'Show diagnostics'}
+          </button>
+        </div>
+
+        {showDiagnostics && snapshot && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-semibold">
+              <span className={theme.subtitleText}>
+                Active query date: <strong className={theme.cardText}>{activeQueryDate}</strong>
+                <span className="opacity-70"> (EAT, Africa/Nairobi)</span>
+              </span>
+              <span className={theme.subtitleText}>
+                Staff records matched: <strong className={theme.cardText}>{snapshot.evidenceCount}</strong>
+                <span className="opacity-70"> of {snapshot.directoryCount} teaching staff</span>
+              </span>
+              <span className={theme.subtitleText}>
+                Not marked: <strong className={theme.cardText}>{notMarkedCount}</strong>
+              </span>
+              <span className={theme.subtitleText}>
+                Available dates with records: <strong className={theme.cardText}>{snapshot.availableDates.length}</strong>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {snapshot.staffSources.map((src) => (
+                <span
+                  key={src.label}
+                  className={cn("px-2.5 py-1 rounded-full text-[11px] font-bold", theme.countBadgeBg, theme.countBadgeText)}
+                >
+                  {src.label}: {src.matched} matched / {src.total} total
+                </span>
+              ))}
+            </div>
+
+            <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-semibold border-t pt-3", theme.tableBorder)}>
+              <span className={cn("inline-flex items-center gap-1.5 font-black uppercase tracking-widest text-[10px]", theme.subtitleText)}>
+                <GraduationCap size={14} /> Learner roll-call (same date, separate bucket)
+              </span>
+              <span className={theme.subtitleText}>
+                Present <strong className={theme.cardText}>{snapshot.learners.present}</strong>
+              </span>
+              <span className={theme.subtitleText}>
+                Late <strong className={theme.cardText}>{snapshot.learners.late}</strong>
+              </span>
+              <span className={theme.subtitleText}>
+                Absent <strong className={theme.cardText}>{snapshot.learners.absent}</strong>
+              </span>
+              <span className={theme.subtitleText}>
+                Excused <strong className={theme.cardText}>{snapshot.learners.excused}</strong>
+              </span>
+              <span className={theme.subtitleText}>
+                Marked learners <strong className={theme.cardText}>{snapshot.learners.marked}</strong>
+                <span className="opacity-70"> · {snapshot.learners.registers} register record(s)</span>
+              </span>
+            </div>
+
+            {snapshot.learners.sources.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {snapshot.learners.sources.map((src) => (
+                  <span
+                    key={src.label}
+                    className={cn("px-2.5 py-1 rounded-full text-[11px] font-bold", theme.countBadgeBg, theme.countBadgeText)}
+                  >
+                    {src.label}: {src.matched} matched / {src.total} total
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {!hasAnyEvidence && (
+              <p className={cn("text-xs font-semibold flex items-start gap-1.5", theme.subtitleText)}>
+                <Info size={14} className="mt-0.5 shrink-0" />
+                <span>
+                  No attendance records found for {activeQueryDate} in any source above. Records may be stored under a
+                  different date — pick a recent date chip (or use the date picker) to view that bucket. Counts above
+                  (PRESENT / DEPARTED / EARLY DEPARTURE) are computed directly from the matched records.
+                </span>
+              </p>
+            )}
+
+            {syncNote && (
+              <p className={cn("text-xs font-semibold", theme.subtitleText)} data-testid="attendance-monitor-sync-note">
+                {syncNote}
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Search Bar */}
@@ -754,6 +988,33 @@ export default function AttendanceMonitor() {
                     </div>
                   </td>
                 </tr>
+              ) : !hasAnyEvidence && !searchQuery ? (
+                <tr>
+                  <td colSpan={6} className="py-16 text-center">
+                    <div className="flex flex-col items-center justify-center space-y-3">
+                      <div className={cn(
+                        "w-14 h-14 rounded-2xl flex items-center justify-center",
+                        theme.emptyIconBg
+                      )}>
+                        <Calendar size={26} />
+                      </div>
+                      <p className={cn("text-base font-bold", theme.emptyText)}>
+                        No attendance records for {formatDisplayDate(activeQueryDate)}
+                      </p>
+                      <p className={cn("text-xs max-w-md", theme.emptySubText)}>
+                        No staff check-ins or learner roll-call records were found for {activeQueryDate} in any
+                        attendance source. Use the date picker or a recent-date chip above to view a date that has
+                        records, or press Refresh to re-read local data and run a sync check.
+                      </p>
+                      {snapshot && snapshot.availableDates.length > 0 && (
+                        <p className={cn("text-xs font-semibold", theme.emptySubText)}>
+                          Dates with records: {snapshot.availableDates.slice(0, 5).join(', ')}
+                          {snapshot.availableDates.length > 5 ? ` (+${snapshot.availableDates.length - 5} more)` : ''}
+                        </p>
+                      )}
+                    </div>
+                  </td>
+                </tr>
               ) : filteredRecords.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-16 text-center">
@@ -813,6 +1074,11 @@ export default function AttendanceMonitor() {
                     </td>
                     <td className={cn("py-4 px-6 text-xs italic whitespace-nowrap", theme.tableSubText)}>
                       {record.earlyDepartureReason || <span className="not-italic opacity-60">-</span>}
+                      {record.sources && record.sources.length > 0 && (
+                        <span className="block not-italic text-[10px] font-semibold opacity-70 mt-0.5">
+                          via {record.sources.join(', ')}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -838,6 +1104,8 @@ export default function AttendanceMonitor() {
           </div>
           <div>
             <span className={cn("font-bold", theme.cardText)}>{totalActiveTeachers}</span> registered teaching staff
+            <span className="mx-1.5 opacity-60">•</span>
+            {activeQueryDate}
           </div>
         </div>
       </div>
