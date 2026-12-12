@@ -67,6 +67,8 @@ import {
   getUniversalPendingItems,
   getUniversalRecentSyncItems,
   isUniversalFlushInProgress,
+  dismissDeadLetterItem,
+  clearDeadLetterItems,
   type UniversalPendingItem,
   type UniversalRecentSyncItem,
 } from '@/services/universalFirestoreSync';
@@ -476,6 +478,23 @@ export const SyncButton: React.FC = () => {
     };
   }, []);
 
+  // Dismiss one failed (dead-lettered) item from the Sync modal.
+  const handleDismissFailed = (item: UniversalPendingItem) => {
+    dismissDeadLetterItem(item.collectionPath, item.docId);
+    setPendingItemsList((prev) => prev.filter((p) => p.id !== item.id));
+    setPendingCount((prev) => Math.max(0, prev - 1));
+  };
+
+  // Clear every failed (dead-lettered) item at once.
+  const handleClearFailed = () => {
+    clearDeadLetterItems();
+    setPendingItemsList((prev) => prev.filter((p) => p.status !== 'failed'));
+    setPendingCount((prev) => {
+      const failedCount = pendingItemsList.filter((p) => p.status === 'failed').length;
+      return Math.max(0, prev - failedCount);
+    });
+  };
+
   const handleSync = async () => {
     if (isSyncing) return;
     setIsSyncing(true);
@@ -635,9 +654,21 @@ export const SyncButton: React.FC = () => {
                             )}
                           </div>
                         </div>
-                        <span className={`text-[11px] font-bold px-2 py-1 rounded-lg border shrink-0 ${statusClass}`}>
-                          {statusLabel}
-                        </span>
+                        <div className="flex flex-col items-end gap-1.5 shrink-0">
+                          <span className={`text-[11px] font-bold px-2 py-1 rounded-lg border ${statusClass}`}>
+                            {statusLabel}
+                          </span>
+                          {item.status === 'failed' && (
+                            <button
+                              type="button"
+                              onClick={() => handleDismissFailed(item)}
+                              aria-label={`Dismiss failed item ${item.title}`}
+                              className="text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:text-rose-800 dark:hover:text-rose-300 bg-white dark:bg-slate-800 border border-rose-200 dark:border-rose-800 px-2 py-1 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-900/20 transition-colors"
+                            >
+                              Dismiss
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -645,6 +676,15 @@ export const SyncButton: React.FC = () => {
               )}
             </div>
             <div className="shrink-0 p-4 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3">
+              {pendingItemsList.some((p) => p.status === 'failed') && (
+                <Button
+                  variant="outline"
+                  onClick={handleClearFailed}
+                  className="rounded-xl mr-auto text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:border-rose-800 dark:hover:bg-rose-900/20"
+                >
+                  Clear Failed
+                </Button>
+              )}
               <Button variant="outline" onClick={() => setShowSyncModal(false)} className="rounded-xl">Cancel</Button>
               <Button onClick={handleSync} disabled={isSyncing || (pendingItemsList.length === 0 && !isUniversalFlushInProgress())} className="rounded-xl text-white font-bold px-6 gap-2 bg-teal-700 hover:bg-teal-800">
                 {isSyncing ? <><Loader2 className="w-4 h-4 animate-spin" /><span>Synchronizing...</span></> : <><Cloud className="w-4 h-4" /><span>Synchronize Now</span></>}

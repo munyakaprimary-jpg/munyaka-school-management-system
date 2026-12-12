@@ -1058,7 +1058,12 @@ export function getUniversalPendingItems(): UniversalPendingItem[] {
   const seen = new Set<string>();
   const now = Date.now();
   for (const q of readQueue()) {
-    const key = `${q.collectionPath}/${q.docId}`;
+    // Normalize legacy entries with a missing docId so the modal shows
+    // the reconstructed document key (e.g. `learners/learner-MUN-VT34-2023`).
+    const resolvedQ = resolveDocPath(q);
+    const qCollectionPath = resolvedQ ? resolvedQ.collectionPath : q.collectionPath;
+    const qDocId = resolvedQ ? resolvedQ.docId : q.docId;
+    const key = `${qCollectionPath}/${qDocId}`;
     seen.add(key);
     const backingOff = !!q.nextRetryAt && q.nextRetryAt > now;
     const attempts = q.attempts || 0;
@@ -1066,8 +1071,8 @@ export function getUniversalPendingItems(): UniversalPendingItem[] {
       id: `universal-${q.id || key}`,
       moduleKey: q.moduleKey,
       moduleLabel: moduleLabelFor(q.moduleKey),
-      collectionPath: q.collectionPath,
-      docId: q.docId,
+      collectionPath: qCollectionPath,
+      docId: qDocId,
       title: pendingTitleFor(q),
       operation: operationFor(q),
       status: flushing ? 'syncing' : backingOff || attempts > 0 ? 'retrying' : 'queued',
@@ -1082,13 +1087,25 @@ export function getUniversalPendingItems(): UniversalPendingItem[] {
     });
   }
   // Dead-lettered (quarantined) items: still pending from the admin's
-  // point of view — surface them so nothing fails silently.
+  // point of view — surface them so nothing fails silently. Legacy
+  // entries stored with an empty docId are normalized here (reconstructed
+  // from the payload key when available) so the modal shows the real
+  // document key instead of the bare collection path.
   try {
     const raw = localStorage.getItem(DEAD_LETTER_KEY);
     const list: any[] = raw ? JSON.parse(raw) : [];
     if (Array.isArray(list)) {
       for (const d of list) {
-        const key = `${d.collectionPath}/${d.docId}`;
+        const resolved = resolveDocPath({
+          moduleKey: String(d.moduleKey || ''),
+          collectionPath: String(d.collectionPath || ''),
+          docId: String(d.docId || ''),
+          action: d.action === 'delete' ? 'delete' : 'set',
+          data: d.data,
+        } as QueuedMutation);
+        const collectionPath = resolved ? resolved.collectionPath : String(d.collectionPath || '');
+        const docId = resolved ? resolved.docId : String(d.docId || '');
+        const key = `${collectionPath}/${docId}`;
         if (seen.has(key)) continue;
         seen.add(key);
         const queuedAt = d.deadLetteredAt ? Date.parse(d.deadLetteredAt) || now : now;
@@ -1096,9 +1113,9 @@ export function getUniversalPendingItems(): UniversalPendingItem[] {
           id: `deadletter-${key}`,
           moduleKey: String(d.moduleKey || 'unknown'),
           moduleLabel: moduleLabelFor(String(d.moduleKey || 'unknown')),
-          collectionPath: String(d.collectionPath || ''),
-          docId: String(d.docId || ''),
-          title: `${d.moduleKey}/${d.docId}`,
+          collectionPath,
+          docId,
+          title: docId ? `${d.moduleKey}/${docId}` : `${d.moduleKey}/${collectionPath}`,
           operation: d.action === 'delete' ? 'delete' : 'update',
           status: 'failed',
           lastIssue: d.code ? `${d.code}${d.message ? ` — ${d.message}` : ''}` : d.message,
@@ -1153,6 +1170,18 @@ function recordRecentSync(item: QueuedMutation, outcome: 'synced' | 'retrying', 
 }
 
 function enqueueMutation(mutation: Omit<QueuedMutation, 'id' | 'queuedAt'>): void {
+  // Guard at the door: never queue a mutation whose document path can't
+  // be made even-segment. Reconstruct a missing docId from the payload
+  // key; drop the mutation cleanly (with a console warning) when no id
+  // exists anywhere instead of poisoning the retry queue forever.
+  const resolved = resolveDocPath(mutation as QueuedMutation);
+  if (!resolved) {
+    console.warn(
+      `[RealtimeSync] Dropping queued mutation with unusable document path "${mutation.collectionPath}/${mutation.docId}" — no record key to reconstruct a docId from.`,
+    );
+    return;
+  }
+  mutation = { ...mutation, collectionPath: resolved.collectionPath, docId: resolved.docId };
   const queue = readQueue();
   // Coalesce: latest write for the same document wins.
   const existingIdx = queue.findIndex(
@@ -1255,10 +1284,15 @@ function deadLetter(item: QueuedMutation, err: any): void {
     const raw = localStorage.getItem(DEAD_LETTER_KEY);
     const list: any[] = raw ? JSON.parse(raw) : [];
     const arr = Array.isArray(list) ? list : [];
+    // Store the NORMALIZED even-segment path so the Sync modal shows the
+    // real document (e.g. `learners/learner-MUN-VT34-2023`) and a later
+    // retry/dismiss targets the right key — never the bare 3-segment
+    // collection path that caused the failure.
+    const resolved = resolveDocPath(item);
     arr.push({
       moduleKey: item.moduleKey,
-      collectionPath: item.collectionPath,
-      docId: item.docId,
+      collectionPath: resolved ? resolved.collectionPath : item.collectionPath,
+      docId: resolved ? resolved.docId : item.docId,
       action: item.action,
       code: errorCodeOf(err),
       message: String(err?.message || err),
@@ -1269,6 +1303,54 @@ function deadLetter(item: QueuedMutation, err: any): void {
     localStorage.setItem(DEAD_LETTER_KEY, JSON.stringify(arr));
   } catch {
     /* best-effort */
+  }
+}
+
+/**
+ * Dismiss one dead-lettered (failed) item from the Sync modal. Matches
+ * on the normalized `collectionPath/docId` key so legacy entries stored
+ * with an empty docId are still removable via their reconstructed key.
+ * Returns true when an entry was removed.
+ */
+export function dismissDeadLetterItem(collectionPath: string, docId: string): boolean {
+  try {
+    const raw = localStorage.getItem(DEAD_LETTER_KEY);
+    if (!raw) return false;
+    const list: any[] = JSON.parse(raw);
+    if (!Array.isArray(list)) return false;
+    const targetKey = `${collectionPath}/${docId}`;
+    const next = list.filter((d) => {
+      const resolved = resolveDocPath({
+        moduleKey: String(d.moduleKey || ''),
+        collectionPath: String(d.collectionPath || ''),
+        docId: String(d.docId || ''),
+        action: d.action === 'delete' ? 'delete' : 'set',
+        data: d.data,
+      } as QueuedMutation);
+      const key = resolved
+        ? `${resolved.collectionPath}/${resolved.docId}`
+        : `${d.collectionPath}/${d.docId}`;
+      return key !== targetKey;
+    });
+    if (next.length === list.length) return false;
+    localStorage.setItem(DEAD_LETTER_KEY, JSON.stringify(next));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Clear every dead-lettered (failed) item. Returns how many were removed. */
+export function clearDeadLetterItems(): number {
+  try {
+    const raw = localStorage.getItem(DEAD_LETTER_KEY);
+    if (!raw) return 0;
+    const list: any[] = JSON.parse(raw);
+    const count = Array.isArray(list) ? list.length : 0;
+    localStorage.removeItem(DEAD_LETTER_KEY);
+    return count;
+  } catch {
+    return 0;
   }
 }
 
@@ -1356,23 +1438,77 @@ function collectionPathFor(mod: SyncModule): string {
 const rejectedLogSeen = new Set<string>();
 
 /**
+ * Resolve the document id for a queued mutation, reconstructing it when
+ * the stored `docId` is missing/empty. Legacy queue entries (and
+ * dead-lettered learner deletions) were sometimes recorded with an
+ * empty `docId` — the payload still carries the record key
+ * (`id: "learner-MUN-VT34-2023"`, admission number, …), so the
+ * 4-segment path `schools/<school>/learners/<docId>` can be rebuilt
+ * instead of failing forever with an odd-segment `invalid-argument`.
+ * Returns `null` only when no usable id exists anywhere.
+ */
+function resolveDocId(mutation: QueuedMutation): string | null {
+  const direct = typeof mutation.docId === 'string' ? mutation.docId.trim() : '';
+  if (direct && direct !== '.' && direct !== '..') return direct;
+  const fromData = recordIdOf(mutation.data || {});
+  if (fromData) return fromData;
+  // Last resort: a collectionPath that already ends with the doc id
+  // (even segment count) — split it back into collection + docId.
+  const segs = String(mutation.collectionPath || '')
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (segs.length >= 2 && segs.length % 2 === 0) return segs[segs.length - 1];
+  return null;
+}
+
+/**
+ * Normalize a queued mutation's path to a guaranteed even-segment
+ * document path. Returns the resolved `{ collectionPath, docId }` or
+ * `null` when the item is unusable (caller dead-letters/drops it).
+ * Handles both shapes seen in the wild:
+ *  - collectionPath `schools/<school>/learners` (3 segs) + docId → 4 segs
+ *  - collectionPath already a full doc path (4 segs) + empty docId → split
+ */
+function resolveDocPath(
+  mutation: QueuedMutation,
+): { collectionPath: string; docId: string } | null {
+  const docId = resolveDocId(mutation);
+  if (!docId) return null;
+  let collectionPath = String(mutation.collectionPath || '')
+    .split('/')
+    .map((s) => s.trim())
+    .filter((s) => s !== '' && s !== '.' && s !== '..')
+    .join('/');
+  // If the stored collectionPath already ends with this docId (full
+  // document path recorded as the collection), strip the trailing id
+  // so appending it below doesn't duplicate the segment.
+  if (collectionPath === docId) {
+    collectionPath = '';
+  } else if (collectionPath.endsWith(`/${docId}`)) {
+    collectionPath = collectionPath.slice(0, -(docId.length + 1));
+  }
+  if (!collectionPath) return null;
+  const segments = [...collectionPath.split('/'), docId];
+  if (segments.length < 2 || segments.length % 2 !== 0) return null;
+  return { collectionPath, docId };
+}
+
+/**
  * Build a Firestore document reference from a queued mutation, validating
  * EVERY path segment first. `collectionPath` is the collection path
  * (e.g. `schools/munyaka-primary-js/learners`); the document id MUST be
  * appended — `doc()` with an odd segment count (or an empty/undefined
  * segment) throws `invalid-argument` before `setDoc` is even reached.
- * Returns `null` when the path is unusable (caller dead-letters instead
- * of retrying forever).
+ * Missing docIds are reconstructed from the payload key first (see
+ * `resolveDocPath`); returns `null` only when truly unusable (caller
+ * dead-letters instead of retrying forever).
  */
 function buildDocRef(mutation: QueuedMutation) {
-  const rawSegments = [...mutation.collectionPath.split('/'), mutation.docId];
-  const segments: string[] = [];
-  for (const seg of rawSegments) {
-    const clean = typeof seg === 'string' ? seg.trim() : '';
-    if (clean === '' || clean === '.' || clean === '..') return null;
-    segments.push(clean);
-  }
-  if (segments.length % 2 !== 0) return null;
+  const resolved = resolveDocPath(mutation);
+  if (!resolved) return null;
+  const segments = [...resolved.collectionPath.split('/'), resolved.docId];
+  if (segments.length < 2 || segments.length % 2 !== 0) return null;
   return doc(db, ...(segments as [string, ...string[]]));
 }
 
@@ -1384,7 +1520,14 @@ function buildDocRef(mutation: QueuedMutation) {
  * enforce identical guards.
  */
 function prepareMutation(mutation: QueuedMutation): { ref: any; data: Record<string, any> | null } {
-  const path = `${mutation.collectionPath}/${mutation.docId}`;
+  // Normalize first: reconstruct a missing docId from the payload key
+  // (e.g. `learner-MUN-VT34-2023`) so the path is always the even-segment
+  // `schools/<school>/<collection>/<docId>` — never the bare 3-segment
+  // collection path that Firestore rejects with `invalid-argument`.
+  const resolved = resolveDocPath(mutation);
+  const path = resolved
+    ? `${resolved.collectionPath}/${resolved.docId}`
+    : `${mutation.collectionPath}/${mutation.docId}`;
   const ref = buildDocRef(mutation);
   if (!ref) {
     // Invalid document path (empty/undefined segment or odd segment
@@ -1564,14 +1707,22 @@ async function setDocWithRestFallback(
 }
 
 async function pushMutation(mutation: QueuedMutation): Promise<void> {
-  const path = `${mutation.collectionPath}/${mutation.docId}`;
+  const resolved = resolveDocPath(mutation);
+  const path = resolved
+    ? `${resolved.collectionPath}/${resolved.docId}`
+    : `${mutation.collectionPath}/${mutation.docId}`;
   const { ref, data } = prepareMutation(mutation);
   if (mutation.action === 'delete' || data === null) {
     await deleteDoc(ref);
     return;
   }
   try {
-    await setDocWithRestFallback(ref, data, mutation.collectionPath, mutation.docId);
+    await setDocWithRestFallback(
+      ref,
+      data,
+      resolved ? resolved.collectionPath : mutation.collectionPath,
+      resolved ? resolved.docId : mutation.docId,
+    );
   } catch (err: any) {
     // Log the exact Firebase SDK reason + rejected document ONCE per
     // failed path so the bad field is visible in DevTools if anything
