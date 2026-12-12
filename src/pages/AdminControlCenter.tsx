@@ -35,6 +35,7 @@ import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { getStaffMaster } from '@/services/staffMasterService';
 import { purgeStaffMember } from '@/services/staffPurgeService';
 import { filterDeletedStaff } from '@/utils/staffTombstones';
+import { downloadDatabaseBackup, parseAndImportBackup } from '@/utils/storage';
 
 export const AdminControlCenter: React.FC = () => {
   const [staff, setStaff] = useState<any[]>([]);
@@ -186,16 +187,27 @@ export const AdminControlCenter: React.FC = () => {
     const reader = new FileReader();
     reader.onload = (evt) => {
       try {
-        const data = JSON.parse(evt.target?.result as string);
-        if (data.staff) {
-          persistStaffList(data.staff);
-          showSuccess('Backup restored successfully.');
+        // Full-backup restore (all collections + sync metadata), with the
+        // same anti-wipe / tombstone-merge safeguards as every other
+        // Database & Backups surface. Legacy staff-only files
+        // ({ staff: [...] }) are still accepted via the flat-format path.
+        const result = parseAndImportBackup(evt.target?.result as string);
+        if (result.success) {
+          loadStaff();
+          showSuccess(`Backup restored successfully (${result.keysRestored.length} collections). Reloading...`);
+          setTimeout(() => window.location.reload(), 1000);
+        } else if (result.keysRestored.length > 0) {
+          loadStaff();
+          showError(`Backup restored with errors: ${result.errors.join('; ')}`);
+        } else {
+          showError(result.errors.join('; ') || 'Invalid backup file format.');
         }
       } catch (err) {
         showError('Invalid backup file format.');
       }
     };
     reader.readAsText(file);
+    e.target.value = '';
   };
 
   return (
@@ -225,19 +237,17 @@ export const AdminControlCenter: React.FC = () => {
                 </div>
                 <div>
                   <p className="font-bold">Export Backup</p>
-                  <p className="text-sm text-slate-500">Download system staff & settings</p>
+                  <p className="text-sm text-slate-500">Full backup — learners, staff, check-ins, fees, settings, tombstones & sync metadata</p>
                 </div>
               </div>
               <Button
                 onClick={() => {
-                  const data = { staff, exportDate: new Date().toISOString() };
-                  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `munyaka-backup-${new Date().toISOString().split('T')[0]}.json`;
-                  a.click();
-                  showSuccess('Backup exported successfully.');
+                  try {
+                    downloadDatabaseBackup();
+                    showSuccess('Backup exported successfully.');
+                  } catch {
+                    showError('Failed to export database backup.');
+                  }
                 }}
                 className="rounded-xl bg-indigo-600 hover:bg-indigo-700"
               >

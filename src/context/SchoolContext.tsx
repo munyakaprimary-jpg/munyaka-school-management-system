@@ -6,6 +6,10 @@ import {
   readLiveSchoolSettings,
   repairCorruptedSettingsStorage,
 } from '@/utils/schoolSettings';
+import {
+  buildFullBackup,
+  parseAndImportBackup,
+} from '@/utils/storage';
 
 interface SchoolContextType {
   data: {
@@ -204,34 +208,24 @@ export const SchoolProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
   const exportMasterJSON = () => {
     try {
-      const allData: Record<string, any> = {};
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key) {
-          const rawValue = localStorage.getItem(key);
-          try {
-            allData[key] = rawValue ? JSON.parse(rawValue) : null;
-          } catch {
-            allData[key] = rawValue;
-          }
-        }
-      }
-
+      // Canonical full backup (see utils/storage.ts): every active store —
+      // standalone learners master, staff check-ins, munyaka_central_db,
+      // deletedTombstones + sync metadata — with a manifest. Session keys
+      // and rolling snapshots are excluded; the in-memory `data` slice is
+      // merged in only for keys the backup doesn't already carry.
+      const envelope = buildFullBackup();
       const masterPayload = {
-        version: "4.0",
-        timestamp: new Date().toISOString(),
-        school: "Munyaka Primary and Junior School",
-        totalKeysCaptured: Object.keys(allData).length,
+        ...envelope,
         state: {
           ...data,
-          ...allData
-        }
+          ...envelope.data,
+        },
       };
 
       const jsonString = JSON.stringify(masterPayload, null, 2);
       const blob = new Blob([jsonString], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
-      
+
       const a = document.createElement('a');
       a.href = url;
       a.download = `Munyaka_Master_Export_${new Date().toISOString().split('T')[0]}.json`;
@@ -239,7 +233,7 @@ export const SchoolProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      
+
       showSuccess("Master full backup exported successfully!");
     } catch (error: any) {
       console.error("Master export failed:", error);
@@ -253,29 +247,21 @@ export const SchoolProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       reader.onload = (event) => {
         try {
           const text = event.target?.result as string;
-          const parsed = JSON.parse(text);
-          const targetState = parsed.state || parsed.data || parsed;
-
-          if (!targetState || typeof targetState !== 'object') {
-            showError('Invalid master backup file format.');
+          // Canonical restore: unwraps v2 envelopes, legacy flat files and
+          // master exports; skips session keys; never lets an empty
+          // payload wipe a protected collection; union-merges tombstones.
+          const result = parseAndImportBackup(text);
+          if (!result.success && result.keysRestored.length === 0) {
+            showError(result.errors.join('; ') || 'Invalid master backup file format.');
             resolve(false);
             return;
           }
 
-          // Save every key into localStorage
-          Object.keys(targetState).forEach(key => {
-            const val = targetState[key];
-            try {
-              localStorage.setItem(key, typeof val === 'string' ? val : JSON.stringify(val));
-            } catch (err) {
-              console.error(`Failed to store key ${key}:`, err);
-            }
-          });
-
-          setData(targetState);
           refreshState();
-          showSuccess('Master backup imported successfully! Refreshing app...');
-          
+          showSuccess(
+            `Master backup imported successfully (${result.keysRestored.length} collections)! Refreshing app...`
+          );
+
           setTimeout(() => {
             window.location.reload();
           }, 1000);

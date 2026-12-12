@@ -12,6 +12,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { initialSeedData } from '@/data/initialSeedData';
 import { CentralDataService } from '@/services/centralDataService';
 import { safeWrite, isQuotaExceeded, lsSizeOf } from '@/utils/storageUtils';
+import {
+  buildFullBackup,
+  parseAndImportBackup,
+} from '@/utils/storage';
 
 /**
  * Recursively strip base64-encoded blobs (images, PDFs, etc.) from a data
@@ -191,28 +195,14 @@ export default function CentralDataServicePage() {
   const handleMasterSystemSyncAndExport = async () => {
     try {
       setLoading(true);
-      const masterBundle: Record<string, any> = {};
-      const allKeys = Object.keys(localStorage);
-
-      allKeys.forEach(key => {
-        try {
-          const val = localStorage.getItem(key);
-          if (val) {
-            try {
-              masterBundle[key] = JSON.parse(val);
-            } catch {
-              masterBundle[key] = val;
-            }
-          }
-        } catch (e) {}
-      });
-
+      // Canonical full backup (see utils/storage.ts): every active store —
+      // standalone learners master, staff check-ins, munyaka_central_db,
+      // deletedTombstones + sync metadata — with a manifest. Session keys
+      // and rolling snapshots are excluded.
+      const envelope = buildFullBackup();
       const structuredPayload = {
-        timestamp: new Date().toISOString(),
-        school: "Munyaka Primary School",
-        version: "3.5.0",
+        ...envelope,
         systemStatus: "Master Synchronized",
-        data: masterBundle
       };
 
       const jsonString = JSON.stringify(structuredPayload, null, 2);
@@ -424,19 +414,11 @@ export default function CentralDataServicePage() {
   const handleGenerateSnapshot = async () => {
     try {
       setLoading(true);
-      const snapshot = JSON.stringify({
-        students: learners,
-        staff,
-        fees,
-        attendance,
-        exams,
-        marks,
-        timetable,
-        settings,
-        timestamp: new Date().toISOString()
-      }, null, 2);
+      // Full canonical backup (all active stores + manifest) instead of a
+      // partial in-memory slice — the snapshot is now restorable anywhere.
+      const snapshot = JSON.stringify(buildFullBackup(), null, 2);
       setSnapshotJson(snapshot);
-      showSuccess('Live useSchoolStore snapshot generated successfully.');
+      showSuccess('Live full backup snapshot generated successfully.');
     } catch {
       showError('Failed to generate snapshot.');
     } finally {
@@ -462,51 +444,30 @@ export default function CentralDataServicePage() {
       }
       try {
         setLoading(true);
-        const parsed = JSON.parse(restoreJson);
-        if (parsed) {
-          // Strip base64 blobs to reduce payload size
-          const stripped = stripBase64Blobs(parsed);
-  
-          // Write to localStorage with quota error handling
-          const storageOps: Array<[string, unknown]> = [
-            ['munyaka_students', stripped.students],
-            ['munyaka_staff', stripped.staff],
-            ['munyaka_fees', stripped.fees],
-            ['munyaka_attendance', stripped.attendance],
-            ['all_set_exams', stripped.exams],
-            ['marked_student_submissions', stripped.marks],
-            ['school-timetable-data', stripped.timetable],
-            ['munyaka_system_settings_v3', stripped.settings],
-          ];
-  
-          const failures: string[] = [];
-          for (const [key, value] of storageOps) {
-            if (value === undefined || value === null) continue;
-            const ok = safeWrite(key, value, { operation: 'restore' });
-            if (!ok) {
-              failures.push(key);
-            }
-          }
-  
-          if (failures.length > 0) {
-            // Quota errors were already reported by safeWrite → handleQuotaError
-            showError(
-              'Storage quota exceeded while restoring snapshot. ' +
-              'Please export your data and clear old records to free up space.'
-            );
-            setLoading(false);
-            return;
-          }
-  
-          refreshStore();
-          showSuccess('System restored successfully from snapshot.');
-          setIsRestoreOpen(false);
-          setRestoreJson('');
-          refreshStats();
-          window.dispatchEvent(new Event('munyaka:data-changed'));
-        } else {
-          showError('Invalid JSON format or corrupted snapshot.');
+        // Canonical restore: accepts full-backup envelopes, legacy flat
+        // files and old partial snapshots ({ students, staff, ... }).
+        // Base64 payloads are preserved verbatim — stripping them would
+        // corrupt logos/attachments. Anti-wipe + tombstone-merge
+        // safeguards apply (see utils/storage.ts).
+        const result = parseAndImportBackup(restoreJson);
+        if (result.keysRestored.length === 0) {
+          showError(result.errors.join('; ') || 'Invalid JSON format or corrupted snapshot.');
+          return;
         }
+        if (!result.success) {
+          showError(
+            'Snapshot restored with errors: ' + result.errors.join('; ') +
+            '. If storage is full, export your data and clear old records to free up space.'
+          );
+          return;
+        }
+
+        refreshStore();
+        showSuccess(`System restored successfully from snapshot (${result.keysRestored.length} collections).`);
+        setIsRestoreOpen(false);
+        setRestoreJson('');
+        refreshStats();
+        window.dispatchEvent(new Event('munyaka:data-changed'));
       } catch {
         showError('Failed to restore snapshot.');
       } finally {
@@ -633,7 +594,7 @@ export default function CentralDataServicePage() {
               <CardTitle>Generate JSON Backup</CardTitle>
             </div>
             <CardDescription>
-              Create a structured JSON dump of all core learners, staff, attendance, and financial data from <code className="text-xs font-mono">useSchoolStore</code>.
+              Create a full JSON backup of every active store — learners (incl. the standalone master collection), staff &amp; check-ins, attendance, fees, exams, marks, settings, <code className="text-xs font-mono">munyaka_central_db</code>, tombstones &amp; sync metadata — with a per-collection manifest. School data only, not source code.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -669,7 +630,7 @@ export default function CentralDataServicePage() {
               <CardTitle>Upload Backup File (.json)</CardTitle>
             </div>
             <CardDescription>
-              Upload a previously exported JSON backup file to instantly hydrate <code className="text-xs font-mono">useSchoolStore</code> and localStorage.
+              Upload a previously exported full backup (.json) to restore every collection into localStorage. Tombstones are union-merged and empty protected collections never wipe current data.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -694,7 +655,7 @@ export default function CentralDataServicePage() {
             </div>
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-100 dark:border-slate-800 text-xs text-muted-foreground flex items-start gap-2">
               <ShieldCheck className="w-4 h-4 text-emerald-500 mt-0.5 shrink-0" />
-              <p>Hydrating from a backup file will immediately update the store and refresh all dashboard counters in real time.</p>
+              <p>Restoring a backup file will immediately update the store and refresh all dashboard counters in real time. Live sessions in the file are never restored.</p>
             </div>
           </CardContent>
         </Card>

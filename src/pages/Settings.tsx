@@ -29,7 +29,13 @@ import {
   Cloud,
   Sun
 } from 'lucide-react';
-import { exportAllData, parseAndImportBackup } from '@/utils/storage';
+import {
+  exportAllData,
+  parseAndImportBackup,
+  buildBackupManifest,
+  collectBackupData,
+  type BackupImportResult,
+} from '@/utils/storage';
 import { AdminQuoteSettings } from '@/components/admin/AdminQuoteSettings';
 import {
   applyLiveSchoolSettings,
@@ -309,6 +315,36 @@ export default function Settings() {
   const [resetAuthError, setResetAuthError] = useState('');
   const [isVerifyingReset, setIsVerifyingReset] = useState(false);
 
+  // ─── Database & Backups state ──────────────────────────────────────────
+  // Controlled tab (persisted) so a post-restore reload lands back on the
+  // Database & Backups tab instead of School Profile.
+  const SETTINGS_TAB_KEY = 'munyaka_settings_active_tab';
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    try {
+      return localStorage.getItem(SETTINGS_TAB_KEY) || 'profile';
+    } catch {
+      return 'profile';
+    }
+  });
+  const handleTabChange = (value: string) => {
+    setActiveTab(value);
+    try {
+      localStorage.setItem(SETTINGS_TAB_KEY, value);
+    } catch {
+      /* best effort */
+    }
+  };
+  // Live manifest of what a full backup would capture right now.
+  const [backupManifest, setBackupManifest] = useState(() => buildBackupManifest(collectBackupData()));
+  const [lastRestore, setLastRestore] = useState<BackupImportResult | null>(null);
+  const refreshBackupManifest = () => {
+    try {
+      setBackupManifest(buildBackupManifest(collectBackupData()));
+    } catch {
+      /* manifest is best-effort diagnostics */
+    }
+  };
+
   useEffect(() => {
     try {
       // Persist only flat primitive fields — normalize first so a nested
@@ -567,7 +603,7 @@ export default function Settings() {
         </Button>
       </div>
 
-      <Tabs defaultValue="profile" className="w-full">
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
         {/* Scrollable sub-navigation container */}
         <div className="w-full overflow-x-auto pb-2 mb-6">
           <TabsList className="bg-white p-1.5 rounded-2xl shadow-sm border h-16 inline-flex min-w-max gap-1">
@@ -1071,6 +1107,52 @@ export default function Settings() {
                 <span className="bg-emerald-600 text-white font-bold text-xs px-3 py-1 rounded-full">Healthy</span>
               </div>
 
+              {/* Backup manifest — what a full backup captures right now */}
+              <div className="p-4 bg-slate-50 rounded-2xl border space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="font-bold text-slate-900 text-sm">Full Backup Contents</h4>
+                  <div className="flex items-center gap-2">
+                    <Badge className="rounded-lg bg-indigo-50 text-indigo-700 font-bold text-[10px] border-none px-2.5 py-0.5">
+                      {backupManifest.totalKeys} collections
+                    </Badge>
+                    <Badge className="rounded-lg bg-emerald-50 text-emerald-700 font-bold text-[10px] border-none px-2.5 py-0.5">
+                      {backupManifest.totalRecords.toLocaleString()} records
+                    </Badge>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={refreshBackupManifest}
+                      className="h-7 px-2 rounded-lg text-indigo-600 hover:bg-indigo-50 font-bold text-xs gap-1"
+                    >
+                      <RefreshCw size={12} /> Refresh
+                    </Button>
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  A full backup captures every active store — the standalone learners master
+                  collection, staff check-ins / staff attendance, fees, attendance, grades,
+                  learning areas, exams, marks &amp; assessment results, library, ICT assets,
+                  timetable, notices/events, subscriptions, settings,{' '}
+                  <code className="font-mono">munyaka_central_db</code>,{' '}
+                  <code className="font-mono">deletedTombstones</code> and sync metadata
+                  (lastSyncedHashes, dirty queue, pending sync). It exports{' '}
+                  <strong>school data only</strong> — not application source code. Live
+                  sessions are never included.
+                </p>
+                <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
+                  {Object.entries(backupManifest.collections)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([key, count]) => (
+                      <Badge
+                        key={key}
+                        className="rounded-lg bg-white text-slate-600 font-bold text-[10px] border border-slate-200 px-2 py-0.5"
+                      >
+                        {key}: {count.toLocaleString()}
+                      </Badge>
+                    ))}
+                </div>
+              </div>
+
               {/* Data Operations */}
               <div className="pt-4 border-t space-y-4">
                 <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">Manual Data Management</h3>
@@ -1088,15 +1170,21 @@ export default function Settings() {
                       className="w-full rounded-xl border-indigo-200 text-indigo-700 hover:bg-indigo-50 font-bold"
                       onClick={() => {
                         try {
-                          const backup = exportAllData();
-                          const jsonStr = JSON.stringify(backup, null, 2);
+                          // exportAllData() already returns the serialized
+                          // JSON string — write it verbatim (never
+                          // JSON.stringify it again, which double-encodes
+                          // the file and makes it unrestorable).
+                          const jsonStr = exportAllData();
                           const blob = new Blob([jsonStr], { type: 'application/json' });
                           const url = URL.createObjectURL(blob);
                           const a = document.createElement('a');
                           a.href = url;
                           a.download = `munyaka_system_backup_${new Date().toISOString().slice(0, 10)}.json`;
+                          document.body.appendChild(a);
                           a.click();
-                          URL.revokeObjectURL(a.href);
+                          document.body.removeChild(a);
+                          URL.revokeObjectURL(url);
+                          refreshBackupManifest();
                           showSuccess('Backup exported successfully!');
                         } catch {
                           showError('Failed to generate database backup.');
@@ -1128,9 +1216,16 @@ export default function Settings() {
                             try {
                               const content = event.target?.result as string;
                               const res = parseAndImportBackup(content);
+                              setLastRestore(res);
                               if (res.success) {
-                                showSuccess(`Restored successfully! Reloading...`);
+                                showSuccess(
+                                  `Restored ${res.keysRestored.length} collections successfully! Reloading...`
+                                );
                                 setTimeout(() => window.location.reload(), 1000);
+                              } else if (res.keysRestored.length > 0) {
+                                showError(
+                                  `Restored ${res.keysRestored.length} collections with errors: ${res.errors.join('; ')}`
+                                );
                               } else {
                                 showError(res.errors.join('; ') || 'Invalid backup file format.');
                               }
@@ -1139,6 +1234,7 @@ export default function Settings() {
                             }
                           };
                           reader.readAsText(file);
+                          e.target.value = '';
                         }}
                       />
                       <Button asChild variant="outline" className="w-full rounded-xl border-emerald-200 text-emerald-700 hover:bg-emerald-50 font-bold cursor-pointer">
@@ -1147,6 +1243,40 @@ export default function Settings() {
                     </label>
                   </div>
                 </div>
+
+                {/* Last restore summary */}
+                {lastRestore && (
+                  <div
+                    className={`p-4 rounded-2xl border space-y-2 ${
+                      lastRestore.success
+                        ? 'bg-emerald-50 border-emerald-200'
+                        : 'bg-rose-50 border-rose-200'
+                    }`}
+                  >
+                    <p className="font-bold text-sm text-slate-900">
+                      {lastRestore.success
+                        ? `Restore completed — ${lastRestore.keysRestored.length} collections restored`
+                        : `Restore finished with errors — ${lastRestore.keysRestored.length} collections restored`}
+                    </p>
+                    {lastRestore.keysSkippedEmpty.length > 0 && (
+                      <p className="text-xs text-amber-700 font-medium">
+                        Kept existing local data (empty in backup):{' '}
+                        {lastRestore.keysSkippedEmpty.join(', ')}
+                      </p>
+                    )}
+                    {lastRestore.keysSkippedExcluded.length > 0 && (
+                      <p className="text-xs text-slate-500 font-medium">
+                        Session keys in the file were not restored:{' '}
+                        {lastRestore.keysSkippedExcluded.join(', ')}
+                      </p>
+                    )}
+                    {lastRestore.errors.length > 0 && (
+                      <p className="text-xs text-rose-600 font-medium">
+                        {lastRestore.errors.join('; ')}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>

@@ -44,6 +44,11 @@ import {
 } from '@/utils/storageUtils';
 import { notifyDataChanged } from './persistentStore';
 import { STORAGE_KEYS as PERSISTENT_KEYS, type Student, type PaymentRecord, type UserSettings, type Subscription, type LearningAreaCluster } from './persistentStore';
+import {
+  buildFullBackup,
+  parseAndImportBackup as parseAndImportFullBackup,
+  downloadDatabaseBackup as downloadFullDatabaseBackup,
+} from '@/utils/storage';
 
 // ─── Storage Adapter Interface ───────────────────────────────────────
 
@@ -341,6 +346,12 @@ export interface StorageInfo {
   keys: string[];
 }
 
+/**
+ * Legacy named-field backup shape (kept for type compatibility).
+ * `exportAllData()` now returns the canonical full-backup envelope from
+ * `utils/storage.ts` (all active stores + manifest) cast to this shape —
+ * the raw per-key payloads live under `data`.
+ */
 export interface DatabaseBackup {
   version: string;
   exportDate: string;
@@ -366,6 +377,10 @@ export interface DatabaseBackup {
   timetable: unknown;
   termLocks: unknown;
   syncQueue: unknown;
+  /** Canonical full-backup payload (every active store, keyed by storage key). */
+  data?: Record<string, unknown>;
+  /** Per-collection record counts + capture summary. */
+  manifest?: unknown;
 }
 
 export interface ImportResult {
@@ -750,59 +765,51 @@ export const UnifiedDataService = {
 
   // ── Backup / Export ───────────────────────────────────────────────
 
+  /**
+   * Full backup — delegates to the canonical handler in `utils/storage.ts`
+   * so every surface captures the same complete set of stores (standalone
+   * learners master, staff check-ins, munyaka_central_db, deletedTombstones
+   * + sync metadata) with a manifest. Named legacy fields are projected
+   * from the canonical `data` map for backwards compatibility.
+   */
   exportAllData: async (): Promise<DatabaseBackup> => {
-    const safeRead = async (key: string): Promise<unknown> => {
-      try {
-        const val = await UnifiedDataService.get<unknown>(key, null);
-        return val;
-      } catch {
-        return undefined;
-      }
-    };
-
+    const envelope = buildFullBackup();
+    const data = envelope.data as Record<string, unknown>;
+    const pick = (key: string): unknown => data[key];
     return {
       version: CURRENT_SCHEMA_VERSION,
-      exportDate: new Date().toISOString(),
-      school: 'MUNYAKA PRIMARY AND JUNIOR SCHOOL',
-      students: await safeRead(UNIFIED_KEYS.STUDENTS),
-      staff: await safeRead(UNIFIED_KEYS.STAFF),
-      staffPrereg: await safeRead(UNIFIED_KEYS.STAFF_PREREG),
-      fees: await safeRead(UNIFIED_KEYS.PAYMENT_RECORDS),
-      feeStructures: await safeRead('munyaka_fee_structures'),
-      transactions: await safeRead(UNIFIED_KEYS.TRANSACTIONS),
-      attendance: await safeRead(UNIFIED_KEYS.ATTENDANCE),
-      grades: await safeRead(UNIFIED_KEYS.GRADES),
-      examTypes: await safeRead(UNIFIED_KEYS.EXAM_TYPES),
-      learningAreas: await safeRead(UNIFIED_KEYS.CBC_LEARNING_AREAS),
-      assessmentScores: await safeRead(UNIFIED_KEYS.ASSESSMENT_SCORES),
-      libraryBooks: await safeRead(UNIFIED_KEYS.LIBRARY_BOOKS),
-      ictAssets: await safeRead(UNIFIED_KEYS.ICT_ASSETS),
-      notices: await safeRead('munyaka_notices'),
-      userSettings: await safeRead(UNIFIED_KEYS.USER_SETTINGS),
-      subscriptions: await safeRead(UNIFIED_KEYS.SUBSCRIPTIONS),
-      billingSettings: await safeRead(UNIFIED_KEYS.BILLING_SETTINGS),
-      marks: await safeRead(UNIFIED_KEYS.MARKS),
-      timetable: await safeRead(UNIFIED_KEYS.TIMETABLE),
-      termLocks: await safeRead(UNIFIED_KEYS.TERM_LOCKS),
-      syncQueue: await safeRead(UNIFIED_KEYS.SYNC_QUEUE),
-    };
+      exportDate: envelope.exportedAt,
+      school: envelope.school,
+      students: pick(UNIFIED_KEYS.STUDENTS),
+      staff: pick(UNIFIED_KEYS.STAFF),
+      staffPrereg: pick(UNIFIED_KEYS.STAFF_PREREG),
+      fees: pick(UNIFIED_KEYS.PAYMENT_RECORDS),
+      feeStructures: pick('munyaka_fee_structures'),
+      transactions: pick(UNIFIED_KEYS.TRANSACTIONS),
+      attendance: pick(UNIFIED_KEYS.ATTENDANCE),
+      grades: pick(UNIFIED_KEYS.GRADES),
+      examTypes: pick(UNIFIED_KEYS.EXAM_TYPES),
+      learningAreas: pick(UNIFIED_KEYS.CBC_LEARNING_AREAS),
+      assessmentScores: pick(UNIFIED_KEYS.ASSESSMENT_SCORES),
+      libraryBooks: pick(UNIFIED_KEYS.LIBRARY_BOOKS),
+      ictAssets: pick(UNIFIED_KEYS.ICT_ASSETS),
+      notices: pick('munyaka_notices'),
+      userSettings: pick(UNIFIED_KEYS.USER_SETTINGS),
+      subscriptions: pick(UNIFIED_KEYS.SUBSCRIPTIONS),
+      billingSettings: pick(UNIFIED_KEYS.BILLING_SETTINGS),
+      marks: pick(UNIFIED_KEYS.MARKS),
+      timetable: pick(UNIFIED_KEYS.TIMETABLE),
+      termLocks: pick(UNIFIED_KEYS.TERM_LOCKS),
+      syncQueue: pick(UNIFIED_KEYS.SYNC_QUEUE),
+      data,
+      manifest: envelope.manifest,
+    } as DatabaseBackup;
   },
 
-  /** Download the full database as a JSON file. */
+  /** Download the full database as a JSON file (canonical handler). */
   downloadDatabaseBackup: async (): Promise<void> => {
     try {
-      const backup = await UnifiedDataService.exportAllData();
-      const json = JSON.stringify(backup, null, 2);
-      const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      const date = new Date().toISOString().slice(0, 10);
-      link.download = `munyaka_db_backup_${date}.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      downloadFullDatabaseBackup();
     } catch (err) {
       console.error('[UnifiedData] downloadDatabaseBackup failed:', err);
       throw err;
@@ -811,66 +818,65 @@ export const UnifiedDataService = {
 
   // ── Import ────────────────────────────────────────────────────────
 
+  /**
+   * Import a backup object. Canonical envelopes (`data` map) go through
+   * the shared restore in `utils/storage.ts` (anti-wipe guard, tombstone
+   * union-merge, session exclusion). Legacy named-field backups are
+   * mapped onto their storage keys and restored the same way.
+   */
   importAllData: async (backup: DatabaseBackup): Promise<ImportResult> => {
     const result: ImportResult = { success: true, keysRestored: [], errors: [] };
-
-    const safeWrite = async (key: string, value: unknown, label: string): Promise<void> => {
-      if (value === undefined) return;
-      try {
-        const ok = await UnifiedDataService.set(key, value);
-        if (ok) result.keysRestored.push(label);
-        else result.errors.push(`Write failed for "${label}" (${key})`);
-      } catch (err) {
-        result.errors.push(`Failed to write "${label}" (${key}): ${err instanceof Error ? err.message : String(err)}`);
-        result.success = false;
-      }
-    };
-
-    await safeWrite(UNIFIED_KEYS.STUDENTS, backup.students, 'Students');
-    await safeWrite(UNIFIED_KEYS.STUDENTS_LEGACY, backup.students, 'Students (legacy)');
-    await safeWrite(UNIFIED_KEYS.STAFF, backup.staff, 'Staff');
-    await safeWrite(UNIFIED_KEYS.STAFF_PREREG, backup.staffPrereg, 'Staff Pre-registration');
-    await safeWrite(UNIFIED_KEYS.PAYMENT_RECORDS, backup.fees, 'Fee Records');
-    await safeWrite('munyaka_fee_structures', backup.feeStructures, 'Fee Structures');
-    await safeWrite(UNIFIED_KEYS.TRANSACTIONS, backup.transactions, 'Transactions');
-    await safeWrite(UNIFIED_KEYS.ATTENDANCE, backup.attendance, 'Attendance');
-    await safeWrite(UNIFIED_KEYS.GRADES, backup.grades, 'Grades / Classes');
-    await safeWrite(UNIFIED_KEYS.EXAM_TYPES, backup.examTypes, 'Exam Types');
-    await safeWrite(UNIFIED_KEYS.CBC_LEARNING_AREAS, backup.learningAreas, 'Learning Areas');
-    await safeWrite(UNIFIED_KEYS.ASSESSMENT_SCORES, backup.assessmentScores, 'Assessment Scores');
-    await safeWrite(UNIFIED_KEYS.LIBRARY_BOOKS, backup.libraryBooks, 'Library Books');
-    await safeWrite(UNIFIED_KEYS.ICT_ASSETS, backup.ictAssets, 'ICT Assets');
-    await safeWrite('munyaka_notices', backup.notices, 'Notices');
-    await safeWrite(UNIFIED_KEYS.USER_SETTINGS, backup.userSettings, 'System Settings');
-    await safeWrite(UNIFIED_KEYS.SUBSCRIPTIONS, backup.subscriptions, 'Subscriptions');
-    await safeWrite(UNIFIED_KEYS.BILLING_SETTINGS, backup.billingSettings, 'Billing Settings');
-    await safeWrite(UNIFIED_KEYS.MARKS, backup.marks, 'Marks');
-    await safeWrite(UNIFIED_KEYS.TIMETABLE, backup.timetable, 'Timetable');
-    await safeWrite(UNIFIED_KEYS.TERM_LOCKS, backup.termLocks, 'Term Locks');
-    await safeWrite(UNIFIED_KEYS.SYNC_QUEUE, backup.syncQueue, 'Sync Queue');
-
-    if (result.keysRestored.length > 0) {
-      notifyDataChanged();
+    if (!backup || typeof backup !== 'object') {
+      return { success: false, keysRestored: [], errors: ['Invalid backup: root must be a JSON object.'] };
     }
 
+    const data: Record<string, unknown> =
+      backup.data && typeof backup.data === 'object' && !Array.isArray(backup.data)
+        ? { ...(backup.data as Record<string, unknown>) }
+        : {
+            [UNIFIED_KEYS.STUDENTS]: backup.students,
+            [UNIFIED_KEYS.STAFF]: backup.staff,
+            [UNIFIED_KEYS.STAFF_PREREG]: backup.staffPrereg,
+            [UNIFIED_KEYS.PAYMENT_RECORDS]: backup.fees,
+            munyaka_fee_structures: backup.feeStructures,
+            [UNIFIED_KEYS.TRANSACTIONS]: backup.transactions,
+            [UNIFIED_KEYS.ATTENDANCE]: backup.attendance,
+            [UNIFIED_KEYS.GRADES]: backup.grades,
+            [UNIFIED_KEYS.EXAM_TYPES]: backup.examTypes,
+            [UNIFIED_KEYS.CBC_LEARNING_AREAS]: backup.learningAreas,
+            [UNIFIED_KEYS.ASSESSMENT_SCORES]: backup.assessmentScores,
+            [UNIFIED_KEYS.LIBRARY_BOOKS]: backup.libraryBooks,
+            [UNIFIED_KEYS.ICT_ASSETS]: backup.ictAssets,
+            munyaka_notices: backup.notices,
+            [UNIFIED_KEYS.USER_SETTINGS]: backup.userSettings,
+            [UNIFIED_KEYS.SUBSCRIPTIONS]: backup.subscriptions,
+            [UNIFIED_KEYS.BILLING_SETTINGS]: backup.billingSettings,
+            [UNIFIED_KEYS.MARKS]: backup.marks,
+            [UNIFIED_KEYS.TIMETABLE]: backup.timetable,
+            [UNIFIED_KEYS.TERM_LOCKS]: backup.termLocks,
+            [UNIFIED_KEYS.SYNC_QUEUE]: backup.syncQueue,
+          };
+
+    // Drop undefined slots (legacy fields absent from the file).
+    for (const k of Object.keys(data)) {
+      if (data[k] === undefined) delete data[k];
+    }
+
+    const restored = parseAndImportFullBackup(JSON.stringify({ data }));
+    result.keysRestored = restored.keysRestored;
+    result.errors = restored.errors;
+    result.success = restored.success;
     return result;
   },
 
-  /** Parse a raw JSON string and import it. */
+  /** Parse a raw JSON string and import it (canonical restore). */
   parseAndImportBackup: async (jsonString: string): Promise<ImportResult> => {
-    try {
-      const parsed = JSON.parse(jsonString) as DatabaseBackup;
-      if (!parsed || typeof parsed !== 'object') {
-        return { success: false, keysRestored: [], errors: ['Invalid backup file: root must be a JSON object.'] };
-      }
-      return await UnifiedDataService.importAllData(parsed);
-    } catch (err) {
-      return {
-        success: false,
-        keysRestored: [],
-        errors: [`JSON parse error: ${err instanceof Error ? err.message : String(err)}`],
-      };
-    }
+    const restored = parseAndImportFullBackup(jsonString);
+    return {
+      success: restored.success,
+      keysRestored: restored.keysRestored,
+      errors: restored.errors,
+    };
   },
 
   // ── Inspection ────────────────────────────────────────────────────

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { downloadDatabaseBackup } from '@/utils/storage';
 
 export interface Campus {
   id: string;
@@ -199,13 +200,10 @@ let storeState: SchoolStore = {
     listeners.forEach(l => l());
   },
   exportBackup: () => {
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(storeState, null, 2));
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute("href", dataStr);
-    downloadAnchor.setAttribute("download", `munyaka_backup_${new Date().toISOString().split('T')[0]}.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
+    // Canonical full backup (see utils/storage.ts): every active store —
+    // standalone learners master, staff check-ins, munyaka_central_db,
+    // deletedTombstones + sync metadata — with a manifest.
+    downloadDatabaseBackup();
   },
   refreshStore: () => {
     try {

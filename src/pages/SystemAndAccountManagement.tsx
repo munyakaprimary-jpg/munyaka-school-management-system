@@ -42,7 +42,14 @@ import {
   Info
 } from 'lucide-react';
 import { showSuccess, showError } from '@/utils/toast';
-import { notifyDataChanged, downloadDatabaseBackup, parseAndImportBackup } from '@/utils/storage';
+import {
+  notifyDataChanged,
+  downloadDatabaseBackup,
+  parseAndImportBackup,
+  buildBackupManifest,
+  collectBackupData,
+  type BackupImportResult,
+} from '@/utils/storage';
 import { cn } from '@/lib/utils';
 
 // --- Types ---
@@ -164,11 +171,16 @@ const SystemAndAccountManagement = () => {
   // ── Database Backup State ───────────────────────────────────────────────────
   const [isRestoreOpen, setIsRestoreOpen] = useState(false);
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
-  const [restoreResult, setRestoreResult] = useState<{
-    success: boolean;
-    keysRestored: string[];
-    errors: string[];
-  } | null>(null);
+  const [restoreResult, setRestoreResult] = useState<BackupImportResult | null>(null);
+  // Live manifest of what a full backup would capture right now.
+  const [backupManifest, setBackupManifest] = useState(() => buildBackupManifest(collectBackupData()));
+  const refreshBackupManifest = () => {
+    try {
+      setBackupManifest(buildBackupManifest(collectBackupData()));
+    } catch {
+      /* manifest is best-effort diagnostics */
+    }
+  };
   const [isRestoring, setIsRestoring] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
@@ -377,19 +389,35 @@ const SystemAndAccountManagement = () => {
                   <h4 className="font-black text-slate-900 text-lg">Export / Backup Database</h4>
                 </div>
                 <p className="text-sm text-slate-500 leading-relaxed">
-                  Downloads a complete JSON snapshot of all local data — students, staff, fees, attendance,
-                  grades, settings, and more. Save this file to transfer data between the web app and
-                  the Android APK.
+                  Downloads a complete JSON snapshot of every active store — the standalone
+                  learners master collection, staff check-ins / staff attendance, fees,
+                  attendance, grades, settings, <code className="font-mono">munyaka_central_db</code>,{' '}
+                  <code className="font-mono">deletedTombstones</code> and sync metadata.
+                  Save this file to transfer data between the web app and the Android APK.
+                  It exports school data only — not application source code.
                 </p>
                 <div className="flex flex-wrap gap-2 mt-4">
-                  {['Students', 'Staff', 'Fees', 'Attendance', 'Grades', 'Settings'].map((tag) => (
+                  {['Learners', 'Staff', 'Staff Check-ins', 'Fees', 'Attendance', 'Grades', 'Settings', 'Central DB', 'Tombstones'].map((tag) => (
                     <Badge key={tag} className="rounded-lg bg-slate-100 text-slate-500 font-bold text-[10px] border-none px-2.5 py-0.5">
                       {tag}
                     </Badge>
                   ))}
                   <Badge className="rounded-lg bg-indigo-50 text-indigo-600 font-bold text-[10px] border-none px-2.5 py-0.5">
-                    + more
+                    {backupManifest.totalKeys} collections · {backupManifest.totalRecords.toLocaleString()} records
                   </Badge>
+                </div>
+                <div className="flex flex-wrap gap-1.5 mt-3 max-h-28 overflow-y-auto pr-1">
+                  {Object.entries(backupManifest.collections)
+                    .sort((a, b) => b[1] - a[1])
+                    .slice(0, 40)
+                    .map(([key, count]) => (
+                      <Badge
+                        key={key}
+                        className="rounded-lg bg-white text-slate-500 font-bold text-[10px] border border-slate-200 px-2 py-0.5"
+                      >
+                        {key}: {count.toLocaleString()}
+                      </Badge>
+                    ))}
                 </div>
               </div>
               <Button
@@ -398,6 +426,7 @@ const SystemAndAccountManagement = () => {
                   setIsExporting(true);
                   try {
                     downloadDatabaseBackup();
+                    refreshBackupManifest();
                     showSuccess('Database backup downloaded successfully!');
                   } catch {
                     showError('Failed to export database. Please try again.');
@@ -428,8 +457,11 @@ const SystemAndAccountManagement = () => {
                   <h4 className="font-black text-slate-900 text-lg">Restore / Import Database</h4>
                 </div>
                 <p className="text-sm text-slate-500 leading-relaxed">
-                  Replaces all local data with the contents of a previously exported JSON backup file.
-                  This action <strong>overwrites</strong> existing data — use with caution.
+                  Restores local data from a previously exported JSON backup file.
+                  Collections in the file <strong>overwrite</strong> current data — except
+                  tombstones (union-merged, so deleted records stay deleted) and protected
+                  collections that are empty in the file (your current data is kept).
+                  Live sessions in the file are never restored.
                 </p>
                 <div className="flex items-center gap-2 mt-4 p-3 bg-amber-50 rounded-xl">
                   <AlertCircle size={16} className="text-amber-500 shrink-0" />
@@ -461,7 +493,8 @@ const SystemAndAccountManagement = () => {
               <div>
                 <h4 className="font-bold text-slate-800 text-sm mb-1">Backup File Format</h4>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  The exported JSON file contains all localStorage data serialised as a single portable bundle.
+                  The exported JSON file is a versioned envelope with a manifest (record counts
+                  per collection) plus every active store serialised as a single portable bundle.
                   It is a plain-text file that can be opened in any text editor or JSON viewer.
                   To restore, select the same file using the Import button above.
                 </p>
@@ -554,6 +587,8 @@ const SystemAndAccountManagement = () => {
                     showSuccess(
                       `Database restored! ${result.keysRestored.length} data areas restored.`
                     );
+                    refreshBackupManifest();
+                    setTimeout(() => window.location.reload(), 1200);
                   } else {
                     showError('Database restore completed with some errors.');
                   }
@@ -672,6 +707,42 @@ const SystemAndAccountManagement = () => {
                 </div>
               )}
 
+              {restoreResult.keysSkippedEmpty.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-black uppercase text-slate-400 tracking-wide">
+                    Kept existing local data (empty in backup)
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {restoreResult.keysSkippedEmpty.map((key) => (
+                      <Badge
+                        key={key}
+                        className="rounded-lg bg-amber-100 text-amber-700 font-bold text-[10px] border-none px-2 py-0.5"
+                      >
+                        {key}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {restoreResult.keysSkippedExcluded.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-black uppercase text-slate-400 tracking-wide">
+                    Session keys in file (not restored)
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {restoreResult.keysSkippedExcluded.map((key) => (
+                      <Badge
+                        key={key}
+                        className="rounded-lg bg-slate-100 text-slate-500 font-bold text-[10px] border-none px-2 py-0.5"
+                      >
+                        {key}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {restoreResult.errors.length > 0 && (
                 <div className="space-y-1.5">
                   <p className="text-xs font-black uppercase text-slate-400 tracking-wide">
@@ -692,9 +763,10 @@ const SystemAndAccountManagement = () => {
           <div className="flex gap-2.5 p-3 bg-amber-50 rounded-xl">
             <Info size={16} className="text-amber-500 shrink-0 mt-0.5" />
             <p className="text-xs text-amber-700 font-medium leading-relaxed">
-              Restoring a backup will <strong>permanently replace</strong> all current local data
-              with the contents of the selected file. If you have unsaved data, export your current
-              database first.
+              Restoring a backup will <strong>overwrite</strong> current local data with the
+              contents of the selected file — except tombstones (union-merged) and protected
+              collections that are empty in the file (kept). If you have unsaved data, export
+              your current database first.
             </p>
           </div>
         </div>
