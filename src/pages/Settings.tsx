@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useTheme } from 'next-themes';
+import { useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -224,6 +225,17 @@ function buildSettingsFromRaw(raw: any, base: SystemSettings): SystemSettings {
 }
 
 export default function Settings() {
+  // Deep-link support: ?tab=security (e.g. from the Attendance Monitor /
+  // Staff Register "Shift & Attendance Rules" links) opens the Security &
+  // Auth tab, which hosts the Staff Arrival, Departure & Early Departure
+  // Rules card. Unknown values fall back to the School Profile tab.
+  const [searchParams] = useSearchParams();
+  const initialTab = (() => {
+    const t = (searchParams.get('tab') || '').trim().toLowerCase();
+    return ['profile', 'appearance', 'academic', 'rbac', 'security', 'supabase', 'quote', 'storage'].includes(t)
+      ? t
+      : 'profile';
+  })();
   const [settings, setSettings] = useState<SystemSettings>(() => {
     // Auto-repair corrupted localStorage blobs before reading so nested
     // wrapper objects never reach state as `[object Object]`.
@@ -567,7 +579,7 @@ export default function Settings() {
         </Button>
       </div>
 
-      <Tabs defaultValue="profile" className="w-full">
+      <Tabs defaultValue={initialTab} className="w-full">
         {/* Scrollable sub-navigation container */}
         <div className="w-full overflow-x-auto pb-2 mb-6">
           <TabsList className="bg-white p-1.5 rounded-2xl shadow-sm border h-16 inline-flex min-w-max gap-1">

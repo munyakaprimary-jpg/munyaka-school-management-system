@@ -18,8 +18,11 @@ import {
   ArrowUpRight,
   Filter,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  ClipboardList,
+  Settings2
 } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -362,7 +365,13 @@ export default function AttendanceMonitor() {
 
   // Canonical query date (EAT). Defaults to today; the date selector and
   // recent-date chips below let the user verify which bucket is being read.
-  const [queryDate, setQueryDate] = useState<string>(() => eatTodayKey());
+  // Deep-link support: ?date=YYYY-MM-DD (e.g. from the Staff Attendance
+  // Register "View in Attendance Monitor" link) opens on that bucket.
+  const [searchParams] = useSearchParams();
+  const [queryDate, setQueryDate] = useState<string>(() => {
+    const paramDate = searchParams.get('date');
+    return (paramDate && normalizeDateKey(paramDate)) || eatTodayKey();
+  });
   const queryDateRef = useRef(queryDate);
   queryDateRef.current = queryDate;
 
@@ -822,6 +831,42 @@ export default function AttendanceMonitor() {
                 <AlertTriangle size={24} />
               </div>
             </div>
+            {/* Quick links: audit standalone early departures in the live
+                Staff Attendance Register (filtered to early departures for
+                this date) or tune the Shift & Attendance Rules. */}
+            <div className="flex flex-wrap items-center gap-2 mt-4">
+              <Link
+                to={`/staff/attendance?status=early-departure&date=${activeQueryDate}`}
+                data-testid="attendance-monitor-early-register-link"
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wide transition-colors",
+                  monitorTheme === 'light'
+                    ? "bg-amber-100 text-amber-800 hover:bg-amber-200"
+                    : monitorTheme === 'emerald'
+                    ? "bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 border border-amber-400/30"
+                    : "bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 border border-amber-500/30"
+                )}
+              >
+                <ClipboardList size={13} />
+                View in Staff Register
+                <ArrowUpRight size={13} />
+              </Link>
+              <Link
+                to="/settings?tab=security#attendance-rules"
+                data-testid="attendance-monitor-early-rules-link"
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wide transition-colors",
+                  monitorTheme === 'light'
+                    ? "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    : monitorTheme === 'emerald'
+                    ? "bg-emerald-950/40 text-emerald-200 hover:bg-emerald-900/40 border border-emerald-500/30"
+                    : "bg-slate-800/80 text-slate-300 hover:bg-slate-700/80 border border-slate-700"
+                )}
+              >
+                <Settings2 size={13} />
+                Shift &amp; Attendance Rules
+              </Link>
+            </div>
           </CardContent>
         </Card>
 
@@ -1159,6 +1204,28 @@ export default function AttendanceMonitor() {
                   Shift end <strong className={theme.cardText}>{activeRules.shiftEndTime}</strong>
                   <span className="opacity-70"> (early departure if out before {activeRules.earlyDepartureThresholdMinutes} min prior)</span>
                 </span>
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <Link
+                    to={`/staff/attendance?status=early-departure&date=${activeQueryDate}`}
+                    data-testid="attendance-monitor-rules-register-link"
+                    className={cn(
+                      "inline-flex items-center gap-1 font-black uppercase tracking-wide text-[10px] underline underline-offset-2",
+                      monitorTheme === 'light' ? "text-amber-700 hover:text-amber-800" : "text-amber-300 hover:text-amber-200"
+                    )}
+                  >
+                    <ClipboardList size={12} /> Audit early departures in Staff Register
+                  </Link>
+                  <Link
+                    to="/settings?tab=security#attendance-rules"
+                    data-testid="attendance-monitor-rules-settings-link"
+                    className={cn(
+                      "inline-flex items-center gap-1 font-black uppercase tracking-wide text-[10px] underline underline-offset-2",
+                      monitorTheme === 'light' ? "text-indigo-600 hover:text-indigo-700" : "text-indigo-300 hover:text-indigo-200"
+                    )}
+                  >
+                    <Settings2 size={12} /> Configure Shift &amp; Attendance Rules
+                  </Link>
+                </span>
               </div>
             )}
 
@@ -1464,7 +1531,24 @@ export default function AttendanceMonitor() {
                       {statusBadge(record.status)}
                     </td>
                     <td className={cn("py-4 px-6 text-xs italic whitespace-nowrap", theme.tableSubText)}>
-                      {record.earlyDepartureReason || <span className="not-italic opacity-60">-</span>}
+                      {record.earlyDepartureReason ? (
+                        <span
+                          data-testid={`attendance-monitor-early-reason-${record.id}`}
+                          className={cn(
+                            "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full not-italic font-bold text-[11px]",
+                            monitorTheme === 'light'
+                              ? "bg-amber-50 text-amber-700 border border-amber-200"
+                              : monitorTheme === 'emerald'
+                              ? "bg-amber-500/20 text-amber-200 border border-amber-400/30"
+                              : "bg-amber-500/10 text-amber-300 border border-amber-500/25"
+                          )}
+                        >
+                          <AlertTriangle size={11} className="shrink-0" />
+                          {record.earlyDepartureReason}
+                        </span>
+                      ) : (
+                        <span className="not-italic opacity-60">-</span>
+                      )}
                       {record.sources && record.sources.length > 0 && (
                         <span className="block not-italic text-[10px] font-semibold opacity-70 mt-0.5">
                           via {record.sources.join(', ')}

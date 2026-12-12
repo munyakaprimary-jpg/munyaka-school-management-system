@@ -299,7 +299,24 @@ function isEarlyFlag(rec: Record<string, any>): boolean {
     rec.early_departure === true ||
     normalizeKey(rec.departureStatus) === 'early_departure' ||
     normalizeKey(rec.departureType) === 'early' ||
-    normalizeKey(rec.checkOutType) === 'early'
+    normalizeKey(rec.checkOutType) === 'early' ||
+    // Standalone Early Departure card evidence: an explicit reason or
+    // timestamp stamped by the card (even if a legacy writer dropped
+    // the boolean flags) still classifies as an early departure.
+    Boolean(str(rec.earlyDepartureReason || rec.early_departure_reason)) ||
+    Boolean(str(rec.earlyDepartureTime || rec.early_departure_time))
+  );
+}
+
+/** Standalone Early Departure timestamp (top-level card field). */
+function earlyTimeOf(rec: Record<string, any>): string {
+  return str(
+    rec.earlyDepartureTime ||
+      rec.early_departure_time ||
+      rec.departureTime ||
+      rec.departure_time ||
+      rec.checkOutTime ||
+      rec.checkoutTime,
   );
 }
 
@@ -359,7 +376,12 @@ function sessionEvidence(
   const time = str(rec.time || rec.timestamp || rec.at);
   const earlyReason = earlyReasonOf(rec);
   if (isEarlyFlag(rec) || kind === 'early_departure') {
-    return { kind: 'early_departure', precedence: 1, departure: time || undefined, earlyReason: earlyReason || undefined, source };
+    // Fallback: a session stamped by the standalone Early Departure card
+    // may carry the timestamp/reason only on the parent record fields
+    // (earlyDepartureTime / earlyDepartureReason) — surface them here so
+    // the row still shows the departure time and reason.
+    const fallbackTime = time || earlyTimeOf(rec);
+    return { kind: 'early_departure', precedence: 1, departure: fallbackTime || undefined, earlyReason: earlyReason || undefined, source };
   }
   if (kind === 'departed') {
     // Afternoon "departed" is a normal checkout unless the time is early
@@ -406,11 +428,15 @@ function flatRecordEvidence(rec: Record<string, any>, source: string, rules: Res
   const early = isEarlyFlag(rec) || kind === 'early_departure';
 
   if (early) {
+    // Fallback: standalone Early Departure submissions may carry the
+    // timestamp only in `earlyDepartureTime` (no checkOutTime) — use it
+    // as the departure time so the Monitor/Register show it.
+    const earlyDeparture = departure || earlyTimeOf(rec);
     out.push({
       kind: 'early_departure',
       precedence: 1,
       arrival: arrival || undefined,
-      departure: departure || undefined,
+      departure: earlyDeparture || undefined,
       earlyReason: earlyReason || undefined,
       source,
     });
@@ -738,6 +764,18 @@ export function buildAttendanceMonitorSnapshot(
         const afternoon = sessionEvidence(rec.afternoon, 'afternoon', 'Master register', rules);
         const flat = flatRecordEvidence(rec, 'Master register', rules);
         const evs = [...(morning ? [morning] : []), ...(afternoon ? [afternoon] : []), ...flat];
+        // Standalone Early Departure card: top-level flags on the master
+        // register row (independent of the afternoon session) count as
+        // precedence-1 early-departure evidence with the card's reason.
+        if (isEarlyFlag(rec) && !evs.some((e) => e.kind === 'early_departure')) {
+          evs.push({
+            kind: 'early_departure',
+            precedence: 1,
+            departure: earlyTimeOf(rec) || afternoon?.departure || undefined,
+            earlyReason: earlyReasonOf(rec) || undefined,
+            source: 'Master register',
+          });
+        }
         if (evs.length === 0) continue;
         matched += 1;
         for (const ev of evs) {
@@ -834,6 +872,16 @@ export function buildAttendanceMonitorSnapshot(
       const morning = sessionEvidence(rec.morning, 'morning', label, rules);
       const afternoon = sessionEvidence(rec.afternoon, 'afternoon', label, rules);
       const all = [...evs, ...(morning ? [morning] : []), ...(afternoon ? [afternoon] : [])];
+      // Standalone Early Departure card evidence on the flat record.
+      if (isEarlyFlag(rec) && !all.some((e) => e.kind === 'early_departure')) {
+        all.push({
+          kind: 'early_departure',
+          precedence: 1,
+          departure: earlyTimeOf(rec) || afternoon?.departure || undefined,
+          earlyReason: earlyReasonOf(rec) || undefined,
+          source: label,
+        });
+      }
       if (all.length === 0) continue;
       matched += 1;
       for (const ev of all) pushEvidence(buckets, rec, ev);
@@ -967,6 +1015,16 @@ export function buildAttendanceMonitorSnapshot(
       const morning = sessionEvidence(rec.morning, 'morning', 'Unified staff attendance', rules);
       const afternoon = sessionEvidence(rec.afternoon, 'afternoon', 'Unified staff attendance', rules);
       const all = [...evs, ...(morning ? [morning] : []), ...(afternoon ? [afternoon] : [])];
+      // Standalone Early Departure card evidence on the unified record.
+      if (isEarlyFlag(rec) && !all.some((e) => e.kind === 'early_departure')) {
+        all.push({
+          kind: 'early_departure',
+          precedence: 1,
+          departure: earlyTimeOf(rec) || afternoon?.departure || undefined,
+          earlyReason: earlyReasonOf(rec) || undefined,
+          source: 'Unified staff attendance',
+        });
+      }
       if (all.length === 0) continue;
       matched += 1;
       for (const ev of all) pushEvidence(buckets, rec, ev);
