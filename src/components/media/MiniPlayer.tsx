@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import {
   Play,
   Pause,
@@ -39,12 +40,31 @@ export function MiniPlayer() {
     toggleMiniPlayer,
     clearQueue,
     seekTo,
+    registerMediaHost,
   } = useMediaPlayer();
+
+  const location = useLocation();
+  const onMediaRoute = location.pathname === "/media-player";
 
   const track = currentTrack;
   const isAudio = track?.type === "audio";
   const isYoutube = track?.type === "youtube";
   const isVideo = track?.type === "video";
+
+  // Host slot for the single shared media element (portaled in by the
+  // provider). Registered only while this mini-player is the visible
+  // surface — on the Media & Player route the stage hosts it instead.
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const showVideoHost =
+    !onMediaRoute && isActive && isVideoExpanded && isVideo && !!track;
+  useEffect(() => {
+    if (showVideoHost) {
+      registerMediaHost("mini", hostRef.current);
+    }
+    return () => {
+      registerMediaHost("mini", null);
+    };
+  }, [showVideoHost, registerMediaHost]);
 
   const formatTime = (seconds: number) => {
     if (isNaN(seconds) || seconds < 0) return "0:00";
@@ -53,7 +73,10 @@ export function MiniPlayer() {
     return `${m}:${s.toString().padStart(2, "0")}`;
   };
 
-  if (!isActive) return null;
+  // Hidden entirely while the Media & Player workspace is on screen —
+  // the main stage player is the only visible/active player there.
+  // Navigating away docks this mini-player back automatically.
+  if (!isActive || onMediaRoute) return null;
 
   return (
     <div
@@ -166,7 +189,16 @@ export function MiniPlayer() {
               </div>
             </div>
 
-            {/* Video / YouTube preview (expanded only) */}
+            {/* Video preview — host slot for the single shared <video>
+                element (portaled in by the provider; never a second
+                <video> of our own). */}
+            {showVideoHost && (
+              <div
+                ref={hostRef}
+                data-testid="mini-video-host"
+                className="w-full aspect-video rounded-lg overflow-hidden bg-black"
+              />
+            )}
             {isVideoExpanded && isYoutube && track && (
               <div className="w-full aspect-video rounded-lg overflow-hidden bg-black">
                 <iframe
@@ -176,17 +208,6 @@ export function MiniPlayer() {
                   className="w-full h-full"
                   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   allowFullScreen
-                />
-              </div>
-            )}
-            {isVideoExpanded && isVideo && track && (
-              <div className="w-full aspect-video rounded-lg overflow-hidden bg-black">
-                <video
-                  key={track.id}
-                  src={track.source}
-                  className="w-full h-full object-contain"
-                  controls
-                  playsInline
                 />
               </div>
             )}

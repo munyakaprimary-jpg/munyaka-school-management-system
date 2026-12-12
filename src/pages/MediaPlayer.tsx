@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -79,6 +79,7 @@ export default function MediaPlayerPage() {
     addPreset,
     removePreset,
     seekTo,
+    registerMediaHost,
   } = useMediaPlayer();
 
   const track = currentTrack;
@@ -91,6 +92,21 @@ export default function MediaPlayerPage() {
   const [urlInput, setUrlInput] = useState("");
   const [presetInput, setPresetInput] = useState("");
   const [presetTitle, setPresetTitle] = useState("");
+
+  // Stage host slot for the single shared media element (portaled in by
+  // the provider). While this page is mounted it is the active host, so
+  // the one <video>/<audio> in the DOM lives here — never duplicated in
+  // the floating mini-player (which is hidden on this route).
+  const stageHostRef = useRef<HTMLDivElement | null>(null);
+  const showStageHost = isVideoExpanded && isVideo && !!track;
+  useEffect(() => {
+    if (showStageHost) {
+      registerMediaHost("stage", stageHostRef.current);
+    }
+    return () => {
+      registerMediaHost("stage", null);
+    };
+  }, [showStageHost, registerMediaHost]);
 
   const formatTime = (seconds: number) => {
     if (isNaN(seconds) || seconds < 0) return "0:00";
@@ -335,16 +351,12 @@ export default function MediaPlayerPage() {
                   />
                 </div>
               )}
-              {isVideoExpanded && isVideo && track && (
-                <div className="mx-6 mb-4 w-[calc(100%-3rem)] aspect-video rounded-xl overflow-hidden bg-black">
-                  <video
-                    key={track.id}
-                    src={track.source}
-                    className="w-full h-full object-contain"
-                    controls
-                    playsInline
-                  />
-                </div>
+              {showStageHost && (
+                <div
+                  ref={stageHostRef}
+                  data-testid="media-stage"
+                  className="mx-6 mb-4 w-[calc(100%-3rem)] aspect-video rounded-xl overflow-hidden bg-black"
+                />
               )}
 
               <div className="flex items-center gap-2 text-[11px] text-slate-500 font-bold px-6">

@@ -17,17 +17,16 @@ test.describe("Media & Player", () => {
     await expect(page.getByTestId("media-url-input")).toBeVisible();
   });
 
-  test("adds a YouTube link to the queue and shows the floating mini-player", async ({ page }) => {
+  test("adds a YouTube link to the queue; mini-player stays hidden on this route", async ({ page }) => {
     await page.getByTestId("media-url-input").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     await page.getByTestId("media-add-url").click();
 
     // Track appears in the queue with its YouTube title
     await expect(page.getByTestId("media-queue")).toContainText("YouTube: dQw4w9WgXcQ");
 
-    // Floating mini-player appears (bottom-right, z-40) with the track title
-    const mini = page.getByTestId("mini-player");
-    await expect(mini).toBeVisible();
-    await expect(mini).toContainText("YouTube: dQw4w9WgXcQ");
+    // The floating mini-player must NOT render while on the Media & Player
+    // route — only the main stage player is visible/active here.
+    await expect(page.getByTestId("mini-player")).toHaveCount(0);
   });
 
   test("adds a youtu.be short link and a direct stream URL", async ({ page }) => {
@@ -40,19 +39,44 @@ test.describe("Media & Player", () => {
     await expect(page.getByTestId("media-queue")).toContainText("Stream.mp3");
   });
 
-  test("playback persists when navigating away and back", async ({ page }) => {
+  test("playback persists when navigating away and back; mini-player docks off-route", async ({ page }) => {
     await page.getByTestId("media-url-input").fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
     await page.getByTestId("media-add-url").click();
-    await expect(page.getByTestId("mini-player")).toBeVisible();
+    await expect(page.getByTestId("media-queue")).toContainText("YouTube: dQw4w9WgXcQ");
 
-    // Navigate to another module — the mini-player must stay mounted
+    // Navigate to another module — the floating mini-player docks back
+    // automatically without interrupting playback.
     await gotoHashRoute(page, "/dashboard");
     await expect(page.getByTestId("mini-player")).toBeVisible();
     await expect(page.getByTestId("mini-player")).toContainText("YouTube: dQw4w9WgXcQ");
 
-    // Return to the Media & Player workspace — queue is intact
+    // Return to the Media & Player workspace — queue intact, mini-player hidden again.
     await gotoHashRoute(page, "/media-player");
     await expect(page.getByTestId("media-queue")).toContainText("YouTube: dQw4w9WgXcQ");
+    await expect(page.getByTestId("mini-player")).toHaveCount(0);
+  });
+
+  test("exactly one <video> element exists and it moves between stage and mini-player hosts", async ({ page }) => {
+    // Load a local video file (object URL, fully offline).
+    await page.getByTestId("media-file-input").setInputFiles({
+      name: "lesson-clip.mp4",
+      mimeType: "video/mp4",
+      buffer: Buffer.from("fake-mp4-bytes"),
+    });
+    await expect(page.getByTestId("media-queue")).toContainText("lesson-clip");
+
+    // Expand the stage preview — the single shared <video> portals into it.
+    await page.getByRole("button", { name: "Toggle video preview" }).click();
+    await expect(page.getByTestId("media-stage")).toBeVisible();
+    await expect(page.locator("video")).toHaveCount(1);
+    await expect(page.getByTestId("media-stage").locator("video")).toHaveCount(1);
+
+    // Navigate away — the SAME single <video> must now live in the
+    // mini-player host (never two competing elements, never a frozen 0:00).
+    await gotoHashRoute(page, "/dashboard");
+    await expect(page.getByTestId("mini-player")).toBeVisible();
+    await expect(page.locator("video")).toHaveCount(1);
+    await expect(page.getByTestId("mini-video-host").locator("video")).toHaveCount(1);
   });
 
   test("saves a stream preset to localStorage and lists it in the Library", async ({ page }) => {
@@ -79,6 +103,7 @@ test.describe("Media & Player", () => {
     });
 
     await expect(page.getByTestId("media-queue")).toContainText("morning-bell");
-    await expect(page.getByTestId("mini-player")).toBeVisible();
+    // Still on the Media & Player route — mini-player remains hidden.
+    await expect(page.getByTestId("mini-player")).toHaveCount(0);
   });
 });

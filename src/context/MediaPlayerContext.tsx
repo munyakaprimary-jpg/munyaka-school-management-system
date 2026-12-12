@@ -9,6 +9,7 @@ import React, {
   useEffect,
   useRef,
 } from "react";
+import { createPortal } from "react-dom";
 import { capitalizeWords } from "@/utils/capitalize";
 
 /** A single track in the media queue. */
@@ -115,6 +116,14 @@ interface MediaPlayerContextValue {
   addPreset: (track: MediaTrack) => void;
   /** Remove a saved stream preset. */
   removePreset: (id: string) => void;
+  /**
+   * Register/unregister a DOM host for the single shared media element.
+   * The Media & Player stage ("stage") and the floating mini-player
+   * ("mini") take turns hosting the one `<video>`/`<audio>` element via
+   * a portal, so there is never more than one media element in the DOM
+   * and playback position is preserved when it moves between hosts.
+   */
+  registerMediaHost: (id: string, el: HTMLElement | null) => void;
 }
 
 const MediaPlayerContext = createContext<MediaPlayerContextValue | null>(null);
@@ -136,10 +145,32 @@ export function MediaPlayerProvider({
   const [isLoop, setIsLoop] = useState(false);
   const [isMiniPlayerMinimized, setIsMiniPlayerMinimized] = useState(false);
 
-  // Provider-owned media elements: mounted once at the root so playback
-  // persists seamlessly when navigating between pages.
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  // ── Single shared media element ───────────────────────────────────────
+  // Exactly ONE `<video>` or `<audio>` element exists in the DOM at any
+  // time. It is rendered by the provider and portaled into whichever host
+  // is active: the Media & Player stage, the floating mini-player, or a
+  // hidden fallback container (when no surface is showing video). Moving
+  // hosts never remounts the node, so play/pause/currentTime/volume stay
+  // perfectly in sync — no frozen duplicate frames.
+  const mediaElRef = useRef<HTMLMediaElement | null>(null);
+  const [mediaEl, setMediaEl] = useState<HTMLMediaElement | null>(null);
+  const mediaRefCallback = useCallback((el: HTMLMediaElement | null) => {
+    mediaElRef.current = el;
+    setMediaEl(el);
+  }, []);
+
+  const [fallbackHost, setFallbackHost] = useState<HTMLElement | null>(null);
+  const [mediaHost, setMediaHost] = useState<{ id: string; el: HTMLElement } | null>(null);
+
+  const registerMediaHost = useCallback((id: string, el: HTMLElement | null) => {
+    setMediaHost((prev) => {
+      if (el) return { id, el };
+      // A host unmounted — only clear if it is the currently active host,
+      // so a stale unregister can never evict a freshly registered host.
+      return prev && prev.id === id ? null : prev;
+    });
+  }, []);
+
   const savedVolumeRef = useRef(1);
 
   // Synchronous mirrors so callbacks never read stale state.
@@ -376,7 +407,7 @@ export function MediaPlayerProvider({
   }, []);
 
   const seekTo = useCallback((time: number) => {
-    const el = audioRef.current ?? videoRef.current;
+    const el = mediaElRef.current;
     if (el) {
       try {
         el.currentTime = time;
@@ -413,80 +444,62 @@ export function MediaPlayerProvider({
     });
   }, []);
 
-  // ── Drive the provider-owned media elements ───────────────────────────
-  // These elements live at the root (outside route switches), so playback
-  // continues seamlessly when the teacher navigates between modules.
+  // ── Drive the single shared media element ─────────────────────────────
+  // The element lives at the root (outside route switches) and is portaled
+  // into the active host, so playback continues seamlessly when the
+  // teacher navigates between modules or the element moves hosts.
 
   useEffect(() => {
+    if (!mediaEl) return;
     const track = queue[currentIndex];
-    const audio = audioRef.current;
-    const video = videoRef.current;
-    if (!audio || !video) return;
-
     if (!track || track.type === "youtube") {
-      audio.pause();
-      video.pause();
+      mediaEl.pause();
       return;
     }
 
-    const el = track.type === "video" ? video : audio;
-    const other = track.type === "video" ? audio : video;
-    other.pause();
-
-    if (el.getAttribute("src") !== track.source) {
-      el.src = track.source;
-      el.load();
+    if (mediaEl.getAttribute("src") !== track.source) {
+      mediaEl.src = track.source;
+      mediaEl.load();
     }
-    el.volume = isMuted ? 0 : volume;
+    mediaEl.volume = isMuted ? 0 : volume;
 
     if (isPlaying) {
-      el.play().catch(() => {
+      mediaEl.play().catch(() => {
         /* Autoplay may be blocked until user interaction. */
       });
     } else {
-      el.pause();
+      mediaEl.pause();
     }
-  }, [queue, currentIndex, isPlaying, volume, isMuted]);
+  }, [mediaEl, queue, currentIndex, isPlaying, volume, isMuted]);
 
   // Wire native media events to context time/duration + auto-advance.
   useEffect(() => {
-    const audio = audioRef.current;
-    const video = videoRef.current;
-    if (!audio || !video) return;
+    if (!mediaEl) return;
 
-    const onTimeUpdate = (e: Event) => {
-      const el = e.currentTarget as HTMLMediaElement;
-      setCurrentTime(el.currentTime);
+    const onTimeUpdate = () => {
+      setCurrentTime(mediaEl.currentTime);
     };
-    const onLoadedMetadata = (e: Event) => {
-      const el = e.currentTarget as HTMLMediaElement;
-      if (Number.isFinite(el.duration)) setDuration(el.duration);
+    const onLoadedMetadata = () => {
+      if (Number.isFinite(mediaEl.duration)) setDuration(mediaEl.duration);
     };
     const onEnded = () => {
       if (isLoopRef.current) {
-        const el = audioRef.current ?? videoRef.current;
-        if (el) {
-          el.currentTime = 0;
-          el.play().catch(() => {});
-        }
+        mediaEl.currentTime = 0;
+        mediaEl.play().catch(() => {});
         return;
       }
       nextTrack();
     };
 
-    [audio, video].forEach((el) => {
-      el.addEventListener("timeupdate", onTimeUpdate);
-      el.addEventListener("loadedmetadata", onLoadedMetadata);
-      el.addEventListener("ended", onEnded);
-    });
+    mediaEl.addEventListener("timeupdate", onTimeUpdate);
+    mediaEl.addEventListener("loadedmetadata", onLoadedMetadata);
+    mediaEl.addEventListener("ended", onEnded);
     return () => {
-      [audio, video].forEach((el) => {
-        el.removeEventListener("timeupdate", onTimeUpdate);
-        el.removeEventListener("loadedmetadata", onLoadedMetadata);
-        el.removeEventListener("ended", onEnded);
-      });
+      mediaEl.removeEventListener("timeupdate", onTimeUpdate);
+      mediaEl.removeEventListener("loadedmetadata", onLoadedMetadata);
+      mediaEl.removeEventListener("ended", onEnded);
     };
-  }, [nextTrack]);
+  }, [mediaEl, nextTrack]);
 
   // ── Cleanup on unmount ────────────────────────────────────────────────
 
@@ -546,6 +559,7 @@ export function MediaPlayerProvider({
       addPreset,
       removePreset,
       presets,
+      registerMediaHost,
     }),
     [
       queue,
@@ -576,17 +590,37 @@ export function MediaPlayerProvider({
       addPreset,
       removePreset,
       presets,
+      registerMediaHost,
     ]
   );
+
+  // The one and only media element. Tag follows the active track type;
+  // YouTube tracks render no element here (hosts render their own iframe).
+  const mediaElement =
+    currentTrack && currentTrack.type !== "youtube" ? (
+      currentTrack.type === "video" ? (
+        <video
+          ref={mediaRefCallback}
+          className="w-full h-full object-contain"
+          preload="auto"
+          playsInline
+          controls
+        />
+      ) : (
+        <audio ref={mediaRefCallback} className="hidden" preload="auto" aria-hidden="true" />
+      )
+    ) : null;
+
+  // Always portal (even into the hidden fallback) so the element's fiber
+  // never changes type — React moves the same DOM node between hosts
+  // without remounting, preserving playback position and state.
+  const activeHost = mediaHost?.el ?? fallbackHost;
 
   return (
     <MediaPlayerContext.Provider value={value}>
       {children}
-      {/* Persistent media elements — mounted once at the root so playback
-          survives page navigation. Hidden; the MiniPlayer and the Media &
-          Player page render their own visual previews. */}
-      <audio ref={audioRef} preload="auto" className="hidden" aria-hidden="true" />
-      <video ref={videoRef} preload="auto" playsInline className="hidden" aria-hidden="true" />
+      <div ref={setFallbackHost} className="hidden" aria-hidden="true" />
+      {activeHost ? createPortal(mediaElement, activeHost) : null}
     </MediaPlayerContext.Provider>
   );
 }
