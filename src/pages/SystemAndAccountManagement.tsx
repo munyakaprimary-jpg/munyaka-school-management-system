@@ -42,7 +42,12 @@ import {
   Info
 } from 'lucide-react';
 import { showSuccess, showError } from '@/utils/toast';
-import { notifyDataChanged, downloadDatabaseBackup, parseAndImportBackup } from '@/utils/storage';
+import { notifyDataChanged, parseAndImportBackup } from '@/utils/storage';
+import {
+  downloadFullBackup,
+  getFullBackupManifestPreview,
+  type FullBackupManifest,
+} from '@/utils/fullBackup';
 import { cn } from '@/lib/utils';
 
 // --- Types ---
@@ -168,9 +173,13 @@ const SystemAndAccountManagement = () => {
     success: boolean;
     keysRestored: string[];
     errors: string[];
+    manifest?: FullBackupManifest;
+    skippedEmptyKeys?: string[];
   } | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [backupManifest, setBackupManifest] = useState<FullBackupManifest | null>(null);
+  const [lastBackupManifest, setLastBackupManifest] = useState<FullBackupManifest | null>(null);
 
   // --- Summary Calculations ---
   const userStats = {
@@ -379,17 +388,60 @@ const SystemAndAccountManagement = () => {
                 <p className="text-sm text-slate-500 leading-relaxed">
                   Downloads a complete JSON snapshot of all local data — students, staff, fees, attendance,
                   grades, settings, and more. Save this file to transfer data between the web app and
-                  the Android APK.
+                  the Android APK. This exports <strong>school data only</strong>, not application source code.
                 </p>
                 <div className="flex flex-wrap gap-2 mt-4">
-                  {['Students', 'Staff', 'Fees', 'Attendance', 'Grades', 'Settings'].map((tag) => (
+                  {['Learners master', 'Staff', 'Staff check-ins', 'Central DB', 'Fees', 'Attendance', 'Grades', 'Settings', 'Tombstones', 'Sync metadata'].map((tag) => (
                     <Badge key={tag} className="rounded-lg bg-slate-100 text-slate-500 font-bold text-[10px] border-none px-2.5 py-0.5">
                       {tag}
                     </Badge>
                   ))}
-                  <Badge className="rounded-lg bg-indigo-50 text-indigo-600 font-bold text-[10px] border-none px-2.5 py-0.5">
-                    + more
-                  </Badge>
+                </div>
+                {/* Backup manifest summary */}
+                <div className="mt-4 p-3 bg-slate-50 rounded-xl space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-black uppercase text-slate-400 tracking-wide">
+                      Backup manifest
+                    </p>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 rounded-lg text-[11px] font-bold text-indigo-700 hover:bg-indigo-50"
+                      onClick={() => {
+                        try {
+                          setBackupManifest(getFullBackupManifestPreview());
+                        } catch {
+                          showError('Could not read current backup contents.');
+                        }
+                      }}
+                    >
+                      <RefreshCw size={12} className="mr-1" /> Refresh counts
+                    </Button>
+                  </div>
+                  {(lastBackupManifest || backupManifest) ? (
+                    <>
+                      <p className="text-xs font-bold text-slate-700">
+                        {(lastBackupManifest ?? backupManifest)!.collectionCount} collections ·{' '}
+                        {(lastBackupManifest ?? backupManifest)!.totalRecords.toLocaleString()} records
+                        {lastBackupManifest ? ' in last exported backup' : ' ready to export'}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1">
+                        {(lastBackupManifest ?? backupManifest)!.collections.map((c) => (
+                          <Badge
+                            key={c.key}
+                            className="rounded-lg bg-white text-slate-600 font-bold text-[10px] border border-slate-200 px-2 py-0.5"
+                            title={c.key}
+                          >
+                            {c.label}: {c.recordCount.toLocaleString()}
+                          </Badge>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="text-xs text-slate-500 font-medium">
+                      Tap “Refresh counts” to preview record counts per collection before exporting.
+                    </p>
+                  )}
                 </div>
               </div>
               <Button
@@ -397,8 +449,12 @@ const SystemAndAccountManagement = () => {
                 onClick={() => {
                   setIsExporting(true);
                   try {
-                    downloadDatabaseBackup();
-                    showSuccess('Database backup downloaded successfully!');
+                    const manifest = downloadFullBackup();
+                    setLastBackupManifest(manifest);
+                    setBackupManifest(manifest);
+                    showSuccess(
+                      `Database backup downloaded! ${manifest.collectionCount} collections · ${manifest.totalRecords.toLocaleString()} records.`,
+                    );
                   } catch {
                     showError('Failed to export database. Please try again.');
                   } finally {
@@ -461,9 +517,11 @@ const SystemAndAccountManagement = () => {
               <div>
                 <h4 className="font-bold text-slate-800 text-sm mb-1">Backup File Format</h4>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  The exported JSON file contains all localStorage data serialised as a single portable bundle.
-                  It is a plain-text file that can be opened in any text editor or JSON viewer.
-                  To restore, select the same file using the Import button above.
+                  The exported JSON file contains all localStorage data serialised as a single portable bundle,
+                  headed by a manifest with record counts per collection. It exports school data only — not
+                  application source code. It is a plain-text file that can be opened in any text editor or
+                  JSON viewer. To restore, select the same file using the Import button above; older flat
+                  backups are still accepted.
                 </p>
               </div>
             </div>
@@ -550,6 +608,7 @@ const SystemAndAccountManagement = () => {
                   const text = await restoreFile.text();
                   const result = parseAndImportBackup(text);
                   setRestoreResult(result);
+                  if (result.manifest) setLastBackupManifest(result.manifest);
                   if (result.success) {
                     showSuccess(
                       `Database restored! ${result.keysRestored.length} data areas restored.`
@@ -670,6 +729,33 @@ const SystemAndAccountManagement = () => {
                     ))}
                   </div>
                 </div>
+              )}
+
+              {restoreResult.manifest && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-black uppercase text-slate-400 tracking-wide">
+                    Backup manifest ({restoreResult.manifest.collectionCount} collections ·{' '}
+                    {restoreResult.manifest.totalRecords.toLocaleString()} records)
+                  </p>
+                  <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1">
+                    {restoreResult.manifest.collections.map((c) => (
+                      <Badge
+                        key={c.key}
+                        className="rounded-lg bg-white text-slate-600 font-bold text-[10px] border border-slate-200 px-2 py-0.5"
+                        title={c.key}
+                      >
+                        {c.label}: {c.recordCount.toLocaleString()}
+                      </Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {restoreResult.skippedEmptyKeys && restoreResult.skippedEmptyKeys.length > 0 && (
+                <p className="text-xs text-amber-700 font-medium">
+                  Kept existing local data for {restoreResult.skippedEmptyKeys.length} collection(s)
+                  where the backup was empty (anti-wipe guard).
+                </p>
               )}
 
               {restoreResult.errors.length > 0 && (

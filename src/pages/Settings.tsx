@@ -29,7 +29,12 @@ import {
   Cloud,
   Sun
 } from 'lucide-react';
-import { exportAllData, parseAndImportBackup } from '@/utils/storage';
+import { parseAndImportBackup } from '@/utils/storage';
+import {
+  downloadFullBackup,
+  getFullBackupManifestPreview,
+  type FullBackupManifest,
+} from '@/utils/fullBackup';
 import { AdminQuoteSettings } from '@/components/admin/AdminQuoteSettings';
 import {
   applyLiveSchoolSettings,
@@ -290,6 +295,10 @@ export default function Settings() {
   });
 
   const [isSaving, setIsSaving] = useState(false);
+  // Full-backup manifest preview (record counts per collection) shown in
+  // Database & Backups; refreshed when the tab content mounts.
+  const [backupManifest, setBackupManifest] = useState<FullBackupManifest | null>(null);
+  const [lastBackupManifest, setLastBackupManifest] = useState<FullBackupManifest | null>(null);
   const { theme, setTheme } = useTheme();
   const [currentTheme, setCurrentTheme] = useState<string>(() => {
     return localStorage.getItem(APP_THEME_STORAGE_KEY) || theme || 'light';
@@ -1074,6 +1083,59 @@ export default function Settings() {
               {/* Data Operations */}
               <div className="pt-4 border-t space-y-4">
                 <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">Manual Data Management</h3>
+
+                {/* Full-backup manifest summary */}
+                <div className="p-4 bg-slate-50 border rounded-2xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="font-bold text-slate-900 text-sm">Full backup contents</h4>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Exports school data only — not application source code. Includes the standalone
+                        learners master, staff check-ins/attendance, central DB, deleted tombstones and
+                        sync metadata.
+                      </p>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="rounded-xl font-bold text-indigo-700 hover:bg-indigo-50"
+                      onClick={() => {
+                        try {
+                          setBackupManifest(getFullBackupManifestPreview());
+                        } catch {
+                          showError('Could not read current backup contents.');
+                        }
+                      }}
+                    >
+                      <RefreshCw size={14} className="mr-1.5" /> Refresh counts
+                    </Button>
+                  </div>
+                  {(lastBackupManifest || backupManifest) ? (
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold text-slate-700">
+                        {(lastBackupManifest ?? backupManifest)!.collectionCount} collections ·{' '}
+                        {(lastBackupManifest ?? backupManifest)!.totalRecords.toLocaleString()} records
+                        {lastBackupManifest ? ' in last exported backup' : ' ready to export'}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
+                        {(lastBackupManifest ?? backupManifest)!.collections.map((c) => (
+                          <Badge
+                            key={c.key}
+                            className="rounded-lg bg-white text-slate-600 font-bold text-[10px] border border-slate-200 px-2 py-0.5"
+                            title={c.key}
+                          >
+                            {c.label}: {c.recordCount.toLocaleString()}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Tap “Refresh counts” to preview record counts per collection before exporting.
+                    </p>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {/* Backup Export */}
                   <div className="p-5 border rounded-2xl bg-white shadow-sm flex flex-col justify-between space-y-3">
@@ -1088,16 +1150,12 @@ export default function Settings() {
                       className="w-full rounded-xl border-indigo-200 text-indigo-700 hover:bg-indigo-50 font-bold"
                       onClick={() => {
                         try {
-                          const backup = exportAllData();
-                          const jsonStr = JSON.stringify(backup, null, 2);
-                          const blob = new Blob([jsonStr], { type: 'application/json' });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement('a');
-                          a.href = url;
-                          a.download = `munyaka_system_backup_${new Date().toISOString().slice(0, 10)}.json`;
-                          a.click();
-                          URL.revokeObjectURL(a.href);
-                          showSuccess('Backup exported successfully!');
+                          const manifest = downloadFullBackup();
+                          setLastBackupManifest(manifest);
+                          setBackupManifest(manifest);
+                          showSuccess(
+                            `Backup exported successfully! ${manifest.collectionCount} collections · ${manifest.totalRecords.toLocaleString()} records.`,
+                          );
                         } catch {
                           showError('Failed to generate database backup.');
                         }
@@ -1129,7 +1187,10 @@ export default function Settings() {
                               const content = event.target?.result as string;
                               const res = parseAndImportBackup(content);
                               if (res.success) {
-                                showSuccess(`Restored successfully! Reloading...`);
+                                if (res.manifest) setLastBackupManifest(res.manifest);
+                                showSuccess(
+                                  `Restored successfully! ${res.keysRestored.length} collections restored. Reloading...`,
+                                );
                                 setTimeout(() => window.location.reload(), 1000);
                               } else {
                                 showError(res.errors.join('; ') || 'Invalid backup file format.');
