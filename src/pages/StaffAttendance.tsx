@@ -680,8 +680,8 @@ const StaffAttendancePage = () => {
       {/* Staff Attendance Table — ONE unified scroll grid: <thead> and
           <tbody> live inside a single overflow-x-auto container so the
           header and every row column scroll horizontally in lockstep.
-          The sticky first column uses a solid background so scrolled-under
-          Arrival/Departure content never bleeds through. */}
+          NO column is sticky/frozen — STAFF DETAILS scrolls together with
+          ARRIVAL, DEPARTURE, STATUS and MARK in complete unison. */}
       <Card className="border-none shadow-sm rounded-[2.5rem] bg-white dark:bg-slate-900 overflow-hidden min-w-0">
         <CardContent className="p-0 min-w-0">
           <div
@@ -692,7 +692,7 @@ const StaffAttendancePage = () => {
             <table className="w-full min-w-[760px] border-collapse text-sm text-left">
               <thead className="text-slate-500 border-b bg-slate-50 dark:bg-slate-800">
                 <tr>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 sticky left-0 z-20 bg-slate-50 dark:bg-slate-800 shadow-[1px_0_0_0_#e2e8f0]">Staff Details</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 whitespace-nowrap">Staff Details</th>
                   <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Arrival</th>
                   <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Departure</th>
                   <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Status</th>
@@ -714,7 +714,7 @@ const StaffAttendancePage = () => {
                 ) : (
                   filteredRows.map((row) => (
                     <tr key={row.id} className="group hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors">
-                      <td className="px-8 py-5 sticky left-0 z-10 bg-white dark:bg-slate-900 group-hover:bg-slate-50 dark:group-hover:bg-slate-800 shadow-[1px_0_0_0_#e2e8f0] dark:shadow-[1px_0_0_0_#334155]">
+                      <td className="px-8 py-5 whitespace-nowrap">
                         <p className="font-bold text-slate-900 dark:text-slate-100 text-base">{row.teacherName}</p>
                         <p className="text-xs text-slate-400 font-medium mt-0.5">{row.department}</p>
                         {row.sources.length > 0 && (
