@@ -189,8 +189,17 @@ test("Attendance Monitor shows clear fallback guidance for a date with no record
   await page.goto("/staff/attendance-monitor");
   await expect(page.getByTestId("attendance-monitor-present-count")).toHaveText("1");
 
-  // Jump to a far-past date with no records via the date picker.
-  await page.getByTestId("attendance-monitor-date").fill("2020-01-06");
+  // Jump to a far-past date with no records via the instant React
+  // calendar popover (the native <input type="date"> popup was slow/blank
+  // in the preview WebView, so QUERY DATE is now a button + popover).
+  await page.getByTestId("attendance-monitor-date").click();
+  await expect(page.getByTestId("attendance-monitor-calendar")).toBeVisible();
+  // Navigate back to January 2020, then pick the 6th.
+  for (let i = 0; i < 80; i++) {
+    await page.getByTestId("attendance-monitor-calendar-prev").click();
+  }
+  await page.getByTestId("attendance-monitor-calendar-day-2020-01-06").click();
+  await expect(page.getByTestId("attendance-monitor-calendar")).toBeHidden();
 
   const diagnostics = page.getByTestId("attendance-monitor-diagnostics");
   await expect(diagnostics).toContainText("2020-01-06");

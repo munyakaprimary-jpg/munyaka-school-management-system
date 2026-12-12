@@ -16,7 +16,9 @@ import {
   Info,
   ShieldAlert,
   ArrowUpRight,
-  Filter
+  Filter,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -360,9 +362,14 @@ export default function AttendanceMonitor() {
   // reads the latest cloud evidence without re-subscribing.
   const firestoreCheckInsRef = useRef<ExtraCheckIn[]>([]);
 
-  // QUERY DATE input ref — used to open the native calendar picker via
-  // showPicker() when the icon/label area (not the input itself) is clicked.
-  const dateInputRef = useRef<HTMLInputElement>(null);
+  // QUERY DATE calendar popover state. The native <input type="date">
+  // popup (showPicker) is slow/blank in the preview WebView, so date
+  // selection uses an instant pure-React calendar rendered in the DOM.
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  // Month currently shown in the popover (YYYY-MM), synced to the query
+  // date whenever the popover opens.
+  const [calendarMonth, setCalendarMonth] = useState<string>(() => eatTodayKey().slice(0, 7));
+  const calendarWrapRef = useRef<HTMLDivElement>(null);
 
   const theme = THEME_CONFIGS[monitorTheme];
 
@@ -474,6 +481,86 @@ export default function AttendanceMonitor() {
     return Array.from(dates).sort((a, b) => b.localeCompare(a)).slice(0, 7);
   }, [snapshot]);
   const hasAnyEvidence = (snapshot?.evidenceCount ?? 0) > 0 || (snapshot?.learners.marked ?? 0) > 0;
+
+  // ── Instant React calendar popover (replaces the slow native picker) ──
+  // Dates that already have saved attendance records get an emerald dot.
+  const recordDateSet = useMemo(
+    () => new Set(snapshot?.availableDates ?? []),
+    [snapshot]
+  );
+
+  const openCalendar = useCallback(() => {
+    setCalendarMonth((normalizeDateKey(queryDateRef.current) ?? eatTodayKey()).slice(0, 7));
+    setCalendarOpen(true);
+  }, []);
+
+  const selectCalendarDate = useCallback((dateKey: string) => {
+    const next = normalizeDateKey(dateKey);
+    if (next) setQueryDate(next);
+    setCalendarOpen(false);
+  }, []);
+
+  // Close on outside click or Escape (and return focus to the trigger).
+  useEffect(() => {
+    if (!calendarOpen) return;
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const wrap = calendarWrapRef.current;
+      if (wrap && !wrap.contains(e.target as Node)) setCalendarOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCalendarOpen(false);
+        calendarWrapRef.current?.querySelector<HTMLElement>('[data-testid="attendance-monitor-date"]')?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [calendarOpen]);
+
+  // 42-cell (6×7) month grid for the popover, Sun–Sat weeks. All math is
+  // UTC-based on canonical YYYY-MM-DD keys so there is no DST drift.
+  const calendarCells = useMemo(() => {
+    const m = calendarMonth.match(/^(\d{4})-(\d{2})$/);
+    if (!m) return [];
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const firstOfMonth = `${year}-${String(month).padStart(2, '0')}-01`;
+    const lead = new Date(Date.UTC(year, month - 1, 1)).getUTCDay(); // 0 = Sunday
+    const startKey = addDaysToKey(firstOfMonth, -lead);
+    return Array.from({ length: 42 }, (_, i) => {
+      const key = addDaysToKey(startKey, i);
+      return { key, inMonth: key.slice(0, 7) === calendarMonth };
+    });
+  }, [calendarMonth]);
+
+  const calendarMonthLabel = useMemo(() => {
+    const m = calendarMonth.match(/^(\d{4})-(\d{2})$/);
+    if (!m) return calendarMonth;
+    try {
+      return new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'UTC',
+        month: 'long',
+        year: 'numeric',
+      }).format(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1)));
+    } catch {
+      return calendarMonth;
+    }
+  }, [calendarMonth]);
+
+  const shiftCalendarMonth = useCallback((deltaMonths: number) => {
+    setCalendarMonth((prev) => {
+      const m = prev.match(/^(\d{4})-(\d{2})$/);
+      if (!m) return prev;
+      const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1 + deltaMonths, 1));
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    });
+  }, []);
 
   // Filter records in real time (case-insensitive, incl. evidence sources)
   const filteredRecords = records.filter(r => {
@@ -765,49 +852,172 @@ export default function AttendanceMonitor() {
               role="button"
               tabIndex={0}
               title="Open calendar"
-              onClick={() => {
-                try { dateInputRef.current?.showPicker?.(); } catch { /* noop */ }
-                dateInputRef.current?.focus();
-              }}
+              onClick={openCalendar}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  try { dateInputRef.current?.showPicker?.(); } catch { /* noop */ }
+                  openCalendar();
                 }
               }}
               className={cn("text-xs font-black uppercase tracking-widest whitespace-nowrap cursor-pointer select-none", theme.subtitleText)}
             >
               Query date
             </span>
-            <input
-              ref={dateInputRef}
-              type="date"
-              data-testid="attendance-monitor-date"
-              aria-label="Attendance query date"
-              value={activeQueryDate}
-              onClick={(e) => {
-                // Open the native calendar picker on ANY click inside the
-                // field (Electron/Chromium WebView often ignores clicks on
-                // the native indicator alone). showPicker() throws if the
-                // picker is already open or unsupported — swallow silently.
-                try { e.currentTarget.showPicker?.(); } catch { /* noop */ }
-              }}
-              onChange={(e) => {
-                const next = normalizeDateKey(e.target.value);
-                if (next) setQueryDate(next);
-              }}
-              className={cn(
-                "rounded-xl px-3 py-2 text-sm font-bold border cursor-pointer focus-visible:outline-none focus-visible:ring-2",
-                // Theme-aware color-scheme so the native calendar indicator
-                // renders crisp/visible in every theme (dark icon on light
-                // theme, light icon on dark themes).
-                monitorTheme === 'light'
-                  ? "bg-white border-slate-200 text-slate-900 [color-scheme:light]"
-                  : monitorTheme === 'emerald'
-                  ? "bg-emerald-950/40 border-emerald-500/30 text-emerald-50 [color-scheme:dark]"
-                  : "bg-slate-800/80 border-slate-700 text-slate-100 [color-scheme:dark]"
+
+            {/* Instant React calendar: button trigger + in-DOM popover.
+                No native showPicker() — the OS popup is slow/blank in the
+                preview WebView, this renders immediately. */}
+            <div ref={calendarWrapRef} className="relative shrink-0">
+              <button
+                type="button"
+                data-testid="attendance-monitor-date"
+                aria-label="Attendance query date"
+                aria-haspopup="dialog"
+                aria-expanded={calendarOpen}
+                onClick={() => (calendarOpen ? setCalendarOpen(false) : openCalendar())}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-bold font-mono border cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2",
+                  monitorTheme === 'light'
+                    ? "bg-white border-slate-200 text-slate-900 hover:bg-slate-50"
+                    : monitorTheme === 'emerald'
+                    ? "bg-emerald-950/40 border-emerald-500/30 text-emerald-50 hover:bg-emerald-900/40"
+                    : "bg-slate-800/80 border-slate-700 text-slate-100 hover:bg-slate-700/80"
+                )}
+              >
+                {activeQueryDate}
+                <CalendarDays size={16} className="pointer-events-none shrink-0 opacity-80" />
+              </button>
+
+              {calendarOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Choose attendance query date"
+                  data-testid="attendance-monitor-calendar"
+                  className={cn(
+                    "absolute top-full left-0 mt-2 z-50 w-72 rounded-xl border shadow-2xl p-3",
+                    monitorTheme === 'light'
+                      ? "bg-white border-slate-200 text-slate-900"
+                      : monitorTheme === 'emerald'
+                      ? "bg-emerald-950 border-emerald-500/40 text-emerald-50"
+                      : "bg-slate-900 border-slate-700 text-slate-100"
+                  )}
+                >
+                  {/* Month / year navigation + Today shortcut */}
+                  <div className="flex items-center justify-between gap-1 mb-2">
+                    <button
+                      type="button"
+                      aria-label="Previous month"
+                      data-testid="attendance-monitor-calendar-prev"
+                      onClick={() => shiftCalendarMonth(-1)}
+                      className={cn(
+                        "p-1.5 rounded-lg cursor-pointer transition-colors",
+                        monitorTheme === 'light'
+                          ? "hover:bg-slate-100 text-slate-700"
+                          : monitorTheme === 'emerald'
+                          ? "hover:bg-emerald-900/50 text-emerald-200"
+                          : "hover:bg-slate-800 text-slate-300"
+                      )}
+                    >
+                      <ChevronLeft size={18} className="pointer-events-none" />
+                    </button>
+                    <span className="text-sm font-black tracking-wide">{calendarMonthLabel}</span>
+                    <button
+                      type="button"
+                      aria-label="Next month"
+                      data-testid="attendance-monitor-calendar-next"
+                      onClick={() => shiftCalendarMonth(1)}
+                      className={cn(
+                        "p-1.5 rounded-lg cursor-pointer transition-colors",
+                        monitorTheme === 'light'
+                          ? "hover:bg-slate-100 text-slate-700"
+                          : monitorTheme === 'emerald'
+                          ? "hover:bg-emerald-900/50 text-emerald-200"
+                          : "hover:bg-slate-800 text-slate-300"
+                      )}
+                    >
+                      <ChevronRight size={18} className="pointer-events-none" />
+                    </button>
+                  </div>
+
+                  {/* Weekday header Sun–Sat */}
+                  <div className="grid grid-cols-7 text-center text-[10px] font-black uppercase tracking-wider mb-1">
+                    {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
+                      <span key={d} className={cn("py-1", theme.subtitleText)}>{d}</span>
+                    ))}
+                  </div>
+
+                  {/* Day grid — clicking a day selects it instantly */}
+                  <div className="grid grid-cols-7 gap-0.5">
+                    {calendarCells.map(({ key, inMonth }) => {
+                      const isSelected = key === activeQueryDate;
+                      const isToday = key === eatTodayKey();
+                      const hasRecords = recordDateSet.has(key);
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          data-testid={`attendance-monitor-calendar-day-${key}`}
+                          aria-label={formatDisplayDate(key)}
+                          aria-pressed={isSelected}
+                          onClick={() => selectCalendarDate(key)}
+                          className={cn(
+                            "relative flex flex-col items-center justify-center rounded-lg py-1.5 text-xs font-bold cursor-pointer transition-colors",
+                            isSelected
+                              ? monitorTheme === 'light'
+                                ? "bg-slate-900 text-white"
+                                : monitorTheme === 'emerald'
+                                ? "bg-emerald-500 text-white shadow-[0_0_12px_rgba(16,185,129,0.5)]"
+                                : "bg-indigo-600 text-white shadow-lg shadow-indigo-500/30"
+                              : monitorTheme === 'light'
+                              ? "hover:bg-slate-100 text-slate-800"
+                              : monitorTheme === 'emerald'
+                              ? "hover:bg-emerald-900/40 text-emerald-100"
+                              : "hover:bg-slate-800 text-slate-200",
+                            !inMonth && !isSelected && "opacity-35",
+                            isToday && !isSelected && (monitorTheme === 'light' ? "ring-1 ring-slate-400" : "ring-1 ring-slate-500")
+                          )}
+                        >
+                          {Number(key.slice(8, 10))}
+                          {hasRecords && (
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                "mt-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500",
+                                isSelected && "bg-white"
+                              )}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Today shortcut + record legend */}
+                  <div className="flex items-center justify-between mt-3 pt-2 border-t border-current/10">
+                    <button
+                      type="button"
+                      data-testid="attendance-monitor-calendar-today"
+                      onClick={() => selectCalendarDate(eatTodayKey())}
+                      className={cn(
+                        "px-3 py-1.5 rounded-lg text-xs font-black cursor-pointer transition-colors",
+                        monitorTheme === 'light'
+                          ? "bg-slate-900 text-white hover:bg-slate-700"
+                          : monitorTheme === 'emerald'
+                          ? "bg-emerald-500 text-white hover:bg-emerald-400"
+                          : "bg-indigo-600 text-white hover:bg-indigo-500"
+                      )}
+                    >
+                      Today
+                    </button>
+                    <span className={cn("inline-flex items-center gap-1.5 text-[10px] font-semibold", theme.subtitleText)}>
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                      Has records
+                    </span>
+                  </div>
+                </div>
               )}
-            />
+            </div>
+
             <span className={cn("text-xs font-semibold whitespace-nowrap", theme.subtitleText)}>
               {formatDisplayDate(activeQueryDate)}
             </span>
