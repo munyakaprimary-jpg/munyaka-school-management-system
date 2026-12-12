@@ -31,12 +31,8 @@ import {
   EyeOff,
   Clock,
   LogIn,
-  LogOut,
-  Activity,
-  ClipboardList,
-  ArrowUpRight
+  LogOut
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
 
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -771,11 +767,7 @@ export default function SecurityAuthTab() {
       </div>
 
       {/* 2b. Staff Arrival, Departure & Early Departure Rules */}
-      <div
-        id="attendance-rules"
-        data-testid="settings-attendance-rules"
-        className="bg-white rounded-[2.5rem] p-6 sm:p-8 shadow-sm border border-slate-100 space-y-6 scroll-mt-24"
-      >
+      <div className="bg-white rounded-[2.5rem] p-6 sm:p-8 shadow-sm border border-slate-100 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-100 pb-5">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 flex-shrink-0">
@@ -867,26 +859,6 @@ export default function SecurityAuthTab() {
           <p className="text-indigo-700">
             Saved under <span className="font-mono font-bold">settings.attendanceRules</span> in the single settings document — use “Lock &amp; Save Settings” above to persist.
           </p>
-          <p className="text-indigo-700">
-            Standalone <strong>Early Departure</strong> submissions (with reason) from the staff check-in card are
-            classified by these rules and appear live in both admin views:
-          </p>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Link
-              to="/staff/attendance-monitor"
-              data-testid="settings-rules-monitor-link"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wide bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors"
-            >
-              <Activity size={13} /> Attendance Monitor <ArrowUpRight size={12} />
-            </Link>
-            <Link
-              to="/staff/attendance?status=early-departure"
-              data-testid="settings-rules-register-link"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wide bg-amber-500 text-white hover:bg-amber-600 transition-colors"
-            >
-              <ClipboardList size={13} /> Staff Register — Early Departures <ArrowUpRight size={12} />
-            </Link>
-          </div>
         </div>
       </div>
 

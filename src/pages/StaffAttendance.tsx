@@ -3,8 +3,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { UserCheck, Clock, AlertTriangle, UserX, MapPin, Search, Download, Loader2, CalendarDays, RefreshCw, ChevronLeft, ChevronRight, Check, X, Activity, Settings2, ArrowUpRight } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { UserCheck, Clock, AlertTriangle, UserX, MapPin, Search, Download, Loader2, CalendarDays, RefreshCw, ChevronLeft, ChevronRight, Check, X } from 'lucide-react';
 import { useGeolocation } from '@/hooks/useGeolocation';
 import BackButton from '@/components/ui/BackButton';
 import { cn } from "@/lib/utils";
@@ -70,22 +69,8 @@ const StaffAttendancePage = () => {
   const attendanceExport = useFileDownload();
 
   const [searchTerm, setSearchTerm] = useState("");
-  // Deep-link params from the Attendance Monitor quick links:
-  //   ?status=early-departure  → open filtered to early departures
-  //   ?date=YYYY-MM-DD         → open on that register bucket
-  const [searchParams] = useSearchParams();
-  const initialStatusFilter = (() => {
-    const s = (searchParams.get('status') || '').trim().toLowerCase();
-    return s === 'early-departure' || s === 'early_departure' || s === 'early departure'
-      ? 'Early Departure'
-      : 'All';
-  })();
-  const [statusFilter, setStatusFilter] = useState<string>(initialStatusFilter);
   // Canonical EAT date key; defaults to today in Africa/Nairobi.
-  const [queryDate, setQueryDate] = useState<string>(() => {
-    const paramDate = searchParams.get('date');
-    return (paramDate && normalizeDateKey(paramDate)) || eatTodayKey();
-  });
+  const [queryDate, setQueryDate] = useState<string>(() => eatTodayKey());
   const queryDateRef = useRef(queryDate);
   queryDateRef.current = queryDate;
 
@@ -327,19 +312,14 @@ const StaffAttendancePage = () => {
 
   const filteredRows = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    return rows.filter((r) => {
-      // Status filter (deep-linked ?status=early-departure from the
-      // Attendance Monitor, or the status chips below).
-      if (statusFilter !== 'All' && r.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
+    if (!q) return rows;
+    return rows.filter(
+      (r) =>
         r.teacherName.toLowerCase().includes(q) ||
         r.department.toLowerCase().includes(q) ||
-        r.status.toLowerCase().includes(q) ||
-        (r.earlyDepartureReason || '').toLowerCase().includes(q)
-      );
-    });
-  }, [rows, searchTerm, statusFilter]);
+        r.status.toLowerCase().includes(q),
+    );
+  }, [rows, searchTerm]);
 
   // ====== UNIFIED DOWNLOAD HANDLER: CSV export (selected date) ======
   const handleExport = async () => {
@@ -625,22 +605,6 @@ const StaffAttendancePage = () => {
               <span className="opacity-70"> (early if out &gt;{snapshot.attendanceRules.earlyDepartureThresholdMinutes} min before)</span>
             </span>
           )}
-          <span className="inline-flex flex-wrap items-center gap-2">
-            <Link
-              to={`/staff/attendance-monitor?date=${activeQueryDate}`}
-              data-testid="staff-register-monitor-link"
-              className="inline-flex items-center gap-1 font-black uppercase tracking-wide text-[10px] text-indigo-600 hover:text-indigo-700 underline underline-offset-2"
-            >
-              <Activity size={12} /> View in Attendance Monitor
-            </Link>
-            <Link
-              to="/settings?tab=security#attendance-rules"
-              data-testid="staff-register-rules-link"
-              className="inline-flex items-center gap-1 font-black uppercase tracking-wide text-[10px] text-slate-500 hover:text-slate-700 underline underline-offset-2"
-            >
-              <Settings2 size={12} /> Shift &amp; Attendance Rules
-            </Link>
-          </span>
         </div>
 
         {syncNote && (
@@ -704,64 +668,12 @@ const StaffAttendancePage = () => {
           <div className="md:col-span-3 relative">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
             <Input
-              placeholder="Search staff by name, role, or early departure reason..."
+              placeholder="Search staff by name or role..."
               className="pl-11 h-12 rounded-2xl border-none bg-slate-50 font-medium"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
           </div>
-        </div>
-
-        {/* Status filter chips — the Early Departure chip is the landing
-            state for the Attendance Monitor's "View in Staff Register"
-            quick link (?status=early-departure). */}
-        <div className="flex flex-wrap items-center gap-2 mt-4" role="group" aria-label="Filter register by status">
-          {(['All', 'Present', 'Departed', 'Early Departure', 'Absent', 'Not Marked'] as const).map((s) => {
-            const count =
-              s === 'All'
-                ? rows.length
-                : s === 'Present'
-                ? presentCount
-                : s === 'Departed'
-                ? departedCount
-                : s === 'Early Departure'
-                ? earlyDepartureCount
-                : s === 'Absent'
-                ? snapshot.absentCount
-                : snapshot.notMarkedCount;
-            const isActive = statusFilter === s;
-            return (
-              <button
-                key={s}
-                type="button"
-                data-testid={`staff-register-filter-${s.toLowerCase().replace(/\s+/g, '-')}`}
-                aria-pressed={isActive}
-                onClick={() => setStatusFilter(s)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-black uppercase tracking-wide transition-colors cursor-pointer",
-                  isActive
-                    ? s === 'Early Departure'
-                      ? "bg-amber-500 text-white shadow-md"
-                      : "bg-indigo-600 text-white shadow-md"
-                    : s === 'Early Departure'
-                    ? "bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200",
-                )}
-              >
-                {s === 'Early Departure' && <AlertTriangle size={12} />}
-                {s}
-                <span className={cn("px-1.5 py-0.5 rounded-full text-[10px] font-black", isActive ? "bg-white/25 text-white" : "bg-white text-slate-500 border border-slate-200")}>
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-          {statusFilter === 'Early Departure' && (
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-700">
-              <AlertTriangle size={13} />
-              Showing early departures for {activeQueryDate} — reasons from the standalone Early Departure card appear on each row and in Export CSV.
-            </span>
-          )}
         </div>
       </Card>
 
@@ -825,14 +737,7 @@ const StaffAttendancePage = () => {
                       <td className="px-2.5 py-1.5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
                         <span className="text-xs font-mono text-slate-700 dark:text-slate-300">{row.departure}</span>
                         {row.earlyDepartureReason && (
-                          <span
-                            data-testid={`staff-register-early-reason-${row.id}`}
-                            title={`Early departure reason: ${row.earlyDepartureReason}`}
-                            className="mt-1 inline-flex items-center gap-1 max-w-[180px] px-2 py-0.5 rounded-full text-[10px] leading-tight font-bold bg-amber-50 text-amber-700 border border-amber-200 truncate"
-                          >
-                            <AlertTriangle size={10} className="shrink-0" />
-                            <span className="truncate">{row.earlyDepartureReason}</span>
-                          </span>
+                          <span className="block text-[10px] leading-tight italic text-slate-400 truncate max-w-[180px] mx-auto">{row.earlyDepartureReason}</span>
                         )}
                       </td>
 
@@ -840,16 +745,6 @@ const StaffAttendancePage = () => {
                         <Badge className={cn("rounded-md border-none font-semibold text-[11px] uppercase px-2 py-0.5", statusBadgeClass(row.status))}>
                           {row.status}
                         </Badge>
-                        {row.status === 'Early Departure' && (
-                          <Link
-                            to={`/staff/attendance-monitor?date=${activeQueryDate}`}
-                            data-testid={`staff-register-early-monitor-link-${row.id}`}
-                            title="Open this date in the Attendance Monitor"
-                            className="mt-1 inline-flex items-center gap-0.5 text-[10px] font-black uppercase tracking-wide text-amber-700 hover:text-amber-800 underline underline-offset-2"
-                          >
-                            Monitor <ArrowUpRight size={10} />
-                          </Link>
-                        )}
                       </td>
 
                       <td className="px-2.5 py-1.5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">

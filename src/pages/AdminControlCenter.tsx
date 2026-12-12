@@ -27,12 +27,7 @@ import {
   UserX,
   Eye,
   EyeOff,
-  Copy,
-  Clock,
-  AlertTriangle,
-  Activity,
-  ClipboardList,
-  Settings2
+  Copy
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { showSuccess, showError } from '@/utils/toast';
@@ -40,8 +35,6 @@ import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { getStaffMaster } from '@/services/staffMasterService';
 import { purgeStaffMember } from '@/services/staffPurgeService';
 import { filterDeletedStaff } from '@/utils/staffTombstones';
-import { readAttendanceRules } from '@/utils/schoolSettings';
-import { eatTodayKey } from '@/utils/dateKeys';
 
 export const AdminControlCenter: React.FC = () => {
   const [staff, setStaff] = useState<any[]>([]);
@@ -51,10 +44,6 @@ export const AdminControlCenter: React.FC = () => {
   const [isAdminPasswordModalOpen, setIsAdminPasswordModalOpen] = useState(false);
   const [adminPasswordInput, setAdminPasswordInput] = useState('');
   const [adminPasswordError, setAdminPasswordError] = useState('');
-  // Live Shift & Attendance Rules (settings.attendanceRules) — read fresh
-  // on mount and whenever settings change elsewhere, so this card always
-  // reflects the determinants the Monitor/Register classify with.
-  const [attendanceRules, setAttendanceRules] = useState(() => readAttendanceRules());
 
   useEffect(() => {
     loadStaff();
@@ -78,23 +67,6 @@ export const AdminControlCenter: React.FC = () => {
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('munyaka_staff_updated', handleCustomStaffSync);
       window.removeEventListener('focus', handleCustomStaffSync);
-    };
-  }, []);
-
-  // Keep the attendance-rules summary live: re-read the canonical
-  // settings.attendanceRules whenever settings are saved elsewhere
-  // (Settings → Security & Auth) or another tab writes.
-  useEffect(() => {
-    const refreshRules = () => setAttendanceRules(readAttendanceRules());
-    window.addEventListener('munyaka:school-settings-updated', refreshRules);
-    window.addEventListener('munyaka:data-changed', refreshRules);
-    window.addEventListener('storage', refreshRules);
-    window.addEventListener('focus', refreshRules);
-    return () => {
-      window.removeEventListener('munyaka:school-settings-updated', refreshRules);
-      window.removeEventListener('munyaka:data-changed', refreshRules);
-      window.removeEventListener('storage', refreshRules);
-      window.removeEventListener('focus', refreshRules);
     };
   }, []);
 
@@ -236,94 +208,6 @@ export const AdminControlCenter: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 gap-6">
-        {/* Staff Arrival, Departure & Early Departure Rules — live summary
-            linked to the Attendance Monitor, the Staff Attendance Register
-            (early-departure audit view), and the canonical rules editor in
-            Settings → Security & Auth. */}
-        <Card data-testid="admin-control-attendance-rules">
-          <CardHeader>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Clock className="w-5 h-5 text-indigo-600" />
-                <CardTitle className="text-lg">Staff Arrival, Departure &amp; Early Departure Rules</CardTitle>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  asChild
-                  className="rounded-xl text-xs gap-1 text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 border-indigo-200 cursor-pointer"
-                >
-                  <Link to="/staff/attendance-monitor">
-                    <Activity size={12} /> Attendance Monitor <ExternalLink size={12} />
-                  </Link>
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  asChild
-                  className="rounded-xl text-xs gap-1 text-amber-700 hover:text-amber-800 hover:bg-amber-50 border-amber-200 cursor-pointer"
-                >
-                  <Link to={`/staff/attendance?status=early-departure&date=${eatTodayKey()}`}>
-                    <ClipboardList size={12} /> Register — Early Departures <ExternalLink size={12} />
-                  </Link>
-                </Button>
-                <Button
-                  size="sm"
-                  asChild
-                  className="rounded-xl text-xs gap-1 bg-indigo-600 hover:bg-indigo-700 cursor-pointer"
-                >
-                  <Link to="/settings?tab=security#attendance-rules">
-                    <Settings2 size={12} /> Configure Rules <ExternalLink size={12} />
-                  </Link>
-                </Button>
-              </div>
-            </div>
-            <CardDescription>
-              Time determinants the Attendance Monitor and Staff Attendance Register use to classify PRESENT,
-              DEPARTED and EARLY DEPARTURE — including standalone Early Departure card submissions with reasons.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="p-4 bg-emerald-50 dark:bg-emerald-900/20 rounded-2xl border border-emerald-100 dark:border-emerald-800/40 min-w-0">
-                <p className="text-[10px] font-black uppercase tracking-widest text-emerald-600">Expected Arrival</p>
-                <p className="text-xl font-black text-slate-900 dark:text-white mt-1 font-mono">{attendanceRules.expectedArrivalTime}</p>
-                <p className="text-[11px] text-slate-500 mt-0.5">+{attendanceRules.lateThresholdMinutes} min late threshold</p>
-              </div>
-              <div className="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-2xl border border-blue-100 dark:border-blue-800/40 min-w-0">
-                <p className="text-[10px] font-black uppercase tracking-widest text-blue-600">Shift End / Departure</p>
-                <p className="text-xl font-black text-slate-900 dark:text-white mt-1 font-mono">{attendanceRules.shiftEndTime}</p>
-                <p className="text-[11px] text-slate-500 mt-0.5">Checkout at/after this = Departed</p>
-              </div>
-              <div className="p-4 bg-amber-50 dark:bg-amber-900/20 rounded-2xl border border-amber-100 dark:border-amber-800/40 min-w-0">
-                <p className="text-[10px] font-black uppercase tracking-widest text-amber-600 inline-flex items-center gap-1">
-                  <AlertTriangle size={11} /> Early Departure Threshold
-                </p>
-                <p className="text-xl font-black text-slate-900 dark:text-white mt-1 font-mono">{attendanceRules.earlyDepartureThresholdMinutes} min</p>
-                <p className="text-[11px] text-slate-500 mt-0.5">Out earlier than shift end − threshold = Early Departure</p>
-              </div>
-              <div className="p-4 bg-indigo-50 dark:bg-indigo-900/20 rounded-2xl border border-indigo-100 dark:border-indigo-800/40 min-w-0">
-                <p className="text-[10px] font-black uppercase tracking-widest text-indigo-600">Canonical Store</p>
-                <p className="text-sm font-black text-slate-900 dark:text-white mt-1 font-mono truncate">settings.attendanceRules</p>
-                <p className="text-[11px] text-slate-500 mt-0.5">Single settings document — edit in Settings → Security &amp; Auth</p>
-              </div>
-            </div>
-            <p className="text-xs text-slate-500">
-              Standalone <strong className="text-slate-700 dark:text-slate-300">Early Departure</strong> submissions from the staff
-              check-in card (timestamp + reason) flow into the unified live store and are audited in the{' '}
-              <Link to={`/staff/attendance?status=early-departure&date=${eatTodayKey()}`} className="font-bold text-amber-700 hover:text-amber-800 underline underline-offset-2">
-                Staff Attendance Register
-              </Link>{' '}
-              and counted on the{' '}
-              <Link to="/staff/attendance-monitor" className="font-bold text-indigo-600 hover:text-indigo-700 underline underline-offset-2">
-                Attendance Monitor
-              </Link>
-              .
-            </p>
-          </CardContent>
-        </Card>
-
         {/* Backup & Restore Card */}
         <Card>
           <CardHeader>
