@@ -2,6 +2,10 @@ import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { showSuccess, showError } from '@/utils/toast';
+import { collectBackupData, buildBackupManifest } from '@/utils/storage';
+
+/** Schema version stamped on every master sync package. */
+export const MASTER_SYNC_SCHEMA_VERSION = '2.0.0';
 
 export interface MasterExportResult {
   success: boolean;
@@ -14,14 +18,24 @@ export interface MasterExportResult {
 export interface MasterSyncPackage {
   packageVersion: string;
   packageType: string;
+  /** ISO timestamp the package was generated. */
+  exportedAt: string;
+  /** Package schema version (see MASTER_SYNC_SCHEMA_VERSION). */
+  schemaVersion: string;
   generatedAt: string;
   generatedBy: {
     senderName: string;
     staffId: string;
     departmentOrStream: string;
     role: string;
+    /** Stable per-device identifier (persisted on first use). */
+    deviceId: string;
   };
   appVersion: string;
+  /** Canonical deleted-record registry — always present, never omitted. */
+  deletedTombstones: Record<string, Record<string, string>>;
+  /** Canonical per-collection counts (deduplicated, tombstone-filtered). */
+  manifest?: ReturnType<typeof buildBackupManifest>;
   data: {
     learners: any[];
     staff: any[];
@@ -137,17 +151,32 @@ export function generateMasterSyncPackage(senderInfo?: {
     return null;
   })();
 
+  const exportedAt = new Date().toISOString();
+  // Canonical backup payload (every active store incl. deletedTombstones
+  // + sync metadata, session keys excluded) — the single source of truth
+  // shared with Database & Backups, so counts can never drift.
+  const backupData = collectBackupData();
+  const deletedTombstones =
+    (backupData['munyaka_deleted_tombstones_v1'] as Record<string, Record<string, string>>) ||
+    (backupData['deletedTombstones'] as Record<string, Record<string, string>>) ||
+    {};
+
   return {
     packageVersion: '1.0',
     packageType: 'munyaka_master_sync',
-    generatedAt: new Date().toISOString(),
+    exportedAt,
+    schemaVersion: MASTER_SYNC_SCHEMA_VERSION,
+    generatedAt: exportedAt,
     generatedBy: {
       senderName: senderInfo?.senderName || currentUser?.name || 'Administrator',
       staffId: senderInfo?.staffId || currentUser?.staffId || currentUser?.id || 'ADMIN-001',
       departmentOrStream: senderInfo?.departmentOrStream || currentUser?.department || currentUser?.stream || 'Administration',
       role: senderInfo?.role || currentUser?.role || 'admin',
+      deviceId: getStableDeviceId(),
     },
     appVersion: '2.0.0',
+    deletedTombstones,
+    manifest: buildBackupManifest(backupData),
     data: {
       learners: Array.isArray(learners) ? learners : [],
       staff: Array.isArray(staff) ? staff : [],
@@ -172,52 +201,118 @@ export function generateMasterSyncPackage(senderInfo?: {
   };
 }
 
-export const exportMasterSyncPackage = () => {
+/** Stable per-device identifier (persisted on first use). */
+function getStableDeviceId(): string {
   try {
-    const allData: Record<string, any> = {};
-    
-    // Loop through all keys present in browser/device storage
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key) {
-        const rawValue = localStorage.getItem(key);
-        try {
-          // Parse JSON if valid, otherwise store as raw string
-          allData[key] = rawValue ? JSON.parse(rawValue) : null;
-        } catch {
-          allData[key] = rawValue;
-        }
-      }
+    let deviceId = localStorage.getItem('munyaka_device_id');
+    if (!deviceId) {
+      deviceId = 'DEV-' + Math.random().toString(36).substring(2, 10).toUpperCase();
+      localStorage.setItem('munyaka_device_id', deviceId);
     }
+    return deviceId;
+  } catch {
+    return 'DEV-UNKNOWN';
+  }
+}
 
-    const masterPayload = {
-      version: "3.0",
-      timestamp: new Date().toISOString(),
-      school: "Munyaka Primary and Junior School",
-      institution: "Munyaka Primary and Junior School",
-      totalKeysCaptured: Object.keys(allData).length,
-      data: allData
+/**
+ * Generate, download, and confirm a Master Sync Package.
+ *
+ * The package is built from the canonical backup payload
+ * (`collectBackupData()`): every active store — learners (incl. the
+ * standalone master collection), staff, staff check-ins, attendance,
+ * fees, marks, settings, `munyaka_central_db` — plus the
+ * `deletedTombstones` registry and sync metadata, with session keys
+ * excluded. Metadata (`exportedAt`, `schemaVersion`, source
+ * device/admin info) and a canonical manifest are stamped on top so
+ * the receiving device can validate the package and show accurate
+ * counts. On native devices the file is saved to Documents and the
+ * share sheet is opened; on web it downloads directly.
+ */
+export const exportMasterSyncPackage = (senderInfo?: {
+  senderName?: string;
+  staffId?: string;
+  departmentOrStream?: string;
+  role?: string;
+}): MasterExportResult => {
+  const fileName = `Munyaka_Master_Sync_Package_${new Date().toISOString().split('T')[0]}.json`;
+  try {
+    const pkg = generateMasterSyncPackage(senderInfo);
+    const jsonString = JSON.stringify(pkg, null, 2);
+    const size = jsonString.length;
+    const manifest = pkg.manifest;
+
+    const confirmExport = () => {
+      showSuccess(
+        `Master Sync Package exported — ${fileName} (${Math.round(size / 1024)} KB). ` +
+          `${manifest?.totalKeys ?? 0} collections · ${(manifest?.totalRecords ?? 0).toLocaleString()} records. ` +
+          'Beam this file to the Admin Harmonization Hub or WhatsApp.',
+      );
     };
 
-    console.log("Master Sync Bundled Records:", Object.keys(masterPayload.data).reduce((acc, key) => {
-      const val = masterPayload.data[key];
-      acc[key] = Array.isArray(val) ? val.length : (val && typeof val === 'object' ? Object.keys(val).length : 1);
-      return acc;
-    }, {} as Record<string, number>));
+    if (Capacitor.isNativePlatform()) {
+      void (async () => {
+        try {
+          try {
+            await Filesystem.requestPermissions();
+          } catch {
+            /* permission prompt is best-effort */
+          }
+          const written = await Filesystem.writeFile({
+            path: fileName,
+            data: jsonString,
+            directory: Directory.Documents,
+            encoding: Encoding.UTF8,
+          });
+          if (written?.uri) {
+            try {
+              await Share.share({
+                title: 'Munyaka Master Sync Package',
+                text: `Munyaka Master Sync Package (${manifest?.totalRecords ?? 0} records) — import via Admin Harmonization Hub.`,
+                files: [written.uri],
+                url: written.uri,
+                dialogTitle: 'Share Master Sync Package',
+              });
+            } catch {
+              /* share sheet dismissed — file is still saved */
+            }
+          }
+          confirmExport();
+        } catch (nativeErr) {
+          console.warn('Native master export failed, falling back to browser download:', nativeErr);
+          triggerMasterDownload(jsonString, fileName);
+          confirmExport();
+        }
+      })();
+    } else {
+      triggerMasterDownload(jsonString, fileName);
+      confirmExport();
+    }
 
-    const blob = new Blob([JSON.stringify(masterPayload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Munyaka_Master_Full_Backup_${new Date().toISOString().split('T')[0]}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    return {
+      success: true,
+      fileName,
+      size,
+      message: `Master Sync Package generated (${fileName}).`,
+    };
   } catch (error) {
-    console.error("Full export failed:", error);
-    alert("Failed to export complete database.");
+    console.error('Master Sync Package export failed:', error);
+    showError('Failed to generate Master Sync Package. Please try again.');
+    return { success: false, fileName, size: 0, message: 'Failed to generate Master Sync Package.' };
   }
 };
+
+/** Browser download fallback for the master sync package. */
+function triggerMasterDownload(jsonString: string, fileName: string): void {
+  const blob = new Blob([jsonString], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export const exportMasterDatabase = exportMasterSyncPackage;

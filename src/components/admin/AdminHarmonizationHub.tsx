@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Upload, FileText, CheckCircle2, AlertCircle, ShieldCheck, Database, RefreshCw, Trash2, ArrowRight, PackageOpen, Download } from 'lucide-react';
 import { harmonizationService, HarmonizationAuditItem } from '@/services/harmonizationService';
-import { exportMasterDatabase, exportMasterSyncPackage } from '@/utils/exportMasterDatabase';
+import { exportMasterSyncPackage } from '@/utils/exportMasterDatabase';
 import { importMasterSyncPackage } from '@/utils/importMasterSyncPackage';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/components/ui/use-toast';
@@ -17,7 +17,7 @@ export const AdminHarmonizationHub: React.FC = () => {
   const [isUploading, setIsUploading] = useState(false);
   const [isHarmonizing, setIsHarmonizing] = useState(false);
   const [isImportingMaster, setIsImportingMaster] = useState(false);
-  const [harmonizationResult, setHarmonizationResult] = useState<{ successCount: number; errors: string[] } | null>(null);
+  const [harmonizationResult, setHarmonizationResult] = useState<ReturnType<typeof harmonizationService.harmonizeAndMerge> | null>(null);
   const [recentActivities, setRecentActivities] = useState<any[]>(() => {
     try {
       const explicitActivities = JSON.parse(localStorage.getItem('munyaka_admin_activities') || '[]');
@@ -50,15 +50,35 @@ export const AdminHarmonizationHub: React.FC = () => {
     setIsUploading(true);
     const newItems: HarmonizationAuditItem[] = [];
     const errors: string[] = [];
+    let duplicateCount = 0;
+
+    // Deduplicate against BOTH the already-queued packages and the files
+    // in this batch (by file name + sender + export timestamp), so the
+    // same package can never be queued twice.
+    const seenKeys = new Set(
+      auditItems.map((existing) =>
+        [
+          existing.fileName.toLowerCase(),
+          (existing.metadata.staffId || '').toLowerCase(),
+          existing.metadata.exportedAt || existing.metadata.timestamp || existing.header?.timestamp || '',
+        ].join('|'),
+      ),
+    );
 
     for (let i = 0; i < files.length; i++) {
       try {
         const item = await harmonizationService.parseExportFile(files[i]);
-        // Avoid duplicates by file name or teacher ID
-        const exists = auditItems.some(existing => existing.fileName === item.fileName);
-        if (!exists) {
-          newItems.push(item);
+        const dedupeKey = [
+          item.fileName.toLowerCase(),
+          (item.metadata.staffId || '').toLowerCase(),
+          item.metadata.exportedAt || item.metadata.timestamp || item.header?.timestamp || '',
+        ].join('|');
+        if (seenKeys.has(dedupeKey)) {
+          duplicateCount++;
+          continue;
         }
+        seenKeys.add(dedupeKey);
+        newItems.push(item);
       } catch (err: any) {
         errors.push(err.message);
       }
@@ -72,10 +92,17 @@ export const AdminHarmonizationHub: React.FC = () => {
       });
     }
 
+    if (duplicateCount > 0) {
+      toast({
+        title: `${duplicateCount} duplicate package(s) skipped`,
+        description: "These files are already queued for audit review.",
+      });
+    }
+
     if (errors.length > 0) {
       toast({
         title: "Some files failed to parse",
-        description: errors[0],
+        description: errors.length === 1 ? errors[0] : `${errors[0]} (+${errors.length - 1} more)`,
         variant: "destructive"
       });
     }
@@ -115,9 +142,16 @@ export const AdminHarmonizationHub: React.FC = () => {
       // Mark items as harmonized
       setAuditItems(prev => prev.map(item => ({ ...item, status: 'harmonized' })));
 
+      const { learners, attendance, checkIns, marks } = result.mergedCounts;
       toast({
         title: "Harmonization Complete!",
-        description: `Successfully merged ${result.successCount} teacher package(s) into master database without stream mix-ups.`,
+        description:
+          `Merged ${result.successCount} package(s): ${learners} learners, ${attendance} attendance, ` +
+          `${checkIns} check-ins, ${marks} marks` +
+          (result.duplicatesMerged > 0 ? ` · ${result.duplicatesMerged} duplicates merged` : '') +
+          (result.tombstonedSkipped > 0 ? ` · ${result.tombstonedSkipped} tombstoned skipped` : '') +
+          (result.errors.length > 0 ? ` · ${result.errors.length} error(s)` : '') +
+          '.',
       });
     } catch (err: any) {
       toast({
@@ -151,7 +185,20 @@ export const AdminHarmonizationHub: React.FC = () => {
           <div className="flex items-center gap-3 flex-wrap">
             {isAdmin && (
               <Button
-                onClick={() => exportMasterSyncPackage()}
+                onClick={() => {
+                  const result = exportMasterSyncPackage({
+                    senderName: user?.name,
+                    staffId: (user as any)?.staffId || user?.id,
+                    role: user?.role,
+                  });
+                  if (!result.success) {
+                    toast({
+                      title: 'Export Failed',
+                      description: result.message,
+                      variant: 'destructive',
+                    });
+                  }
+                }}
                 className="bg-white text-emerald-950 hover:bg-emerald-50 font-bold px-5 py-3.5 rounded-2xl shadow-lg transition-transform active:scale-95 flex items-center gap-2.5 border border-white/30"
               >
                 <PackageOpen size={18} className="text-emerald-600" />
@@ -185,10 +232,11 @@ export const AdminHarmonizationHub: React.FC = () => {
                     const result = await importMasterSyncPackage(file);
                     if (result.success) {
                       toast({
-                        title: "Success",
+                        title: "Master Import Complete",
                         description: result.message || 'Master sync package imported successfully!',
                       });
-                      setTimeout(() => window.location.reload(), 1200);
+                      // importMasterSyncPackage reloads the page itself
+                      // after hydration + hash stamping.
                     } else {
                       toast({
                         title: "Error",
