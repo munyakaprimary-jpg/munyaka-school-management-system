@@ -145,6 +145,94 @@ const FLUSH_BATCH_SIZE = 250;
 const FLUSH_CONCURRENCY = 4;
 
 /**
+ * Settings sync as ONE document. The `settings` module previously diffed
+ * every top-level key of the settings blob into its own queued mutation
+ * (`settings/updated_at`, `settings/logoUrl`, …) — so a mere timestamp
+ * refresh queued a phantom item, and a large base64 logo queued a
+ * separate oversized push that timed out and stayed stuck in the Sync
+ * Queue modal forever. Settings now sync as a single document
+ * `schools/{schoolId}/settings/general` carrying the whole normalized
+ * blob; `updated_at`/`updatedAt` are excluded from the dirty-comparison
+ * hash so timestamp-only refreshes never queue anything.
+ */
+const SETTINGS_GENERAL_DOC_ID = 'general';
+/** Volatile bookkeeping fields excluded from settings dirty-comparison. */
+const SETTINGS_VOLATILE_FIELDS = new Set(['updated_at', 'updatedAt', 'syncedAt', 'synced_at', 'lastSyncedAt', 'lastSynced_at']);
+/** One-time marker: legacy per-field `settings/*` queue items purged. */
+const SETTINGS_LEGACY_PURGE_KEY = 'jamlyan_universal_settings_legacy_purge_v1';
+
+/** True for legacy per-field settings mutations (docId = a settings key). */
+function isLegacySettingsMutation(m: { moduleKey?: string; collectionPath?: string; docId?: string }): boolean {
+  if (m.moduleKey !== 'settings') return false;
+  const docId = String(m.docId || '').trim();
+  if (!docId || docId === SETTINGS_GENERAL_DOC_ID) return false;
+  const collectionPath = String(m.collectionPath || '');
+  return collectionPath.endsWith('/settings') || collectionPath === 'settings';
+}
+
+/** Copy of `obj` without volatile sync-bookkeeping fields (root level). */
+function withoutVolatileFields(obj: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const k of Object.keys(obj || {})) {
+    if (!SETTINGS_VOLATILE_FIELDS.has(k)) out[k] = obj[k];
+  }
+  return out;
+}
+
+/**
+ * One-time migration: drop legacy per-field `settings/*` items from the
+ * retry queue and the dead-letter store (they are superseded by the
+ * single `general` document, which the next settings write re-pushes in
+ * full). Also drops stale per-field hashes so the `general` doc is
+ * pushed once with the complete blob. Idempotent via a marker key.
+ */
+function purgeLegacySettingsQueueItems(): void {
+  try {
+    if (localStorage.getItem(SETTINGS_LEGACY_PURGE_KEY)) return;
+    const queue = readQueue();
+    const kept = queue.filter((q) => !isLegacySettingsMutation(q));
+    if (kept.length !== queue.length) writeQueue(kept);
+    try {
+      const raw = localStorage.getItem(DEAD_LETTER_KEY);
+      if (raw) {
+        const list: any[] = JSON.parse(raw);
+        if (Array.isArray(list)) {
+          const keptDead = list.filter((d) => !isLegacySettingsMutation(d));
+          if (keptDead.length !== list.length) {
+            if (keptDead.length > 0) localStorage.setItem(DEAD_LETTER_KEY, JSON.stringify(keptDead));
+            else localStorage.removeItem(DEAD_LETTER_KEY);
+          }
+        }
+      }
+    } catch {
+      /* dead-letter store is best-effort */
+    }
+    try {
+      const rawHashes = localStorage.getItem(HASH_KEY);
+      if (rawHashes) {
+        const hashes = JSON.parse(rawHashes);
+        if (hashes && typeof hashes === 'object' && !Array.isArray(hashes)) {
+          let changed = false;
+          for (const key of Object.keys(hashes)) {
+            const segs = key.split('/');
+            if (segs.length === 4 && segs[2] === 'settings' && segs[3] !== SETTINGS_GENERAL_DOC_ID) {
+              delete hashes[key];
+              changed = true;
+            }
+          }
+          if (changed) localStorage.setItem(HASH_KEY, JSON.stringify(hashes));
+        }
+      }
+    } catch {
+      /* hashes are an optimisation only */
+    }
+    localStorage.setItem(SETTINGS_LEGACY_PURGE_KEY, new Date().toISOString());
+  } catch {
+    /* purge is best-effort — the enqueue guard still blocks new items */
+  }
+}
+
+/**
  * Background REST cloud-sync poll interval. The Firestore SDK's
  * WebChannel/long-polling stream can stall silently in Electron (Dyad)
  * and behind some proxies — `onSnapshot` then never fires again and the
@@ -1192,6 +1280,16 @@ function enqueueMutation(mutation: Omit<QueuedMutation, 'id' | 'queuedAt'>): voi
   const existingIdx = queue.findIndex(
     (q) => q.collectionPath === mutation.collectionPath && q.docId === mutation.docId,
   );
+  // Settings guard: legacy per-field mutations (`settings/updated_at`,
+  // `settings/logoUrl`, …) must never (re-)enter the queue — settings
+  // syncs as the single `general` document now. Drop them at the door;
+  // the next settings write re-pushes the whole blob as `general`.
+  if (isLegacySettingsMutation(mutation)) {
+    console.warn(
+      `[RealtimeSync] Dropping legacy per-field settings mutation "${mutation.collectionPath}/${mutation.docId}" — settings now sync as the single "${SETTINGS_GENERAL_DOC_ID}" document.`,
+    );
+    return;
+  }
   // Deep-sanitize BEFORE queueing so invalid payloads never enter the
   // retry queue (the flush path re-sanitizes as a second layer).
   const cleanData =
@@ -2070,10 +2168,16 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
           if (prevId) pushDelete(prevId);
         }
       }
-    } else {
-      // object shape: each top-level entry becomes one document; a nested
-      // object whose values are all records is flattened one level when the
-      // module is marks/attendance-style maps keyed by record id.
+    } else if (mod.key === 'settings') {
+      // ── Settings: ONE document (`settings/general`) ────────────────────
+      // The whole normalized blob is pushed as a single document instead
+      // of one queued mutation per top-level key. Per-field queueing is
+      // what produced the stuck `settings/updated_at` (a timestamp-only
+      // refresh queued a phantom item) and `settings/logoUrl` (an
+      // oversized base64 push that timed out forever) entries in the
+      // Sync Queue modal. The dirty-comparison hash excludes volatile
+      // bookkeeping fields (`updated_at`/`updatedAt`/…) so a
+      // timestamp-only refresh never queues anything at all.
       const prevObj = safeParse(prevRaw);
       const nextObj = safeParse(nextRaw);
       const prevMap: Record<string, any> = isPlainObject(prevObj) ? prevObj : {};
@@ -2083,25 +2187,63 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
       // (`{ schoolName: { id, key, value } }`) to Firestore — that shape
       // is what renders as `[object Object]` on other devices. Unwrap
       // every field to a primitive string before diffing/pushing.
-      // The RBAC matrix module shares the settings collection, so the
-      // same guard applies (its nested per-role objects are legitimate
-      // maps and are preserved by the per-key push below).
-      if (mod.key === 'settings' || mod.key === 'rbacMatrix') {
+      for (const k of Object.keys(nextMap)) {
+        const v = nextMap[k];
+        if (v !== null && typeof v === 'object') {
+          const unwrapped = unwrapSettingsValue(v);
+          if (unwrapped !== '') nextMap[k] = unwrapped;
+        }
+      }
+      // Quote guard on push: the canonical `loginQuote` (and its
+      // aliases) must only ever carry a real quote — never a postal
+      // address or a bare year like "2026" copied from `academicYear`.
+      // Drop an invalid quote field from the push payload entirely so
+      // the previously saved Firestore quote stays authoritative.
+      for (const quoteKey of ['loginQuote', 'activeLoginQuote', 'quoteText', 'quote', 'text']) {
+        if (quoteKey in nextMap && !isValidLoginQuoteText(String(nextMap[quoteKey] ?? ''), nextMap)) {
+          delete nextMap[quoteKey];
+        }
+      }
+
+      // Anti-wipe guard: never push an empty settings blob over the
+      // cloud copy (a transient empty write must not erase settings).
+      if (Object.keys(nextMap).length === 0) {
+        if (Object.keys(prevMap).length > 0) {
+          console.warn(
+            '[RealtimeSync] BLOCKED empty settings push — existing settings preserved.',
+          );
+        }
+      } else if (
+        stableStringify(withoutVolatileFields(prevMap)) !==
+        stableStringify(withoutVolatileFields(nextMap))
+      ) {
+        // Single-document push: the entire normalized blob under
+        // `settings/general` (merge:true on the flush path). The
+        // per-document hash in `pushSet` additionally de-duplicates
+        // against the last confirmed push.
+        pushSet(SETTINGS_GENERAL_DOC_ID, { ...nextMap, id: SETTINGS_GENERAL_DOC_ID });
+      }
+    } else {
+      // object shape: each top-level entry becomes one document; a nested
+      // object whose values are all records is flattened one level when the
+      // module is marks/attendance-style maps keyed by record id.
+      const prevObj = safeParse(prevRaw);
+      const nextObj = safeParse(nextRaw);
+      const prevMap: Record<string, any> = isPlainObject(prevObj) ? prevObj : {};
+      const nextMap: Record<string, any> = isPlainObject(nextObj) ? nextObj : {};
+
+      // RBAC guard: never push nested per-field wrapper objects
+      // (`{ schoolName: { id, key, value } }`) to Firestore — that shape
+      // is what renders as `[object Object]` on other devices. Unwrap
+      // every field to a primitive string before diffing/pushing. (The
+      // RBAC matrix's nested per-role objects are legitimate maps and
+      // are preserved by the per-key push below.)
+      if (mod.key === 'rbacMatrix') {
         for (const k of Object.keys(nextMap)) {
           const v = nextMap[k];
           if (v !== null && typeof v === 'object') {
             const unwrapped = unwrapSettingsValue(v);
             if (unwrapped !== '') nextMap[k] = unwrapped;
-          }
-        }
-        // Quote guard on push: the canonical `loginQuote` (and its
-        // aliases) must only ever carry a real quote — never a postal
-        // address or a bare year like "2026" copied from `academicYear`.
-        // Drop an invalid quote field from the push payload entirely so
-        // the previously saved Firestore quote stays authoritative.
-        for (const quoteKey of ['loginQuote', 'activeLoginQuote', 'quoteText', 'quote', 'text']) {
-          if (quoteKey in nextMap && !isValidLoginQuoteText(String(nextMap[quoteKey] ?? ''), nextMap)) {
-            delete nextMap[quoteKey];
           }
         }
       }
@@ -2121,12 +2263,6 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
         } else {
           pushSet(docId, { id: docId, key: k, value: nextVal });
         }
-      }
-      // Whole-object modules (settings): also mirror the entire object as a
-      // single document keyed by the storage key so remote devices can
-      // reconstruct the exact local shape.
-      if (mod.key === 'settings' && isPlainObject(nextObj) && Object.keys(nextObj).length > 0) {
-        // handled per-key above via the settings module's object entries
       }
     }
   } catch (err) {
@@ -2377,6 +2513,54 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
           }
         }
         rememberHash(docEntry.id, docEntry.data);
+      }
+    } else if (mod.key === 'settings') {
+      // ── Settings pull: the single `general` document is authoritative ──
+      // Legacy per-field docs (`settings/logoUrl`, `settings/updated_at`,
+      // …) are IGNORED on pull — they were the push-side bug's debris and
+      // must never overwrite the whole-blob `general` doc. The `general`
+      // doc's fields are merged over the local blob (cloud wins per
+      // field, except fields with a still-queued local `general` push).
+      const localObj = readLocalObject(mod);
+      const mergedObj: Record<string, any> = { ...localObj };
+      const generalEntry = docs.find((d) => d.id === SETTINGS_GENERAL_DOC_ID);
+      if (generalEntry && !pendingIds.has(SETTINGS_GENERAL_DOC_ID)) {
+        const clean = stripCloudMeta(generalEntry.data, mod.stripOnPull);
+        // Whole-profile shape: flatten wrappers / aliases first.
+        if (hasCorruptedSettingsFields(clean)) {
+          const flat = normalizeSettings(clean);
+          const resolvedQuote = resolveLoginQuoteText(clean);
+          if (resolvedQuote !== '') flat.loginQuote = resolvedQuote;
+          else delete flat.loginQuote;
+          Object.assign(mergedObj, flat);
+        }
+        // Field-by-field merge (cloud wins), skipping cloud bookkeeping
+        // and any invalid quote value (postal address / bare year).
+        for (const fieldKey of Object.keys(clean)) {
+          if (fieldKey === 'id' || SETTINGS_VOLATILE_FIELDS.has(fieldKey)) continue;
+          const rawVal = clean[fieldKey];
+          if (rawVal === null || rawVal === undefined) continue;
+          const unwrapped =
+            rawVal !== null && typeof rawVal === 'object'
+              ? unwrapSettingsValue(rawVal)
+              : String(rawVal);
+          if (unwrapped === '') continue;
+          const isQuoteField =
+            fieldKey === 'loginQuote' ||
+            fieldKey === 'activeLoginQuote' ||
+            fieldKey === 'quote' ||
+            fieldKey === 'text';
+          if (isQuoteField && !isValidLoginQuoteText(unwrapped, clean)) continue;
+          mergedObj[fieldKey] = unwrapped;
+        }
+        rememberHash(SETTINGS_GENERAL_DOC_ID, generalEntry.data);
+      }
+      const serialized = JSON.stringify(mergedObj);
+      const targets = mod.aliases && mod.aliases.length > 0 ? mod.aliases : [mod.localKeys[0]];
+      for (const key of targets) {
+        if (localStorage.getItem(key) !== serialized) {
+          localStorage.setItem(key, serialized);
+        }
       }
     } else {
       // object shape
@@ -2786,6 +2970,10 @@ export function startUniversalSync(): void {
   if (typeof window === 'undefined') return;
   installStorageInterceptor();
   installReconnectHandlers();
+  // One-time migration: purge legacy per-field `settings/*` queue items
+  // (e.g. stuck `settings/updated_at` / `settings/logoUrl`) superseded by
+  // the single `settings/general` document.
+  purgeLegacySettingsQueueItems();
   // Reflect the persisted queue in the top-bar counter immediately.
   try {
     setSyncState({ queuedCount: readQueue().length });
@@ -2803,6 +2991,9 @@ export function ensureUniversalSyncStarted(): void {
   if (typeof window === 'undefined') return;
   installStorageInterceptor();
   installReconnectHandlers();
+  // One-time migration (idempotent): purge legacy per-field `settings/*`
+  // queue items superseded by the single `settings/general` document.
+  purgeLegacySettingsQueueItems();
   startUniversalSyncListeners();
   if (!syncActivated) {
     syncActivated = true;

@@ -56,6 +56,7 @@ import {
   normalizeSettingsPayload,
   readLiveQuoteSettings,
 } from '@/utils/schoolSettings';
+import { compressLogoImage } from '@/utils/logoCompression';
 
 const SETTINGS_STORAGE_KEY = 'munyaka_system_settings';
 
@@ -748,15 +749,20 @@ export default function Settings() {
                   <Input
                     type="file"
                     accept="image/*"
-                    onChange={(e) => {
+                    onChange={async (e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
-                      const reader = new FileReader();
-                      reader.onload = () => {
-                        const dataUrl = String(reader.result || '');
+                      // Compress the crest to a small data-URL (max
+                      // 300×300, under 150 KB) BEFORE saving it to
+                      // `settings.logoUrl` — a raw multi-MB upload made
+                      // the settings cloud push time out and left a
+                      // stuck `settings/logoUrl` item in the Sync Queue.
+                      try {
+                        const dataUrl = await compressLogoImage(file);
                         updateSettings(prev => ({ ...prev, logoUrl: dataUrl }));
-                      };
-                      reader.readAsDataURL(file);
+                      } catch {
+                        showError('Could not process that logo image. Please try a smaller PNG/JPG/WebP file.');
+                      }
                     }}
                   />
                   {safeLogoUrl(unwrapSettingsValue(settings.logoUrl)) ? (

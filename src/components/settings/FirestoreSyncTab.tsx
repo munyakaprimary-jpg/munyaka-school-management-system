@@ -40,7 +40,9 @@ import {
   applyLiveSchoolSettings,
   extractLiveSchoolSettings,
   normalizeSettings,
+  normalizeSettingsPayload,
 } from '@/utils/schoolSettings';
+import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import {
   TRANSFERRED_ARCHIVE_COLLECTIONS,
   pullAndHydrateTransferredArchive,
@@ -319,6 +321,9 @@ export default function FirestoreSyncTab() {
     'munyaka_active_term',
     'munyaka_term_locked',
     'login_quote',
+    // Single-document settings blob (universal sync engine) — the
+    // canonical settings document; must survive cloud clears.
+    'general',
   ];
 
   const isProtectedSettingsDoc = (docId: string): boolean =>
@@ -1672,26 +1677,27 @@ export default function FirestoreSyncTab() {
   };
 
   // Settings Cloud Sync — pushes school system settings/preferences from local
-  // storage to the 'settings' Firestore collection (the same collection used
-  // for settings/security in SecurityAuthTab). Each local settings key becomes
-  // one document, mirroring the Promote Learners sync pattern.
+  // storage to the single school-scoped document
+  // `schools/{schoolId}/settings/general` (the same document the realtime
+  // universal sync engine writes). Settings previously synced as one
+  // document per local key / per field, which queued stuck items such as
+  // `settings/updated_at` and `settings/logoUrl` in the Sync Queue modal;
+  // the whole normalized blob now syncs as ONE document, and the
+  // incremental fingerprint excludes volatile fields (`updated_at`,
+  // `updatedAt`, `syncedAt`, …) so timestamp-only refreshes are skipped.
   async function handleSyncSettings(): Promise<number> {
     if (isSyncingSettings) return;
     setIsSyncingSettings(true);
     try {
-      const recordsToSync: any[] = [];
-      const seen = new Set<string>();
-
-      const settingsSources = ['munyaka_system_settings', 'munyaka_system_settings_v3', 'munyaka_settings', 'school_profile', 'munyaka_school_profile', 'security_auth_settings', 'system_settings', 'munyaka_rbac_matrix', 'munyaka_security_settings', 'munyaka_app_theme', 'munyaka_idle_auto_logout_minutes', 'munyaka_active_term', 'munyaka_term_locked'];
+      const schoolId = getActiveSchoolId();
+      const settingsSources = ['munyaka_system_settings', 'munyaka_system_settings_v3', 'munyaka_settings', 'school_profile', 'munyaka_school_profile', 'security_auth_settings', 'system_settings'];
+      const merged: Record<string, any> = {};
       for (const key of settingsSources) {
         try {
           const raw = localStorage.getItem(key);
           if (!raw) continue;
           const parsed = JSON.parse(raw);
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length > 0) {
-            const docId = key.toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
-            if (seen.has(docId)) continue;
-            seen.add(docId);
             // Flatten nested per-field wrapper objects to primitive
             // strings before pushing — never persist `[object Object]`
             // shapes to Firestore.
@@ -1702,66 +1708,52 @@ export default function FirestoreSyncTab() {
                 delete cleaned[fieldKey];
               }
             }
-            recordsToSync.push({
-              ...cleaned,
-              ...flat,
-              id: docId,
-              recordType: 'settings',
-              sourceKey: key,
-              syncedAt: new Date().toISOString(),
-            });
-          } else if (Array.isArray(parsed)) {
-            parsed.forEach((rec: any, idx: number) => {
-              if (!rec || typeof rec !== 'object') return;
-              const docId = String(rec.id || `${key}_${idx + 1}`).trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
-              if (!docId || seen.has(docId)) return;
-              seen.add(docId);
-              recordsToSync.push({
-                ...rec,
-                id: docId,
-                recordType: 'settings',
-                sourceKey: key,
-                syncedAt: new Date().toISOString(),
-              });
-            });
+            Object.assign(merged, cleaned, flat);
           }
         } catch {}
       }
 
-      if (recordsToSync.length === 0) {
+      if (Object.keys(merged).length === 0) {
         showError('No school settings/preferences found to sync.');
         return;
       }
 
-      // ── Incremental: push only new/modified settings records.
+      // ── Incremental: push only when the blob actually changed.
+      // `fingerprintPayload` excludes volatile fields (`updated_at`,
+      // `updatedAt`, `syncedAt`, …) from the hash, so a timestamp-only
+      // refresh is reported as unchanged and never re-pushes.
       const settingsSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
-      const settingsToPush: Array<{ key: string; id: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
-      for (const record of recordsToSync) {
-        const key = `settings/${record.id}`;
-        const { hash } = fingerprintPayload(record);
-        if (isUnchanged(key, hash)) {
-          settingsSummary.unchangedSkipped++;
-          clearDirty(key);
-          continue;
-        }
-        settingsToPush.push({ key, id: record.id, payload: record, hash, isNew: !hasSyncedHash(key) });
+      const payload: Record<string, any> = {
+        ...normalizeSettingsPayload(merged),
+        id: 'general',
+        recordType: 'settings',
+        syncedAt: new Date().toISOString(),
+      };
+      const key = `settings/general`;
+      const { hash } = fingerprintPayload(payload);
+      if (isUnchanged(key, hash)) {
+        settingsSummary.unchangedSkipped++;
+        clearDirty(key);
+        setLastSynced(new Date());
+        showSuccess(formatSyncSummary('Settings', settingsSummary));
+        return 0;
       }
-
-      await commitInBatches(settingsToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const { id, payload } = settingsToPush[i];
-        batch.set(doc(db, 'settings', id), sanitizeDocument(payload), { merge: true });
+      const isNew = !hasSyncedHash(key);
+      await commitInBatches(1, SYNC_BATCH_SIZE, (batch) => {
+        batch.set(
+          doc(db, 'schools', schoolId, 'settings', 'general'),
+          sanitizeDocument(payload),
+          { merge: true },
+        );
       });
-      for (const rec of settingsToPush) {
-        recordSyncedHash(rec.key, rec.hash);
-        clearDirty(rec.key);
-        if (rec.isNew) settingsSummary.added++;
-        else settingsSummary.updated++;
-      }
+      recordSyncedHash(key, hash);
+      clearDirty(key);
+      if (isNew) settingsSummary.added++;
+      else settingsSummary.updated++;
 
       setLastSynced(new Date());
       showSuccess(formatSyncSummary('Settings', settingsSummary));
       return settingsSummary.added + settingsSummary.updated;
-      await handleTestCloudTables();
     } catch (err: any) {
       console.error('Settings Firestore sync error:', err);
       showError(`Settings Sync Error: ${err?.message || 'Unknown error'}`);
