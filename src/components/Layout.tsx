@@ -53,6 +53,7 @@ import {
   ShieldCheck,
   Loader2,
   FlaskConical,
+  Play,
 } from 'lucide-react';
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -577,6 +578,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: Wallet, label: 'Fees & Finance', path: '/fees' },
     { icon: Settings, label: 'Settings', path: '/settings' },
     { icon: GraduationCap, label: 'Promote Learners', path: '/promote' },
+    { icon: Play, label: 'Media & Player', path: '/media-player' },
   ];
 
   const bursarMenuItems = [
@@ -585,6 +587,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: CreditCard, label: 'Receipts & Payments', path: '/fees' },
     { icon: LogIn, label: 'Daily Check-In', path: '/staff/check-in' },
     { icon: Megaphone, label: 'Events & Notices', path: '/notices' },
+    { icon: Play, label: 'Media & Player', path: '/media-player' },
   ];
 
   const librarianMenuItems = [
@@ -594,6 +597,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: Box, label: 'Tools & Inventory', path: '/inventory' },
     { icon: LogIn, label: 'Daily Check-In', path: '/staff/check-in' },
     { icon: Megaphone, label: 'Events & Notices', path: '/notices' },
+    { icon: Play, label: 'Media & Player', path: '/media-player' },
   ];
 
   const teacherMenuItems = [
@@ -610,6 +614,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: MessageSquare, label: 'Teacher Communication', path: '/teacher-communication' },
     { icon: Megaphone, label: 'Events & Notices', path: '/notices' },
     { icon: BookOpen, label: 'Study Corner', path: '/study-corner' },
+    { icon: Play, label: 'Media & Player', path: '/media-player' },
   ];
 
   // ── Student Portal menu (learners only) ─────────────────────────────────────
@@ -623,6 +628,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: Gamepad2, label: 'Games Hub', path: '/games' },
     { icon: MessageSquare, label: 'Communication', path: '/communication' },
     { icon: BookOpen, label: 'Study Corner', path: '/study-corner' },
+    { icon: Play, label: 'Media & Player', path: '/media-player' },
   ];
 
   const activeMenu = isActuallyAdmin

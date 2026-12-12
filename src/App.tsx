@@ -97,6 +97,9 @@ function GlobalExportListener() {
 import GradesStreams from "./pages/GradesStreams";
 import LearningAreas from "./pages/LearningAreas";
 import ExamTypes from "./pages/ExamTypes";
+import MediaPlayerPage from "./pages/MediaPlayer";
+import { MediaPlayerProvider } from "./context/MediaPlayerContext";
+import { MiniPlayer } from "./components/media/MiniPlayer";
 import NotFound from "./pages/NotFound";
 import Promote from "./pages/Promote";
 import StaffAttendancePage from "./pages/StaffAttendance";
@@ -561,8 +564,9 @@ const App = () => {
                     <SchoolProvider>
                       <LearnerProvider>
                         <CorruptedLearnerPurgeGuard />
-                      <Routes>
-                        {/* Public Routes */}
+                        <MediaPlayerProvider>
+                          <Routes>
+                            {/* Public Routes */}
                       <Route path="/login" element={<Login />} />
                       <Route path="/portal" element={<ParentPortal />} />
                       <Route path="/reset-password" element={<PasswordResetCallback />} />
@@ -651,8 +655,11 @@ const App = () => {
                       <Route path="/lan-server-config" element={<ProtectedRoute allowedRoles={['owner', 'ict_technician', 'ict_teacher', 'teacher', 'class_teacher', 'subject_teacher', 'senior_teacher', 'admin', 'bursar', 'support_staff', 'librarian', 'developer']}><AppUnlock><Layout><LANServerConfig /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/teacher-lan-config" element={<ProtectedRoute allowedRoles={['owner', 'ict_technician', 'ict_teacher', 'teacher', 'class_teacher', 'subject_teacher', 'senior_teacher', 'admin', 'bursar', 'support_staff', 'librarian', 'developer']}><AppUnlock><Layout><TeacherLanConfig /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/server" element={<ProtectedRoute allowedRoles={['owner', 'ict_technician', 'ict_teacher', 'teacher', 'class_teacher', 'subject_teacher', 'senior_teacher', 'admin', 'bursar', 'support_staff', 'librarian', 'developer']}><AppUnlock><Layout><LANServerConfig /></Layout></AppUnlock></ProtectedRoute>} />
+                      <Route path="/media-player" element={<ProtectedRoute><AppUnlock><Layout><MediaPlayerPage /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="*" element={<Navigate to="/dashboard" replace />} />
                     </Routes>
+                    <MiniPlayer />
+                  </MediaPlayerProvider>
                     </LearnerProvider>
                   </SchoolProvider>
                   </TooltipProvider>
