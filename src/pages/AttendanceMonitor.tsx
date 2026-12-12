@@ -24,7 +24,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import { initializeStaffMaster } from '@/services/staffMasterService';
 import {
@@ -264,35 +263,35 @@ const THEME_CONFIGS: Record<MonitorTheme, ThemeConfig> = {
     searchBorder: 'border-slate-200',
   },
   emerald: {
-    pageBg: 'bg-gradient-to-br from-emerald-950 via-green-950 to-teal-950',
-    cardBg: 'bg-emerald-950/30 backdrop-blur-md',
+    pageBg: 'bg-emerald-950',
+    cardBg: 'bg-emerald-950/30',
     cardBorder: 'border border-emerald-500/30',
     cardShadow: 'shadow-2xl shadow-emerald-500/10',
     cardText: 'text-white',
     cardSubText: 'text-emerald-200/70',
     statCard: {
-      present: 'bg-emerald-950/30 backdrop-blur-md border-emerald-500/30 shadow-emerald-500/5',
-      departed: 'bg-emerald-950/30 backdrop-blur-md border-emerald-500/30 shadow-emerald-500/5',
-      earlyDeparture: 'bg-emerald-950/30 backdrop-blur-md border-emerald-500/30 shadow-emerald-500/5',
-      absent: 'bg-emerald-950/30 backdrop-blur-md border-emerald-500/30 shadow-emerald-500/5',
+      present: 'bg-emerald-950/30 border-emerald-500/30 shadow-emerald-500/5',
+      departed: 'bg-emerald-950/30 border-emerald-500/30 shadow-emerald-500/5',
+      earlyDeparture: 'bg-emerald-950/30 border-emerald-500/30 shadow-emerald-500/5',
+      absent: 'bg-emerald-950/30 border-emerald-500/30 shadow-emerald-500/5',
     },
     accentBorder: {
-      present: 'border-l-4 border-l-emerald-400 shadow-[0_0_15px_rgba(16,185,129,0.4)]',
-      departed: 'border-l-4 border-l-cyan-400 shadow-[0_0_15px_rgba(34,211,238,0.4)]',
-      earlyDeparture: 'border-l-4 border-l-amber-400 shadow-[0_0_15px_rgba(251,191,36,0.4)]',
-      absent: 'border-l-4 border-l-rose-400 shadow-[0_0_15px_rgba(244,63,94,0.4)]',
+      present: 'border-l-4 border-l-emerald-400',
+      departed: 'border-l-4 border-l-cyan-400',
+      earlyDeparture: 'border-l-4 border-l-amber-400',
+      absent: 'border-l-4 border-l-rose-400',
     },
     iconBox: {
-      present: 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.3)]',
-      departed: 'bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.3)]',
-      earlyDeparture: 'bg-amber-500/20 border border-amber-400/40 text-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.3)]',
-      absent: 'bg-rose-500/20 border border-rose-400/40 text-rose-300 shadow-[0_0_12px_rgba(244,63,94,0.3)]',
+      present: 'bg-emerald-500/20 border border-emerald-400/40 text-emerald-300',
+      departed: 'bg-cyan-500/20 border border-cyan-400/40 text-cyan-300',
+      earlyDeparture: 'bg-amber-500/20 border border-amber-400/40 text-amber-300',
+      absent: 'bg-rose-500/20 border border-rose-400/40 text-rose-300',
     },
     valueText: {
-      present: 'text-emerald-300 drop-shadow-[0_0_8px_rgba(16,185,129,0.5)]',
-      departed: 'text-cyan-300 drop-shadow-[0_0_8px_rgba(34,211,238,0.5)]',
-      earlyDeparture: 'text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.5)]',
-      absent: 'text-rose-300 drop-shadow-[0_0_8px_rgba(244,63,94,0.5)]',
+      present: 'text-emerald-300',
+      departed: 'text-cyan-300',
+      earlyDeparture: 'text-amber-300',
+      absent: 'text-rose-300',
     },
     labelText: {
       present: 'text-emerald-400/80',
@@ -300,32 +299,32 @@ const THEME_CONFIGS: Record<MonitorTheme, ThemeConfig> = {
       earlyDeparture: 'text-amber-400/80',
       absent: 'text-rose-400/80',
     },
-    toggleGroup: 'bg-emerald-950/40 backdrop-blur-md border-emerald-500/30',
-    toggleActive: 'bg-emerald-500 text-white shadow-[0_0_15px_rgba(16,185,129,0.4)]',
+    toggleGroup: 'bg-emerald-950/40 border-emerald-500/30',
+    toggleActive: 'bg-emerald-500 text-white',
     toggleInactive: 'bg-emerald-950/30 text-emerald-200/70 hover:bg-emerald-900/30 hover:text-emerald-100 border border-emerald-500/20',
-    tableHeadBg: 'bg-emerald-950/40 backdrop-blur-md',
+    tableHeadBg: 'bg-emerald-950/40',
     tableHeadText: 'text-emerald-300/70',
     tableRowHover: 'hover:bg-emerald-900/20',
     tableRowText: 'text-emerald-50',
     tableSubText: 'text-emerald-300/60',
     tableBorder: 'border-emerald-500/20',
-    tableContainerBg: 'bg-emerald-950/30 backdrop-blur-md',
+    tableContainerBg: 'bg-emerald-950/30',
     tableContainerBorder: 'border border-emerald-500/30',
     titleText: 'text-white',
     subtitleText: 'text-emerald-200/80',
-    livePillBg: 'bg-emerald-500/15 backdrop-blur-md border-emerald-400/30',
+    livePillBg: 'bg-emerald-500/15 border-emerald-400/30',
     livePillText: 'text-emerald-300',
     livePillBorder: '',
-    liveDot: 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.8)]',
-    refreshBtn: 'bg-emerald-950/30 backdrop-blur-md border-emerald-500/30 text-emerald-100 hover:bg-emerald-900/40',
+    liveDot: 'bg-emerald-400',
+    refreshBtn: 'bg-emerald-950/30 border-emerald-500/30 text-emerald-100 hover:bg-emerald-900/40',
     refreshIconActive: 'text-emerald-300',
-    emptyIconBg: 'bg-emerald-950/40 backdrop-blur-md border-emerald-500/20',
+    emptyIconBg: 'bg-emerald-950/40 border-emerald-500/20',
     emptyText: 'text-emerald-100',
     emptySubText: 'text-emerald-300/60',
     footerText: 'text-emerald-300/70',
-    countBadgeBg: 'bg-emerald-950/40 backdrop-blur-md text-emerald-200 border border-emerald-500/20',
+    countBadgeBg: 'bg-emerald-950/40 text-emerald-200 border border-emerald-500/20',
     countBadgeText: 'text-emerald-200',
-    searchBg: 'bg-emerald-950/30 backdrop-blur-md',
+    searchBg: 'bg-emerald-950/30',
     searchText: 'text-emerald-50 placeholder:text-emerald-300/50',
     searchBorder: 'border-emerald-500/30',
   },
@@ -343,10 +342,13 @@ const getInitials = (name: string): string => {
 };
 
 export default function AttendanceMonitor() {
-  const [isLive, setIsLive] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
-  const [snapshot, setSnapshot] = useState<MonitorSnapshot | null>(null);
+  // Store version: bumped (debounced 500ms) only when the underlying
+  // attendance store explicitly emits an update. The snapshot below is
+  // memoized on [queryDate, dataVersion, firestoreCheckIns] — theme
+  // switches, calendar open/close, and search typing never re-scan data.
+  const [dataVersion, setDataVersion] = useState(0);
+  const [firestoreCheckIns, setFirestoreCheckIns] = useState<ExtraCheckIn[]>([]);
   const [lastRefresh, setLastRefresh] = useState<string>(
     new Date().toLocaleTimeString('en-US', { hour12: false })
   );
@@ -364,11 +366,6 @@ export default function AttendanceMonitor() {
   const queryDateRef = useRef(queryDate);
   queryDateRef.current = queryDate;
 
-  // Firestore granular check-ins (schools/{schoolId}/checkins), merged into
-  // the local aggregation. Kept in a ref so the snapshot builder always
-  // reads the latest cloud evidence without re-subscribing.
-  const firestoreCheckInsRef = useRef<ExtraCheckIn[]>([]);
-
   // QUERY DATE calendar popover state. The native <input type="date">
   // popup (showPicker) is slow/blank in the preview WebView, so date
   // selection uses an instant pure-React calendar rendered in the DOM.
@@ -381,32 +378,37 @@ export default function AttendanceMonitor() {
   const theme = THEME_CONFIGS[monitorTheme];
 
   /**
-   * Re-read ALL attendance sources from localStorage (fresh, bypassing any
-   * stale component state) plus the latest Firestore check-ins, and rebuild
-   * the rows + counts for the active query date.
+   * Memoized aggregation: date normalization, record filtering, staff
+   * matching, and PRESENT / DEPARTED / EARLY DEPARTURE counts all run
+   * inside buildAttendanceMonitorSnapshot, which is invoked ONLY when
+   * [queryDate, dataVersion, firestoreCheckIns] change. Theme switches
+   * (MIDNIGHT DARK / CLEAN LIGHT / GLASS EMERALD), calendar open/close,
+   * and search typing reuse this cached snapshot — zero data re-scanning,
+   * zero localStorage re-parsing. There is deliberately NO polling
+   * interval: refresh happens on Refresh click, queryDate change, or a
+   * debounced (500ms) explicit store update.
    */
-  const recompute = useCallback((dateKey: string) => {
+  const snapshot: MonitorSnapshot = useMemo(() => {
     initializeStaffMaster();
-    const snap = buildAttendanceMonitorSnapshot(dateKey, firestoreCheckInsRef.current);
-    setSnapshot(snap);
-    setRecords(snap.rows);
-    setLastRefresh(formatTimeDisplay(snap.computedAt));
-    return snap;
-  }, []);
+    return buildAttendanceMonitorSnapshot(queryDate, firestoreCheckIns);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryDate, dataVersion, firestoreCheckIns]);
 
-  // Initial load + whenever the query date changes.
+  const records: AttendanceRecord[] = snapshot.rows;
+
+  // Bump the visible refresh clock whenever a fresh snapshot lands.
   useEffect(() => {
-    recompute(queryDate);
-  }, [queryDate, recompute]);
+    setLastRefresh(formatTimeDisplay(snapshot.computedAt));
+  }, [snapshot]);
 
   // Live Firestore check-in subscription (best-effort; local sources still
-  // drive the monitor when offline or signed out).
+  // drive the monitor when offline or signed out). New cloud evidence
+  // flows in as state, which re-runs the memoized snapshot exactly once.
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
     try {
       unsubscribe = subscribeStaffCheckIns((items) => {
-        firestoreCheckInsRef.current = items as ExtraCheckIn[];
-        recompute(queryDateRef.current);
+        setFirestoreCheckIns(items as ExtraCheckIn[]);
       });
     } catch {
       unsubscribe = undefined;
@@ -416,23 +418,28 @@ export default function AttendanceMonitor() {
         unsubscribe?.();
       } catch {}
     };
-  }, [recompute]);
+  }, []);
 
   // Same-tab writes (check-in page, roll call) fire `munyaka:data-changed`;
-  // other tabs fire `storage`. Re-read local state on either. Settings
-  // saves (attendance rules) also recompute so the monitor re-evaluates
-  // PRESENT / DEPARTED / EARLY DEPARTURE against the new determinants.
+  // other tabs fire `storage`. Settings saves (attendance rules) also
+  // count. Bursts of writes are coalesced with a 500ms debounce so the
+  // snapshot rebuilds at most once per burst — never on a timer loop.
   useEffect(() => {
-    const onChanged = () => recompute(queryDateRef.current);
-    window.addEventListener('storage', onChanged);
-    window.addEventListener('munyaka:data-changed', onChanged);
-    window.addEventListener('munyaka:school-settings-updated', onChanged);
-    return () => {
-      window.removeEventListener('storage', onChanged);
-      window.removeEventListener('munyaka:data-changed', onChanged);
-      window.removeEventListener('munyaka:school-settings-updated', onChanged);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setDataVersion((v) => v + 1), 500);
     };
-  }, [recompute]);
+    window.addEventListener('storage', schedule);
+    window.addEventListener('munyaka:data-changed', schedule);
+    window.addEventListener('munyaka:school-settings-updated', schedule);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('storage', schedule);
+      window.removeEventListener('munyaka:data-changed', schedule);
+      window.removeEventListener('munyaka:school-settings-updated', schedule);
+    };
+  }, []);
 
   /**
    * Refresh: (1) re-read the latest local/hydrated attendance state,
@@ -445,7 +452,8 @@ export default function AttendanceMonitor() {
     setIsRefreshing(true);
     setSyncNote('Re-reading local attendance…');
     try {
-      recompute(queryDateRef.current);
+      // Force one snapshot rebuild from the latest local state.
+      setDataVersion((v) => v + 1);
       if (typeof navigator !== 'undefined' && navigator.onLine) {
         setSyncNote('Sync check: flushing queue & pulling cloud records…');
         try {
@@ -454,7 +462,8 @@ export default function AttendanceMonitor() {
         try {
           await pullCloudUpdatesViaRest({ force: true });
         } catch {}
-        recompute(queryDateRef.current);
+        // Cloud pull may have written new records — rebuild once more.
+        setDataVersion((v) => v + 1);
         setSyncNote('Sync check complete — showing latest local + cloud records.');
       } else {
         setSyncNote('Offline — showing latest local records.');
@@ -462,49 +471,38 @@ export default function AttendanceMonitor() {
     } finally {
       setIsRefreshing(false);
     }
-  }, [isRefreshing, recompute]);
+  }, [isRefreshing]);
 
-  // Auto refresh every 8s when live is enabled: re-read local state (and
-  // bump the visible refresh clock) so new check-ins appear without a reload.
-  useEffect(() => {
-    if (!isLive) return;
-
-    const interval = setInterval(() => {
-      recompute(queryDateRef.current);
-    }, 8000);
-
-    return () => clearInterval(interval);
-  }, [isLive, recompute]);
-
-  // Compute stats from the aggregated snapshot (real records, not zeros).
-  const presentCount = snapshot?.presentCount ?? records.filter(r => r.status === 'Present').length;
-  const departedCount = snapshot?.departedCount ?? records.filter(r => r.status === 'Departed').length;
-  const earlyDepartureCount = snapshot?.earlyDepartureCount ?? records.filter(r => r.status === 'Early Departure').length;
-  const absentCount = snapshot?.absentCount ?? records.filter(r => r.status === 'Absent').length;
-  const notMarkedCount = snapshot?.notMarkedCount ?? records.filter(r => r.status === 'Not Marked').length;
+  // Compute stats from the memoized snapshot (real records, not zeros).
+  // These are plain reads of precomputed counts — no re-filtering here.
+  const presentCount = snapshot.presentCount;
+  const departedCount = snapshot.departedCount;
+  const earlyDepartureCount = snapshot.earlyDepartureCount;
+  const absentCount = snapshot.absentCount;
+  const notMarkedCount = snapshot.notMarkedCount;
   const totalActiveTeachers = records.length;
-  const activeQueryDate = snapshot?.queryDate ?? normalizeDateKey(queryDate) ?? queryDate;
+  const activeQueryDate = snapshot.queryDate;
   const recentDates = useMemo(() => {
-    const dates = new Set<string>(snapshot?.availableDates ?? []);
+    const dates = new Set<string>(snapshot.availableDates);
     dates.add(eatTodayKey());
     dates.add(addDaysToKey(eatTodayKey(), -1));
     dates.add(addDaysToKey(eatTodayKey(), -2));
     return Array.from(dates).sort((a, b) => b.localeCompare(a)).slice(0, 7);
   }, [snapshot]);
-  const hasAnyEvidence = (snapshot?.evidenceCount ?? 0) > 0 || (snapshot?.learners.marked ?? 0) > 0;
-  const lateCount = snapshot?.lateCount ?? 0;
-  const activeRules = snapshot?.attendanceRules;
+  const hasAnyEvidence = snapshot.evidenceCount > 0 || snapshot.learners.marked > 0;
+  const lateCount = snapshot.lateCount;
+  const activeRules = snapshot.attendanceRules;
   // Matching-records count for the ACTIVE view (staff evidence or learner
   // roll-call) so a 0 is only ever shown when that selection is truly empty.
   const activeViewMatchedCount =
     monitorView === 'learners'
-      ? (snapshot?.learners.marked ?? 0)
-      : (snapshot?.evidenceCount ?? 0);
+      ? snapshot.learners.marked
+      : snapshot.evidenceCount;
 
   // ── Instant React calendar popover (replaces the slow native picker) ──
   // Dates that already have saved attendance records get an emerald dot.
   const recordDateSet = useMemo(
-    () => new Set(snapshot?.availableDates ?? []),
+    () => new Set(snapshot.availableDates),
     [snapshot]
   );
 
@@ -581,18 +579,20 @@ export default function AttendanceMonitor() {
     });
   }, []);
 
-  // Filter records in real time (case-insensitive, incl. evidence sources)
-  const filteredRecords = records.filter(r => {
+  // Filter records in real time (case-insensitive, incl. evidence sources).
+  // Memoized on [records, searchQuery] only — theme/calendar renders reuse
+  // the cached result instead of re-scanning every row.
+  const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
+    if (!q) return records;
+    return records.filter(r => (
       r.teacherName.toLowerCase().includes(q) ||
       r.department.toLowerCase().includes(q) ||
       r.status.toLowerCase().includes(q) ||
       (r.earlyDepartureReason && r.earlyDepartureReason.toLowerCase().includes(q)) ||
       (r.sources || []).some(s => s.toLowerCase().includes(q))
-    );
-  });
+    ));
+  }, [records, searchQuery]);
 
   const statusBadge = (status: AttendanceRecord['status']) => {
     switch (status) {
@@ -602,7 +602,7 @@ export default function AttendanceMonitor() {
             monitorTheme === 'light' 
               ? "bg-emerald-50 text-emerald-700 border border-emerald-100" 
               : monitorTheme === 'emerald'
-              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 shadow-[0_0_10px_rgba(16,185,129,0.3)]"
+              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
               : "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
           }`}>
             <span className={`w-1.5 h-1.5 rounded-full bg-emerald-500 ${monitorTheme === 'emerald' ? 'shadow-[0_0_6px_rgba(16,185,129,0.8)]' : ''}`} />
@@ -615,7 +615,7 @@ export default function AttendanceMonitor() {
             monitorTheme === 'light'
               ? "bg-blue-50 text-blue-700 border border-blue-100"
               : monitorTheme === 'emerald'
-              ? "bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 shadow-[0_0_10px_rgba(34,211,238,0.3)]"
+              ? "bg-cyan-500/20 text-cyan-300 border border-cyan-400/30"
               : "bg-blue-500/10 text-blue-400 border border-blue-500/20"
           }`}>
             <span className={`w-1.5 h-1.5 rounded-full bg-blue-500 ${monitorTheme === 'emerald' ? 'shadow-[0_0_6px_rgba(34,211,238,0.8)]' : ''}`} />
@@ -628,7 +628,7 @@ export default function AttendanceMonitor() {
             monitorTheme === 'light'
               ? "bg-amber-50 text-amber-700 border border-amber-100"
               : monitorTheme === 'emerald'
-              ? "bg-amber-500/20 text-amber-300 border border-amber-400/30 shadow-[0_0_10px_rgba(251,191,36,0.3)]"
+              ? "bg-amber-500/20 text-amber-300 border border-amber-400/30"
               : "bg-amber-500/10 text-amber-400 border border-amber-500/20"
           }`}>
             <span className={`w-1.5 h-1.5 rounded-full bg-amber-500 ${monitorTheme === 'emerald' ? 'shadow-[0_0_6px_rgba(251,191,36,0.8)]' : ''}`} />
@@ -641,7 +641,7 @@ export default function AttendanceMonitor() {
             monitorTheme === 'light'
               ? "bg-rose-50 text-rose-700 border border-rose-100"
               : monitorTheme === 'emerald'
-              ? "bg-rose-500/20 text-rose-300 border border-rose-400/30 shadow-[0_0_10px_rgba(244,63,94,0.3)]"
+              ? "bg-rose-500/20 text-rose-300 border border-rose-400/30"
               : "bg-rose-500/10 text-rose-400 border border-rose-500/20"
           }`}>
             <span className={`w-1.5 h-1.5 rounded-full bg-rose-500 ${monitorTheme === 'emerald' ? 'shadow-[0_0_6px_rgba(244,63,94,0.8)]' : ''}`} />
@@ -677,7 +677,7 @@ export default function AttendanceMonitor() {
           type="button"
           onClick={() => setMonitorTheme(opt.id)}
           className={cn(
-            "px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all duration-300",
+            "px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest",
             monitorTheme === opt.id ? theme.toggleActive : theme.toggleInactive
           )}
           aria-pressed={monitorTheme === opt.id}
@@ -689,7 +689,7 @@ export default function AttendanceMonitor() {
   );
 
   return (
-    <div className={cn("w-full max-w-full overflow-x-hidden px-4 py-3 p-4 md:p-8 space-y-6 transition-all duration-300", theme.pageBg)}>
+    <div className={cn("w-full max-w-full overflow-x-hidden px-4 py-3 p-4 md:p-8 space-y-6", theme.pageBg)}>
       {/* Header with Theme Toggle - stacks on mobile */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-opacity-30 pb-6 w-full max-w-full">
         <div className="space-y-1.5">
@@ -698,15 +698,15 @@ export default function AttendanceMonitor() {
               Attendance Monitor
             </h1>
             <span className={cn(
-              "inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border transition-all duration-300",
+              "inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border",
               theme.livePillBg,
               theme.livePillText,
               theme.livePillBorder
             )}>
               <span className={cn(
-                "w-2 h-2 rounded-full animate-pulse",
+                "w-2 h-2 rounded-full",
                 monitorTheme === 'emerald' 
-                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.8)]' 
+                  ? 'bg-emerald-400' 
                   : 'bg-emerald-500'
               )} />
               (•) LIVE
@@ -726,7 +726,7 @@ export default function AttendanceMonitor() {
             onClick={handleRefresh}
             disabled={isRefreshing}
             className={cn(
-              "rounded-xl font-semibold gap-2 transition-all duration-300 shadow-sm",
+              "rounded-xl font-semibold gap-2 shadow-sm",
               theme.refreshBtn
             )}
           >
@@ -740,12 +740,12 @@ export default function AttendanceMonitor() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Present Card */}
         <Card className={cn(
-          "rounded-2xl overflow-hidden relative group hover:scale-[1.01] transition-all duration-300",
+          "rounded-2xl overflow-hidden relative group",
           theme.statCard.present,
           theme.accentBorder.present
         )}>
           <div className={cn(
-            "absolute top-0 left-0 w-1.5 h-full bg-emerald-500 transition-all duration-300",
+            "absolute top-0 left-0 w-1.5 h-full bg-emerald-500",
             monitorTheme === 'emerald' && "shadow-[0_0_8px_rgba(16,185,129,0.6)]"
           )} />
           <CardContent className="p-5">
@@ -758,7 +758,7 @@ export default function AttendanceMonitor() {
                 </p>
               </div>
               <div className={cn(
-                "w-12 h-12 rounded-2xl flex items-center justify-center transition-all duration-300 group-hover:scale-110",
+                "w-12 h-12 rounded-2xl flex items-center justify-center",
                 theme.iconBox.present
               )}>
                 <Users size={24} />
@@ -769,12 +769,12 @@ export default function AttendanceMonitor() {
 
         {/* Departed Card */}
         <Card className={cn(
-          "rounded-2xl overflow-hidden relative group hover:scale-[1.01] transition-all duration-300",
+          "rounded-2xl overflow-hidden relative group",
           theme.statCard.departed,
           theme.accentBorder.departed
         )}>
           <div className={cn(
-            "absolute top-0 left-0 w-1.5 h-full bg-blue-500 transition-all duration-300",
+            "absolute top-0 left-0 w-1.5 h-full bg-blue-500",
             monitorTheme === 'emerald' && "shadow-[0_0_8px_rgba(34,211,238,0.6)]"
           )} />
           <CardContent className="p-5">
@@ -787,7 +787,7 @@ export default function AttendanceMonitor() {
                 </p>
               </div>
               <div className={cn(
-                "w-12 h-12 rounded-2xl flex items-center justify-center transition-all duration-300 group-hover:scale-110",
+                "w-12 h-12 rounded-2xl flex items-center justify-center",
                 theme.iconBox.departed
               )}>
                 <Clock size={24} />
@@ -798,12 +798,12 @@ export default function AttendanceMonitor() {
 
         {/* Early Departure Card */}
         <Card className={cn(
-          "rounded-2xl overflow-hidden relative group hover:scale-[1.01] transition-all duration-300",
+          "rounded-2xl overflow-hidden relative group",
           theme.statCard.earlyDeparture,
           theme.accentBorder.earlyDeparture
         )}>
           <div className={cn(
-            "absolute top-0 left-0 w-1.5 h-full bg-amber-500 transition-all duration-300",
+            "absolute top-0 left-0 w-1.5 h-full bg-amber-500",
             monitorTheme === 'emerald' && "shadow-[0_0_8px_rgba(251,191,36,0.6)]"
           )} />
           <CardContent className="p-5">
@@ -816,7 +816,7 @@ export default function AttendanceMonitor() {
                 </p>
               </div>
               <div className={cn(
-                "w-12 h-12 rounded-2xl flex items-center justify-center transition-all duration-300 group-hover:scale-110",
+                "w-12 h-12 rounded-2xl flex items-center justify-center",
                 theme.iconBox.earlyDeparture
               )}>
                 <AlertTriangle size={24} />
@@ -827,12 +827,12 @@ export default function AttendanceMonitor() {
 
         {/* Absent Card */}
         <Card className={cn(
-          "rounded-2xl overflow-hidden relative group hover:scale-[1.01] transition-all duration-300",
+          "rounded-2xl overflow-hidden relative group",
           theme.statCard.absent,
           theme.accentBorder.absent
         )}>
           <div className={cn(
-            "absolute top-0 left-0 w-1.5 h-full bg-rose-500 transition-all duration-300",
+            "absolute top-0 left-0 w-1.5 h-full bg-rose-500",
             monitorTheme === 'emerald' && "shadow-[0_0_8px_rgba(244,63,94,0.6)]"
           )} />
           <CardContent className="p-5">
@@ -845,7 +845,7 @@ export default function AttendanceMonitor() {
                 </p>
               </div>
               <div className={cn(
-                "w-12 h-12 rounded-2xl flex items-center justify-center transition-all duration-300 group-hover:scale-110",
+                "w-12 h-12 rounded-2xl flex items-center justify-center",
                 theme.iconBox.absent
               )}>
                 <UserX size={24} />
@@ -859,7 +859,7 @@ export default function AttendanceMonitor() {
       <div
         data-testid="attendance-monitor-diagnostics"
         className={cn(
-          "border rounded-2xl p-4 shadow-sm space-y-3 transition-all duration-300",
+          "border rounded-2xl p-4 shadow-sm space-y-3",
           theme.searchBg,
           theme.searchBorder
         )}
@@ -895,7 +895,7 @@ export default function AttendanceMonitor() {
                 aria-expanded={calendarOpen}
                 onClick={() => (calendarOpen ? setCalendarOpen(false) : openCalendar())}
                 className={cn(
-                  "inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-bold font-mono border cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2",
+                  "inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-bold font-mono border cursor-pointer focus-visible:outline-none focus-visible:ring-2",
                   monitorTheme === 'light'
                     ? "bg-white border-slate-200 text-slate-900 hover:bg-slate-50"
                     : monitorTheme === 'emerald'
@@ -913,7 +913,7 @@ export default function AttendanceMonitor() {
                   aria-label="Choose attendance query date"
                   data-testid="attendance-monitor-calendar"
                   className={cn(
-                    "absolute top-full left-0 mt-2 z-50 w-72 rounded-xl border shadow-2xl p-3",
+                    "absolute top-full left-0 mt-2 z-50 w-72 rounded-xl border shadow-sm p-3",
                     monitorTheme === 'light'
                       ? "bg-white border-slate-200 text-slate-900"
                       : monitorTheme === 'emerald'
@@ -985,7 +985,7 @@ export default function AttendanceMonitor() {
                               ? monitorTheme === 'light'
                                 ? "bg-slate-900 text-white"
                                 : monitorTheme === 'emerald'
-                                ? "bg-emerald-500 text-white shadow-[0_0_12px_rgba(16,185,129,0.5)]"
+                                ? "bg-emerald-500 text-white"
                                 : "bg-indigo-600 text-white shadow-lg shadow-indigo-500/30"
                               : monitorTheme === 'light'
                               ? "hover:bg-slate-100 text-slate-800"
@@ -1051,7 +1051,7 @@ export default function AttendanceMonitor() {
                 onClick={() => setQueryDate(d)}
                 aria-pressed={d === activeQueryDate}
                 className={cn(
-                  "px-2.5 py-1.5 rounded-lg text-[11px] font-bold font-mono transition-all",
+                  "px-2.5 py-1.5 rounded-lg text-[11px] font-bold font-mono",
                   d === activeQueryDate
                     ? theme.toggleActive
                     : theme.toggleInactive
@@ -1067,7 +1067,7 @@ export default function AttendanceMonitor() {
             onClick={() => setShowDiagnostics((v) => !v)}
             aria-expanded={showDiagnostics}
             className={cn(
-              "inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all shrink-0",
+              "inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold shrink-0",
               theme.toggleInactive
             )}
           >
@@ -1089,7 +1089,7 @@ export default function AttendanceMonitor() {
               onClick={() => setMonitorView('staff')}
               aria-pressed={monitorView === 'staff'}
               className={cn(
-                "inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all duration-300",
+                "inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest",
                 monitorView === 'staff' ? theme.toggleActive : theme.toggleInactive
               )}
             >
@@ -1101,7 +1101,7 @@ export default function AttendanceMonitor() {
               onClick={() => setMonitorView('learners')}
               aria-pressed={monitorView === 'learners'}
               className={cn(
-                "inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all duration-300",
+                "inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest",
                 monitorView === 'learners' ? theme.toggleActive : theme.toggleInactive
               )}
             >
@@ -1121,7 +1121,7 @@ export default function AttendanceMonitor() {
           </span>
         </div>
 
-        {showDiagnostics && snapshot && (
+        {showDiagnostics && (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-semibold">
               <span className={theme.subtitleText}>
@@ -1230,7 +1230,7 @@ export default function AttendanceMonitor() {
 
       {/* Search Bar */}
       <div className={cn(
-        "border rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row items-center gap-4 transition-all duration-300",
+        "border rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row items-center gap-4",
         theme.searchBg,
         theme.searchBorder
       )}>
@@ -1280,11 +1280,11 @@ export default function AttendanceMonitor() {
 
       {/* Learner attendance view (separate bucket — staff counts above are
           computed only from staff check-in records) */}
-      {monitorView === 'learners' && snapshot && (
+      {monitorView === 'learners' && (
         <div
           data-testid="attendance-monitor-learners"
           className={cn(
-            "rounded-2xl shadow-2xl overflow-hidden transition-all duration-300",
+            "rounded-2xl shadow-sm overflow-hidden",
             theme.tableContainerBg,
             theme.tableContainerBorder
           )}
@@ -1330,7 +1330,7 @@ export default function AttendanceMonitor() {
 
       {/* Table Section */}
       <div className={cn(
-        "rounded-2xl shadow-2xl overflow-hidden transition-all duration-300",
+        "rounded-2xl shadow-sm overflow-hidden",
         theme.tableContainerBg,
         theme.tableContainerBorder
       )}>
@@ -1382,7 +1382,7 @@ export default function AttendanceMonitor() {
                         attendance source. Use the date picker or a recent-date chip above to view a date that has
                         records, or press Refresh to re-read local data and run a sync check.
                       </p>
-                      {snapshot && snapshot.availableDates.length > 0 && (
+                      {snapshot.availableDates.length > 0 && (
                         <p className={cn("text-xs font-semibold", theme.emptySubText)}>
                           Dates with records: {snapshot.availableDates.slice(0, 5).join(', ')}
                           {snapshot.availableDates.length > 5 ? ` (+${snapshot.availableDates.length - 5} more)` : ''}
@@ -1480,7 +1480,7 @@ export default function AttendanceMonitor() {
 
         {/* Footer */}
         <div className={cn(
-          "border-t px-6 py-4 flex flex-col sm:flex-row items-center justify-between text-xs font-medium gap-2 transition-all duration-300",
+          "border-t px-6 py-4 flex flex-col sm:flex-row items-center justify-between text-xs font-medium gap-2",
           monitorTheme === 'light' ? "border-slate-200 bg-slate-50" : 
           monitorTheme === 'emerald' ? "border-emerald-500/20 bg-emerald-950/40" :
           "border-slate-800 bg-slate-950/60",
@@ -1491,7 +1491,7 @@ export default function AttendanceMonitor() {
               monitorTheme === 'light' ? "text-emerald-600" : 
               monitorTheme === 'emerald' ? "text-emerald-400" : "text-emerald-400"
             } />
-            <span>Auto-refreshes every 8s when live</span>
+            <span>Updates instantly when records change — use Refresh to sync</span>
           </div>
           <div>
             <span className={cn("font-bold", theme.cardText)}>{totalActiveTeachers}</span> registered teaching staff
