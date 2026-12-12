@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 import { TenantConfigModal, TenantFormData } from '@/components/TenantConfigModal';
 import { CentralDataService } from '@/services/centralDataService';
 import { useSchoolStore } from '@/store/useSchoolStore';
+import { deleteEntity } from '@/services/cascadeDelete';
 
 export interface Tenant {
   id: string;
@@ -251,6 +252,9 @@ export default function OwnersDashboard() {
     }
     const target = tenants.find(t => t.id === id);
     if (confirm(`Are you sure you want to delete tenant instance "${target?.name || id}"? This action is irreversible.`)) {
+      // Unified cascading delete: tombstone + local scrub + queued
+      // 4-segment Firestore delete + hash cleanup.
+      void deleteEntity('tenants', id, { record: target });
       setTenants(tenants.filter(t => t.id !== id));
       if (activeTenantId === id) {
         const remaining = tenants.filter(t => t.id !== id);

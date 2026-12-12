@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { showSuccess, showError } from '@/utils/toast';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import { ImportTeacherPackageModal } from '../admin/ImportTeacherPackageModal';
+import { useLiveRecords, useTombstoneVersion } from '@/services/cascadeDelete';
 
 const SCHOOL_CENTRE_CODE = '26534178';
 
@@ -91,13 +92,19 @@ export const AdminDashboardComponent: React.FC = () => {
     };
   }, [refreshLearners]);
 
-  const learners = reactiveLearners;
+  // Reactive tombstone filtering: deleted learners drop out of every
+  // count/chart below the moment `deleteEntity` tombstones them.
+  const learners = useLiveRecords('learners', reactiveLearners);
 
   // ── Memoized metrics ──────────────────────────────────────────────────────
   // All counts below recompute ONLY when the underlying records change,
   // not on every render (previously every render re-parsed staff from
   // localStorage and re-filtered every learner list several times).
-  const staff = useMemo(() => {
+  // Bump whenever the tombstone registry changes so the staff memo
+  // below re-reads storage and drops deleted staff from the counts.
+  const tombstoneVersion = useTombstoneVersion();
+
+  const staffRaw = useMemo(() => {
     try {
       const raw = localStorage.getItem('munyaka_staff') || localStorage.getItem('school_staff_data') || '[]';
       const parsed = JSON.parse(raw);
@@ -105,7 +112,9 @@ export const AdminDashboardComponent: React.FC = () => {
     } catch {
       return [];
     }
-  }, [syncKey]);
+  }, [syncKey, tombstoneVersion]);
+
+  const staff = useLiveRecords('staff', staffRaw);
 
   const { teachingStaffCount, nonTeachingStaffCount } = useMemo(() => {
     const isNonTeachingRole = (roleStr: string) =>

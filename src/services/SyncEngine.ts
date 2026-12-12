@@ -14,6 +14,7 @@ import {
   recordSyncedHash,
   clearDirty,
 } from '@/services/incrementalSyncEngine';
+import { isRecordTombstoned } from '@/utils/deletedTombstones';
 
 export interface ConnectionStatus {
   isOnline: boolean;
@@ -113,6 +114,18 @@ export const flushOfflineQueue = async (): Promise<{ successCount: number; faile
       if (mut.module === 'users') colName = 'users' as any;
 
       const docRef = doc(dbInstance, colName, mut.docId);
+
+      // Unified tombstone binding: a queued `set` for a tombstoned record
+      // must never resurrect it in Firestore — drop it (the explicit
+      // 4-segment delete queued by `deleteEntity` owns removal).
+      if (
+        mut.action === 'set' &&
+        mut.data &&
+        isRecordTombstoned(String(colName), { ...mut.data, id: mut.docId })
+      ) {
+        successCount++;
+        continue;
+      }
 
       if (mut.action === 'delete') {
         await deleteDoc(docRef);

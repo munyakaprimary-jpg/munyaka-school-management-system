@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import Modal from '@/components/ui/Modal';
-import { CreditCard, ArrowUpRight, Save, Eye, FileDown, Calculator, Loader2, Lock, AlertCircle, ShieldCheck, FileText, Edit, Database } from 'lucide-react';
+import { CreditCard, ArrowUpRight, Save, Eye, FileDown, Calculator, Loader2, Lock, AlertCircle, ShieldCheck, FileText, Edit, Database, Trash2 } from 'lucide-react';
 import { GRADES_DATA } from '@/lib/mock-data';
 import { showSuccess, showError } from '@/utils/toast';
 import { isAllKey, keysEqual, normalizeKey } from '@/utils/caseNormalize';
@@ -20,6 +20,7 @@ import AdminAuthModal, { verifyAdminPassword } from "@/components/common/AdminAu
 
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
 import { useStudentsStore, useTransactionsStore } from '@/hooks/usePersistentStorage';
+import { deleteEntity, useLiveRecords } from '@/services/cascadeDelete';
 
 // Sub-components
 import FeeStats from '@/components/fees/FeeStats';
@@ -312,11 +313,29 @@ const Fees = () => {
   });
   
   // Merge hook transactions with local transactions (deduplicate by id)
-  const transactionsList: ExtendedTransaction[] = useMemo(() => {
+  const transactionsListRaw: ExtendedTransaction[] = useMemo(() => {
     const localIds = new Set(localTransactions.map(tx => tx.id));
     const hookOnly = transactionsFromStore.filter(tx => !localIds.has(tx.id));
     return [...localTransactions, ...hookOnly];
   }, [localTransactions, transactionsFromStore]);
+
+  // Reactive tombstone filtering: a fee transaction deleted via
+  // `deleteEntity('fees', …)` disappears from the ledger, balances and
+  // stats instantly — no reload needed.
+  const transactionsList = useLiveRecords('fees', transactionsListRaw);
+
+  // Delete one ledger transaction through the unified cascade delete:
+  // tombstones the fee record, scrubs every local mirror, queues the
+  // 4-segment Firestore delete and fires the reactive fan-out.
+  const handleDeleteTransaction = useCallback(async (tx: ExtendedTransaction) => {
+    const ok = window.confirm(
+      `Delete transaction ${tx.id} (KES ${Number(tx.amount || 0).toLocaleString()})? This cannot be undone.`
+    );
+    if (!ok) return;
+    await deleteEntity('fees', tx.id, { record: tx });
+    setLocalTransactions(prev => prev.filter(t => t.id !== tx.id));
+    showSuccess(`Transaction ${tx.id} deleted.`);
+  }, []);
 
   // Modal & Async States
   const [isRecordOpen, setIsRecordOpen] = useState(false);
@@ -1317,6 +1336,7 @@ const Fees = () => {
                   <th className="px-5 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Date</th>
                   <th className="px-5 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider">Method</th>
                   <th className="px-5 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wider">Amount</th>
+                  <th className="px-5 py-3 text-right text-xs font-semibold text-slate-500 uppercase tracking-wider">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1331,11 +1351,22 @@ const Fees = () => {
                       <td className="px-5 py-3.5 text-right font-semibold text-emerald-600">
                         KES {tx.amount.toLocaleString()} <ArrowUpRight size={14} className="inline ml-1" />
                       </td>
+                      <td className="px-5 py-3.5 text-right">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title={`Delete transaction ${tx.id}`}
+                          onClick={() => handleDeleteTransaction(tx)}
+                          className="h-8 w-8 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                        >
+                          <Trash2 size={15} />
+                        </Button>
+                      </td>
                     </tr>
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={4} className="px-5 py-16 text-center">
+                    <td colSpan={5} className="px-5 py-16 text-center">
                       <div className="flex flex-col items-center gap-2 max-w-sm mx-auto">
                         <div className="p-3 bg-slate-100 rounded-full">
                           <Database className="w-7 h-7 text-slate-400" />

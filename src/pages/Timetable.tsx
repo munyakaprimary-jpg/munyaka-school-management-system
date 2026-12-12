@@ -14,6 +14,7 @@ import { Card } from '@/components/ui/card';
 import { DEFAULT_CBC_CLUSTERS } from '@/data/initialSeedData';
 import { getTeacherBoundClass, parseBoundClass } from '@/utils/classLockUtils';
 import { PrintPreviewModal } from '@/components/common/PrintPreviewModal';
+import { deleteEntity } from '@/services/cascadeDelete';
 import html2pdf from 'html2pdf.js';
 
 interface Allocation {
@@ -482,6 +483,14 @@ export default function Timetable() {
   const handleClearLesson = () => {
     if (!selectedSlot) return;
     const targetId = `${selectedClassKey}-${selectedSlot.day}-${selectedSlot.slotId}`;
+    const target = allocations.find(a => a.id === targetId);
+    // Unified cascade delete: tombstones the allocation id, scrubs the
+    // `munyaka_timetable_allocations` mirror and queues the Firestore
+    // delete so a cleared lesson can never resurrect on the next sync.
+    void deleteEntity('timetable_allocations', targetId, {
+      record: target,
+      extraLocalKeys: ['munyaka_timetable_allocations'],
+    });
     const updated = allocations.filter(a => a.id !== targetId);
     handleSaveAllocations(updated);
     setIsDrawerOpen(false);

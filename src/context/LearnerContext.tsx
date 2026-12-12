@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { mergeStoredLearners, saveMergedLearners } from '@/utils/learnerStorageMerge';
+import { useTombstoneVersion } from '@/services/cascadeDelete';
 
 const STORAGE_KEY = 'munyaka_learners_directory';
 
@@ -55,6 +56,37 @@ export const LearnerProvider: React.FC<{ children: React.ReactNode }> = ({ child
   });
 
   const [loading, setLoading] = useState(false);
+
+  // Reactive tombstone version: bumps whenever `deleteEntity` tombstones
+  // a learner (from any screen), so this context re-reads the merged
+  // roster and drops the deleted learner instantly — no reload.
+  const tombstoneVersion = useTombstoneVersion();
+  useEffect(() => {
+    if (tombstoneVersion === 0) return;
+    try {
+      const merged = mergeStoredLearners();
+      setLearnersState(prev => {
+        if (prev.length === merged.length) {
+          const same = merged.every((m: any, i: number) => {
+            const p: any = prev[i];
+            return (
+              String(p?.id || '') === String(m?.id || '') &&
+              String(p?.admissionNo || p?.admissionNumber || '') ===
+                String(m?.admissionNo || m?.admissionNumber || '') &&
+              String(p?.fullName || p?.name || '') === String(m?.fullName || m?.name || '') &&
+              String(p?.grade || '') === String(m?.grade || '') &&
+              String(p?.stream || '') === String(m?.stream || '') &&
+              String(p?.status || '') === String(m?.status || '')
+            );
+          });
+          if (same) return prev;
+        }
+        return merged;
+      });
+    } catch (e) {
+      console.error('[LearnerContext] tombstone sync error:', e);
+    }
+  }, [tombstoneVersion]);
 
   const setLearners = useCallback((newLearners: any[] | ((prev: any[]) => any[])) => {
     try {

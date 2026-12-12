@@ -20,6 +20,7 @@ import {
   pullOnceAttendanceAndSubmissions,
   flushOfflineQueue
 } from '@/services/firestoreSync';
+import { useLiveRecords } from '@/services/cascadeDelete';
 
 interface Learner {
   id?: string;
@@ -64,7 +65,11 @@ export default function Attendance() {
       document.head.removeChild(styleEl);
     };
   }, []);
-  const [learners, setLearners] = useState<Learner[]>([]);
+  const [learnersRaw, setLearners] = useState<Learner[]>([]);
+  // Reactive tombstone filtering: a learner deleted anywhere (Learners
+  // Directory, LearnerContext, …) vanishes from the roll-call roster,
+  // grade/stream selectors and counts instantly — no reload needed.
+  const learners = useLiveRecords('learners', learnersRaw);
   const [grades, setGrades] = useState<string[]>([]);
   const [streams, setStreams] = useState<string[]>([]);
   

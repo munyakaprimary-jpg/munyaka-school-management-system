@@ -2,6 +2,7 @@ import { readStorage, writeStorage } from '@/services/persistentStore';
 import { STORAGE_KEYS } from '@/constants/storageKeys';
 import { generateLearnerId, formatLearnerDoc, deduplicateLearnersById as dedupeLearnersById } from '@/services/learnerService';
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
+import { deleteEntity } from '@/services/cascadeDelete';
 
 export { STORAGE_KEYS };
 
@@ -97,6 +98,13 @@ export const CentralDataService = {
     try {
       const staff = CentralDataService.getStaff();
       const target = staff.find((s: any) => s.id === id || s.nationalId === id || s.email === id || s.tscNumber === id || s.staffId === id);
+
+      // Unified cascading delete: tombstones every alias, scrubs
+      // attendance/check-in lists + allocations, queues the 4-segment
+      // Firestore delete, cleans hashes, fires reactive events. The
+      // detailed local cleanup below then removes the remaining
+      // auth-store mirrors exactly as before.
+      void deleteEntity('staff', id, { record: target, mirrorCollections: ['users'], includeTopLevel: true });
       
       // Filter out from main staff list
       const filtered = staff.filter((s: any) => s.id !== id && s.nationalId !== id && s.email !== id && s.tscNumber !== id && s.staffId !== id);

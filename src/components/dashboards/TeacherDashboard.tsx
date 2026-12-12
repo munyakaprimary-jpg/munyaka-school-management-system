@@ -35,6 +35,7 @@ import { useTeacherPortalLockState } from '@/hooks/useTeacherPortalLockState';
 import TeacherPortalLockedScreen from '@/components/teacher/TeacherPortalLockedScreen';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
 import { markStaffDirty } from '@/services/incrementalSyncEngine';
+import { useLiveRecords, useTombstoneVersion } from '@/services/cascadeDelete';
 
 export default function TeacherDashboard() {
   const isLocked = useTeacherPortalLockState();
@@ -225,7 +226,9 @@ export default function TeacherDashboard() {
     const underMaintenance = devices.filter(d => String(d.status || '').toLowerCase().includes('repair') || String(d.status || '').toLowerCase().includes('maintenance') || String(d.status || '').toLowerCase().includes('damaged')).length;
 
     // Unified learners list (combining localStorage cache and central DB)
-    const allLearners = React.useMemo(() => {
+    // Reactive tombstone filtering: deleted learners drop out instantly.
+    const tombstoneVersion = useTombstoneVersion();
+    const allLearnersRaw = React.useMemo(() => {
       const list: any[] = [];
       try {
         const centralDb = JSON.parse(localStorage.getItem('munyaka_central_db') || '{}');
@@ -254,7 +257,8 @@ export default function TeacherDashboard() {
         seen.add(id);
         return true;
       });
-    }, [students]);
+    }, [students, tombstoneVersion]);
+    const allLearners = useLiveRecords('learners', allLearnersRaw);
 
     // Parse grade and stream from activeAssignedClass (e.g. "Grade 4 Green")
     const [gradePart, streamPart] = React.useMemo(() => {
@@ -955,7 +959,9 @@ export default function TeacherDashboard() {
   }, [assignedClassesRaw, matchedStaffRecord, defaultAssignedClass, allDynamicClassOptions]);
 
   // Load learners from all possible unified sources (Firestore central DB and offline localStorage caches)
-  const allLearners = React.useMemo(() => {
+  // Reactive tombstone filtering: deleted learners drop out instantly.
+  const tombstoneVersion = useTombstoneVersion();
+  const allLearnersRaw = React.useMemo(() => {
     const list: any[] = [];
     try {
       const centralDb = JSON.parse(localStorage.getItem('munyaka_central_db') || '{}');
@@ -984,7 +990,8 @@ export default function TeacherDashboard() {
       seen.add(id);
       return true;
     });
-  }, [students, activeAssignedClass]);
+  }, [students, activeAssignedClass, tombstoneVersion]);
+  const allLearners = useLiveRecords('learners', allLearnersRaw);
 
 // Parse active assigned class and normalize
   const activeClassNorm = React.useMemo(() => {

@@ -61,6 +61,7 @@ import { comprehensiveCbcLearningAreas } from '@/data/defaultCbcLearningAreas';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
 import { purgeStaffMember } from '@/services/staffPurgeService';
 import { isCurrentSessionStaff, isTombstonedStaff } from '@/utils/staffTombstones';
+import { useTombstoneVersion } from '@/services/cascadeDelete';
 import { stampStaffDirty, markStaffDirty } from '@/services/incrementalSyncEngine';
 
 export type StaffCategoryRole =
@@ -346,6 +347,19 @@ export default function StaffRegistry() {
     localStorage.setItem('munyaka_staff_registry', JSON.stringify(staffList));
     window.dispatchEvent(new Event('munyaka_staff_updated'));
   }, [staffList]);
+
+  // Reactive tombstone sync: when a staff member is deleted anywhere
+  // (Admin Control Center, purge service, …) drop them from this list
+  // immediately instead of waiting for a reload. The persist effect
+  // above then rewrites the cleaned list to every mirror.
+  const tombstoneVersion = useTombstoneVersion();
+  useEffect(() => {
+    if (tombstoneVersion === 0) return;
+    setStaffList(prev => {
+      const kept = prev.filter(s => !isTombstonedStaff(s));
+      return kept.length === prev.length ? prev : kept;
+    });
+  }, [tombstoneVersion]);
 
   const handleOpenAddModal = () => {
     setEditingStaff(null);

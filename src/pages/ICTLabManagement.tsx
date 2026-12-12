@@ -60,6 +60,7 @@ import { Progress } from "@/components/ui/progress";
 import { showSuccess, showError } from '@/utils/toast';
 import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { notifyDataChanged } from '@/utils/storage';
+import { deleteEntity } from '@/services/cascadeDelete';
 import { cn } from '@/lib/utils';
 import AddICTAssetModal from '@/components/ict/AddICTAssetModal';
 import { ICTAsset, ICTCategory, ICTStatus } from '@/types/ict';
@@ -656,6 +657,10 @@ const ICTLabManagement = () => {
     // Security & Authentication (read fresh at verification time).
     if (verifyActiveAdminPassword(deleteAuthPassword)) {
       if (assetToDelete) {
+        // Unified cascading delete: tombstone + local scrub + queued
+        // 4-segment Firestore delete + hash cleanup.
+        const target = assets.find(a => a.id === assetToDelete);
+        void deleteEntity('ict_lab_records', assetToDelete, { record: target });
         setAssets(prev => prev.filter(a => a.id !== assetToDelete));
         showSuccess("Asset record removed successfully.");
       }
