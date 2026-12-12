@@ -35,12 +35,6 @@ import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { getStaffMaster } from '@/services/staffMasterService';
 import { purgeStaffMember } from '@/services/staffPurgeService';
 import { filterDeletedStaff } from '@/utils/staffTombstones';
-import {
-  downloadFullBackup,
-  getFullBackupManifestPreview,
-  parseAndImportFullBackup,
-  type FullBackupManifest,
-} from '@/utils/fullBackup';
 
 export const AdminControlCenter: React.FC = () => {
   const [staff, setStaff] = useState<any[]>([]);
@@ -50,7 +44,6 @@ export const AdminControlCenter: React.FC = () => {
   const [isAdminPasswordModalOpen, setIsAdminPasswordModalOpen] = useState(false);
   const [adminPasswordInput, setAdminPasswordInput] = useState('');
   const [adminPasswordError, setAdminPasswordError] = useState('');
-  const [backupManifest, setBackupManifest] = useState<FullBackupManifest | null>(null);
 
   useEffect(() => {
     loadStaff();
@@ -193,33 +186,16 @@ export const AdminControlCenter: React.FC = () => {
     const reader = new FileReader();
     reader.onload = (evt) => {
       try {
-        const text = evt.target?.result as string;
-        // Full-backup restore (v2 envelope / legacy flat / named formats)
-        // with anti-wipe guards + tombstone merge. Falls back to the old
-        // staff-only shape for very old exports.
-        const result = parseAndImportFullBackup(text);
-        if (result.success) {
-          if (result.manifest) setBackupManifest(result.manifest);
-          loadStaff();
-          showSuccess(
-            `Backup restored successfully! ${result.keysRestored.length} collections restored.`,
-          );
-          return;
-        }
-        const data = JSON.parse(text);
+        const data = JSON.parse(evt.target?.result as string);
         if (data.staff) {
           persistStaffList(data.staff);
           showSuccess('Backup restored successfully.');
-          return;
         }
-        showError(result.errors.join('; ') || 'Invalid backup file format.');
       } catch (err) {
         showError('Invalid backup file format.');
       }
     };
     reader.readAsText(file);
-    // Allow re-selecting the same file later.
-    e.target.value = '';
   };
 
   return (
@@ -239,9 +215,7 @@ export const AdminControlCenter: React.FC = () => {
               <Shield className="w-5 h-5 text-indigo-600" />
               <CardTitle className="text-lg">System Backup & Recovery</CardTitle>
             </div>
-            <CardDescription>
-              Export or import secure local database backups — school data only, not application source code
-            </CardDescription>
+            <CardDescription>Export or import secure local database backups</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl">
@@ -251,74 +225,24 @@ export const AdminControlCenter: React.FC = () => {
                 </div>
                 <div>
                   <p className="font-bold">Export Backup</p>
-                  <p className="text-sm text-slate-500">
-                    Full school-data backup: learners master, staff & check-ins, central DB, fees,
-                    attendance, assessments, settings, tombstones & sync metadata
-                  </p>
+                  <p className="text-sm text-slate-500">Download system staff & settings</p>
                 </div>
               </div>
               <Button
                 onClick={() => {
-                  try {
-                    const manifest = downloadFullBackup();
-                    setBackupManifest(manifest);
-                    showSuccess(
-                      `Backup exported successfully! ${manifest.collectionCount} collections · ${manifest.totalRecords.toLocaleString()} records.`,
-                    );
-                  } catch {
-                    showError('Failed to export backup. Please try again.');
-                  }
+                  const data = { staff, exportDate: new Date().toISOString() };
+                  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `munyaka-backup-${new Date().toISOString().split('T')[0]}.json`;
+                  a.click();
+                  showSuccess('Backup exported successfully.');
                 }}
                 className="rounded-xl bg-indigo-600 hover:bg-indigo-700"
               >
                 <Download className="w-4 h-4 mr-2" /> Export
               </Button>
-            </div>
-
-            {/* Backup manifest summary */}
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-black uppercase text-slate-400 tracking-wide">
-                  Backup manifest
-                </p>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 rounded-lg text-[11px] font-bold text-indigo-700 hover:bg-indigo-50"
-                  onClick={() => {
-                    try {
-                      setBackupManifest(getFullBackupManifestPreview());
-                    } catch {
-                      showError('Could not read current backup contents.');
-                    }
-                  }}
-                >
-                  <RefreshCw size={12} className="mr-1" /> Refresh counts
-                </Button>
-              </div>
-              {backupManifest ? (
-                <>
-                  <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                    {backupManifest.collectionCount} collections ·{' '}
-                    {backupManifest.totalRecords.toLocaleString()} records
-                  </p>
-                  <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1">
-                    {backupManifest.collections.map((c) => (
-                      <span
-                        key={c.key}
-                        title={c.key}
-                        className="rounded-lg bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 font-bold text-[10px] border border-slate-200 dark:border-slate-700 px-2 py-0.5"
-                      >
-                        {c.label}: {c.recordCount.toLocaleString()}
-                      </span>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <p className="text-xs text-slate-500 font-medium">
-                  Tap “Refresh counts” to preview record counts per collection before exporting.
-                </p>
-              )}
             </div>
             <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl">
               <div className="flex items-center gap-3">

@@ -43,7 +43,6 @@ import {
   lsHas,
 } from '@/utils/storageUtils';
 import { notifyDataChanged } from './persistentStore';
-import { buildFullBackup, parseAndImportFullBackup } from '@/utils/fullBackup';
 import { STORAGE_KEYS as PERSISTENT_KEYS, type Student, type PaymentRecord, type UserSettings, type Subscription, type LearningAreaCluster } from './persistentStore';
 
 // ─── Storage Adapter Interface ───────────────────────────────────────
@@ -367,24 +366,6 @@ export interface DatabaseBackup {
   timetable: unknown;
   termLocks: unknown;
   syncQueue: unknown;
-  /** Full-backup additions (see `fullBackup.ts`): standalone learners
-   *  master, staff check-ins/attendance, central DB, tombstones and
-   *  sync metadata. Optional so older backup files still import. */
-  learnersMaster?: unknown;
-  staffRegistry?: unknown;
-  staffAttendance?: unknown;
-  teacherCheckins?: unknown;
-  staffCheckins?: unknown;
-  centralDb?: unknown;
-  assessmentResults?: unknown;
-  transferredArchive?: unknown;
-  deletedTombstones?: unknown;
-  lastSyncedHashes?: unknown;
-  dirtyQueue?: unknown;
-  pendingSync?: unknown;
-  /** Complete raw store dump (`{ "<storageKey>": value }`) + manifest. */
-  fullData?: Record<string, unknown>;
-  manifest?: unknown;
 }
 
 export interface ImportResult {
@@ -779,20 +760,6 @@ export const UnifiedDataService = {
       }
     };
 
-    // Complete store dump (every active collection + manifest) so this
-    // export captures the standalone learners master, staff check-ins /
-    // staff attendance, munyaka_central_db, deletedTombstones and sync
-    // metadata — not just the named fields below.
-    let fullData: Record<string, unknown> | undefined;
-    let manifest: unknown;
-    try {
-      const full = buildFullBackup();
-      fullData = full.data;
-      manifest = full.manifest;
-    } catch {
-      /* named fields below still export */
-    }
-
     return {
       version: CURRENT_SCHEMA_VERSION,
       exportDate: new Date().toISOString(),
@@ -818,20 +785,6 @@ export const UnifiedDataService = {
       timetable: await safeRead(UNIFIED_KEYS.TIMETABLE),
       termLocks: await safeRead(UNIFIED_KEYS.TERM_LOCKS),
       syncQueue: await safeRead(UNIFIED_KEYS.SYNC_QUEUE),
-      learnersMaster: await safeRead('munyaka_learners_directory'),
-      staffRegistry: await safeRead('munyaka_staff_registry'),
-      staffAttendance: await safeRead(UNIFIED_KEYS.STAFF_ATTENDANCE),
-      teacherCheckins: await safeRead('munyaka_teacher_checkins'),
-      staffCheckins: await safeRead('munyaka_staff_checkins'),
-      centralDb: await safeRead('munyaka_central_db'),
-      assessmentResults: await safeRead('munyaka_assessment_results'),
-      transferredArchive: await safeRead('munyaka_transferred_archive'),
-      deletedTombstones: await safeRead('munyaka_deleted_tombstones_v1'),
-      lastSyncedHashes: await safeRead('munyaka_last_synced_hashes_v1'),
-      dirtyQueue: await safeRead('munyaka_dirty_queue_v1'),
-      pendingSync: await safeRead('munyaka_pending_sync'),
-      fullData,
-      manifest,
     };
   },
 
@@ -895,67 +848,6 @@ export const UnifiedDataService = {
     await safeWrite(UNIFIED_KEYS.TIMETABLE, backup.timetable, 'Timetable');
     await safeWrite(UNIFIED_KEYS.TERM_LOCKS, backup.termLocks, 'Term Locks');
     await safeWrite(UNIFIED_KEYS.SYNC_QUEUE, backup.syncQueue, 'Sync Queue');
-    // Full-backup additions: standalone learners master, staff registry,
-    // staff check-ins/attendance, central DB, assessment results,
-    // transferred archive, tombstones and sync metadata.
-    await safeWrite('munyaka_learners_directory', backup.learnersMaster, 'Learners Master');
-    await safeWrite('munyaka_staff_registry', backup.staffRegistry, 'Staff Registry');
-    await safeWrite(UNIFIED_KEYS.STAFF_ATTENDANCE, backup.staffAttendance, 'Staff Attendance');
-    await safeWrite('munyaka_teacher_checkins', backup.teacherCheckins, 'Teacher Check-ins');
-    await safeWrite('munyaka_staff_checkins', backup.staffCheckins, 'Staff Check-ins');
-    await safeWrite('munyaka_central_db', backup.centralDb, 'Central DB');
-    await safeWrite('munyaka_assessment_results', backup.assessmentResults, 'Assessment Results');
-    await safeWrite('munyaka_transferred_archive', backup.transferredArchive, 'Transferred Archive');
-    // Tombstones are append-only: merge the incoming registry into the
-    // local one (union, newest wins) instead of replacing it, so a
-    // restore can never resurrect records deleted on either device.
-    // The fullData loop below re-writes the merged registry last.
-    try {
-      const incomingTombstones =
-        backup.deletedTombstones ??
-        (backup.fullData && typeof backup.fullData === 'object'
-          ? (backup.fullData as Record<string, unknown>)['munyaka_deleted_tombstones_v1']
-          : undefined);
-      if (incomingTombstones && typeof incomingTombstones === 'object' && !Array.isArray(incomingTombstones)) {
-        const merged: Record<string, Record<string, string>> = {};
-        try {
-          const localRaw = localStorage.getItem('munyaka_deleted_tombstones_v1');
-          if (localRaw) {
-            const localParsed = JSON.parse(localRaw);
-            if (localParsed && typeof localParsed === 'object') {
-              for (const [col, map] of Object.entries(localParsed)) {
-                if (map && typeof map === 'object' && !Array.isArray(map)) {
-                  merged[col] = { ...(map as Record<string, string>) };
-                }
-              }
-            }
-          }
-        } catch { /* start from incoming only */ }
-        for (const [col, map] of Object.entries(incomingTombstones as Record<string, unknown>)) {
-          if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
-          const bucket = merged[col] || (merged[col] = {});
-          for (const [id, at] of Object.entries(map as Record<string, unknown>)) {
-            const atStr = typeof at === 'string' && at ? at : new Date().toISOString();
-            if (!bucket[id] || atStr > bucket[id]) bucket[id] = atStr;
-          }
-        }
-        await safeWrite('munyaka_deleted_tombstones_v1', merged, 'Deleted Tombstones');
-      } else {
-        await safeWrite('munyaka_deleted_tombstones_v1', backup.deletedTombstones, 'Deleted Tombstones');
-      }
-    } catch {
-      await safeWrite('munyaka_deleted_tombstones_v1', backup.deletedTombstones, 'Deleted Tombstones');
-    }
-    await safeWrite('munyaka_last_synced_hashes_v1', backup.lastSyncedHashes, 'Last Synced Hashes');
-    await safeWrite('munyaka_dirty_queue_v1', backup.dirtyQueue, 'Dirty Queue');
-    await safeWrite('munyaka_pending_sync', backup.pendingSync, 'Pending Sync Outbox');
-    // Complete raw dump (when present) restores every remaining store —
-    // written last so the full-fidelity copy wins over named fields.
-    if (backup.fullData && typeof backup.fullData === 'object') {
-      for (const [key, value] of Object.entries(backup.fullData)) {
-        await safeWrite(key, value, key);
-      }
-    }
 
     if (result.keysRestored.length > 0) {
       notifyDataChanged();
@@ -964,30 +856,14 @@ export const UnifiedDataService = {
     return result;
   },
 
-  /** Parse a raw JSON string and import it. Accepts the v2 full-backup
-   *  envelope, legacy flat backups and this service's named format. */
+  /** Parse a raw JSON string and import it. */
   parseAndImportBackup: async (jsonString: string): Promise<ImportResult> => {
     try {
-      let parsed: unknown = JSON.parse(jsonString);
-      // Unwrap double-encoded strings (old Settings handler bug).
-      let guard = 0;
-      while (typeof parsed === 'string' && guard < 3) {
-        try { parsed = JSON.parse(parsed); } catch { break; }
-        guard++;
-      }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      const parsed = JSON.parse(jsonString) as DatabaseBackup;
+      if (!parsed || typeof parsed !== 'object') {
         return { success: false, keysRestored: [], errors: ['Invalid backup file: root must be a JSON object.'] };
       }
-      const root = parsed as Record<string, unknown>;
-      const isV2Envelope =
-        root['data'] && typeof root['data'] === 'object' && !Array.isArray(root['data']) &&
-        (root['manifest'] !== undefined || root['kind'] !== undefined);
-      const looksFlat = Object.keys(root).some((k) => k.startsWith('munyaka_') || k.startsWith('school_'));
-      if (isV2Envelope || looksFlat) {
-        const res = parseAndImportFullBackup(JSON.stringify(root));
-        return { success: res.success, keysRestored: res.keysRestored, errors: res.errors };
-      }
-      return await UnifiedDataService.importAllData(parsed as DatabaseBackup);
+      return await UnifiedDataService.importAllData(parsed);
     } catch (err) {
       return {
         success: false,

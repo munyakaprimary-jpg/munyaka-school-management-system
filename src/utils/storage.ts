@@ -3,13 +3,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { Learner } from '@/types/learners';
-import {
-  serializeFullBackup,
-  downloadFullBackup,
-  parseAndImportFullBackup,
-  type FullBackupManifest,
-  type FullBackupImportResult,
-} from '@/utils/fullBackup';
 
 export const CURRENT_SCHEMA_VERSION = 'persistent-storage-v1';
 
@@ -499,38 +492,55 @@ export function deleteSubscription(id: string): boolean {
   }
 }
 
-/**
- * Full backup export — delegates to `fullBackup.ts`, which captures every
- * active store (standalone learners master, staff check-ins/attendance,
- * `munyaka_central_db`, `deletedTombstones`, sync metadata, …) plus a
- * manifest with per-collection record counts. Returns the JSON string.
- */
 export function exportAllData(): string {
-  return serializeFullBackup();
+  const backup: Record<string, any> = {};
+  for (const key of Object.values(STORAGE_KEYS)) {
+    const val = localStorage.getItem(key);
+    if (val) {
+      try {
+        backup[key] = JSON.parse(val);
+      } catch {
+        backup[key] = val;
+      }
+    }
+  }
+  return JSON.stringify(backup, null, 2);
 }
 
-export function parseAndImportBackup(jsonStr: string): {
-  success: boolean;
-  keysRestored: string[];
-  errors: string[];
-  manifest?: FullBackupManifest;
-  sourceFormat?: FullBackupImportResult['sourceFormat'];
-  skippedEmptyKeys: string[];
-} {
-  const result = parseAndImportFullBackup(jsonStr);
-  if (result.keysRestored.length > 0) notifyDataChanged();
-  return {
-    success: result.success,
-    keysRestored: result.keysRestored,
-    errors: result.errors,
-    manifest: result.manifest,
-    sourceFormat: result.sourceFormat,
-    skippedEmptyKeys: result.skippedEmptyKeys,
-  };
+export function parseAndImportBackup(jsonStr: string): { success: boolean; keysRestored: string[]; errors: string[] } {
+  const keysRestored: string[] = [];
+  const errors: string[] = [];
+  try {
+    const data = JSON.parse(jsonStr);
+    if (typeof data !== 'object' || !data) {
+      return { success: false, keysRestored: [], errors: ['Invalid backup format'] };
+    }
+    for (const [k, v] of Object.entries(data)) {
+      try {
+        localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
+        keysRestored.push(k);
+      } catch (err: any) {
+        errors.push(`Failed to restore ${k}: ${err?.message || err}`);
+      }
+    }
+    notifyDataChanged();
+    return { success: true, keysRestored, errors };
+  } catch (err: any) {
+    return { success: false, keysRestored: [], errors: [err?.message || 'Failed to parse JSON backup'] };
+  }
 }
 
 export function downloadDatabaseBackup(): void {
-  downloadFullBackup();
+  const json = exportAllData();
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `munyaka_backup_${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 // ── Pending Sync Queue ──────────────────────────────────────────────────────
