@@ -31,5 +31,8 @@ export interface StudentAttendance {
   departureStatus?: 'early_departure' | string;
   earlyDepartureReason?: string;
   earlyDepartureTime?: string;
+  /** Flat clock-out aliases stamped with the early-departure timestamp. */
+  departureTime?: string;
+  checkOutTime?: string;
   updatedAt?: string;
 }

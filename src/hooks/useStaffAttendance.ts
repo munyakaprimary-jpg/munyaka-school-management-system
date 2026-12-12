@@ -27,6 +27,9 @@ export interface StaffAttendanceRecord {
   departureStatus?: 'early_departure' | string;
   earlyDepartureReason?: string;
   earlyDepartureTime?: string;
+  /** Flat clock-out aliases stamped with the early-departure timestamp. */
+  departureTime?: string;
+  checkOutTime?: string;
   updatedAt?: string;
 }
 
@@ -296,6 +299,8 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
         departureStatus: 'early_departure',
         earlyDepartureReason: trimmedReason,
         earlyDepartureTime: currentTimeStr,
+        departureTime: currentTimeStr,
+        checkOutTime: currentTimeStr,
         updatedAt: nowIso,
       },
     };
@@ -319,6 +324,8 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
         departureStatus: 'early_departure',
         earlyDepartureReason: trimmedReason,
         earlyDepartureTime: currentTimeStr,
+        departureTime: currentTimeStr,
+        checkOutTime: currentTimeStr,
         updatedAt: nowIso,
       },
     });
@@ -340,6 +347,8 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
     staffRecord.departureStatus = 'early_departure';
     staffRecord.earlyDepartureReason = trimmedReason;
     staffRecord.earlyDepartureTime = currentTimeStr;
+    staffRecord.departureTime = currentTimeStr;
+    staffRecord.checkOutTime = currentTimeStr;
     staffRecord.updatedAt = nowIso;
     currentMaster[user.id] = staffRecord;
     setMasterRegister(currentMaster);
@@ -362,6 +371,7 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
         staffName: user.name,
         checkInTime: existingCheckIn.checkInTime || '',
         checkOutTime: currentTimeStr,
+        departureTime: currentTimeStr,
         isEarlyDeparture: true,
         departureStatus: 'early_departure',
         earlyDepartureReason: trimmedReason,
@@ -375,6 +385,7 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
         staffName: user.name || '',
         checkInTime: mergedCheckIn.checkInTime,
         checkOutTime: mergedCheckIn.checkOutTime || undefined,
+        departureTime: currentTimeStr,
         isEarlyDeparture: true,
         departureStatus: 'early_departure',
         earlyDepartureReason: trimmedReason,

@@ -44,6 +44,9 @@ export const PersonalCheckInCard: React.FC<PersonalCheckInCardProps> = ({
   const [permissionState, setPermissionState] = useState<"unknown" | "granted" | "denied" | "prompt">("unknown");
   const [earlyDepartureReason, setEarlyDepartureReason] = useState<string>("");
   const [isEarlySubmitting, setIsEarlySubmitting] = useState<boolean>(false);
+  // Live EAT (Africa/Nairobi) clock shown in the Early Departure card's
+  // CLOCK-OUT TIMESTAMP block while the card is still Pending.
+  const [earlyClockStr, setEarlyClockStr] = useState<string>("");
 
   const todayStr = format(new Date(), 'yyyy-MM-dd');
   const todayRecord = personalHistory[todayStr] || {};
@@ -66,6 +69,8 @@ export const PersonalCheckInCard: React.FC<PersonalCheckInCardProps> = ({
     '';
   const recordedEarlyTime: string =
     todayRecord.earlyDepartureTime ||
+    todayRecord.departureTime ||
+    todayRecord.checkOutTime ||
     todayRecord.afternoon?.time ||
     '';
 
@@ -115,6 +120,33 @@ export const PersonalCheckInCard: React.FC<PersonalCheckInCardProps> = ({
     setTimeStr(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     return () => clearInterval(interval);
   }, []);
+
+  // Live EAT clock for the Early Departure CLOCK-OUT TIMESTAMP block.
+  // Lightweight per-minute interval that only runs while the card is
+  // mounted AND still Pending — once an early departure is recorded the
+  // block locks to the saved timestamp and the interval stops.
+  useEffect(() => {
+    if (isEarlyDepartureDone) return;
+    const tick = () => {
+      try {
+        setEarlyClockStr(
+          new Intl.DateTimeFormat('en-US', {
+            timeZone: 'Africa/Nairobi',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true,
+          }).format(new Date())
+        );
+      } catch {
+        setEarlyClockStr(
+          new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        );
+      }
+    };
+    tick();
+    const interval = setInterval(tick, 30000);
+    return () => clearInterval(interval);
+  }, [isEarlyDepartureDone]);
 
   const handleAction = async (session: 'morning' | 'afternoon') => {
     setIsSubmitting(true);
@@ -630,16 +662,7 @@ export const PersonalCheckInCard: React.FC<PersonalCheckInCardProps> = ({
                   )}
                 </div>
 
-                {isEarlyDepartureDone ? (
-                  <div className="space-y-1 bg-black/20 p-4 rounded-2xl border border-white/5 mb-6">
-                    <p className="text-[10px] font-black uppercase text-amber-300">Early Departure Timestamp</p>
-                    <p className="text-2xl font-black text-amber-300">{recordedEarlyTime}</p>
-                    {recordedEarlyReason && (
-                      <p className="text-xs text-indigo-200/70 italic">“{recordedEarlyReason}”</p>
-                    )}
-                    <p className="text-xs text-indigo-200/70">Verified Early Departure</p>
-                  </div>
-                ) : (
+                {!isEarlyDepartureDone && (
                   <p className="text-xs text-indigo-200/80 mb-4 leading-relaxed">
                     Leaving before the end of your shift? Record it here with a reason — this works independently of your afternoon checkout.
                   </p>
@@ -664,6 +687,32 @@ export const PersonalCheckInCard: React.FC<PersonalCheckInCardProps> = ({
                     />
                   </div>
                 )}
+
+                {/* CLOCK-OUT TIMESTAMP block — mirrors the Afternoon
+                    Departure card's timestamp panel. While Pending it
+                    shows the live EAT clock (the exact time that will be
+                    stamped on submission); once recorded it locks to the
+                    saved earlyDepartureTime with the reason. */}
+                <div
+                  data-testid="early-departure-clockout-timestamp"
+                  className="space-y-1 bg-black/20 p-4 rounded-2xl border border-white/5 mb-6"
+                >
+                  <p className="text-[10px] font-black uppercase text-amber-300">Clock-Out Timestamp</p>
+                  {isEarlyDepartureDone ? (
+                    <>
+                      <p className="text-2xl font-black text-amber-300">{recordedEarlyTime}</p>
+                      {recordedEarlyReason && (
+                        <p className="text-xs text-indigo-200/70 italic">“{recordedEarlyReason}”</p>
+                      )}
+                      <p className="text-xs text-indigo-200/70">Verified Early Departure • Status: Early Departure</p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-2xl font-black text-amber-300 tabular-nums">{earlyClockStr || '--:-- --'}</p>
+                      <p className="text-xs text-indigo-200/70">Current time • Logged on submission</p>
+                    </>
+                  )}
+                </div>
               </div>
 
               <Button

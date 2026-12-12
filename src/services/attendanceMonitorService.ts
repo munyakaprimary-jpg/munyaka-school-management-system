@@ -775,7 +775,12 @@ export function buildAttendanceMonitorSnapshot(
           evs.push({
             kind: 'early_departure',
             precedence: 1,
-            departure: str(day.earlyDepartureTime) || afternoon?.departure || undefined,
+            departure:
+              str(day.earlyDepartureTime) ||
+              str(day.departureTime) ||
+              str(day.checkOutTime) ||
+              afternoon?.departure ||
+              undefined,
             earlyReason: earlyReasonOf(day) || undefined,
             source: 'Personal check-in',
           });
@@ -897,7 +902,12 @@ export function buildAttendanceMonitorSnapshot(
         ? {
             kind: 'early_departure',
             precedence: 1,
-            departure: str(payload.earlyDepartureTime || payload.time) || undefined,
+            departure:
+              str(payload.earlyDepartureTime) ||
+              str(payload.departureTime) ||
+              str(payload.checkOutTime) ||
+              str(payload.time) ||
+              undefined,
             earlyReason: earlyReasonOf(payload) || undefined,
             source: 'Pending sync queue',
           }

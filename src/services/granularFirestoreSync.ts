@@ -363,6 +363,7 @@ export async function saveStaffCheckIn({
   staffName,
   checkInTime,
   checkOutTime,
+  departureTime,
   isEarlyDeparture,
   departureStatus,
   earlyDepartureReason,
@@ -373,6 +374,8 @@ export async function saveStaffCheckIn({
   staffName: string;
   checkInTime: string;
   checkOutTime?: string;
+  /** Flat clock-out alias (mirrors the early-departure timestamp). */
+  departureTime?: string;
   /** Standalone Early Departure flags (independent of afternoon checkout). */
   isEarlyDeparture?: boolean;
   departureStatus?: string;
@@ -390,12 +393,14 @@ export async function saveStaffCheckIn({
       staffName,
       checkInTime,
       checkOutTime: checkOutTime || '',
+      ...(departureTime ? { departureTime } : {}),
       ...(isEarlyDeparture
         ? {
             isEarlyDeparture: true,
             departureStatus: departureStatus || 'early_departure',
             earlyDepartureReason: earlyDepartureReason || '',
             earlyDepartureTime: earlyDepartureTime || checkOutTime || '',
+            departureTime: departureTime || earlyDepartureTime || checkOutTime || '',
           }
         : {}),
       updatedAt: new Date().toISOString(),
@@ -418,7 +423,7 @@ export async function saveStaffCheckIn({
  * Returns all check-in items from the granular subcollection.
  */
 export function subscribeStaffCheckIns(
-  onUpdate: (checkins: Array<{ date: string; staffId: string; staffName: string; checkInTime: string; checkOutTime?: string; updatedAt: string; isEarlyDeparture?: boolean; departureStatus?: string; earlyDepartureReason?: string; earlyDepartureTime?: string }>) => void,
+  onUpdate: (checkins: Array<{ date: string; staffId: string; staffName: string; checkInTime: string; checkOutTime?: string; departureTime?: string; updatedAt: string; isEarlyDeparture?: boolean; departureStatus?: string; earlyDepartureReason?: string; earlyDepartureTime?: string }>) => void,
   date?: string
 ): () => void {
   const schoolId = getActiveSchoolId();
@@ -436,6 +441,7 @@ export function subscribeStaffCheckIns(
             staffName: data.staffName,
             checkInTime: data.checkInTime,
             checkOutTime: data.checkOutTime,
+            departureTime: data.departureTime,
             updatedAt: data.updatedAt,
             isEarlyDeparture: data.isEarlyDeparture === true,
             departureStatus: data.departureStatus,
