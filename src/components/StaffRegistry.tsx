@@ -59,6 +59,8 @@ import { getLearningAreas } from '@/utils/storage';
 import { normalizeKey, dedupeCaseInsensitive } from '@/utils/caseNormalize';
 import { comprehensiveCbcLearningAreas } from '@/data/defaultCbcLearningAreas';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
+import { purgeStaffMember } from '@/services/staffPurgeService';
+import { isCurrentSessionStaff, isTombstonedStaff } from '@/utils/staffTombstones';
 
 export type StaffCategoryRole =
   | 'Class Teacher'
@@ -468,7 +470,7 @@ export default function StaffRegistry() {
     setShowAdminPasswordModal(true);
   };
 
-  const confirmDeleteStaff = () => {
+  const confirmDeleteStaff = async () => {
     if (!staffToDelete) return;
     const cleanPass = adminPasswordInput.trim();
     if (!cleanPass) {
@@ -478,8 +480,6 @@ export default function StaffRegistry() {
 
     let isValidAdmin = false;
     try {
-      // Dynamically verify against the password configured in
-      // Security & Authentication (read fresh at verification time).
       if (verifyActiveAdminPassword(cleanPass)) {
         isValidAdmin = true;
       } else {
@@ -498,42 +498,13 @@ export default function StaffRegistry() {
       return;
     }
 
-    const id = getCanonicalStaffId(staffToDelete) || staffToDelete.id;
-    const keysToClean = ['munyaka_staff', 'munyaka_staff_directory', 'munyaka_user_accounts', 'munyaka_users', 'munyaka_staff_registry', 'munyaka_staff_db'];
-    keysToClean.forEach(key => {
-      try {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            const filtered = parsed.filter((s: any) =>
-              s && String(s.id || s.staffId || s.staff_id) !== String(id) &&
-              String(s.email || '').trim().toLowerCase() !== String(id).trim().toLowerCase() &&
-              String(s.username || '').trim().toLowerCase() !== String(id).trim().toLowerCase()
-            );
-            localStorage.setItem(key, JSON.stringify(filtered));
-          }
-        }
-      } catch (e) {
-        console.warn(`Error cleaning ${key}:`, e);
-      }
-    });
+    const result = await purgeStaffMember(staffToDelete);
+    if (!result) {
+      setAdminPasswordError('Cannot delete your own account.');
+      return;
+    }
 
-    const existing = JSON.parse(localStorage.getItem('munyaka_staff_directory') || localStorage.getItem('munyaka_staff') || '[]');
-    const updated = existing.filter((s: any) =>
-      s && String(s.id || s.staffId || s.staff_id) !== String(id) &&
-      String(s.email || '').trim().toLowerCase() !== String(id).trim().toLowerCase() &&
-      String(s.username || '').trim().toLowerCase() !== String(id).trim().toLowerCase()
-    );
-    setStaffList(updated);
-    toast.success("Staff member removed successfully. Login access revoked.");
-
-    addPendingSyncItem({
-      id,
-      type: 'staff',
-      action: 'delete',
-      payload: { id },
-    });
+    toast.success(`Staff member "${result.target.name}" removed and access revoked everywhere.`);
 
     setShowAdminPasswordModal(false);
     setStaffToDelete(null);
@@ -1003,7 +974,8 @@ export default function StaffRegistry() {
   // Filters
   const filteredStaff = useMemo(() => {
     return staffList.filter(staff => {
-      const matchesSearch = 
+      if (isTombstonedStaff(staff)) return false;
+      const matchesSearch =
         staff.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         staff.tscNumber?.toLowerCase().includes(searchQuery.toLowerCase()) ||
         staff.email.toLowerCase().includes(searchQuery.toLowerCase());
@@ -1334,16 +1306,26 @@ export default function StaffRegistry() {
                       </td>
 
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={() => handleOpenEditModal(staff)}
-                            className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 border border-transparent hover:border-indigo-100 rounded-lg transition-all"
-                            title="Edit profile"
-                          >
-                            <Edit className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
+                                              <div className="flex items-center justify-end gap-1">
+                                                <button
+                                                  onClick={() => handleOpenEditModal(staff)}
+                                                  className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 border border-transparent hover:border-indigo-100 rounded-lg transition-all"
+                                                  title="Edit profile"
+                                                >
+                                                  <Edit className="w-4 h-4" />
+                                                </button>
+                                                {!isCurrentSessionStaff(staff) && (
+                                                  <button
+                                                    onClick={() => handleDeleteStaff(staff.id)}
+                                                    className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-100 rounded-lg transition-all"
+                                                    title="Delete staff member"
+                                                    data-testid="staff-delete-button"
+                                                  >
+                                                    <Trash2 className="w-4 h-4" />
+                                                  </button>
+                                                )}
+                                              </div>
+                                            </td>
                     </tr>
                   );
                 })

@@ -82,6 +82,7 @@ import {
   isEmptyValue,
 } from '@/utils/dataBackup';
 import { normalizeKey, mergeDuplicateGradeRecords } from '@/utils/caseNormalize';
+import { filterDeletedStaff, isTombstonedStaff } from '@/utils/staffTombstones';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -1859,6 +1860,13 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
       // Nothing is lost; the first record per name stays the base.
       if (mod.key === 'grades' || mod.key === 'streams') {
         mergedList = mergeDuplicateGradeRecords(mergedList);
+      }
+      // Staff/users modules: a deleted staff member (tombstoned) or the
+      // synthetic `staff@munyaka.sc.ke` placeholder must NEVER be merged
+      // back in from a remote snapshot — the cloud copy is deleted by the
+      // purge, but a stale snapshot can still carry it.
+      if (mod.key === 'staff' || mod.key === 'users') {
+        mergedList = filterDeletedStaff(mergedList);
       }
       const serialized = JSON.stringify(mergedList);
       const targets = mod.aliases && mod.aliases.length > 0 ? mod.aliases : [mod.localKeys[0]];

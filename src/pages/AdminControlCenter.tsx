@@ -33,6 +33,8 @@ import { Link } from 'react-router-dom';
 import { showSuccess, showError } from '@/utils/toast';
 import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { getStaffMaster } from '@/services/staffMasterService';
+import { purgeStaffMember } from '@/services/staffPurgeService';
+import { filterDeletedStaff } from '@/utils/staffTombstones';
 
 export const AdminControlCenter: React.FC = () => {
   const [staff, setStaff] = useState<any[]>([]);
@@ -75,14 +77,14 @@ export const AdminControlCenter: React.FC = () => {
         try {
           const parsed = JSON.parse(registryList);
           if (Array.isArray(parsed)) {
-            setStaff(parsed);
+            setStaff(filterDeletedStaff(parsed));
             return;
           }
         } catch {}
       }
       const masterList = getStaffMaster();
       if (Array.isArray(masterList) && masterList.length > 0) {
-        setStaff(masterList);
+        setStaff(filterDeletedStaff(masterList));
       } else {
         setStaff([]);
       }
@@ -145,7 +147,7 @@ export const AdminControlCenter: React.FC = () => {
     showSuccess(`Login access for ${u.name} is now ${nextState ? 'Enabled' : 'Disabled'}`);
   };
 
-  const handleDeleteStaff = (enteredPassword: string, id: string) => {
+  const handleDeleteStaff = async (enteredPassword: string, id: string) => {
     // Validate against the password CURRENTLY configured in
     // Security & Authentication (read fresh at verification time).
     if (!enteredPassword || enteredPassword.trim() === '') {
@@ -157,9 +159,16 @@ export const AdminControlCenter: React.FC = () => {
       return false;
     }
 
-    const updated = staff.filter(u => u.id !== id);
-    persistStaffList(updated);
-    showSuccess('Staff record and auth access successfully revoked.');
+    const target = staff.find(u => u.id === id);
+    if (!target) return false;
+
+    const result = await purgeStaffMember(target);
+    if (!result) {
+      setAdminPasswordError('Cannot delete your own account.');
+      return false;
+    }
+
+    showSuccess(`Staff member "${result.target.name}" removed and access revoked everywhere.`);
     setIsAdminPasswordModalOpen(false);
     setStaffToRemove(null);
     setAdminPasswordInput('');

@@ -44,6 +44,10 @@ import {
   type ProtectedKey,
 } from '@/utils/dataBackup';
 import { normalizeKey, mergeDuplicateGradeRecords } from '@/utils/caseNormalize';
+import {
+  STAFF_ARRAY_KEYS,
+  filterDeletedStaff,
+} from '@/utils/staffTombstones';
 
 // ─── In-memory cache ────────────────────────────────────────────────────────
 
@@ -80,6 +84,13 @@ export function readStorage<T>(key: string, fallback: T): T {
     if (raw != null) {
       const parsed = safeParse<T>(raw, fallback);
       if (parsed !== null && parsed !== undefined) {
+        // Staff keys: never hand back a tombstoned (deleted) staff member,
+        // even if a stale copy is still sitting in localStorage.
+        if (STAFF_ARRAY_KEYS.has(key) && Array.isArray(parsed)) {
+          const cleaned = filterDeletedStaff(parsed as any[]);
+          cacheSet(key, cleaned as unknown as T);
+          return cleaned as unknown as T;
+        }
         cacheSet(key, parsed);
         return parsed;
       }
@@ -166,6 +177,14 @@ export function writeStorage<T>(key: string, value: T): boolean {
       }
     }
 
+    // Staff keys: a deleted staff member must NEVER be merged back in by
+    // the anti-wipe guard above (it preserves local-only records), nor by
+    // an incoming payload that still carries them. Tombstoned records and
+    // the synthetic `staff@munyaka.sc.ke` placeholder are always dropped.
+    if (STAFF_ARRAY_KEYS.has(key) && Array.isArray(valueToPersist)) {
+      valueToPersist = filterDeletedStaff(valueToPersist as any[]) as unknown as T;
+    }
+
     // Grades keys: non-destructively merge any duplicate grade cards
     // (same name, different ids — e.g. created on two devices before
     // duplicate blocking existed) by unioning their streams. Nothing is
@@ -200,6 +219,8 @@ export function writeStorage<T>(key: string, value: T): boolean {
   cacheSet(key, valueToPersist);
 
   // 3. IndexedDB write-through (fire-and-forget with robust try/catch)
+  // Staff keys: tombstoned records were already filtered above, so the
+  // IDB `staff` store only ever receives live records from here.
   _idbWriteThru(key, valueToPersist).catch((err) => {
     // Gracefully handle IDB write failures (e.g. locked store, transaction abort)
     console.debug(`[persistentStore] IDB write-through background task caught error for "${key}":`, err);
@@ -352,6 +373,15 @@ export function notifyDataChanged(key?: string): void {
       })
       .catch(() => {});
   });
+}
+
+/**
+ * Drop a key from the in-memory cache only (localStorage/IDB untouched).
+ * Used by the staff purge so a stale cached staff array can never be
+ * handed back by readStorage after deletion.
+ */
+export function invalidateStorageCache(key: string): void {
+  memoryCache.delete(key);
 }
 
 /**
