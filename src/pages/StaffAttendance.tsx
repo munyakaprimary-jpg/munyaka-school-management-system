@@ -689,22 +689,22 @@ const StaffAttendancePage = () => {
             className="relative w-full min-w-0 overflow-x-auto custom-scrollbar"
             style={{ scrollbarWidth: 'thin', scrollbarColor: '#6366f1 #f1f5f9' }}
           >
-            <table className="w-full min-w-[760px] border-collapse text-sm text-left">
+            <table className="w-full min-w-[520px] border-collapse text-xs text-left">
               <thead className="text-slate-500 border-b bg-slate-50 dark:bg-slate-800">
                 <tr>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 whitespace-nowrap">Staff Details</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Arrival</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Departure</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Status</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Mark</th>
+                  <th className="px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 whitespace-nowrap">Staff Details</th>
+                  <th className="px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Arrival</th>
+                  <th className="px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Departure</th>
+                  <th className="px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Status</th>
+                  <th className="px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Mark</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-8 py-16 text-center">
-                      <p className="text-base font-bold text-slate-700">No staff found</p>
-                      <p className="text-xs text-slate-400 mt-1">
+                    <td colSpan={5} className="px-2.5 py-8 text-center">
+                      <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">No staff found</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
                         {rows.length === 0
                           ? 'Add staff through the Staff Directory to see them here.'
                           : 'Try adjusting your search query.'}
@@ -714,73 +714,73 @@ const StaffAttendancePage = () => {
                 ) : (
                   filteredRows.map((row) => (
                     <tr key={row.id} className="group hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors">
-                      <td className="px-8 py-5 whitespace-nowrap">
-                        <p className="font-bold text-slate-900 dark:text-slate-100 text-base">{row.teacherName}</p>
-                        <p className="text-xs text-slate-400 font-medium mt-0.5">{row.department}</p>
-                        {row.sources.length > 0 && (
-                          <p className="text-[10px] text-slate-400 font-semibold mt-0.5">via {row.sources.join(', ')}</p>
-                        )}
+                      <td className="px-2.5 py-1.5 whitespace-nowrap">
+                        <p className="text-xs font-semibold leading-tight text-slate-900 dark:text-slate-100 truncate max-w-[180px]">{row.teacherName}</p>
+                        <p className="text-[10px] leading-tight text-slate-500 truncate max-w-[180px]">
+                          {row.department}
+                          {row.sources.length > 0 && <span className="font-semibold"> · via {row.sources.join(', ')}</span>}
+                        </p>
                       </td>
 
-                      <td className="px-8 py-5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
+                      <td className="px-2.5 py-1.5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
                         <span className="text-xs font-mono text-slate-700 dark:text-slate-300">{row.arrival}</span>
                         {row.isLate && (
                           <span
                             data-testid={`staff-register-late-${row.id}`}
-                            className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide bg-amber-50 text-amber-700 border border-amber-200"
+                            className="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-amber-50 text-amber-700 border border-amber-200"
                           >
                             Late
                           </span>
                         )}
                       </td>
 
-                      <td className="px-8 py-5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
+                      <td className="px-2.5 py-1.5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
                         <span className="text-xs font-mono text-slate-700 dark:text-slate-300">{row.departure}</span>
                         {row.earlyDepartureReason && (
-                          <span className="block text-[11px] italic text-slate-400 mt-0.5">{row.earlyDepartureReason}</span>
+                          <span className="block text-[10px] leading-tight italic text-slate-400 truncate max-w-[180px] mx-auto">{row.earlyDepartureReason}</span>
                         )}
                       </td>
 
-                      <td className="px-8 py-5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
-                        <Badge className={cn("rounded-lg border-none font-bold text-[10px] uppercase", statusBadgeClass(row.status))}>
+                      <td className="px-2.5 py-1.5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
+                        <Badge className={cn("rounded-md border-none font-semibold text-[11px] uppercase px-2 py-0.5", statusBadgeClass(row.status))}>
                           {row.status}
                         </Badge>
                       </td>
 
-                      <td className="px-8 py-5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
-                        <div className="flex items-center justify-center gap-1.5">
+                      <td className="px-2.5 py-1.5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-1">
                           <Button
                             size="sm"
                             variant="ghost"
                             data-testid={`staff-register-mark-present-${row.id}`}
                             onClick={() => markStaff(row.id, row.teacherName, 'morning', 'present')}
-                            className="rounded-xl h-9 w-9 p-0 hover:bg-emerald-50 hover:text-emerald-600 text-slate-400"
+                            className="rounded-lg h-7 w-7 p-0 hover:bg-emerald-50 hover:text-emerald-600 text-slate-400"
                             title="Mark Present (check in)"
                             aria-label={`Mark ${row.teacherName} present`}
                           >
-                            <Check size={16} />
+                            <Check size={14} />
                           </Button>
                           <Button
                             size="sm"
                             variant="ghost"
                             data-testid={`staff-register-mark-departed-${row.id}`}
                             onClick={() => markStaff(row.id, row.teacherName, 'afternoon', 'departed')}
-                            className="rounded-xl h-9 w-9 p-0 hover:bg-blue-50 hover:text-blue-600 text-slate-400"
+                            className="rounded-lg h-7 w-7 p-0 hover:bg-blue-50 hover:text-blue-600 text-slate-400"
                             title="Mark Departed (check out)"
                             aria-label={`Mark ${row.teacherName} departed`}
                           >
-                            <Clock size={16} />
+                            <Clock size={14} />
                           </Button>
                           <Button
                             size="sm"
                             variant="ghost"
                             data-testid={`staff-register-mark-absent-${row.id}`}
                             onClick={() => markStaff(row.id, row.teacherName, 'morning', 'absent')}
-                            className="rounded-xl h-9 w-9 p-0 hover:bg-rose-50 hover:text-rose-600 text-slate-400"
+                            className="rounded-lg h-7 w-7 p-0 hover:bg-rose-50 hover:text-rose-600 text-slate-400"
                             title="Mark Absent"
                             aria-label={`Mark ${row.teacherName} absent`}
                           >
-                            <X size={16} />
+                            <X size={14} />
                           </Button>
                         </div>
                       </td>

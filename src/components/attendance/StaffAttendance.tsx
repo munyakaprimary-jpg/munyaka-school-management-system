@@ -73,11 +73,11 @@ const StaffAttendance = ({ staffId, staffName }: StaffAttendanceProps) => {
     }
 
     return (
-      <div className="flex flex-col items-start gap-1">
-        <Badge variant="outline" className={`font-bold rounded-lg px-2.5 py-0.5 ${badgeClass}`}>
+      <div className="flex flex-col items-start gap-0.5">
+        <Badge variant="outline" className={`font-semibold text-[11px] rounded-md px-2 py-0.5 ${badgeClass}`}>
           {label}
         </Badge>
-        <span className="text-[10px] text-slate-400 flex items-center gap-1">
+        <span className="text-[10px] leading-tight text-slate-400 flex items-center gap-1">
           <Clock size={10} /> {time}
         </span>
       </div>
@@ -91,47 +91,47 @@ const StaffAttendance = ({ staffId, staffName }: StaffAttendanceProps) => {
   ) => {
     const sessionData = record?.[session];
     return (
-      <td className="px-8 py-6 border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-          <div className="w-24 flex justify-center">
+      <td className="px-2.5 py-1.5 border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
+          <div className="flex justify-center">
             {getStatusBadge(sessionData)}
           </div>
-          
+
           {isEditing && (
-            <div className="flex gap-1.5 animate-in fade-in zoom-in-95 duration-200">
-              <Button 
-                size="sm" 
-                variant="ghost" 
+            <div className="flex gap-1 animate-in fade-in zoom-in-95 duration-200">
+              <Button
+                size="sm"
+                variant="ghost"
                 onClick={() => handleMarkAttendance(session, 'present')}
-                className={`rounded-xl h-9 w-9 p-0 ${sessionData?.status === 'present' ? "bg-emerald-600 text-white hover:bg-emerald-700" : "hover:bg-emerald-50 hover:text-emerald-600 text-slate-400"}`}
+                className={`rounded-lg h-7 w-7 p-0 ${sessionData?.status === 'present' ? "bg-emerald-600 text-white hover:bg-emerald-700" : "hover:bg-emerald-50 hover:text-emerald-600 text-slate-400"}`}
                 title="Mark Present"
               >
-                <Check size={16} />
+                <Check size={14} />
               </Button>
-              <Button 
-                size="sm" 
-                variant="ghost" 
+              <Button
+                size="sm"
+                variant="ghost"
                 onClick={() => handleMarkAttendance(session, 'late')}
-                className={`rounded-xl h-9 w-9 p-0 font-bold text-xs ${sessionData?.status === 'late' ? "bg-amber-500 text-white hover:bg-amber-600" : "hover:bg-amber-50 hover:text-amber-600 text-slate-400"}`}
+                className={`rounded-lg h-7 w-7 p-0 font-semibold text-[11px] ${sessionData?.status === 'late' ? "bg-amber-500 text-white hover:bg-amber-600" : "hover:bg-amber-50 hover:text-amber-600 text-slate-400"}`}
                 title="Mark Late"
               >
                 L
               </Button>
-              <Button 
-                size="sm" 
-                variant="ghost" 
+              <Button
+                size="sm"
+                variant="ghost"
                 onClick={() => handleMarkAttendance(session, 'absent')}
-                className={`rounded-xl h-9 w-9 p-0 ${sessionData?.status === 'absent' ? "bg-rose-600 text-white hover:bg-rose-700" : "hover:bg-rose-50 hover:text-rose-600 text-slate-400"}`}
+                className={`rounded-lg h-7 w-7 p-0 ${sessionData?.status === 'absent' ? "bg-rose-600 text-white hover:bg-rose-700" : "hover:bg-rose-50 hover:text-rose-600 text-slate-400"}`}
                 title="Mark Absent"
               >
-                <X size={16} />
+                <X size={14} />
               </Button>
             </div>
           )}
-          
+
           {!isEditing && (
-            <div className="w-[102px] flex justify-center opacity-40">
-              <Lock size={14} className="text-slate-300" />
+            <div className="flex justify-center opacity-40">
+              <Lock size={12} className="text-slate-300" />
             </div>
           )}
         </div>
@@ -215,19 +215,19 @@ const StaffAttendance = ({ staffId, staffName }: StaffAttendanceProps) => {
         <CardContent className="p-0 min-w-0">
           <div className="p-2 min-w-0">
             <DualScrollContainer className="min-w-0">
-              <table className="w-full min-w-[760px] border-collapse text-sm text-left">
+              <table className="w-full min-w-[520px] border-collapse text-xs text-left">
               <thead className="text-slate-500 border-b bg-slate-50 dark:bg-slate-800">
                 <tr>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 whitespace-nowrap">Staff Details</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Morning Session</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Afternoon Session</th>
+                  <th className="px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 whitespace-nowrap">Staff Details</th>
+                  <th className="px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Morning Session</th>
+                  <th className="px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Afternoon Session</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
                 <tr className="group hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors">
-                  <td className="px-8 py-6 whitespace-nowrap">
-                    <p className="font-bold text-slate-900 dark:text-slate-100 text-base">{staffName}</p>
-                    <p className="text-xs text-slate-400 font-medium mt-0.5">ID: {staffId}</p>
+                  <td className="px-2.5 py-1.5 whitespace-nowrap">
+                    <p className="text-xs font-semibold leading-tight text-slate-900 dark:text-slate-100 truncate max-w-[180px]">{staffName}</p>
+                    <p className="text-[10px] leading-tight text-slate-500 truncate max-w-[180px]">ID: {staffId}</p>
                   </td>
                   {renderSessionColumn(attendanceData, 'morning', staffId)}
                   {renderSessionColumn(attendanceData, 'afternoon', staffId)}
