@@ -297,6 +297,7 @@ function isEarlyFlag(rec: Record<string, any>): boolean {
     rec.earlyDeparture === true ||
     rec.isEarlyDeparture === true ||
     rec.early_departure === true ||
+    normalizeKey(rec.departureStatus) === 'early_departure' ||
     normalizeKey(rec.departureType) === 'early' ||
     normalizeKey(rec.checkOutType) === 'early'
   );
@@ -767,6 +768,18 @@ export function buildAttendanceMonitorSnapshot(
         const morning = sessionEvidence(day.morning, 'morning', 'Personal check-in', rules);
         const afternoon = sessionEvidence(day.afternoon, 'afternoon', 'Personal check-in', rules);
         const evs = [...(morning ? [morning] : []), ...(afternoon ? [afternoon] : [])];
+        // Standalone Early Departure card: top-level flags on the day
+        // record (independent of the afternoon session) count as
+        // precedence-1 early-departure evidence.
+        if (isEarlyFlag(day)) {
+          evs.push({
+            kind: 'early_departure',
+            precedence: 1,
+            departure: str(day.earlyDepartureTime) || afternoon?.departure || undefined,
+            earlyReason: earlyReasonOf(day) || undefined,
+            source: 'Personal check-in',
+          });
+        }
         if (evs.length === 0) continue;
         matched += 1;
         for (const ev of evs) {
@@ -876,13 +889,25 @@ export function buildAttendanceMonitorSnapshot(
       noteDates(payload.date);
       if (!onDate(payload.date)) continue;
       const sessionName = normalizeKey(payload.session) === 'afternoon' ? 'afternoon' : 'morning';
-      const ev: StaffEvidence = {
-        kind: statusKind(payload.status) ?? 'present',
-        precedence: sessionName === 'morning' ? 4 : 5,
-        arrival: sessionName === 'morning' ? str(payload.time) || undefined : undefined,
-        departure: sessionName === 'afternoon' ? str(payload.time) || undefined : undefined,
-        source: 'Pending sync queue',
-      };
+      // Standalone Early Departure outbox payloads carry the explicit
+      // flags + reason — keep them precedence-1 so an offline-recorded
+      // early departure still counts before the queue flushes.
+      const isEarlyPayload = isEarlyFlag(payload) || statusKind(payload.status) === 'early_departure';
+      const ev: StaffEvidence = isEarlyPayload
+        ? {
+            kind: 'early_departure',
+            precedence: 1,
+            departure: str(payload.earlyDepartureTime || payload.time) || undefined,
+            earlyReason: earlyReasonOf(payload) || undefined,
+            source: 'Pending sync queue',
+          }
+        : {
+            kind: statusKind(payload.status) ?? 'present',
+            precedence: sessionName === 'morning' ? 4 : 5,
+            arrival: sessionName === 'morning' ? str(payload.time) || undefined : undefined,
+            departure: sessionName === 'afternoon' ? str(payload.time) || undefined : undefined,
+            source: 'Pending sync queue',
+          };
       matched += 1;
       pushEvidence(buckets, payload, ev);
     }

@@ -363,12 +363,21 @@ export async function saveStaffCheckIn({
   staffName,
   checkInTime,
   checkOutTime,
+  isEarlyDeparture,
+  departureStatus,
+  earlyDepartureReason,
+  earlyDepartureTime,
 }: {
   date: string;
   staffId: string;
   staffName: string;
   checkInTime: string;
   checkOutTime?: string;
+  /** Standalone Early Departure flags (independent of afternoon checkout). */
+  isEarlyDeparture?: boolean;
+  departureStatus?: string;
+  earlyDepartureReason?: string;
+  earlyDepartureTime?: string;
 }): Promise<void> {
   const schoolId = getActiveSchoolId();
   const docKey = checkInKey(date, staffName || staffId);
@@ -381,6 +390,14 @@ export async function saveStaffCheckIn({
       staffName,
       checkInTime,
       checkOutTime: checkOutTime || '',
+      ...(isEarlyDeparture
+        ? {
+            isEarlyDeparture: true,
+            departureStatus: departureStatus || 'early_departure',
+            earlyDepartureReason: earlyDepartureReason || '',
+            earlyDepartureTime: earlyDepartureTime || checkOutTime || '',
+          }
+        : {}),
       updatedAt: new Date().toISOString(),
     },
     `schools/${schoolId}/checkins/${docKey}`,
@@ -401,7 +418,7 @@ export async function saveStaffCheckIn({
  * Returns all check-in items from the granular subcollection.
  */
 export function subscribeStaffCheckIns(
-  onUpdate: (checkins: Array<{ date: string; staffId: string; staffName: string; checkInTime: string; checkOutTime?: string; updatedAt: string }>) => void,
+  onUpdate: (checkins: Array<{ date: string; staffId: string; staffName: string; checkInTime: string; checkOutTime?: string; updatedAt: string; isEarlyDeparture?: boolean; departureStatus?: string; earlyDepartureReason?: string; earlyDepartureTime?: string }>) => void,
   date?: string
 ): () => void {
   const schoolId = getActiveSchoolId();
@@ -420,6 +437,10 @@ export function subscribeStaffCheckIns(
             checkInTime: data.checkInTime,
             checkOutTime: data.checkOutTime,
             updatedAt: data.updatedAt,
+            isEarlyDeparture: data.isEarlyDeparture === true,
+            departureStatus: data.departureStatus,
+            earlyDepartureReason: data.earlyDepartureReason,
+            earlyDepartureTime: data.earlyDepartureTime,
           });
         }
       });

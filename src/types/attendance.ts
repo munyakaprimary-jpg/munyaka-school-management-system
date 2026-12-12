@@ -15,9 +15,21 @@ export interface AttendanceRecord {
 export interface AttendanceSession {
   status: AttendanceStatus;
   time: string;
+  /** True when this session was recorded via the standalone Early Departure card. */
+  isEarlyDeparture?: boolean;
+  /** 'early_departure' for early-departure sessions (mirrors the flat record field). */
+  departureStatus?: 'early_departure' | string;
+  /** Reason captured on the standalone Early Departure card. */
+  earlyDepartureReason?: string;
 }
 
 export interface StudentAttendance {
   morning?: AttendanceSession;
   afternoon?: AttendanceSession;
+  /** Standalone Early Departure evidence (independent of the afternoon session). */
+  isEarlyDeparture?: boolean;
+  departureStatus?: 'early_departure' | string;
+  earlyDepartureReason?: string;
+  earlyDepartureTime?: string;
+  updatedAt?: string;
 }

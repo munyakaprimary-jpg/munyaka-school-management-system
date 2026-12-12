@@ -4,18 +4,19 @@ import React, { useState, useEffect, useMemo } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { 
-  MapPin, 
-  Clock, 
-  LogIn, 
-  LogOut, 
-  CheckCircle2, 
-  AlertCircle, 
-  ShieldCheck, 
+import {
+  MapPin,
+  Clock,
+  LogIn,
+  LogOut,
+  CheckCircle2,
+  AlertCircle,
+  ShieldCheck,
   Loader2,
   Calendar,
   RefreshCw,
-  ShieldOff
+  ShieldOff,
+  AlertTriangle
 } from "lucide-react";
 import { useGeolocation } from "@/hooks/useGeolocation";
 import { isWithinGeofence, getGeofenceConfig, calculateDistance } from "@/lib/geofence";
@@ -25,6 +26,8 @@ interface PersonalCheckInCardProps {
   staffName: string;
   roleName: string;
   onCheckIn: (session: 'morning' | 'afternoon') => Promise<boolean>;
+  /** Standalone Early Departure recorder (independent of afternoon checkout). */
+  onRecordEarlyDeparture?: (reason: string) => Promise<boolean>;
   personalHistory: Record<string, any>;
 }
 
@@ -32,18 +35,39 @@ export const PersonalCheckInCard: React.FC<PersonalCheckInCardProps> = ({
   staffName,
   roleName,
   onCheckIn,
+  onRecordEarlyDeparture,
   personalHistory
 }) => {
   const { location, accuracy, error, isLoading: geoLoading, refresh: refreshGeo } = useGeolocation();
   const [timeStr, setTimeStr] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [permissionState, setPermissionState] = useState<"unknown" | "granted" | "denied" | "prompt">("unknown");
+  const [earlyDepartureReason, setEarlyDepartureReason] = useState<string>("");
+  const [isEarlySubmitting, setIsEarlySubmitting] = useState<boolean>(false);
 
   const todayStr = format(new Date(), 'yyyy-MM-dd');
   const todayRecord = personalHistory[todayStr] || {};
 
   const isMorningDone = !!todayRecord.morning?.time;
   const isAfternoonDone = !!todayRecord.afternoon?.time;
+
+  // Standalone Early Departure state — read from the top-level flags the
+  // recorder stamps on today's record (falling back to the afternoon
+  // session flags for records written before the standalone card).
+  const isEarlyDepartureDone =
+    todayRecord.isEarlyDeparture === true ||
+    todayRecord.departureStatus === 'early_departure' ||
+    todayRecord.afternoon?.isEarlyDeparture === true ||
+    todayRecord.afternoon?.departureStatus === 'early_departure' ||
+    todayRecord.afternoon?.status === 'early_departure';
+  const recordedEarlyReason: string =
+    todayRecord.earlyDepartureReason ||
+    todayRecord.afternoon?.earlyDepartureReason ||
+    '';
+  const recordedEarlyTime: string =
+    todayRecord.earlyDepartureTime ||
+    todayRecord.afternoon?.time ||
+    '';
 
   const geofenceConfig = useMemo(() => getGeofenceConfig(), []);
   const inGeofence = location ? isWithinGeofence(location.lat, location.lng) : false;
@@ -96,6 +120,19 @@ export const PersonalCheckInCard: React.FC<PersonalCheckInCardProps> = ({
     setIsSubmitting(true);
     await onCheckIn(session);
     setIsSubmitting(false);
+  };
+
+  // Standalone Early Departure submit — deliberately NOT gated on the
+  // afternoon session state, so it remains usable even if the Afternoon
+  // Departure card is already marked checked out or locked.
+  const handleRecordEarlyDeparture = async () => {
+    if (!onRecordEarlyDeparture) return;
+    const reason = earlyDepartureReason.trim();
+    if (!reason) return;
+    setIsEarlySubmitting(true);
+    const ok = await onRecordEarlyDeparture(reason);
+    setIsEarlySubmitting(false);
+    if (ok) setEarlyDepartureReason("");
   };
 
   // Handle "Fix Location Permissions" click — attempt to re-prompt or
@@ -452,8 +489,10 @@ export const PersonalCheckInCard: React.FC<PersonalCheckInCardProps> = ({
             </div>
           </div>
 
-          {/* Action Cards: Morning Check-In & Afternoon Check-Out */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* Action Cards: Morning Check-In, Afternoon Check-Out & the
+              standalone Early Departure card (independent sibling — NOT
+              nested inside the Afternoon Departure card). */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
             {/* Morning Arrival Card */}
             <div className="bg-white/10 backdrop-blur-md rounded-3xl p-6 border border-white/10 flex flex-col justify-between">
               <div>
@@ -566,6 +605,86 @@ export const PersonalCheckInCard: React.FC<PersonalCheckInCardProps> = ({
                 )}
               </Button>
             </div>
+
+            {/* Early Departure Card — standalone & independent: its own
+                reason input + button, usable even when the Afternoon
+                Departure card above is already checked out / locked. */}
+            <div
+              data-testid="early-departure-card"
+              className="bg-white/10 backdrop-blur-md rounded-3xl p-6 border border-amber-400/20 flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex justify-between items-start mb-4">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle size={20} className="text-amber-400" />
+                    <h3 className="font-bold text-lg text-white">Early Departure</h3>
+                  </div>
+                  {isEarlyDepartureDone ? (
+                    <Badge className="bg-amber-500 text-white font-bold border-none">
+                      <CheckCircle2 size={12} className="mr-1" /> Recorded
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-amber-500/20 text-amber-300 border-none">
+                      Pending
+                    </Badge>
+                  )}
+                </div>
+
+                {isEarlyDepartureDone ? (
+                  <div className="space-y-1 bg-black/20 p-4 rounded-2xl border border-white/5 mb-6">
+                    <p className="text-[10px] font-black uppercase text-amber-300">Early Departure Timestamp</p>
+                    <p className="text-2xl font-black text-amber-300">{recordedEarlyTime}</p>
+                    {recordedEarlyReason && (
+                      <p className="text-xs text-indigo-200/70 italic">“{recordedEarlyReason}”</p>
+                    )}
+                    <p className="text-xs text-indigo-200/70">Verified Early Departure</p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-indigo-200/80 mb-4 leading-relaxed">
+                    Leaving before the end of your shift? Record it here with a reason — this works independently of your afternoon checkout.
+                  </p>
+                )}
+
+                {!isEarlyDepartureDone && (
+                  <div className="mb-6">
+                    <label
+                      htmlFor="early-departure-reason"
+                      className="block text-[10px] font-black uppercase tracking-widest text-amber-300 mb-2"
+                    >
+                      Reason for Early Departure
+                    </label>
+                    <input
+                      id="early-departure-reason"
+                      data-testid="early-departure-reason-input"
+                      type="text"
+                      value={earlyDepartureReason}
+                      onChange={(e) => setEarlyDepartureReason(e.target.value)}
+                      placeholder="Enter reason for early departure..."
+                      className="w-full h-12 rounded-2xl bg-black/20 border border-white/10 px-4 text-sm font-medium text-white placeholder:text-indigo-200/50 focus:outline-none focus:ring-2 focus:ring-amber-400/60 focus:border-amber-400/40"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <Button
+                data-testid="record-early-departure-button"
+                disabled={isEarlyDepartureDone || isEarlySubmitting || !earlyDepartureReason.trim()}
+                onClick={handleRecordEarlyDeparture}
+                className={`w-full h-14 rounded-2xl font-black text-base transition-all ${
+                  isEarlyDepartureDone
+                    ? 'bg-white/10 text-white/50 cursor-not-allowed'
+                    : 'bg-amber-500 hover:bg-amber-600 text-white shadow-xl shadow-amber-900/40 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed'
+                }`}
+              >
+                {isEarlySubmitting ? (
+                  <Loader2 className="animate-spin" size={20} />
+                ) : isEarlyDepartureDone ? (
+                  "Early Departure Recorded"
+                ) : (
+                  "Record Early Departure"
+                )}
+              </Button>
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -606,6 +725,17 @@ export const PersonalCheckInCard: React.FC<PersonalCheckInCardProps> = ({
                       <p className="text-[10px] font-black uppercase text-slate-400">Afternoon Departure</p>
                       <p className="text-sm font-black text-indigo-600">{rec.afternoon?.time || '—'}</p>
                     </div>
+                    {(rec.isEarlyDeparture || rec.departureStatus === 'early_departure' || rec.afternoon?.status === 'early_departure') && (
+                      <div>
+                        <p className="text-[10px] font-black uppercase text-slate-400">Early Departure</p>
+                        <p className="text-sm font-black text-amber-600">{rec.earlyDepartureTime || rec.afternoon?.time || '—'}</p>
+                        {(rec.earlyDepartureReason || rec.afternoon?.earlyDepartureReason) && (
+                          <p className="text-[11px] italic text-slate-400 max-w-[220px] truncate">
+                            {rec.earlyDepartureReason || rec.afternoon?.earlyDepartureReason}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               );

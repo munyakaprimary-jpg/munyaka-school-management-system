@@ -22,6 +22,12 @@ export interface StaffAttendanceRecord {
   morning?: { status: AttendanceStatus; time: string; verifiedLat?: number; verifiedLng?: number };
   afternoon?: { status: AttendanceStatus; time: string; verifiedLat?: number; verifiedLng?: number };
   date: string;
+  /** Standalone Early Departure evidence (independent of the afternoon session). */
+  isEarlyDeparture?: boolean;
+  departureStatus?: 'early_departure' | string;
+  earlyDepartureReason?: string;
+  earlyDepartureTime?: string;
+  updatedAt?: string;
 }
 
 export interface WeeklyTrendItem {
@@ -237,6 +243,157 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
     return true;
   };
 
+  /**
+   * Record a standalone Early Departure — independent of the Afternoon
+   * Departure card, so it stays usable even after the afternoon session
+   * is already checked out / locked. Stamps the departure timestamp,
+   * `isEarlyDeparture: true`, `departureStatus: 'early_departure'` and
+   * the reason onto today's daily attendance record in every store the
+   * unified snapshot reads (personal history, master register, granular
+   * check-in mirror + Firestore, pending-sync outbox), with `updatedAt`
+   * stamped and the record marked dirty for delta sync. The lsSet writes
+   * broadcast `munyaka:data-changed`, so the Staff Attendance Register
+   * and Attendance Monitor counts/rows update immediately.
+   */
+  const recordEarlyDeparture = async (reason: string): Promise<boolean> => {
+    if (!user) {
+      showError('Please log in to record an early departure.');
+      return false;
+    }
+
+    const trimmedReason = String(reason || '').trim();
+    if (!trimmedReason) {
+      showError('Please enter a reason for early departure.');
+      return false;
+    }
+
+    if (currentLocation && !isWithinGeofence(currentLocation.lat, currentLocation.lng)) {
+      showError('Geofence Error: You must be within school grounds to record an early departure.');
+      return false;
+    }
+
+    setLoading(true);
+    const date = todayStr;
+    const nowIso = new Date().toISOString();
+    const currentTimeStr = formatTimeDisplay(nowIso);
+
+    // 1. Personal check-in history — top-level early-departure fields on
+    //    today's record (read by the unified snapshot's personal-history
+    //    source) plus the afternoon session flagged early.
+    const updatedPersonal: Record<string, StudentAttendance> = {
+      ...personalRecords,
+      [date]: {
+        ...personalRecords[date],
+        afternoon: {
+          ...(personalRecords[date]?.afternoon || { status: 'early_departure' as AttendanceStatus, time: currentTimeStr }),
+          status: 'early_departure',
+          time: currentTimeStr,
+          isEarlyDeparture: true,
+          departureStatus: 'early_departure',
+          earlyDepartureReason: trimmedReason,
+        },
+        isEarlyDeparture: true,
+        departureStatus: 'early_departure',
+        earlyDepartureReason: trimmedReason,
+        earlyDepartureTime: currentTimeStr,
+        updatedAt: nowIso,
+      },
+    };
+    setPersonalRecords(updatedPersonal);
+    lsSet(personalKey, updatedPersonal);
+
+    // 2. Pending-sync outbox (dirty marker for delta sync) — carries the
+    //    early-departure flags + reason so offline flushes preserve them.
+    addPendingSyncItem({
+      id: `ATT-${user.id}-${date}-early_departure-${Date.now()}`,
+      type: 'attendance',
+      action: 'create',
+      payload: {
+        staffId: user.id,
+        staffName: user.name,
+        session: 'afternoon',
+        status: 'early_departure',
+        time: currentTimeStr,
+        date,
+        isEarlyDeparture: true,
+        departureStatus: 'early_departure',
+        earlyDepartureReason: trimmedReason,
+        earlyDepartureTime: currentTimeStr,
+        updatedAt: nowIso,
+      },
+    });
+
+    // 3. Master staff register for today — same flags on the staff row.
+    const currentMaster = { ...masterRegister };
+    const staffRecord = currentMaster[user.id] || {
+      staffId: user.id,
+      staffName: user.name,
+      name: user.name,
+      role: user.role,
+      date,
+    };
+    staffRecord.afternoon = {
+      status: 'early_departure',
+      time: currentTimeStr,
+    };
+    staffRecord.isEarlyDeparture = true;
+    staffRecord.departureStatus = 'early_departure';
+    staffRecord.earlyDepartureReason = trimmedReason;
+    staffRecord.earlyDepartureTime = currentTimeStr;
+    staffRecord.updatedAt = nowIso;
+    currentMaster[user.id] = staffRecord;
+    setMasterRegister(currentMaster);
+    lsSet(masterKey, currentMaster);
+
+    // 4. Granular check-in mirror + Firestore checkins document — the
+    //    live source both the Register and Monitor subscribe to.
+    try {
+      const slug = String(user.name || user.id || 'staff')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      const checkInKey = `munyaka_checkin_${date.replace(/-/g, '')}_${slug}`;
+      const existingCheckIn = lsRead<Record<string, any>>(checkInKey, {});
+      const mergedCheckIn = {
+        ...existingCheckIn,
+        date,
+        staffId: user.id,
+        staffName: user.name,
+        checkInTime: existingCheckIn.checkInTime || '',
+        checkOutTime: currentTimeStr,
+        isEarlyDeparture: true,
+        departureStatus: 'early_departure',
+        earlyDepartureReason: trimmedReason,
+        earlyDepartureTime: currentTimeStr,
+        updatedAt: nowIso,
+      };
+      lsSet(checkInKey, mergedCheckIn);
+      saveStaffCheckIn({
+        date,
+        staffId: user.id,
+        staffName: user.name || '',
+        checkInTime: mergedCheckIn.checkInTime,
+        checkOutTime: mergedCheckIn.checkOutTime || undefined,
+        isEarlyDeparture: true,
+        departureStatus: 'early_departure',
+        earlyDepartureReason: trimmedReason,
+        earlyDepartureTime: currentTimeStr,
+      }).catch(() => {
+        // Offline: the local mirror + pending-sync outbox above still
+        // feed the unified snapshot; the granular queue retries later.
+      });
+    } catch {
+      // Mirror is best-effort — personal history + master register above
+      // already feed the unified snapshot.
+    }
+
+    showSuccess(`Early departure recorded at ${currentTimeStr}`);
+    setLoading(false);
+    fetchMasterData(); // Trigger trend refresh
+    return true;
+  };
+
   const adminMarkStaff = (
     staffId: string,
     session: 'morning' | 'afternoon',
@@ -264,6 +421,7 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
     weeklyTrend,
     loading,
     selfMarkAttendance,
+    recordEarlyDeparture,
     adminMarkStaff,
     fetchPersonalAttendance,
     fetchMasterRegister: fetchMasterData,

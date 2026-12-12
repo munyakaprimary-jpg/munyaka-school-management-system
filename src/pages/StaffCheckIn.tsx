@@ -10,9 +10,10 @@ import BackButton from '@/components/ui/BackButton';
 const StaffCheckIn = () => {
   const { user } = useAuth();
   const { location } = useGeolocation();
-  const { 
-    personalRecords, 
-    selfMarkAttendance
+  const {
+    personalRecords,
+    selfMarkAttendance,
+    recordEarlyDeparture
   } = useStaffAttendance(location);
 
   return (
@@ -31,6 +32,7 @@ const StaffCheckIn = () => {
         staffName={user?.name || 'Staff Member'}
         roleName={user?.role?.replace('_', ' ') || 'Teacher'}
         onCheckIn={selfMarkAttendance}
+        onRecordEarlyDeparture={recordEarlyDeparture}
         personalHistory={personalRecords}
       />
     </div>
