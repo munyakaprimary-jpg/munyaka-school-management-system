@@ -677,18 +677,26 @@ const StaffAttendancePage = () => {
         </div>
       </Card>
 
-      {/* Staff Attendance Table */}
-      <Card className="border-none shadow-sm rounded-[2.5rem] bg-white overflow-hidden">
-        <CardContent className="p-0">
-          <div className="relative w-full overflow-auto custom-scrollbar" style={{ scrollbarWidth: 'thin', scrollbarColor: '#6366f1 #f1f5f9' }}>
-            <table className="w-full text-sm text-left min-w-[800px]">
-              <thead className="text-slate-500 border-b bg-slate-50/50">
+      {/* Staff Attendance Table — ONE unified scroll grid: <thead> and
+          <tbody> live inside a single overflow-x-auto container so the
+          header and every row column scroll horizontally in lockstep.
+          The sticky first column uses a solid background so scrolled-under
+          Arrival/Departure content never bleeds through. */}
+      <Card className="border-none shadow-sm rounded-[2.5rem] bg-white dark:bg-slate-900 overflow-hidden min-w-0">
+        <CardContent className="p-0 min-w-0">
+          <div
+            data-testid="staff-register-table-scroll"
+            className="relative w-full min-w-0 overflow-x-auto custom-scrollbar"
+            style={{ scrollbarWidth: 'thin', scrollbarColor: '#6366f1 #f1f5f9' }}
+          >
+            <table className="w-full min-w-[760px] border-collapse text-sm text-left">
+              <thead className="text-slate-500 border-b bg-slate-50 dark:bg-slate-800">
                 <tr>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 sticky left-0 bg-slate-50/50 z-10">Staff Details</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Arrival</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Departure</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Status</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Mark</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 sticky left-0 z-20 bg-slate-50 dark:bg-slate-800 shadow-[1px_0_0_0_#e2e8f0]">Staff Details</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Arrival</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Departure</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Status</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Mark</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -705,17 +713,17 @@ const StaffAttendancePage = () => {
                   </tr>
                 ) : (
                   filteredRows.map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="px-8 py-5 sticky left-0 bg-white group-hover:bg-slate-50 z-10">
-                        <p className="font-bold text-slate-900 text-base">{row.teacherName}</p>
+                    <tr key={row.id} className="group hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors">
+                      <td className="px-8 py-5 sticky left-0 z-10 bg-white dark:bg-slate-900 group-hover:bg-slate-50 dark:group-hover:bg-slate-800 shadow-[1px_0_0_0_#e2e8f0] dark:shadow-[1px_0_0_0_#334155]">
+                        <p className="font-bold text-slate-900 dark:text-slate-100 text-base">{row.teacherName}</p>
                         <p className="text-xs text-slate-400 font-medium mt-0.5">{row.department}</p>
                         {row.sources.length > 0 && (
                           <p className="text-[10px] text-slate-400 font-semibold mt-0.5">via {row.sources.join(', ')}</p>
                         )}
                       </td>
 
-                      <td className="px-8 py-5 border-l border-slate-100 text-center">
-                        <span className="text-xs font-mono text-slate-700">{row.arrival}</span>
+                      <td className="px-8 py-5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
+                        <span className="text-xs font-mono text-slate-700 dark:text-slate-300">{row.arrival}</span>
                         {row.isLate && (
                           <span
                             data-testid={`staff-register-late-${row.id}`}
@@ -726,20 +734,20 @@ const StaffAttendancePage = () => {
                         )}
                       </td>
 
-                      <td className="px-8 py-5 border-l border-slate-100 text-center">
-                        <span className="text-xs font-mono text-slate-700">{row.departure}</span>
+                      <td className="px-8 py-5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
+                        <span className="text-xs font-mono text-slate-700 dark:text-slate-300">{row.departure}</span>
                         {row.earlyDepartureReason && (
                           <span className="block text-[11px] italic text-slate-400 mt-0.5">{row.earlyDepartureReason}</span>
                         )}
                       </td>
 
-                      <td className="px-8 py-5 border-l border-slate-100 text-center">
+                      <td className="px-8 py-5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
                         <Badge className={cn("rounded-lg border-none font-bold text-[10px] uppercase", statusBadgeClass(row.status))}>
                           {row.status}
                         </Badge>
                       </td>
 
-                      <td className="px-8 py-5 border-l border-slate-100 text-center">
+                      <td className="px-8 py-5 border-l border-slate-100 dark:border-slate-700 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1.5">
                           <Button
                             size="sm"

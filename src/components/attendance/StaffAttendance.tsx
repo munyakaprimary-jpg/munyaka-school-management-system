@@ -91,7 +91,7 @@ const StaffAttendance = ({ staffId, staffName }: StaffAttendanceProps) => {
   ) => {
     const sessionData = record?.[session];
     return (
-      <td className="px-8 py-6 border-l border-slate-100">
+      <td className="px-8 py-6 border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
           <div className="w-24 flex justify-center">
             {getStatusBadge(sessionData)}
@@ -206,23 +206,27 @@ const StaffAttendance = ({ staffId, staffName }: StaffAttendanceProps) => {
         </div>
       </Card>
 
-      {/* Attendance Table */}
-      <Card className="border-none shadow-sm rounded-[2rem] bg-white overflow-hidden">
-        <CardContent className="p-0">
-          <div className="p-2">
-            <DualScrollContainer>
-              <table className="w-full text-sm text-left min-w-[800px]">
-              <thead className="text-slate-500 border-b bg-slate-50/50">
+      {/* Attendance Table — ONE unified scroll grid: <thead> and <tbody>
+          live inside a single overflow-x-auto container (DualScrollContainer's
+          main track) so headers and row columns scroll together in lockstep.
+          The sticky first column uses a solid background so scrolled-under
+          session content never bleeds through. */}
+      <Card className="border-none shadow-sm rounded-[2rem] bg-white dark:bg-slate-900 overflow-hidden min-w-0">
+        <CardContent className="p-0 min-w-0">
+          <div className="p-2 min-w-0">
+            <DualScrollContainer className="min-w-0">
+              <table className="w-full min-w-[760px] border-collapse text-sm text-left">
+              <thead className="text-slate-500 border-b bg-slate-50 dark:bg-slate-800">
                 <tr>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 sticky left-0 bg-slate-50/50 z-10">Staff Details</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Morning Session</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Afternoon Session</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 sticky left-0 z-20 bg-slate-50 dark:bg-slate-800 shadow-[1px_0_0_0_#e2e8f0]">Staff Details</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Morning Session</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100 dark:border-slate-700 whitespace-nowrap">Afternoon Session</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
-                <tr className="hover:bg-slate-50/50 transition-colors">
-                  <td className="px-8 py-6 sticky left-0 bg-white group-hover:bg-slate-50 z-10">
-                    <p className="font-bold text-slate-900 text-base">{staffName}</p>
+                <tr className="group hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors">
+                  <td className="px-8 py-6 sticky left-0 z-10 bg-white dark:bg-slate-900 group-hover:bg-slate-50 dark:group-hover:bg-slate-800 shadow-[1px_0_0_0_#e2e8f0] dark:shadow-[1px_0_0_0_#334155]">
+                    <p className="font-bold text-slate-900 dark:text-slate-100 text-base">{staffName}</p>
                     <p className="text-xs text-slate-400 font-medium mt-0.5">ID: {staffId}</p>
                   </td>
                   {renderSessionColumn(attendanceData, 'morning', staffId)}

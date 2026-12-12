@@ -92,12 +92,12 @@ export function DualScrollContainer({
   }, [measure, children]);
 
   return (
-    <div className={`flex flex-col w-full ${className}`}>
+    <div className={`flex flex-col w-full min-w-0 ${className}`}>
       {/* Top horizontal scrollbar track — always visible on mobile/tablet */}
       <div
         ref={topRef}
         onScroll={handleTopScroll}
-        className="top-scrollbar overflow-x-auto overflow-y-hidden w-full h-4 mb-1 bg-slate-50 border border-slate-200 rounded-md scrollbar-top-visible"
+        className="top-scrollbar overflow-x-auto overflow-y-hidden w-full min-w-0 h-4 mb-1 bg-slate-50 border border-slate-200 rounded-md scrollbar-top-visible"
         style={{
           scrollbarWidth: 'thin',
           opacity: 1,
@@ -109,14 +109,17 @@ export function DualScrollContainer({
         <div style={{ width: `${contentWidth}px`, height: '1px' }} />
       </div>
 
-      {/* Main table container — scrolling here drives the top track */}
+      {/* Main table container — the SINGLE horizontal scroll container for
+          the whole table (header + body scroll together in lockstep).
+          min-w-0 lets this flex child shrink so the table scrolls inside
+          its card instead of clipping/pushing the page layout. */}
       <div
         ref={bottomRef}
         onScroll={handleBottomScroll}
-        className="main-table-container overflow-x-auto w-full"
+        className="main-table-container overflow-x-auto w-full min-w-0"
         style={{ scrollbarWidth: 'thin' }}
       >
-        <div ref={contentRef} className="min-w-full">
+        <div ref={contentRef} className="min-w-full min-w-0">
           {children}
         </div>
       </div>
