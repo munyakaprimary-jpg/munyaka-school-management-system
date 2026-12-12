@@ -285,7 +285,7 @@ export const AdminControlCenter: React.FC = () => {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="p-4 bg-emerald-50 dark:bg-emerald-900/20 rounded-2xl border border-emerald-100 dark:border-emerald-800/40 min-w-0">
                 <p className="text-[10px] font-black uppercase tracking-widest text-emerald-600">Expected Arrival</p>
                 <p className="text-xl font-black text-slate-900 dark:text-white mt-1 font-mono">{attendanceRules.expectedArrivalTime}</p>
@@ -298,10 +298,10 @@ export const AdminControlCenter: React.FC = () => {
               </div>
               <div className="p-4 bg-amber-50 dark:bg-amber-900/20 rounded-2xl border border-amber-100 dark:border-amber-800/40 min-w-0">
                 <p className="text-[10px] font-black uppercase tracking-widest text-amber-600 inline-flex items-center gap-1">
-                  <AlertTriangle size={11} /> Early Departure Rule
+                  <AlertTriangle size={11} /> Early Departure Threshold
                 </p>
-                <p className="text-xl font-black text-slate-900 dark:text-white mt-1 font-mono">Before {attendanceRules.shiftEndTime}</p>
-                <p className="text-[11px] text-slate-500 mt-0.5">Any checkout strictly before shift end = Early Departure (no buffer)</p>
+                <p className="text-xl font-black text-slate-900 dark:text-white mt-1 font-mono">{attendanceRules.earlyDepartureThresholdMinutes} min</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">Out earlier than shift end − threshold = Early Departure</p>
               </div>
               <div className="p-4 bg-indigo-50 dark:bg-indigo-900/20 rounded-2xl border border-indigo-100 dark:border-indigo-800/40 min-w-0">
                 <p className="text-[10px] font-black uppercase tracking-widest text-indigo-600">Canonical Store</p>

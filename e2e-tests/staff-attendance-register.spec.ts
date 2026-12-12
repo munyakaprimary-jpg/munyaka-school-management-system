@@ -69,9 +69,8 @@ const seedRegisterData = async (page: import("@playwright/test").Page, today: st
       localStorage.setItem("munyaka_staff_directory", JSON.stringify(staff));
       localStorage.setItem("munyaka_staff", JSON.stringify(staff));
 
-      // Configured rules: shift end 17:00. No early-departure buffer —
-      // ANY checkout strictly before 17:00 is an Early Departure, so
-      // Diana's 4:45 PM checkout is Early Departure.
+      // Configured rules: shift end 17:00, early threshold 30 min →
+      // early cutoff 16:30. Diana's 4:45 PM checkout is Early Departure.
       localStorage.setItem(
         "munyaka_system_settings",
         JSON.stringify({
@@ -80,6 +79,7 @@ const seedRegisterData = async (page: import("@playwright/test").Page, today: st
             expectedArrivalTime: "07:30",
             lateThresholdMinutes: 15,
             shiftEndTime: "17:00",
+            earlyDepartureThresholdMinutes: 30,
           },
         }),
       );

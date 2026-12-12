@@ -37,9 +37,9 @@
  * Status derivation (per staff member, highest-precedence evidence wins),
  * driven by the configurable `settings.attendanceRules` (Settings →
  * Security & Auth → Staff Arrival, Departure & Early Departure Rules):
- *   • EARLY DEPARTURE — flagged early departure, or ANY checkout
- *     strictly before the configured shift end (no buffer window), or
- *     an explicit early-departure reason.
+ *   • EARLY DEPARTURE — flagged early departure, or a checkout before
+ *     (shift end − early-departure threshold), or an explicit
+ *     early-departure reason.
  *   • DEPARTED        — checked out at/after the configured shift end.
  *   • PRESENT         — checked in / marked present or late, no checkout.
  *     (Arrival after expected arrival + late threshold is flagged late.)
@@ -384,13 +384,12 @@ function sessionEvidence(
     return { kind: 'early_departure', precedence: 1, departure: fallbackTime || undefined, earlyReason: earlyReason || undefined, source };
   }
   if (kind === 'departed') {
-    // Afternoon "departed" is a normal checkout unless the time is before
-    // the official shift end — ANY checkout strictly before shift end is
-    // an Early Departure (no buffer window).
+    // Afternoon "departed" is a normal checkout unless the time is early
+    // (before shift end − early-departure threshold, per configured rules).
     if (
       sessionName === 'afternoon' &&
       time &&
-      isBeforeEarlyDepartureCutoff(time, rules.shiftEndMinutes)
+      isBeforeEarlyDepartureCutoff(time, rules.shiftEndMinutes, rules.earlyDepartureThresholdMinutes)
     ) {
       return { kind: 'early_departure', precedence: 2, departure: time, earlyReason: earlyReason || undefined, source };
     }
@@ -445,9 +444,7 @@ function flatRecordEvidence(rec: Record<string, any>, source: string, rules: Res
   }
 
   if (departure) {
-    // Strict rule: any checkout strictly before the official shift end
-    // is an Early Departure; at/after shift end is Departed.
-    if (isBeforeEarlyDepartureCutoff(departure, rules.shiftEndMinutes)) {
+    if (isBeforeEarlyDepartureCutoff(departure, rules.shiftEndMinutes, rules.earlyDepartureThresholdMinutes)) {
       out.push({
         kind: 'early_departure',
         precedence: 2,
@@ -1229,6 +1226,7 @@ function finalizeSnapshot(
       expectedArrivalTime: rules.expectedArrivalTime,
       lateThresholdMinutes: rules.lateThresholdMinutes,
       shiftEndTime: rules.shiftEndTime,
+      earlyDepartureThresholdMinutes: rules.earlyDepartureThresholdMinutes,
     },
     directoryCount,
     evidenceCount: rows.filter((r) => r.status !== 'Not Marked').length,

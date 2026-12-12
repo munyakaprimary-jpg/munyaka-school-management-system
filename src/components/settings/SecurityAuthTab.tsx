@@ -836,7 +836,23 @@ export default function SecurityAuthTab() {
               onBlur={() => handleAttendanceRuleBlur('shiftEndTime')}
               className="bg-white font-mono"
             />
-            <p className="text-[11px] text-slate-400">Official end of the staff shift (e.g. 16:00 or 17:00). Checking out at/after this counts as Departed; any checkout strictly before this counts as Early Departure.</p>
+            <p className="text-[11px] text-slate-400">Official end of the staff shift (e.g. 16:00 or 17:00). Checking out at/after this counts as Departed.</p>
+          </div>
+          <div className="space-y-2">
+            <Label className="text-xs font-bold text-slate-800">Early Departure Threshold (minutes before shift end)</Label>
+            <Input
+              type="number"
+              min={0}
+              max={720}
+              step={1}
+              data-testid="settings-attendance-early-threshold"
+              value={attendanceRules.earlyDepartureThresholdMinutes}
+              disabled={isSettingsLocked}
+              onChange={e => handleAttendanceRuleChange('earlyDepartureThresholdMinutes', e.target.value)}
+              onBlur={() => handleAttendanceRuleBlur('earlyDepartureThresholdMinutes')}
+              className="bg-white font-mono"
+            />
+            <p className="text-[11px] text-slate-400">Checking out earlier than shift end minus this threshold counts as Early Departure (e.g. 30).</p>
           </div>
         </div>
 
@@ -844,7 +860,7 @@ export default function SecurityAuthTab() {
           <p className="font-bold">How the Attendance Monitor applies these rules</p>
           <p>
             Arrival after <strong>{attendanceRules.expectedArrivalTime}</strong> + {attendanceRules.lateThresholdMinutes} min is flagged <strong>Late</strong>.
-            Any checkout strictly before <strong>{attendanceRules.shiftEndTime}</strong> counts as <strong>Early Departure</strong>;
+            Checkout before <strong>{attendanceRules.shiftEndTime}</strong> − {attendanceRules.earlyDepartureThresholdMinutes} min counts as <strong>Early Departure</strong>;
             checkout at/after <strong>{attendanceRules.shiftEndTime}</strong> counts as <strong>Departed</strong>;
             an active check-in with no checkout counts as <strong>Present</strong>.
           </p>

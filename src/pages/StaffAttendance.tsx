@@ -622,7 +622,7 @@ const StaffAttendancePage = () => {
               Rules: arrival <strong className="text-slate-900">{snapshot.attendanceRules.expectedArrivalTime}</strong>
               <span className="opacity-70"> (+{snapshot.attendanceRules.lateThresholdMinutes} min) · shift end </span>
               <strong className="text-slate-900">{snapshot.attendanceRules.shiftEndTime}</strong>
-              <span className="opacity-70"> (any checkout before shift end = early departure)</span>
+              <span className="opacity-70"> (early if out &gt;{snapshot.attendanceRules.earlyDepartureThresholdMinutes} min before)</span>
             </span>
           )}
           <span className="inline-flex flex-wrap items-center gap-2">

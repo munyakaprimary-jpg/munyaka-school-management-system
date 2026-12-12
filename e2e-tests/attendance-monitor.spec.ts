@@ -12,12 +12,11 @@ import { test, expect } from "@playwright/test";
  * DD/MM/YYYY date, granular check-in, learner roll-call) and verifies:
  *   • PRESENT counts checked-in staff without checkout
  *   • DEPARTED counts staff checked out at/after the configured shift end
- *   • EARLY DEPARTURE counts staff who left strictly before the shift end
- *     (no buffer window — any pre-shift-end checkout is early)
+ *   • EARLY DEPARTURE counts staff who left before shift end − threshold
  *   • date formats are normalized (DD/MM/YYYY matches the YYYY-MM-DD query)
  *   • the diagnostics panel shows the active query date + per-source counts
  *   • the active staff rules (settings.attendanceRules) are displayed and
- *     drive the classification (custom shift end)
+ *     drive the classification (custom shift end / early threshold)
  *   • the staff/learner view toggle + active-date indicator are shown
  *   • Refresh re-reads local state and runs a sync check
  *   • an empty date shows clear fallback guidance instead of silent zeros
@@ -87,11 +86,10 @@ const seedMonitorData = async (page: import("@playwright/test").Page, today: str
       );
 
       // 1b) Configured staff rules (settings.attendanceRules): shift end
-      //     17:00. There is NO early-departure buffer — ANY checkout
-      //     strictly before 17:00 is an Early Departure. Diana's 4:45 PM
-      //     checkout is AFTER the legacy 15:30 cutoff but BEFORE 17:00,
-      //     so she must classify as Early Departure under the configured
-      //     rules — proving the monitor reads them.
+      //     17:00 with a 30-min early threshold → early cutoff 16:30.
+      //     Diana's 4:45 PM checkout is AFTER the legacy 15:30 cutoff but
+      //     BEFORE 16:30, so she must classify as Early Departure under
+      //     the configured rules — proving the monitor reads them.
       localStorage.setItem(
         "munyaka_system_settings",
         JSON.stringify({
@@ -100,12 +98,13 @@ const seedMonitorData = async (page: import("@playwright/test").Page, today: str
             expectedArrivalTime: "07:30",
             lateThresholdMinutes: 15,
             shiftEndTime: "17:00",
+            earlyDepartureThresholdMinutes: 30,
           },
         }),
       );
 
       // 2) Teacher attendance: Diana checked out at 4:45 PM — before the
-      //    configured 17:00 shift end (Early Departure) — date stored
+      //    configured 16:30 early cutoff (Early Departure) — date stored
       //    as DD/MM/YYYY.
       localStorage.setItem(
         "munyaka_teacher_attendance",
@@ -196,8 +195,7 @@ test("Attendance Monitor aggregates real records into PRESENT / DEPARTED / EARLY
   await expect(activeDate).toContainText(/4 matching records/);
 
   // Stat cards reflect the seeded records (previously all stuck at 0).
-  // Diana (4:45 PM) is EARLY under the configured 17:00 shift end (any
-  // checkout before shift end = Early Departure), so
+  // Diana (4:45 PM) is EARLY under the configured 17:00/30-min rules, so
   // Early Departure = 2 (Diana + Eve) and Departed = 0.
   await expect(page.getByTestId("attendance-monitor-present-count")).toHaveText("1");
   await expect(page.getByTestId("attendance-monitor-departed-count")).toHaveText("0");
