@@ -90,6 +90,9 @@ const QUEUE_KEY = 'jamlyan_universal_sync_queue_v1';
 const HASH_KEY = 'jamlyan_universal_sync_hashes_v1';
 const LAST_ERROR_KEY = 'jamlyan_universal_sync_last_error_v1';
 const DEAD_LETTER_KEY = 'jamlyan_universal_sync_dead_letter_v1';
+const RECENT_SYNC_KEY = 'jamlyan_universal_sync_recent_v1';
+/** Cap on persisted recently-synced entries shown in the Sync modal. */
+const MAX_RECENT_SYNC_ENTRIES = 25;
 
 /** Max push attempts per queued mutation before it is dead-lettered. */
 const MAX_PUSH_ATTEMPTS = 3;
@@ -105,8 +108,29 @@ const SUMMARY_TOAST_MIN_GAP_MS = 60000;
  * milliseconds and write the same sanitized document directly through
  * the Firestore REST API, which bypasses the SDK's WebChannel transport
  * and offline queue entirely.
+ *
+ * The budget SCALES with payload size (`writeTimeoutForPayload`): a
+ * settings doc carrying a base64 `logoUrl` data-URL can be hundreds of
+ * KB, and a flat 6s budget aborted those uploads mid-flight — surfacing
+ * only as the cryptic `20 — signal is aborted without reason` toast
+ * (DOMException code 20) while the modal showed `0 Items Pending`.
  */
 const FIRESTORE_REST_WRITE_TIMEOUT_MS = 6000;
+/** Extra budget per 100 KB of payload (capped) for large docs (logoUrl…). */
+const FIRESTORE_REST_WRITE_TIMEOUT_PER_100KB_MS = 4000;
+const FIRESTORE_REST_WRITE_TIMEOUT_MAX_MS = 30000;
+
+/** Scale the write budget to the serialized payload size. */
+function writeTimeoutForPayload(data: Record<string, any> | null | undefined): number {
+  let bytes = 0;
+  try {
+    bytes = JSON.stringify(data ?? {}).length;
+  } catch {
+    bytes = 0;
+  }
+  const extra = Math.floor(bytes / (100 * 1024)) * FIRESTORE_REST_WRITE_TIMEOUT_PER_100KB_MS;
+  return Math.min(FIRESTORE_REST_WRITE_TIMEOUT_MS + extra, FIRESTORE_REST_WRITE_TIMEOUT_MAX_MS);
+}
 /**
  * Flush performance tuning. The queue previously pushed mutations one
  * `setDoc` at a time, sequentially — a 2,000-learner backlog meant 2,000
@@ -168,6 +192,7 @@ const EXCLUDED_KEYS = new Set<string>([
   QUEUE_KEY,
   HASH_KEY,
   LAST_ERROR_KEY,
+  RECENT_SYNC_KEY,
   'munyaka_last_sync_status',
   'munyaka_last_sync',
   'munyaka_hydration_done',
@@ -895,6 +920,10 @@ interface QueuedMutation {
   nextRetryAt?: number;
   /** Last Firestore error code seen for this item. */
   lastError?: string;
+  /** Human-readable detail of the last failure (shown in the Sync modal). */
+  lastErrorMessage?: string;
+  /** Epoch ms of the most recent failed attempt. */
+  lastAttemptAt?: number;
 }
 
 function readQueue(): QueuedMutation[] {
@@ -929,6 +958,198 @@ function writeQueue(queue: QueuedMutation[]): void {
 
 export function getUniversalQueueLength(): number {
   return readQueue().length;
+}
+
+// ─── Pending-items snapshot (Sync modal) ────────────────────────────────────
+// The Sync modal must show WHAT is pending — module/collection, record
+// title/ID or setting key (e.g. `settings/logoUrl`), operation, and the
+// last issue — not just a count. `getUniversalPendingItems()` reads the
+// live queue (plus the dead-letter store for quarantined items) and
+// `getUniversalRecentSyncItems()` returns the last few successfully
+// pushed / retried items so an empty queue can still be verified.
+
+export type UniversalPendingStatus = 'queued' | 'retrying' | 'failed' | 'syncing';
+
+export interface UniversalPendingItem {
+  /** Stable unique key for React lists. */
+  id: string;
+  /** Module key, e.g. `settings`, `learners`. */
+  moduleKey: string;
+  /** Human-readable module label, e.g. `Settings`. */
+  moduleLabel: string;
+  /** Firestore collection path, e.g. `schools/munyaka-primary-js/settings`. */
+  collectionPath: string;
+  /** Document id / setting key, e.g. `logoUrl`. */
+  docId: string;
+  /** Display title: `settings/logoUrl` for settings, record name otherwise. */
+  title: string;
+  /** `create` | `update` | `delete` (derived from the queued action). */
+  operation: 'create' | 'update' | 'delete';
+  status: UniversalPendingStatus;
+  /** Last error code/message for this item, when it has failed before. */
+  lastIssue?: string;
+  attempts: number;
+  queuedAt: number;
+  nextRetryAt?: number;
+}
+
+export interface UniversalRecentSyncItem {
+  id: string;
+  moduleKey: string;
+  moduleLabel: string;
+  collectionPath: string;
+  docId: string;
+  title: string;
+  operation: 'create' | 'update' | 'delete';
+  /** `synced` = pushed OK; `retrying` = failed transiently, will retry. */
+  outcome: 'synced' | 'retrying';
+  at: number;
+  attempts: number;
+  lastIssue?: string;
+}
+
+const MODULE_LABELS: Record<string, string> = Object.fromEntries(
+  UNIVERSAL_SYNC_MODULES.map((m) => [m.key, m.label]),
+);
+
+function moduleLabelFor(moduleKey: string): string {
+  return MODULE_LABELS[moduleKey] || moduleKey;
+}
+
+/** Best human-readable title for a queued mutation's payload. */
+function pendingTitleFor(item: QueuedMutation): string {
+  const data: Record<string, any> = (item.data || {}) as Record<string, any>;
+  if (item.moduleKey === 'settings' || item.moduleKey === 'rbacMatrix') {
+    return `${item.moduleKey}/${item.docId}`;
+  }
+  const name =
+    data.name ||
+    data.fullName ||
+    data.studentName ||
+    data.title ||
+    data.subject ||
+    data.schoolName ||
+    '';
+  const adm = data.admissionNumber || data.admNo || data.learnerId || data.studentId || '';
+  if (name && adm) return `${String(name)} (${String(adm)})`;
+  if (name) return String(name);
+  if (adm) return String(adm);
+  return `${item.moduleKey}/${item.docId}`;
+}
+
+function operationFor(item: { action: string; attempts?: number }): 'create' | 'update' | 'delete' {
+  if (item.action === 'delete') return 'delete';
+  return (item.attempts || 0) > 0 ? 'update' : 'create';
+}
+
+/** True while a flush round is actively pushing the queue. */
+export function isUniversalFlushInProgress(): boolean {
+  return flushing;
+}
+
+/**
+ * Snapshot of every pending universal-sync item (queued + retrying +
+ * dead-lettered), oldest first. Dead-lettered items are included with
+ * status `failed` so quarantined records (e.g. a repeatedly aborted
+ * `settings/logoUrl`) stay visible instead of vanishing from the modal.
+ */
+export function getUniversalPendingItems(): UniversalPendingItem[] {
+  const items: UniversalPendingItem[] = [];
+  const seen = new Set<string>();
+  const now = Date.now();
+  for (const q of readQueue()) {
+    const key = `${q.collectionPath}/${q.docId}`;
+    seen.add(key);
+    const backingOff = !!q.nextRetryAt && q.nextRetryAt > now;
+    const attempts = q.attempts || 0;
+    items.push({
+      id: `universal-${q.id || key}`,
+      moduleKey: q.moduleKey,
+      moduleLabel: moduleLabelFor(q.moduleKey),
+      collectionPath: q.collectionPath,
+      docId: q.docId,
+      title: pendingTitleFor(q),
+      operation: operationFor(q),
+      status: flushing ? 'syncing' : backingOff || attempts > 0 ? 'retrying' : 'queued',
+      lastIssue: q.lastError
+        ? q.lastErrorMessage
+          ? `${q.lastError} — ${q.lastErrorMessage}`
+          : q.lastError
+        : undefined,
+      attempts,
+      queuedAt: q.queuedAt || now,
+      nextRetryAt: q.nextRetryAt,
+    });
+  }
+  // Dead-lettered (quarantined) items: still pending from the admin's
+  // point of view — surface them so nothing fails silently.
+  try {
+    const raw = localStorage.getItem(DEAD_LETTER_KEY);
+    const list: any[] = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(list)) {
+      for (const d of list) {
+        const key = `${d.collectionPath}/${d.docId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const queuedAt = d.deadLetteredAt ? Date.parse(d.deadLetteredAt) || now : now;
+        items.push({
+          id: `deadletter-${key}`,
+          moduleKey: String(d.moduleKey || 'unknown'),
+          moduleLabel: moduleLabelFor(String(d.moduleKey || 'unknown')),
+          collectionPath: String(d.collectionPath || ''),
+          docId: String(d.docId || ''),
+          title: `${d.moduleKey}/${d.docId}`,
+          operation: d.action === 'delete' ? 'delete' : 'update',
+          status: 'failed',
+          lastIssue: d.code ? `${d.code}${d.message ? ` — ${d.message}` : ''}` : d.message,
+          attempts: d.attempts || 0,
+          queuedAt,
+        });
+      }
+    }
+  } catch {
+    /* dead-letter store is best-effort */
+  }
+  items.sort((a, b) => a.queuedAt - b.queuedAt);
+  return items;
+}
+
+function readRecentSyncItems(): UniversalRecentSyncItem[] {
+  try {
+    const raw = localStorage.getItem(RECENT_SYNC_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Last few successfully pushed / retried items (newest first). */
+export function getUniversalRecentSyncItems(limit = 8): UniversalRecentSyncItem[] {
+  return readRecentSyncItems().slice(0, Math.max(0, limit));
+}
+
+function recordRecentSync(item: QueuedMutation, outcome: 'synced' | 'retrying', lastIssue?: string): void {
+  try {
+    const entry: UniversalRecentSyncItem = {
+      id: `recent-${item.collectionPath}/${item.docId}-${Date.now()}`,
+      moduleKey: item.moduleKey,
+      moduleLabel: moduleLabelFor(item.moduleKey),
+      collectionPath: item.collectionPath,
+      docId: item.docId,
+      title: pendingTitleFor(item),
+      operation: operationFor(item),
+      outcome,
+      at: Date.now(),
+      attempts: item.attempts || 0,
+      lastIssue,
+    };
+    const list = [entry, ...readRecentSyncItems()].slice(0, MAX_RECENT_SYNC_ENTRIES);
+    localStorage.setItem(RECENT_SYNC_KEY, JSON.stringify(list));
+  } catch {
+    /* recent log is best-effort */
+  }
 }
 
 function enqueueMutation(mutation: Omit<QueuedMutation, 'id' | 'queuedAt'>): void {
@@ -996,11 +1217,32 @@ const NON_TRANSIENT_CODES = new Set([
 ]);
 
 function errorCodeOf(err: any): string {
+  // DOMException AbortError (fetch timeout / overlapping abort): the
+  // numeric `code` is 20 and the message is the cryptic
+  // "signal is aborted without reason" — normalize to a readable,
+  // retryable `aborted` code so toasts and the modal explain themselves.
+  if (err?.name === 'AbortError' || err?.code === 20 || err?.code === '20') {
+    return 'aborted';
+  }
   const raw = String(err?.code || err?.message || 'unknown');
   // Firestore codes look like "firestore/invalid-argument" or
   // "invalid-argument" — normalize to the bare code.
   const bare = raw.includes('/') ? raw.split('/').pop() || raw : raw;
-  return bare.toLowerCase();
+  const code = bare.toLowerCase();
+  if (code === '20' || code.includes('signal is aborted')) return 'aborted';
+  return code;
+}
+
+/** Human-readable message for an error (AbortError gets a clear reason). */
+function errorMessageOf(err: any): string {
+  if (err?.name === 'AbortError' || err?.code === 20 || err?.code === '20') {
+    return 'Request aborted (timeout) — the push was too slow and will retry automatically.';
+  }
+  const message = String(err?.message || err || 'unknown');
+  if (message.includes('signal is aborted')) {
+    return 'Request aborted (timeout) — the push was too slow and will retry automatically.';
+  }
+  return message;
 }
 
 function isNonTransient(err: any): boolean {
@@ -1040,7 +1282,7 @@ let lastSummaryToastAt = 0;
  */
 function reportSyncError(context: string, err: any, item?: QueuedMutation): void {
   const code = errorCodeOf(err);
-  const message = String(err?.message || err || code);
+  const message = errorMessageOf(err);
   const offendingField = item?.data ? findInvalidField(item.data) : null;
   const path = item ? `${item.collectionPath}/${item.docId}` : context;
   console.error(
@@ -1252,8 +1494,9 @@ async function restWriteDocument(
     fields[k] = toFirestoreRestValue(data[k]);
   }
 
+  const timeoutMs = writeTimeoutForPayload(data);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FIRESTORE_REST_WRITE_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       method: 'PATCH',
@@ -1291,13 +1534,14 @@ async function setDocWithRestFallback(
   collectionPath: string,
   docId: string,
 ): Promise<void> {
+  const timeoutMs = writeTimeoutForPayload(data);
   try {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
-        const err: any = new Error(`Firestore setDoc timed out after ${Math.round(FIRESTORE_REST_WRITE_TIMEOUT_MS / 1000)}s`);
+        const err: any = new Error(`Firestore setDoc timed out after ${Math.round(timeoutMs / 1000)}s`);
         err.code = 'deadline-exceeded';
         reject(err);
-      }, FIRESTORE_REST_WRITE_TIMEOUT_MS);
+      }, timeoutMs);
       setDoc(ref, data, { merge: true }).then(
         () => { clearTimeout(timer); resolve(); },
         (err) => { clearTimeout(timer); reject(err); },
@@ -1307,7 +1551,9 @@ async function setDocWithRestFallback(
     const code = errorCodeOf(sdkErr);
     // Only fall back on transport stalls / timeouts — never on permanent
     // errors (those would just fail again via REST and waste time).
-    if (code !== 'deadline-exceeded' && code !== 'unavailable') {
+    // `aborted` (DOMException code 20) is a transport stall too: the SDK
+    // write was aborted mid-flight, so the REST path gets its chance.
+    if (code !== 'deadline-exceeded' && code !== 'unavailable' && code !== 'aborted') {
       throw sdkErr;
     }
     console.warn(
@@ -1339,6 +1585,8 @@ async function pushMutation(mutation: QueuedMutation): Promise<void> {
 }
 
 let flushing = false;
+/** Promise of the in-flight flush round (overlapping callers coalesce). */
+let flushInFlight: Promise<{ successCount: number; failedCount: number }> | null = null;
 
 /**
  * Sync is only *activated* after authentication succeeds (login or a
@@ -1354,6 +1602,22 @@ export function isUniversalSyncActivated(): boolean {
 }
 
 export async function flushUniversalQueue(): Promise<{ successCount: number; failedCount: number }> {
+  if (!syncActivated) return { successCount: 0, failedCount: 0 };
+  // Coalesce overlapping background flushes (focus / online / visibility
+  // bursts + the manual Sync button): a second caller awaits the SAME
+  // in-flight round instead of starting a competing one whose writes
+  // could abort the first round's REST pushes mid-flight.
+  if (flushInFlight) return flushInFlight;
+  const run = flushUniversalQueueOnce();
+  flushInFlight = run;
+  try {
+    return await run;
+  } finally {
+    if (flushInFlight === run) flushInFlight = null;
+  }
+}
+
+async function flushUniversalQueueOnce(): Promise<{ successCount: number; failedCount: number }> {
   if (!syncActivated) return { successCount: 0, failedCount: 0 };
   if (flushing) return { successCount: 0, failedCount: 0 };
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -1387,8 +1651,9 @@ export async function flushUniversalQueue(): Promise<{ successCount: number; fai
     failedCount++;
     const context = `Push ${item.moduleKey}/${item.docId}`;
     const code = errorCodeOf(err);
+    const message = errorMessageOf(err);
     reportSyncError(context, err, item);
-    failures.push({ context, code, message: String((err as any)?.message || err || code) });
+    failures.push({ context, code, message });
 
     const attempts = (item.attempts || 0) + 1;
     const nonTransient = isNonTransient(err);
@@ -1404,14 +1669,20 @@ export async function flushUniversalQueue(): Promise<{ successCount: number; fai
       );
       deadLetter({ ...item, attempts }, err);
     } else {
-      // Transient failure: exponential backoff, then retry later.
+      // Transient failure: exponential backoff, then retry later. The
+      // item STAYS in the queue (visible in the Sync modal as
+      // `retrying` with its last issue) and is logged as recently
+      // retried so the modal can show what is still in flight.
       const backoffMs = RETRY_BASE_DELAY_MS * Math.pow(2, attempts - 1);
       remaining.push({
         ...item,
         attempts,
         lastError: code,
+        lastErrorMessage: message,
+        lastAttemptAt: Date.now(),
         nextRetryAt: Date.now() + backoffMs,
       });
+      recordRecentSync({ ...item, attempts }, 'retrying', `${code} — ${message}`);
     }
   };
 
@@ -1445,23 +1716,39 @@ export async function flushUniversalQueue(): Promise<{ successCount: number; fai
         if (item.action === 'delete' || data === null) batch.delete(ref);
         else batch.set(ref, data, { merge: true });
       }
+      // Scale the commit budget to the chunk's total payload size so a
+      // batch carrying a large base64 logoUrl is not aborted at 6s.
+      const chunkBytes = chunk.reduce((sum, e) => {
+        try {
+          return sum + JSON.stringify(e.data ?? {}).length;
+        } catch {
+          return sum;
+        }
+      }, 0);
+      const chunkTimeoutMs = Math.min(
+        FIRESTORE_REST_WRITE_TIMEOUT_MS +
+          Math.floor(chunkBytes / (100 * 1024)) * FIRESTORE_REST_WRITE_TIMEOUT_PER_100KB_MS,
+        FIRESTORE_REST_WRITE_TIMEOUT_MAX_MS,
+      );
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
-          const err: any = new Error(`Firestore batch.commit() timed out after ${Math.round(FIRESTORE_REST_WRITE_TIMEOUT_MS / 1000)}s`);
+          const err: any = new Error(`Firestore batch.commit() timed out after ${Math.round(chunkTimeoutMs / 1000)}s`);
           err.code = 'deadline-exceeded';
           reject(err);
-        }, FIRESTORE_REST_WRITE_TIMEOUT_MS);
+        }, chunkTimeoutMs);
         batch.commit().then(
           () => { clearTimeout(timer); resolve(); },
           (err) => { clearTimeout(timer); reject(err); },
         );
       });
       successCount += chunk.length;
+      for (const entry of chunk) recordRecentSync(entry.item, 'synced');
     } catch (batchErr) {
       for (const entry of chunk) {
         try {
           await pushMutation(entry.item);
           successCount++;
+          recordRecentSync(entry.item, 'synced');
         } catch (err) {
           recordFailure(entry.item, err);
         }
@@ -1485,12 +1772,23 @@ export async function flushUniversalQueue(): Promise<{ successCount: number; fai
   );
   await Promise.all(workers);
 
-  writeQueue(remaining);
+  // Merge instead of overwrite: mutations enqueued WHILE this round was
+  // in flight (fresh localStorage writes) must survive — overwriting
+  // with the round's `remaining` snapshot silently dropped them (and
+  // made the modal show 0 pending while a toast reported failures).
+  // Fresh queue entries win over this round's stale copies.
+  const freshQueue = readQueue();
+  const freshKeys = new Set(freshQueue.map((q) => `${q.collectionPath}/${q.docId}`));
+  const mergedRemaining = [
+    ...remaining.filter((r) => !freshKeys.has(`${r.collectionPath}/${r.docId}`)),
+    ...freshQueue.filter((q) => !queue.some((orig) => orig.id === q.id)),
+  ];
+  writeQueue(mergedRemaining);
   flushing = false;
   // ONE consolidated summary toast per flush round (rate-limited) —
   // never one toast per failed record.
   reportSyncSummary(failures);
-  if (remaining.length === 0) {
+  if (mergedRemaining.length === 0) {
     reportSyncSuccess();
   }
   return { successCount, failedCount };

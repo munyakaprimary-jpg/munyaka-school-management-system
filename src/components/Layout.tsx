@@ -60,7 +60,16 @@ import { Button } from "@/components/ui/button";
 import { useMobileBackButton } from '@/hooks/useMobileBackButton';
 import { isStudentRole } from '@/utils/roleGuard';
 import { flushOfflineQueue, getSyncState, subscribeSyncState, initializeSyncState, type SyncStatus } from '@/services/firestoreSync';
-import { flushUniversalQueue, getUniversalQueueLength } from '@/services/universalFirestoreSync';
+import {
+  flushUniversalQueue,
+  getUniversalQueueLength,
+  getUniversalPendingItems,
+  getUniversalRecentSyncItems,
+  isUniversalFlushInProgress,
+  type UniversalPendingItem,
+  type UniversalRecentSyncItem,
+} from '@/services/universalFirestoreSync';
+import { getPendingSyncItems } from '@/utils/storage';
 import AppBuildStamp from '@/components/AppBuildStamp';
 
 // ── Sync Status Badge Component ───────────────────────────────────────────────
@@ -286,12 +295,19 @@ export const NotificationBell: React.FC = () => {
 };
 
 // ── Functional Sync Button Component ──────────────────────────────────────────
+// The modal lists EVERY pending record from the real universal sync queue
+// (module/collection, record title/ID or setting key such as
+// `settings/logoUrl`, operation, status/last issue) — not just a count —
+// plus the legacy outbox (`munyaka_pending_sync`) and unsynced learner
+// flags, de-duplicated. When nothing is pending it keeps the clean
+// `0 Items Pending` state and shows the last few recently synced items.
 export const SyncButton: React.FC = () => {
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [syncSuccess, setSyncSuccess] = useState<boolean>(false);
   const [showSyncModal, setShowSyncModal] = useState<boolean>(false);
-  const [pendingItemsList, setPendingItemsList] = useState<Array<{ id: string; title: string; type: string; time: string; status: string }>>([]);
+  const [pendingItemsList, setPendingItemsList] = useState<UniversalPendingItem[]>([]);
+  const [recentSyncItems, setRecentSyncItems] = useState<UniversalRecentSyncItem[]>([]);
 
   const isAdminUser = useMemo(() => {
     try {
@@ -323,6 +339,110 @@ export const SyncButton: React.FC = () => {
 
   useEffect(() => {
     let scheduled = false;
+    const refreshPending = () => {
+      try {
+        // 1. Real universal queue — every module (settings/logoUrl,
+        //    learners, staff, fees, …) with operation + last issue.
+        const items: UniversalPendingItem[] = [...getUniversalPendingItems()];
+        const seen = new Set(items.map((i) => `${i.collectionPath}/${i.docId}`));
+
+        // 2. Legacy outbox (`munyaka_pending_sync`) — learner/staff/
+        //    payment/etc. actions queued via addPendingSyncItem().
+        try {
+          for (const p of getPendingSyncItems()) {
+            const docId = String(
+              (p.payload as any)?.admissionNumber ||
+                (p.payload as any)?.admNo ||
+                (p.payload as any)?.tscNumber ||
+                (p.payload as any)?.nationalId ||
+                p.id ||
+                '',
+            );
+            const key = `outbox/${p.type}/${docId || p.id}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            items.push({
+              id: `outbox-${p.id}`,
+              moduleKey: p.type,
+              moduleLabel: p.type,
+              collectionPath: `outbox/${p.type}`,
+              docId: docId || p.id,
+              title: p.title || p.subtitle || `${p.type}/${docId || p.id}`,
+              operation: p.action === 'delete' ? 'delete' : p.action === 'update' ? 'update' : 'create',
+              status: 'queued',
+              attempts: 0,
+              queuedAt: p.createdAt ? Date.parse(p.createdAt) || Date.now() : Date.now(),
+            });
+          }
+        } catch {
+          /* outbox is best-effort */
+        }
+
+        // 3. Learner records still flagged unsynced in the directory
+        //    (not already covered by the universal queue above).
+        try {
+          const rawLearners = localStorage.getItem('munyaka_learners_directory');
+          if (rawLearners) {
+            const learners = JSON.parse(rawLearners);
+            if (Array.isArray(learners)) {
+              learners.forEach((l: any, idx: number) => {
+                const unsynced =
+                  l.synced === false || l.pendingSync === true || l.isLocalOnly === true ||
+                  l.syncedToFirestore === false || l.firestoreSynced === false;
+                if (!unsynced) return;
+                const adm = String(l.admissionNumber || l.admNo || l.id || `id_${idx}`);
+                const key = `learners/${adm}`;
+                if (seen.has(key) || items.some((i) => i.docId === adm && i.moduleKey === 'learners')) return;
+                seen.add(key);
+                const name = l.name || l.fullName || l.studentName || `Learner ${idx + 1}`;
+                const cls = l.classGrade || l.grade || l.stream || '';
+                const ts = l.updatedAt || l.createdAt;
+                items.push({
+                  id: `learner-flag-${adm}-${idx}`,
+                  moduleKey: 'learners',
+                  moduleLabel: 'Learners',
+                  collectionPath: 'learners',
+                  docId: adm,
+                  title: `${name} (${adm})${cls ? ` - ${cls}` : ''}`,
+                  operation: 'update',
+                  status: 'queued',
+                  attempts: 0,
+                  queuedAt: ts ? Date.parse(String(ts)) || Date.now() : Date.now(),
+                });
+              });
+            }
+          }
+        } catch {
+          /* learner flags are best-effort */
+        }
+
+        items.sort((a, b) => a.queuedAt - b.queuedAt);
+        setPendingItemsList((prev) => {
+          const same =
+            prev.length === items.length &&
+            prev.every(
+              (p, i) =>
+                p.id === items[i].id &&
+                p.title === items[i].title &&
+                p.status === items[i].status &&
+                p.lastIssue === items[i].lastIssue &&
+                p.attempts === items[i].attempts,
+            );
+          return same ? prev : items;
+        });
+        setPendingCount(items.length);
+        setRecentSyncItems((prev) => {
+          const recent = getUniversalRecentSyncItems(8);
+          const same =
+            prev.length === recent.length &&
+            prev.every((p, i) => p.id === recent[i].id && p.outcome === recent[i].outcome);
+          return same ? prev : recent;
+        });
+      } catch (e) {
+        setPendingCount(0);
+        setPendingItemsList([]);
+      }
+    };
     const checkPendingItems = () => {
       // Coalesce bursts + skip no-op updates: this listener fires on
       // every storage write in the app, and an unconditional setState
@@ -331,41 +451,7 @@ export const SyncButton: React.FC = () => {
       scheduled = true;
       requestAnimationFrame(() => {
         scheduled = false;
-        try {
-          const dynamicItems: Array<{ id: string; title: string; type: string; time: string; status: string }> = [];
-          const rawLearners = localStorage.getItem('munyaka_learners_directory');
-          if (rawLearners) {
-            const learners = JSON.parse(rawLearners);
-            if (Array.isArray(learners)) {
-              const unsyncedLearners = learners.filter((l: any) =>
-                l.synced === false || l.pendingSync === true || l.isLocalOnly === true ||
-                l.syncedToFirestore === false || l.firestoreSynced === false
-              );
-              unsyncedLearners.forEach((l: any, idx: number) => {
-                const name = l.name || l.fullName || l.studentName || `Learner ${idx + 1}`;
-                const adm = l.admissionNumber || l.admNo || l.id || `id_${idx}`;
-                const cls = l.classGrade || l.grade || l.stream || '';
-                dynamicItems.push({
-                  id: `learner-${adm}-${idx}`,
-                  title: `${name} (${adm}) ${cls ? `- ${cls}` : ''}`,
-                  type: 'Learner Record',
-                  time: l.updatedAt || l.createdAt || 'Unsynced',
-                  status: 'Pending Cloud Sync'
-                });
-              });
-            }
-          }
-          setPendingItemsList(prev => {
-            const same =
-              prev.length === dynamicItems.length &&
-              prev.every((p, i) => p.id === dynamicItems[i].id && p.title === dynamicItems[i].title);
-            return same ? prev : dynamicItems;
-          });
-          setPendingCount(dynamicItems.length);
-        } catch (e) {
-          setPendingCount(0);
-          setPendingItemsList([]);
-        }
+        refreshPending();
       });
     };
     checkPendingItems();
@@ -378,6 +464,7 @@ export const SyncButton: React.FC = () => {
       } catch {
         /* ignore */
       }
+      checkPendingItems();
     };
     window.addEventListener('jamlyan:universal-queue-updated', handleUniversalQueue as EventListener);
     handleUniversalQueue();
@@ -395,14 +482,20 @@ export const SyncButton: React.FC = () => {
 
     try {
       // Flush the real universal offline queue to Firestore (all modules).
+      // Overlapping background flushes coalesce onto this same round.
       const res = await flushUniversalQueue();
       localStorage.setItem('munyaka_pending_sync', JSON.stringify([]));
       setIsSyncing(false);
-      if (res.failedCount === 0) {
+      // Refresh the list from the live queue — items that failed
+      // transiently stay visible as `retrying` with their last issue
+      // instead of the modal claiming everything is done.
+      const remaining = getUniversalPendingItems();
+      setPendingItemsList(remaining);
+      setPendingCount(remaining.length);
+      setRecentSyncItems(getUniversalRecentSyncItems(8));
+      if (res.failedCount === 0 && remaining.length === 0) {
         setSyncSuccess(true);
         setShowSyncModal(false);
-        setPendingCount(0);
-        setPendingItemsList([]);
         setTimeout(() => setSyncSuccess(false), 3000);
       }
     } catch (error) {
@@ -458,44 +551,101 @@ export const SyncButton: React.FC = () => {
             <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
               <div className="flex items-center justify-between text-xs text-slate-500 font-medium pb-2 border-b border-slate-100 dark:border-slate-800">
                 <span>Target: Munyaka Central Firestore DB</span>
-                <span className="bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400 px-2.5 py-0.5 rounded-full font-bold">
+                <span className={pendingItemsList.length === 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400 px-2.5 py-0.5 rounded-full font-bold' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400 px-2.5 py-0.5 rounded-full font-bold'}>
                   {pendingItemsList.length} Items Pending
                 </span>
               </div>
-              <div className="space-y-3">
-                {pendingItemsList.length === 0 ? (
-                  <div className="py-12 text-center text-slate-400">
+              {pendingItemsList.length === 0 ? (
+                <div className="space-y-4">
+                  <div className="py-8 text-center text-slate-400">
                     <CheckCircle2 className="w-12 h-12 mx-auto mb-3 text-emerald-500 opacity-80" />
                     <p className="font-bold text-slate-700 dark:text-slate-300 text-base">0 Items Pending</p>
                     <p className="text-xs mt-1 text-slate-500">All local records are synced with Munyaka Central Firestore DB</p>
                   </div>
-                ) : (
-                  pendingItemsList.map((item, index) => (
-                    <div key={item.id || index} className="p-3.5 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        <div className="w-8 h-8 rounded-xl bg-teal-100 dark:bg-teal-900/30 flex items-center justify-center text-teal-700 font-bold text-xs shrink-0 mt-0.5">
-                          {index + 1}
+                  {recentSyncItems.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-black uppercase tracking-widest text-slate-400">Recently Synced / Retried</p>
+                      {recentSyncItems.map((item) => (
+                        <div key={item.id} className="p-3 bg-emerald-50/60 dark:bg-emerald-900/10 rounded-2xl border border-emerald-100 dark:border-emerald-900/40 flex items-start justify-between gap-3 min-w-0">
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-800 dark:text-slate-200 text-sm truncate">{item.title}</p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-500">
+                              <span className="font-mono bg-white dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">{item.moduleKey}/{item.docId}</span>
+                              <span className="capitalize">{item.operation}</span>
+                              <span>•</span>
+                              <span>{new Date(item.at).toLocaleTimeString()}</span>
+                            </div>
+                            {item.lastIssue && <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1 break-words">{item.lastIssue}</p>}
+                          </div>
+                          <span className={item.outcome === 'synced' ? 'text-[11px] font-bold text-emerald-700 bg-emerald-100 dark:bg-emerald-900/30 px-2 py-1 rounded-lg border border-emerald-200 shrink-0' : 'text-[11px] font-bold text-amber-700 bg-amber-100 dark:bg-amber-900/30 px-2 py-1 rounded-lg border border-amber-200 shrink-0'}>
+                            {item.outcome === 'synced' ? 'Synced' : 'Retrying'}
+                          </span>
                         </div>
-                        <div>
-                          <p className="font-bold text-slate-900 dark:text-white text-sm">{item.title}</p>
-                          <div className="flex items-center gap-2 mt-1 text-xs text-slate-500">
-                            <span className="font-mono bg-slate-200/70 dark:bg-slate-700 px-1.5 py-0.5 rounded text-[10px]">{item.type}</span>
-                            <span>•</span>
-                            <span>{item.time}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3" data-testid="sync-pending-list">
+                  {pendingItemsList.map((item, index) => {
+                    const statusLabel =
+                      item.status === 'syncing'
+                        ? 'Syncing…'
+                        : item.status === 'retrying'
+                          ? 'Retrying'
+                          : item.status === 'failed'
+                            ? 'Failed — will not retry'
+                            : 'Pending Cloud Sync';
+                    const statusClass =
+                      item.status === 'failed'
+                        ? 'text-rose-700 bg-rose-50 dark:bg-rose-900/20 border-rose-200 dark:border-rose-800'
+                        : item.status === 'retrying'
+                          ? 'text-amber-700 bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800'
+                          : item.status === 'syncing'
+                            ? 'text-indigo-700 bg-indigo-50 dark:bg-indigo-900/20 border-indigo-200 dark:border-indigo-800'
+                            : 'text-amber-600 bg-amber-50 dark:bg-amber-900/20 border-amber-200';
+                    return (
+                      <div key={item.id || `${item.moduleKey}-${item.docId}-${index}`} className="p-3.5 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-start justify-between gap-3 min-w-0">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-xl bg-teal-100 dark:bg-teal-900/30 flex items-center justify-center text-teal-700 font-bold text-xs shrink-0 mt-0.5">
+                            {index + 1}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900 dark:text-white text-sm break-words">{item.title}</p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-500">
+                              <span className="font-mono bg-slate-200/70 dark:bg-slate-700 px-1.5 py-0.5 rounded">{item.moduleKey}/{item.docId}</span>
+                              <span className="capitalize font-bold">{item.operation}</span>
+                              <span>•</span>
+                              <span>{item.moduleLabel}</span>
+                              <span>•</span>
+                              <span>{new Date(item.queuedAt).toLocaleString()}</span>
+                              {item.attempts > 0 && (
+                                <>
+                                  <span>•</span>
+                                  <span>{item.attempts} attempt{item.attempts === 1 ? '' : 's'}</span>
+                                </>
+                              )}
+                            </div>
+                            {item.lastIssue && (
+                              <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1 break-words">Last issue: {item.lastIssue}</p>
+                            )}
+                            {item.nextRetryAt && item.nextRetryAt > Date.now() && (
+                              <p className="text-[11px] text-slate-400 mt-0.5">Next retry {new Date(item.nextRetryAt).toLocaleTimeString()}</p>
+                            )}
                           </div>
                         </div>
+                        <span className={`text-[11px] font-bold px-2 py-1 rounded-lg border shrink-0 ${statusClass}`}>
+                          {statusLabel}
+                        </span>
                       </div>
-                      <span className="text-[11px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-900/20 px-2 py-1 rounded-lg border border-amber-200 shrink-0">
-                        {item.status}
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             <div className="p-4 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3">
               <Button variant="outline" onClick={() => setShowSyncModal(false)} className="rounded-xl">Cancel</Button>
-              <Button onClick={handleSync} disabled={isSyncing || pendingItemsList.length === 0} className="rounded-xl text-white font-bold px-6 gap-2 bg-teal-700 hover:bg-teal-800">
+              <Button onClick={handleSync} disabled={isSyncing || (pendingItemsList.length === 0 && !isUniversalFlushInProgress())} className="rounded-xl text-white font-bold px-6 gap-2 bg-teal-700 hover:bg-teal-800">
                 {isSyncing ? <><Loader2 className="w-4 h-4 animate-spin" /><span>Synchronizing...</span></> : <><Cloud className="w-4 h-4" /><span>Synchronize Now</span></>}
               </Button>
             </div>
