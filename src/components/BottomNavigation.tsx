@@ -10,7 +10,6 @@ import {
   Settings,
   Shield,
   Key,
-  Database,
   GraduationCap,
   CreditCard,
   Server,
@@ -38,7 +37,6 @@ const NAV_ITEMS: NavItem[] = [
   { icon: Server, label: 'Settings', path: '/mobile/settings', roles: ['admin', 'teacher', 'accountant', 'staff', 'student'] },
     { icon: Award, label: 'Exam Types', path: '/exam-types', roles: ['admin', 'teacher'] },
   { icon: Key, label: 'Licenses', path: '/licenses', roles: ['admin'] },
-  { icon: Database, label: 'Central Data', path: '/central-data', roles: ['admin'] },
   { icon: GraduationCap, label: 'Promote', path: '/promote', roles: ['admin'] },
   { icon: BookOpen, label: 'Study', path: '/study-corner', roles: ['admin', 'teacher', 'student', 'staff', 'librarian'] },
 ];

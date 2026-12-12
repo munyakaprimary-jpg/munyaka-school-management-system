@@ -28,7 +28,9 @@ import {
   Upload,
   Cloud,
   Sun,
-  Loader2
+  Loader2,
+  Copy,
+  Trash2
 } from 'lucide-react';
 import {
   exportAllData,
@@ -383,6 +385,110 @@ export default function Settings() {
     } finally {
       manifestRefreshInFlightRef.current = false;
       setIsRefreshingManifest(false);
+    }
+  };
+
+  /**
+   * Copy the live store JSON to the clipboard (moved here from the
+   * removed Central Data & APK Master Export view). Uses the canonical
+   * full-backup payload so the clipboard content is restorable anywhere.
+   */
+  const handleCopyLiveStoreJson = async () => {
+    try {
+      await navigator.clipboard.writeText(exportAllData());
+      showSuccess('Live store JSON copied to clipboard!');
+    } catch {
+      showError('Failed to copy to clipboard. Please try again.');
+    }
+  };
+
+  /**
+   * Safe log/cache cleanup (moved here from the removed Central Data &
+   * APK Master Export view). Removes ONLY temporary log/cache/debug/
+   * temp/audit keys — every core school-data store, sync metadata
+   * (tombstones, lastSyncedHashes, dirty queue) and the active session
+   * are protected and never touched. Old roll-call entries beyond the
+   * most recent 20 are trimmed when there are more than 30.
+   */
+  const handleClearOldLogs = () => {
+    const confirmed = window.confirm(
+      'Clear old logs & cache? This safely removes temporary log/cache keys to free up storage space. Core student, staff, fees, attendance and sync data will remain safe. Proceed?',
+    );
+    if (!confirmed) return;
+
+    try {
+      const protectedKeys = new Set([
+        'currentUser',
+        'munyaka_session',
+        'munyaka_learners_db',
+        'school_learners_data',
+        'munyaka_students',
+        'munyaka_master_learner_list',
+        'munyaka_staff',
+        'munyaka_staff_directory',
+        'munyaka_master_staff_list',
+        'munyaka_central_db',
+        'school_fees_v1',
+        'school_settings_v1',
+        'munyaka_admin_email',
+        'munyaka_admin_password',
+        'users',
+        // Sync safeguards — never purge (would break delta sync / resurrect deletes)
+        'munyaka_deleted_tombstones_v1',
+        'deletedTombstones',
+        'deletedStaffTombstones',
+        'munyaka_last_synced_hashes_v1',
+        'munyaka_dirty_queue_v1',
+        'munyaka_purged_tombstones_v1',
+        'munyaka_pending_sync',
+        'munyaka_sync_queue',
+      ]);
+
+      let removedCount = 0;
+      for (const key of Object.keys(localStorage)) {
+        if (protectedKeys.has(key)) continue;
+        const lowerKey = key.toLowerCase();
+        const matchesLogOrCache =
+          lowerKey.includes('log') ||
+          lowerKey.includes('cache') ||
+          lowerKey.includes('debug') ||
+          lowerKey.includes('temp') ||
+          lowerKey.includes('audit') ||
+          lowerKey.includes('history_old');
+        if (matchesLogOrCache) {
+          try {
+            localStorage.removeItem(key);
+            removedCount++;
+          } catch {
+            /* best-effort cleanup */
+          }
+        }
+      }
+
+      // Trim old date-based roll-call records (keep the most recent 20).
+      try {
+        const rawRoll = localStorage.getItem('roll_call_records');
+        if (rawRoll) {
+          const parsed = JSON.parse(rawRoll);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            const entries = Object.entries(parsed);
+            if (entries.length > 30) {
+              const sliced = entries.slice(entries.length - 20);
+              localStorage.setItem('roll_call_records', JSON.stringify(Object.fromEntries(sliced)));
+            }
+          }
+        }
+      } catch {
+        /* best-effort cleanup */
+      }
+
+      showSuccess(
+        `Cleanup complete! Removed ${removedCount} temporary log/cache key${removedCount === 1 ? '' : 's'}. Reloading safely...`,
+      );
+      void refreshBackupManifest();
+      setTimeout(() => window.location.reload(), 1000);
+    } catch {
+      showError('Failed to clear old logs. Please try again.');
     }
   };
 
@@ -1313,6 +1419,40 @@ export default function Settings() {
                         <span>Upload & Restore</span>
                       </Button>
                     </label>
+                  </div>
+
+                  {/* Copy Live Store JSON */}
+                  <div className="p-5 border rounded-2xl bg-white shadow-sm flex flex-col justify-between space-y-3">
+                    <div>
+                      <div className="flex items-center gap-2 text-slate-600 font-bold mb-1">
+                        <Copy size={18} /> Copy Live Store JSON
+                      </div>
+                      <p className="text-xs text-muted-foreground">Copy the full live backup JSON to the clipboard for quick transfer or inspection.</p>
+                    </div>
+                    <Button
+                      variant="outline"
+                      className="w-full rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50 font-bold"
+                      onClick={() => void handleCopyLiveStoreJson()}
+                    >
+                      Copy JSON
+                    </Button>
+                  </div>
+
+                  {/* Clear Old Logs & Cache */}
+                  <div className="p-5 border rounded-2xl bg-white shadow-sm flex flex-col justify-between space-y-3">
+                    <div>
+                      <div className="flex items-center gap-2 text-amber-600 font-bold mb-1">
+                        <Trash2 size={18} /> Clear Old Logs &amp; Cache
+                      </div>
+                      <p className="text-xs text-muted-foreground">Safely remove temporary log/cache keys to free storage. Core records and sync data are never touched.</p>
+                    </div>
+                    <Button
+                      variant="outline"
+                      className="w-full rounded-xl border-amber-200 text-amber-700 hover:bg-amber-50 font-bold"
+                      onClick={handleClearOldLogs}
+                    >
+                      Clear Logs &amp; Cache
+                    </Button>
                   </div>
                 </div>
 

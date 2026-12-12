@@ -116,7 +116,6 @@ import PracticalCompetencies from "./pages/PracticalCompetencies";
 import { safeWrite } from "@/utils/storageUtils";
 import ScienceLab from "./pages/ScienceLab";
 import StudentDashboard from "./pages/StudentDashboard";
-import CentralDataService from "./pages/CentralDataService";
 import PaymentManagement from "./pages/PaymentManagement";
 import OwnersDashboard from "./pages/ownersDashboard";
 import GamesHub from "./pages/GamesHub";
@@ -631,7 +630,8 @@ const App = () => {
                       <Route path="/library" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'librarian', 'library_teacher']}><AppUnlock><Layout><Library /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/inventory" element={<ProtectedRoute><AppUnlock><Layout><Inventory /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/fees" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'bursar', 'accountant', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><Fees /></Layout></AppUnlock></ProtectedRoute>} />
-                      <Route path="/central-data" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer']}><AppUnlock><Layout><CentralDataService /></Layout></AppUnlock></ProtectedRoute>} />
+                      {/* Legacy: the standalone Central Data & APK Master Export view was removed — backup/restore/cleanup now live in Settings → Database & Backups. Redirect old links/bookmarks there. */}
+                      <Route path="/central-data" element={<Navigate to="/settings" replace />} />
                       <Route path="/reports" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><ReportCards /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/settings" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer']}><AppUnlock><Layout><Settings /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/profile" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer']}><AppUnlock><Layout><AdminProfile /></Layout></AppUnlock></ProtectedRoute>} />
