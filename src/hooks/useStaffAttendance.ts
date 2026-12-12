@@ -7,6 +7,8 @@ import { PreRegisteredStaff } from '@/types/staff-access';
 import { startOfWeek, addDays, format, isAfter } from 'date-fns';
 import { lsSet, lsRead, addPendingSyncItem } from '@/utils/storage';
 import { getStaffMaster, initializeStaffMaster } from '@/services/staffMasterService';
+import { eatTodayKey, eatDateKey, formatTimeDisplay } from '@/utils/dateKeys';
+import { saveStaffCheckIn } from '@/services/granularFirestoreSync';
 
 const PERSONAL_STORAGE_PREFIX = 'munyaka_staff_attendance_';
 const MASTER_REGISTER_PREFIX = 'munyaka_master_staff_register_';
@@ -36,7 +38,11 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
   const [loading, setLoading] = useState(false);
 
   const today = new Date();
-  const todayStr = format(today, 'yyyy-MM-dd');
+  // Canonical EAT (Africa/Nairobi) date key — the same key the unified
+  // attendance snapshot (Attendance Monitor + Staff Attendance Register)
+  // queries, so a personal check-in lands in today's live register
+  // instead of a device-local-timezone bucket.
+  const todayStr = eatTodayKey(today);
   const personalKey = `${PERSONAL_STORAGE_PREFIX}${user?.id || 'guest'}`;
   const masterKey = `${MASTER_REGISTER_PREFIX}${todayStr}`;
 
@@ -84,7 +90,7 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
 
     for (let i = 0; i < 5; i++) {
       const dayDate = addDays(mon, i);
-      const dayKey = format(dayDate, 'yyyy-MM-dd');
+      const dayKey = eatDateKey(dayDate);
       const isFuture = isAfter(dayDate, today) && dayKey !== todayStr;
       
       let rate = 0;
@@ -142,7 +148,7 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
     }
 
     setLoading(true);
-    const currentTimeStr = format(new Date(), "hh:mm a");
+    const currentTimeStr = formatTimeDisplay(new Date().toISOString());
 
     const updatedPersonal: Record<string, StudentAttendance> = {
       ...personalRecords,
@@ -187,6 +193,44 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
     setMasterRegister(currentMaster);
     lsSet(masterKey, currentMaster);
 
+    // Mirror into the granular check-in store (localStorage mirror +
+    // Firestore schools/{schoolId}/checkins/{date}_{staffSlug}) so the
+    // unified snapshot — and therefore both the Staff Attendance
+    // Register and the Attendance Monitor — sees this check-in
+    // immediately, and remote devices receive it via onSnapshot.
+    try {
+      const slug = String(user.name || user.id || 'staff')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      const checkInKey = `munyaka_checkin_${date.replace(/-/g, '')}_${slug}`;
+      const existingCheckIn = lsRead<Record<string, any>>(checkInKey, {});
+      const mergedCheckIn = {
+        ...existingCheckIn,
+        date,
+        staffId: user.id,
+        staffName: user.name,
+        checkInTime: session === 'morning' ? currentTimeStr : existingCheckIn.checkInTime || '',
+        checkOutTime: session === 'afternoon' ? currentTimeStr : existingCheckIn.checkOutTime || '',
+        updatedAt: new Date().toISOString(),
+      };
+      lsSet(checkInKey, mergedCheckIn);
+      saveStaffCheckIn({
+        date,
+        staffId: user.id,
+        staffName: user.name || '',
+        checkInTime: mergedCheckIn.checkInTime,
+        checkOutTime: mergedCheckIn.checkOutTime || undefined,
+      }).catch(() => {
+        // Offline: the local mirror + pending-sync outbox above still
+        // feed the unified snapshot; the granular queue retries later.
+      });
+    } catch {
+      // Mirror is best-effort — master register + personal history above
+      // already feed the unified snapshot.
+    }
+
     showSuccess(`Successfully Recorded at ${currentTimeStr}`);
     setLoading(false);
     fetchMasterData(); // Trigger trend refresh
@@ -198,7 +242,7 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
     session: 'morning' | 'afternoon',
     status: AttendanceStatus
   ) => {
-    const currentTimeStr = format(new Date(), "hh:mm a");
+    const currentTimeStr = formatTimeDisplay(new Date().toISOString());
     const currentMaster = { ...masterRegister };
     
     if (currentMaster[staffId]) {

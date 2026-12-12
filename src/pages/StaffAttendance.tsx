@@ -1,85 +1,355 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Fingerprint, Monitor, UserCheck, Clock, AlertTriangle, UserX, ChevronRight, MapPin, Search, Calendar, Download, Loader2 } from 'lucide-react';
-import { useStaffAttendance } from '@/hooks/useStaffAttendance';
+import { UserCheck, Clock, AlertTriangle, UserX, MapPin, Search, Download, Loader2, CalendarDays, RefreshCw, ChevronLeft, ChevronRight, Check, X } from 'lucide-react';
 import { useGeolocation } from '@/hooks/useGeolocation';
 import BackButton from '@/components/ui/BackButton';
-import { format } from "date-fns";
 import { cn } from "@/lib/utils";
 import { useFileDownload } from '@/utils/fileDownloader';
 import { showError, showSuccess } from '@/utils/toast';
+import { initializeStaffMaster } from '@/services/staffMasterService';
+import {
+  buildAttendanceMonitorSnapshot,
+  type ExtraCheckIn,
+  type MonitorSnapshot,
+  type MonitorStatus,
+} from '@/services/attendanceMonitorService';
+import {
+  eatTodayKey,
+  normalizeDateKey,
+  addDaysToKey,
+  formatDisplayDate,
+  formatTimeDisplay,
+} from '@/utils/dateKeys';
+import { subscribeStaffCheckIns } from '@/services/granularFirestoreSync';
+import { pullCloudUpdatesViaRest, flushUniversalQueue } from '@/services/universalFirestoreSync';
+import { lsSet } from '@/utils/storage';
+import { isWithinGeofence } from '@/lib/geofence';
 
+const MASTER_REGISTER_PREFIX = 'munyaka_master_staff_register_';
+
+const statusBadgeClass = (status: MonitorStatus): string => {
+  switch (status) {
+    case 'Present':
+      return 'bg-emerald-50 text-emerald-700';
+    case 'Departed':
+      return 'bg-blue-50 text-blue-700';
+    case 'Early Departure':
+      return 'bg-amber-50 text-amber-700';
+    case 'Absent':
+      return 'bg-rose-50 text-rose-700';
+    default:
+      return 'bg-slate-100 text-slate-500';
+  }
+};
+
+const csvEscape = (value: unknown): string =>
+  `"${String(value ?? '').replace(/"/g, '""')}"`;
+
+/**
+ * Staff Attendance Register — unified with the Attendance Monitor.
+ *
+ * Both pages now read the SAME merged real-time staff check-in store via
+ * `buildAttendanceMonitorSnapshot` (master register + personal check-in
+ * history + teacher/staff check-in arrays + granular check-ins + live
+ * Firestore `checkins` onSnapshot + unified `munyaka_staff_attendance` +
+ * `munyaka_checkins` mirrors + pending-sync outbox + central DB), with
+ * dates normalized to canonical YYYY-MM-DD keys in Africa/Nairobi (EAT)
+ * and check-ins matched to the staff directory by id / tscNumber /
+ * staffId / email / case-insensitive fullName. PRESENT / DEPARTED /
+ * EARLY DEPARTURE are derived from `settings.attendanceRules`, exactly
+ * as in the Attendance Monitor — so marking a staff member here (or a
+ * remote Firestore check-in arriving) updates both views immediately,
+ * with no page reload.
+ */
 const StaffAttendancePage = () => {
-  const navigate = useNavigate();
-  const { location } = useGeolocation();
-  const { masterRegister } = useStaffAttendance(location);
-  const [searchTerm, setSearchTerm] = useState("");
-
-  // ====== Unified file-download state for CSV export ======
+  const { location, isLoading: geoLoading } = useGeolocation();
   const attendanceExport = useFileDownload();
 
-  const staffList = Object.values(masterRegister);
+  const [searchTerm, setSearchTerm] = useState("");
+  // Canonical EAT date key; defaults to today in Africa/Nairobi.
+  const [queryDate, setQueryDate] = useState<string>(() => eatTodayKey());
+  const queryDateRef = useRef(queryDate);
+  queryDateRef.current = queryDate;
 
-  // Compute stats based on today's register
-  const presentCount = staffList.filter(s => s.morning?.status === 'present').length;
-  const departedCount = staffList.filter(s => s.afternoon?.status === 'departed' || s.morning?.status === 'departed').length;
-  const earlyDepartureCount = staffList.filter(s => s.morning?.status === 'early_departure').length;
-  const notCheckedInCount = staffList.filter(s => !s.morning || s.morning.status === 'absent').length;
+  // Store version: bumped (debounced 500ms) only when the underlying
+  // attendance store explicitly emits an update — same contract as the
+  // Attendance Monitor. No polling interval.
+  const [dataVersion, setDataVersion] = useState(0);
+  const [firestoreCheckIns, setFirestoreCheckIns] = useState<ExtraCheckIn[]>([]);
+  const [syncState, setSyncState] = useState<'live' | 'syncing' | 'offline'>('live');
+  const [lastSyncAt, setLastSyncAt] = useState<string>('');
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [syncNote, setSyncNote] = useState<string>('');
 
-  const filteredStaff = staffList.filter(staff => 
-    (staff.name?.toLowerCase() || '').includes(searchTerm.toLowerCase()) ||
-    staff.role?.toLowerCase().includes(searchTerm.toLowerCase())
+  // Instant React calendar popover (same pattern as the Attendance
+  // Monitor — the native date picker popup is slow/blank in the WebView).
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState<string>(() => eatTodayKey().slice(0, 7));
+  const calendarWrapRef = useRef<HTMLDivElement>(null);
+
+  /**
+   * Memoized unified snapshot: date normalization, record filtering,
+   * staff matching and PRESENT / DEPARTED / EARLY DEPARTURE counts all
+   * run inside buildAttendanceMonitorSnapshot, invoked ONLY when
+   * [queryDate, dataVersion, firestoreCheckIns] change. Search typing
+   * and calendar open/close reuse the cached snapshot.
+   */
+  const snapshot: MonitorSnapshot = useMemo(() => {
+    initializeStaffMaster();
+    return buildAttendanceMonitorSnapshot(queryDate, firestoreCheckIns, undefined, {
+      includeAllStaff: true,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryDate, dataVersion, firestoreCheckIns]);
+
+  const rows = snapshot.rows;
+  const presentCount = snapshot.presentCount;
+  const departedCount = snapshot.departedCount;
+  const earlyDepartureCount = snapshot.earlyDepartureCount;
+  // NOT CHECKED IN = directory staff with no check-in evidence for the
+  // date (Not Marked + explicitly Absent) — decrements as soon as any
+  // matched check-in lands from any source.
+  const notCheckedInCount = snapshot.notMarkedCount + snapshot.absentCount;
+  const activeQueryDate = snapshot.queryDate;
+  const isToday = activeQueryDate === eatTodayKey();
+
+  useEffect(() => {
+    setLastSyncAt(formatTimeDisplay(snapshot.computedAt));
+  }, [snapshot]);
+
+  // Live Firestore check-in subscription (best-effort; local sources
+  // still drive the register when offline or signed out). New cloud
+  // evidence flows in as state, which re-runs the memoized snapshot.
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = subscribeStaffCheckIns((items) => {
+        setFirestoreCheckIns(items as ExtraCheckIn[]);
+        setSyncState(
+          typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'live',
+        );
+      });
+    } catch {
+      unsubscribe = undefined;
+    }
+    return () => {
+      try {
+        unsubscribe?.();
+      } catch {}
+    };
+  }, []);
+
+  // Same-tab writes (check-in page, admin marking here) fire
+  // `munyaka:data-changed` via lsSet; other tabs fire `storage`.
+  // Settings saves (attendance rules) also count. Bursts are coalesced
+  // with a 500ms debounce — never on a timer loop.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setDataVersion((v) => v + 1), 500);
+    };
+    window.addEventListener('storage', schedule);
+    window.addEventListener('munyaka:data-changed', schedule);
+    window.addEventListener('munyaka:school-settings-updated', schedule);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('storage', schedule);
+      window.removeEventListener('munyaka:data-changed', schedule);
+      window.removeEventListener('munyaka:school-settings-updated', schedule);
+    };
+  }, []);
+
+  // Refresh: re-read local state, flush the universal queue, pull newer
+  // cloud records via REST, then rebuild once more so cloud-only
+  // records appear immediately (same flow as the Attendance Monitor).
+  const handleRefresh = useCallback(async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    setSyncState('syncing');
+    setSyncNote('Re-reading local attendance…');
+    try {
+      setDataVersion((v) => v + 1);
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        setSyncNote('Sync check: flushing queue & pulling cloud records…');
+        try {
+          await flushUniversalQueue();
+        } catch {}
+        try {
+          await pullCloudUpdatesViaRest({ force: true });
+        } catch {}
+        setDataVersion((v) => v + 1);
+        setSyncState('live');
+        setSyncNote('Sync check complete — showing latest local + cloud records.');
+      } else {
+        setSyncState('offline');
+        setSyncNote('Offline — showing latest local records.');
+      }
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [isRefreshing]);
+
+  // ── Instant React calendar popover ──────────────────────────────────────
+  const recordDateSet = useMemo(() => new Set(snapshot.availableDates), [snapshot]);
+
+  const openCalendar = useCallback(() => {
+    setCalendarMonth((normalizeDateKey(queryDateRef.current) ?? eatTodayKey()).slice(0, 7));
+    setCalendarOpen(true);
+  }, []);
+
+  const selectCalendarDate = useCallback((dateKey: string) => {
+    const next = normalizeDateKey(dateKey);
+    if (next) setQueryDate(next);
+    setCalendarOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (!calendarOpen) return;
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      const wrap = calendarWrapRef.current;
+      if (wrap && !wrap.contains(e.target as Node)) setCalendarOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCalendarOpen(false);
+        calendarWrapRef.current
+          ?.querySelector<HTMLElement>('[data-testid="staff-register-date"]')
+          ?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('touchstart', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('touchstart', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [calendarOpen]);
+
+  const calendarCells = useMemo(() => {
+    const m = calendarMonth.match(/^(\d{4})-(\d{2})$/);
+    if (!m) return [];
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const firstOfMonth = `${year}-${String(month).padStart(2, '0')}-01`;
+    const lead = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    const startKey = addDaysToKey(firstOfMonth, -lead);
+    return Array.from({ length: 42 }, (_, i) => {
+      const key = addDaysToKey(startKey, i);
+      return { key, inMonth: key.slice(0, 7) === calendarMonth };
+    });
+  }, [calendarMonth]);
+
+  const calendarMonthLabel = useMemo(() => {
+    const m = calendarMonth.match(/^(\d{4})-(\d{2})$/);
+    if (!m) return calendarMonth;
+    try {
+      return new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'UTC',
+        month: 'long',
+        year: 'numeric',
+      }).format(new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1)));
+    } catch {
+      return calendarMonth;
+    }
+  }, [calendarMonth]);
+
+  const shiftCalendarMonth = useCallback((deltaMonths: number) => {
+    setCalendarMonth((prev) => {
+      const m = prev.match(/^(\d{4})-(\d{2})$/);
+      if (!m) return prev;
+      const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1 + deltaMonths, 1));
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    });
+  }, []);
+
+  const recentDates = useMemo(() => {
+    const dates = new Set<string>(snapshot.availableDates);
+    dates.add(eatTodayKey());
+    dates.add(addDaysToKey(eatTodayKey(), -1));
+    dates.add(addDaysToKey(eatTodayKey(), -2));
+    return Array.from(dates).sort((a, b) => b.localeCompare(a)).slice(0, 7);
+  }, [snapshot]);
+
+  // ── Admin marking (writes the master register; lsSet broadcasts so
+  // both this page and the Attendance Monitor update immediately) ──────
+  const markStaff = useCallback(
+    (staffId: string, staffName: string, session: 'morning' | 'afternoon', status: 'present' | 'departed' | 'absent') => {
+      if (location && !isWithinGeofence(location.lat, location.lng)) {
+        showError('Geofence Error: You must be within school grounds to mark attendance.');
+        return;
+      }
+      const dateKey = activeQueryDate;
+      const masterKey = `${MASTER_REGISTER_PREFIX}${dateKey}`;
+      let register: Record<string, any> = {};
+      try {
+        const raw = localStorage.getItem(masterKey);
+        register = raw ? JSON.parse(raw) : {};
+      } catch {
+        register = {};
+      }
+      const existing = register[staffId] && typeof register[staffId] === 'object' ? register[staffId] : {};
+      const time = formatTimeDisplay(new Date().toISOString());
+      register[staffId] = {
+        ...existing,
+        staffId,
+        staffName: existing.staffName || staffName,
+        date: dateKey,
+        [session]: { status, time },
+      };
+      // lsSet persists AND dispatches `munyaka:data-changed`, which this
+      // page and the Attendance Monitor both listen to (500ms debounce).
+      lsSet(masterKey, register);
+      showSuccess(`Marked ${staffName} ${status} for ${dateKey}`);
+    },
+    [activeQueryDate, location],
   );
 
-  // ====== UNIFIED DOWNLOAD HANDLER: CSV export ======
+  const filteredRows = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter(
+      (r) =>
+        r.teacherName.toLowerCase().includes(q) ||
+        r.department.toLowerCase().includes(q) ||
+        r.status.toLowerCase().includes(q),
+    );
+  }, [rows, searchTerm]);
+
+  // ====== UNIFIED DOWNLOAD HANDLER: CSV export (selected date) ======
   const handleExport = async () => {
-    if (filteredStaff.length === 0) {
+    if (filteredRows.length === 0) {
       showError("No staff records available to export.");
       return;
     }
 
-    const currentDateStr = format(new Date(), "PP");
-    
     const row1 = "MUNYAKA PRIMARY AND JUNIOR SCHOOL";
     const row2 = "P.O. BOX 5239-30100, ELDORET";
     const row3 = "MOTTO: KNOWLEDGE POWER";
-    const row4 = `STAFF ATTENDANCE REGISTER - DATE: ${currentDateStr}`;
+    const row4 = `STAFF ATTENDANCE REGISTER - DATE: ${activeQueryDate} (${formatDisplayDate(activeQueryDate)})`;
 
-    const headers = ["Staff Name", "Role", "Morning Check-In", "Morning Time", "Afternoon Check-Out", "Afternoon Time", "Status"];
+    const headers = ["Staff Name", "Role", "Arrival", "Departure", "Status", "Late", "Early Departure Reason", "Sources"];
 
-    const rows = filteredStaff.map(staff => {
-      const morningStatus = staff.morning?.status 
-        ? (staff.morning.status === 'present' ? 'Present' : staff.morning.status === 'absent' ? 'Absent' : 'Early Departure') 
-        : 'Not Marked';
-      const morningTime = staff.morning?.time || '—';
-      const afternoonStatus = staff.afternoon?.status 
-        ? (staff.afternoon.status === 'departed' ? 'Departed' : staff.afternoon.status) 
-        : 'Not Marked';
-      const afternoonTime = staff.afternoon?.time || '—';
-      const overallStatus = staff.morning?.status === 'present' && staff.afternoon?.status === 'departed' 
-        ? 'Complete' 
-        : staff.morning?.status === 'present' ? 'Checked In' : 'Absent';
+    const csvRows = filteredRows.map((r) => [
+      csvEscape(r.teacherName),
+      csvEscape(r.department),
+      csvEscape(r.arrival),
+      csvEscape(r.departure),
+      csvEscape(r.status),
+      csvEscape(r.isLate ? 'Yes' : 'No'),
+      csvEscape(r.earlyDepartureReason || ''),
+      csvEscape((r.sources || []).join('; ')),
+    ]);
 
-      return [
-        `"${staff.name?.replace(/"/g, '""') || 'Unknown'}"`,
-        `"${staff.role?.replace(/"/g, '""') || 'Staff'}"`,
-        `"${morningStatus}"`,
-        `"${morningTime}"`,
-        `"${afternoonStatus}"`,
-        `"${afternoonTime}"`,
-        `"${overallStatus}"`
-      ];
-    });
-
-    const csvContent = [row1, row2, row3, row4, "", headers.join(","), ...rows.map(r => r.join(","))].join("\n");
+    const csvContent = [row1, row2, row3, row4, "", headers.join(","), ...csvRows.map((r) => r.join(","))].join("\n");
 
     await attendanceExport.download({
-      filename: `staff_attendance_${format(new Date(), 'yyyy-MM-dd')}.csv`,
+      filename: `staff_attendance_${activeQueryDate}.csv`,
       data: csvContent,
       mimeType: 'text/csv;charset=utf-8;',
       fileType: 'csv',
@@ -89,19 +359,52 @@ const StaffAttendancePage = () => {
     });
   };
 
+  const syncPill = (
+    <span
+      data-testid="staff-register-sync-status"
+      className={cn(
+        "inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border",
+        syncState === 'live' && "bg-emerald-50 border-emerald-200 text-emerald-700",
+        syncState === 'syncing' && "bg-amber-50 border-amber-200 text-amber-700",
+        syncState === 'offline' && "bg-rose-50 border-rose-200 text-rose-700",
+      )}
+    >
+      <span
+        className={cn(
+          "w-2 h-2 rounded-full",
+          syncState === 'live' && "bg-emerald-500 animate-pulse",
+          syncState === 'syncing' && "bg-amber-500 animate-pulse",
+          syncState === 'offline' && "bg-rose-500",
+        )}
+      />
+      {syncState === 'live' ? 'Live sync' : syncState === 'syncing' ? 'Syncing…' : 'Offline — local only'}
+      {lastSyncAt && <span className="opacity-70 font-semibold">· {lastSyncAt}</span>}
+    </span>
+  );
+
   return (
     <div className="w-full max-w-full overflow-x-hidden px-4 py-3 space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 action-bar flex-wrap">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <BackButton parentPath="/" />
-          <div>
+          <div className="min-w-0">
             <h1 className="text-3xl font-bold tracking-tight text-slate-900">Staff Attendance Register</h1>
             <p className="text-muted-foreground">Track staff attendance with geolocation and timestamps.</p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button 
-            variant="outline" 
+        <div className="flex flex-wrap items-center gap-2">
+          {syncPill}
+          <Button
+            variant="outline"
+            onClick={handleRefresh}
+            disabled={isRefreshing}
+            className="rounded-xl border-slate-200 bg-white text-slate-700 font-bold gap-2 hover:bg-slate-50 shadow-sm transition-all active:scale-95 disabled:opacity-60"
+          >
+            {isRefreshing ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />}
+            Refresh
+          </Button>
+          <Button
+            variant="outline"
             onClick={handleExport}
             disabled={attendanceExport.isDownloading}
             className="rounded-xl border-slate-200 bg-white text-slate-700 font-bold gap-2 hover:bg-slate-50 shadow-sm transition-all active:scale-95 disabled:opacity-60"
@@ -114,18 +417,22 @@ const StaffAttendancePage = () => {
 
       {/* Location Status Card */}
       <Card className="border-none shadow-sm rounded-3xl bg-white p-6">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="p-3 bg-indigo-50 text-indigo-600 rounded-2xl">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-3 bg-indigo-50 text-indigo-600 rounded-2xl shrink-0">
               <MapPin size={24} />
             </div>
-            <div>
+            <div className="min-w-0">
               <h3 className="font-bold text-slate-900">Current Location Status</h3>
               <p className="text-sm text-slate-500">Geofence verification required for attendance marking</p>
             </div>
           </div>
-          <div className="text-right">
-            {location ? (
+          <div className="text-right shrink-0">
+            {geoLoading ? (
+              <Badge className="bg-amber-50 text-amber-700 border-none">
+                <Loader2 className="animate-spin mr-1" size={14} /> Detecting...
+              </Badge>
+            ) : location ? (
               <Badge className="bg-emerald-50 text-emerald-700 border-none">
                 <UserCheck size={14} className="mr-1" /> Within School Geofence
               </Badge>
@@ -138,7 +445,176 @@ const StaffAttendancePage = () => {
         </div>
       </Card>
 
-      {/* Stats Cards */}
+      {/* Date selector + live sync diagnostics */}
+      <Card className="border-none shadow-sm rounded-3xl bg-white p-5">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+            <CalendarDays size={18} className="text-slate-400 pointer-events-none shrink-0" />
+            <span className="text-xs font-black uppercase tracking-widest whitespace-nowrap text-slate-500">
+              Register date
+            </span>
+
+            <div ref={calendarWrapRef} className="relative shrink-0">
+              <button
+                type="button"
+                data-testid="staff-register-date"
+                aria-label="Staff attendance register date"
+                aria-haspopup="dialog"
+                aria-expanded={calendarOpen}
+                onClick={() => (calendarOpen ? setCalendarOpen(false) : openCalendar())}
+                className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-bold font-mono border border-slate-200 bg-white text-slate-900 hover:bg-slate-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              >
+                {activeQueryDate}
+                <CalendarDays size={16} className="pointer-events-none shrink-0 opacity-80" />
+              </button>
+
+              {calendarOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Choose staff attendance register date"
+                  data-testid="staff-register-calendar"
+                  className="absolute top-full left-0 mt-2 z-50 w-72 rounded-xl border border-slate-200 bg-white text-slate-900 shadow-lg p-3"
+                >
+                  <div className="flex items-center justify-between gap-1 mb-2">
+                    <button
+                      type="button"
+                      aria-label="Previous month"
+                      data-testid="staff-register-calendar-prev"
+                      onClick={() => shiftCalendarMonth(-1)}
+                      className="p-1.5 rounded-lg cursor-pointer transition-colors hover:bg-slate-100 text-slate-600"
+                    >
+                      <ChevronLeft size={18} className="pointer-events-none" />
+                    </button>
+                    <span className="text-sm font-black tracking-wide">{calendarMonthLabel}</span>
+                    <button
+                      type="button"
+                      aria-label="Next month"
+                      data-testid="staff-register-calendar-next"
+                      onClick={() => shiftCalendarMonth(1)}
+                      className="p-1.5 rounded-lg cursor-pointer transition-colors hover:bg-slate-100 text-slate-600"
+                    >
+                      <ChevronRight size={18} className="pointer-events-none" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-7 text-center text-[10px] font-black uppercase tracking-wider mb-1 text-slate-400">
+                    {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
+                      <span key={d} className="py-1">{d}</span>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-0.5">
+                    {calendarCells.map(({ key, inMonth }) => {
+                      const isSelected = key === activeQueryDate;
+                      const isTodayKey = key === eatTodayKey();
+                      const hasRecords = recordDateSet.has(key);
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          data-testid={`staff-register-calendar-day-${key}`}
+                          aria-label={formatDisplayDate(key)}
+                          aria-pressed={isSelected}
+                          onClick={() => selectCalendarDate(key)}
+                          className={cn(
+                            "relative flex flex-col items-center justify-center rounded-lg py-1.5 text-xs font-bold cursor-pointer transition-colors",
+                            isSelected
+                              ? "bg-indigo-600 text-white shadow-md"
+                              : "hover:bg-slate-100 text-slate-800",
+                            !inMonth && !isSelected && "opacity-35",
+                            isTodayKey && !isSelected && "ring-1 ring-slate-400",
+                          )}
+                        >
+                          {Number(key.slice(8, 10))}
+                          {hasRecords && (
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                "mt-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500",
+                                isSelected && "bg-white",
+                              )}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between mt-3 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      data-testid="staff-register-calendar-today"
+                      onClick={() => selectCalendarDate(eatTodayKey())}
+                      className="px-3 py-1.5 rounded-lg text-xs font-black cursor-pointer transition-colors bg-indigo-600 text-white hover:bg-indigo-500"
+                    >
+                      Today
+                    </button>
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-500">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                      Has records
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <span className="text-xs font-semibold whitespace-nowrap text-slate-500">
+              {formatDisplayDate(activeQueryDate)}
+              {isToday ? ' · Today (EAT)' : ' · EAT'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            {recentDates.map((d) => (
+              <button
+                key={d}
+                type="button"
+                data-testid={`staff-register-recent-${d}`}
+                onClick={() => setQueryDate(d)}
+                aria-pressed={d === activeQueryDate}
+                className={cn(
+                  "px-2.5 py-1.5 rounded-lg text-[11px] font-bold font-mono cursor-pointer",
+                  d === activeQueryDate
+                    ? "bg-indigo-600 text-white shadow-md"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200",
+                )}
+              >
+                {d === eatTodayKey() ? `Today · ${d}` : d}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-semibold text-slate-500 mt-3 pt-3 border-t border-slate-100">
+          <span>
+            Viewing <strong className="text-slate-900">{activeQueryDate}</strong>
+            <span className="opacity-70"> ({formatDisplayDate(activeQueryDate)}, Africa/Nairobi)</span>
+          </span>
+          <span>
+            Matched check-ins: <strong className="text-slate-900">{snapshot.evidenceCount}</strong>
+            <span className="opacity-70"> of {snapshot.directoryCount} staff</span>
+          </span>
+          <span>
+            Late arrivals: <strong className="text-slate-900">{snapshot.lateCount}</strong>
+          </span>
+          {snapshot.attendanceRules && (
+            <span>
+              Rules: arrival <strong className="text-slate-900">{snapshot.attendanceRules.expectedArrivalTime}</strong>
+              <span className="opacity-70"> (+{snapshot.attendanceRules.lateThresholdMinutes} min) · shift end </span>
+              <strong className="text-slate-900">{snapshot.attendanceRules.shiftEndTime}</strong>
+              <span className="opacity-70"> (early if out &gt;{snapshot.attendanceRules.earlyDepartureThresholdMinutes} min before)</span>
+            </span>
+          )}
+        </div>
+
+        {syncNote && (
+          <p className="text-xs font-semibold text-slate-500 mt-2" data-testid="staff-register-sync-note">
+            {syncNote}
+          </p>
+        )}
+      </Card>
+
+      {/* Stats Cards — computed from the unified snapshot */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="border-none shadow-sm rounded-[2rem] bg-white p-6">
           <div className="flex items-center gap-4">
@@ -147,7 +623,7 @@ const StaffAttendancePage = () => {
             </div>
             <div>
               <p className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Present</p>
-              <h3 className="text-2xl font-black text-slate-900 leading-none mt-1">{presentCount}</h3>
+              <h3 data-testid="staff-register-present-count" className="text-2xl font-black text-slate-900 leading-none mt-1">{presentCount}</h3>
             </div>
           </div>
         </Card>
@@ -158,7 +634,7 @@ const StaffAttendancePage = () => {
             </div>
             <div>
               <p className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Departed</p>
-              <h3 className="text-2xl font-black text-slate-900 leading-none mt-1">{departedCount}</h3>
+              <h3 data-testid="staff-register-departed-count" className="text-2xl font-black text-slate-900 leading-none mt-1">{departedCount}</h3>
             </div>
           </div>
         </Card>
@@ -169,7 +645,7 @@ const StaffAttendancePage = () => {
             </div>
             <div>
               <p className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Early Departure</p>
-              <h3 className="text-2xl font-black text-slate-900 leading-none mt-1">{earlyDepartureCount}</h3>
+              <h3 data-testid="staff-register-early-count" className="text-2xl font-black text-slate-900 leading-none mt-1">{earlyDepartureCount}</h3>
             </div>
           </div>
         </Card>
@@ -180,7 +656,7 @@ const StaffAttendancePage = () => {
             </div>
             <div>
               <p className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Not Checked In</p>
-              <h3 className="text-2xl font-black text-slate-900 leading-none mt-1">{notCheckedInCount}</h3>
+              <h3 data-testid="staff-register-not-checked-in-count" className="text-2xl font-black text-slate-900 leading-none mt-1">{notCheckedInCount}</h3>
             </div>
           </div>
         </Card>
@@ -191,8 +667,8 @@ const StaffAttendancePage = () => {
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div className="md:col-span-3 relative">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-            <Input 
-              placeholder="Search staff by name or role..." 
+            <Input
+              placeholder="Search staff by name or role..."
               className="pl-11 h-12 rounded-2xl border-none bg-slate-50 font-medium"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
@@ -209,58 +685,100 @@ const StaffAttendancePage = () => {
               <thead className="text-slate-500 border-b bg-slate-50/50">
                 <tr>
                   <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 sticky left-0 bg-slate-50/50 z-10">Staff Details</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Morning Check-In</th>
-                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Afternoon Check-Out</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Arrival</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Departure</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Status</th>
+                  <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center border-l border-slate-100">Mark</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {filteredStaff.map((staff) => (
-                  <tr key={staff.staffId} className="hover:bg-slate-50/50 transition-colors">
-                    <td className="px-8 py-5 sticky left-0 bg-white group-hover:bg-slate-50 z-10">
-                      <p className="font-bold text-slate-900 text-base">{staff.staffName}</p>
-                      <p className="text-xs text-slate-400 font-medium mt-0.5">{staff.role}</p>
-                    </td>
-
-                    {/* Morning Session Column */}
-                    <td className="px-8 py-5 border-l border-slate-100 text-center">
-                      <div className="flex items-center justify-center gap-4">
-                        {staff.morning ? (
-                          <>
-                            <Badge className={cn("rounded-lg border-none font-bold text-[10px] uppercase", 
-                              staff.morning.status === 'present' ? "bg-emerald-50 text-emerald-700" : 
-                              staff.morning.status === 'absent' ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700")}>
-                              {staff.morning.status === 'present' ? 'Present' : staff.morning.status === 'absent' ? 'Absent' : 'Early Departure'}
-                            </Badge>
-                            <span className="text-[10px] text-slate-400 font-mono flex items-center gap-1">
-                              <Clock size={10} /> {staff.morning.time}
-                            </span>
-                          </>
-                        ) : (
-                          <span className="text-xs text-slate-400 italic">Not Marked</span>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Afternoon Session Column */}
-                    <td className="px-8 py-5 border-l border-slate-100 text-center">
-                      <div className="flex items-center justify-center gap-4">
-                        {staff.afternoon ? (
-                          <>
-                            <Badge className={cn("rounded-lg border-none font-bold text-[10px] uppercase", 
-                              staff.afternoon.status === 'departed' ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700")}>
-                              {staff.afternoon.status === 'departed' ? 'Departed' : staff.afternoon.status}
-                            </Badge>
-                            <span className="text-[10px] text-slate-400 font-mono flex items-center gap-1">
-                              <Clock size={10} /> {staff.afternoon.time}
-                            </span>
-                          </>
-                        ) : (
-                          <span className="text-xs text-slate-400 italic">Not Marked</span>
-                        )}
-                      </div>
+                {filteredRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-8 py-16 text-center">
+                      <p className="text-base font-bold text-slate-700">No staff found</p>
+                      <p className="text-xs text-slate-400 mt-1">
+                        {rows.length === 0
+                          ? 'Add staff through the Staff Directory to see them here.'
+                          : 'Try adjusting your search query.'}
+                      </p>
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredRows.map((row) => (
+                    <tr key={row.id} className="hover:bg-slate-50/50 transition-colors">
+                      <td className="px-8 py-5 sticky left-0 bg-white group-hover:bg-slate-50 z-10">
+                        <p className="font-bold text-slate-900 text-base">{row.teacherName}</p>
+                        <p className="text-xs text-slate-400 font-medium mt-0.5">{row.department}</p>
+                        {row.sources.length > 0 && (
+                          <p className="text-[10px] text-slate-400 font-semibold mt-0.5">via {row.sources.join(', ')}</p>
+                        )}
+                      </td>
+
+                      <td className="px-8 py-5 border-l border-slate-100 text-center">
+                        <span className="text-xs font-mono text-slate-700">{row.arrival}</span>
+                        {row.isLate && (
+                          <span
+                            data-testid={`staff-register-late-${row.id}`}
+                            className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide bg-amber-50 text-amber-700 border border-amber-200"
+                          >
+                            Late
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="px-8 py-5 border-l border-slate-100 text-center">
+                        <span className="text-xs font-mono text-slate-700">{row.departure}</span>
+                        {row.earlyDepartureReason && (
+                          <span className="block text-[11px] italic text-slate-400 mt-0.5">{row.earlyDepartureReason}</span>
+                        )}
+                      </td>
+
+                      <td className="px-8 py-5 border-l border-slate-100 text-center">
+                        <Badge className={cn("rounded-lg border-none font-bold text-[10px] uppercase", statusBadgeClass(row.status))}>
+                          {row.status}
+                        </Badge>
+                      </td>
+
+                      <td className="px-8 py-5 border-l border-slate-100 text-center">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            data-testid={`staff-register-mark-present-${row.id}`}
+                            onClick={() => markStaff(row.id, row.teacherName, 'morning', 'present')}
+                            className="rounded-xl h-9 w-9 p-0 hover:bg-emerald-50 hover:text-emerald-600 text-slate-400"
+                            title="Mark Present (check in)"
+                            aria-label={`Mark ${row.teacherName} present`}
+                          >
+                            <Check size={16} />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            data-testid={`staff-register-mark-departed-${row.id}`}
+                            onClick={() => markStaff(row.id, row.teacherName, 'afternoon', 'departed')}
+                            className="rounded-xl h-9 w-9 p-0 hover:bg-blue-50 hover:text-blue-600 text-slate-400"
+                            title="Mark Departed (check out)"
+                            aria-label={`Mark ${row.teacherName} departed`}
+                          >
+                            <Clock size={16} />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            data-testid={`staff-register-mark-absent-${row.id}`}
+                            onClick={() => markStaff(row.id, row.teacherName, 'morning', 'absent')}
+                            className="rounded-xl h-9 w-9 p-0 hover:bg-rose-50 hover:text-rose-600 text-slate-400"
+                            title="Mark Absent"
+                            aria-label={`Mark ${row.teacherName} absent`}
+                          >
+                            <X size={16} />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>

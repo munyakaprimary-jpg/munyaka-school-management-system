@@ -243,7 +243,11 @@ function identityKeysOf(person: {
   id?: unknown;
   staffId?: unknown;
   teacherId?: unknown;
+  tscNumber?: unknown;
+  tsc_number?: unknown;
+  canonicalId?: unknown;
   name?: unknown;
+  fullName?: unknown;
   staffName?: unknown;
   teacherName?: unknown;
   email?: unknown;
@@ -256,7 +260,11 @@ function identityKeysOf(person: {
   push(person.id);
   push(person.staffId);
   push(person.teacherId);
+  push(person.tscNumber);
+  push(person.tsc_number);
+  push(person.canonicalId);
   push(person.name);
+  push(person.fullName);
   push(person.staffName);
   push(person.teacherName);
   push(person.email);
@@ -306,7 +314,7 @@ function earlyReasonOf(rec: Record<string, any>): string {
 
 function pushEvidence(
   buckets: Map<string, StaffBucket>,
-  identity: { id?: unknown; staffId?: unknown; teacherId?: unknown; name?: unknown; staffName?: unknown; teacherName?: unknown; email?: unknown },
+  identity: { id?: unknown; staffId?: unknown; teacherId?: unknown; tscNumber?: unknown; tsc_number?: unknown; canonicalId?: unknown; name?: unknown; fullName?: unknown; staffName?: unknown; teacherName?: unknown; email?: unknown },
   evidence: StaffEvidence,
 ): void {
   const keys = identityKeysOf(identity);
@@ -328,7 +336,7 @@ function pushEvidence(
     }
   }
   bucket.evidence.push(evidence);
-  const displayName = str(identity.name || identity.staffName || identity.teacherName);
+  const displayName = str(identity.name || identity.fullName || identity.staffName || identity.teacherName);
   if (displayName && !bucket.evidenceName) bucket.evidenceName = displayName;
 }
 
@@ -641,10 +649,21 @@ function dateKeysInclude(candidates: string[], effectiveDate: string, queryDate:
  * supported date format). Reads localStorage fresh on every call and
  * merges any Firestore check-ins supplied via `extraCheckIns`.
  */
+export interface BuildSnapshotOptions {
+  /**
+   * Include EVERY staff-directory entry (teaching + non-teaching) instead
+   * of teaching staff only. The Staff Attendance Register covers the full
+   * 18-person directory, so it opts in; the Attendance Monitor keeps its
+   * teaching-only scope by default.
+   */
+  includeAllStaff?: boolean;
+}
+
 export function buildAttendanceMonitorSnapshot(
   queryDateInput: string,
   extraCheckIns: ExtraCheckIn[] = [],
   rulesOverride?: AttendanceRules,
+  options?: BuildSnapshotOptions,
 ): MonitorSnapshot {
   const queryDate = normalizeDateKey(queryDateInput) ?? eatTodayKey();
   const ls = getLocalStorage();
@@ -669,9 +688,15 @@ export function buildAttendanceMonitorSnapshot(
   const onDate = (value: unknown): boolean => dateKeyCandidates(value).includes(queryDate);
 
   // ── 1. Staff directory (teaching staff only, as before) ──────────────────
+  // The Staff Attendance Register passes includeAllStaff so its rows and
+  // NOT CHECKED IN count cover the full directory (all 18 staff), while
+  // the Attendance Monitor keeps its teaching-only scope.
   let directory: MasterStaffRecord[] = [];
   try {
-    directory = getStaffMaster().filter((s) => isTeachingRole(s.systemRole || s.role || ''));
+    const allStaff = getStaffMaster();
+    directory = options?.includeAllStaff
+      ? allStaff
+      : allStaff.filter((s) => isTeachingRole(s.systemRole || s.role || ''));
   } catch {
     directory = [];
   }
@@ -886,6 +911,55 @@ export function buildAttendanceMonitorSnapshot(
       for (const ev of evs) pushEvidence(buckets, rec, ev);
     }
     staffSources.push({ label: 'Central DB attendance', matched, total });
+  }
+
+  // ── 9b. Unified staff-attendance array (munyaka_staff_attendance) ────────
+  // Written by UnifiedDataService.saveStaffAttendance and mirrored from
+  // Firestore `schools/{schoolId}/staff_attendance` REST pulls. Records
+  // are flat clock-in/out rows keyed by staffId/tscNumber/email/fullName.
+  {
+    let matched = 0;
+    let total = 0;
+    const records = asArray(readKey(ls, 'munyaka_staff_attendance'));
+    for (const entry of records) {
+      const rec = asRecord(entry);
+      if (!rec) continue;
+      total += 1;
+      const recDate = rec.date || rec.checkInDate || rec.timestamp || rec.updatedAt || rec.createdAt;
+      noteDates(recDate);
+      if (!onDate(recDate)) continue;
+      const evs = flatRecordEvidence(rec, 'Unified staff attendance', rules);
+      const morning = sessionEvidence(rec.morning, 'morning', 'Unified staff attendance', rules);
+      const afternoon = sessionEvidence(rec.afternoon, 'afternoon', 'Unified staff attendance', rules);
+      const all = [...evs, ...(morning ? [morning] : []), ...(afternoon ? [afternoon] : [])];
+      if (all.length === 0) continue;
+      matched += 1;
+      for (const ev of all) pushEvidence(buckets, rec, ev);
+    }
+    staffSources.push({ label: 'Unified staff attendance', matched, total });
+  }
+
+  // ── 9c. Firestore check_ins mirror (munyaka_checkins) ────────────────────
+  // Local mirror of Firestore `schools/{schoolId}/check_ins` documents
+  // (REST pull / universal sync). Same flat clock-in/out shape as the
+  // granular `checkins` collection read via subscribeStaffCheckIns.
+  {
+    let matched = 0;
+    let total = 0;
+    const records = asArray(readKey(ls, 'munyaka_checkins'));
+    for (const entry of records) {
+      const rec = asRecord(entry);
+      if (!rec) continue;
+      total += 1;
+      const recDate = rec.date || rec.checkInDate || rec.timestamp || rec.updatedAt || rec.createdAt;
+      noteDates(recDate);
+      if (!onDate(recDate)) continue;
+      const evs = flatRecordEvidence(rec, 'Firestore check_ins', rules);
+      if (evs.length === 0) continue;
+      matched += 1;
+      for (const ev of evs) pushEvidence(buckets, rec, ev);
+    }
+    staffSources.push({ label: 'Firestore check_ins', matched, total });
   }
 
   // ── 10. Learner roll-call diagnostics (separate bucket) ──────────────────
