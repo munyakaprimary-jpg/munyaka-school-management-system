@@ -193,6 +193,11 @@ const EXCLUDED_KEYS = new Set<string>([
   HASH_KEY,
   LAST_ERROR_KEY,
   RECENT_SYNC_KEY,
+  // Incremental-sync bookkeeping (per-device fingerprints + dirty flags) —
+  // device-local by design; never pushed to Firestore.
+  'munyaka_last_synced_hashes_v1',
+  'munyaka_dirty_queue_v1',
+  'munyaka_purged_staff_tombstones_v1',
   'munyaka_last_sync_status',
   'munyaka_last_sync',
   'munyaka_hydration_done',

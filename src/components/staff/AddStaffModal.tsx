@@ -14,6 +14,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { RefreshCw, UserPlus, Shield, Phone, User, CheckCircle2 } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
+import { stampStaffDirty } from '@/services/incrementalSyncEngine';
 
 export interface AddStaffModalProps {
   isOpen: boolean;
@@ -116,7 +117,9 @@ export function AddStaffModal({ isOpen, onClose, onStaffAdded }: AddStaffModalPr
 
     // Gathers all form inputs into a complete staff object payload with a standardized MUN-XXXX ID and accessCode
     const staffIdCode = generateRandomCode();
-    const newStaffMember = {
+    // Stamp updatedAt + mark dirty so the next Staff Directory sync pushes
+    // ONLY this new record (incremental sync).
+    const newStaffMember = stampStaffDirty({
       id: staffIdCode,
       staffId: staffIdCode,
       accessCode: accessCode,
@@ -131,7 +134,7 @@ export function AddStaffModal({ isOpen, onClose, onStaffAdded }: AddStaffModalPr
       assignedClasses: [...selectedGrades, ...selectedStreams],
       status: 'Active',
       createdAt: new Date().toISOString()
-    };
+    });
 
     try {
       // Unified Storage Writing across all recognized keys

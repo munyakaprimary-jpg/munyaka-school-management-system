@@ -34,6 +34,7 @@ import { doc, setDoc, getDoc } from 'firebase/firestore';
 import { useTeacherPortalLockState } from '@/hooks/useTeacherPortalLockState';
 import TeacherPortalLockedScreen from '@/components/teacher/TeacherPortalLockedScreen';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
+import { markStaffDirty } from '@/services/incrementalSyncEngine';
 
 export default function TeacherDashboard() {
   const isLocked = useTeacherPortalLockState();
@@ -925,6 +926,9 @@ export default function TeacherDashboard() {
           isClassLocked: true,
           updatedAt: new Date().toISOString()
         }, `staff/${staffDocId}`), { merge: true });
+        // Mark dirty so the next Staff Directory sync re-pushes this
+        // record with the new class lock (incremental sync).
+        markStaffDirty(matchedStaffRecord || currentUserObj || user);
       }
     } catch (e) {
       console.warn('Failed to persist class lock to Firestore:', e);

@@ -8,7 +8,7 @@ import { showSuccess, showError, setToastsSuppressed } from "@/utils/toast";
 import { Database, Cloud, RefreshCw, CheckCircle2, ShieldCheck, Server, Table as TableIcon, Wallet } from 'lucide-react';
 import { db } from '@/config/firebase';
 import { getAuth, signInAnonymously } from 'firebase/auth';
-import { collection, doc, setDoc, getDocs, writeBatch, query } from 'firebase/firestore';
+import { collection, doc, setDoc, getDocs, writeBatch, query, deleteDoc } from 'firebase/firestore';
 import { sanitizeDocument as sanitizeDocumentShared, sanitizeForFirestore as sanitizeForFirestoreShared } from '@/utils/firestoreSanitize';
 import {
   probeFirestoreConnection,
@@ -22,6 +22,20 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { migrateLegacyLearnerIds } from '@/utils/migrateLegacyLearnerIds';
 import { HarmonizedLearnerService } from '@/services/harmonizedLearnerService';
 import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords } from '@/utils/staffCanonicalUtils';
+import {
+  fingerprintPayload,
+  isUnchanged,
+  hasSyncedHash,
+  recordSyncedHash,
+  forgetSyncedHash,
+  clearDirty,
+  staffSyncKey,
+  pendingStaffTombstones,
+  markTombstonePurged,
+  formatSyncSummary,
+  type ModuleSyncSummary,
+} from '@/services/incrementalSyncEngine';
+import { readStaffTombstones, isTombstonedStaff } from '@/utils/staffTombstones';
 import {
   applyLiveSchoolSettings,
   extractLiveSchoolSettings,
@@ -685,16 +699,51 @@ export default function FirestoreSyncTab() {
     // so an empty workstation can never wipe existing cloud data).
     if (records.length === 0) return 0;
 
-    await commitInBatches(records.length, SYNC_BATCH_SIZE, (batch, i) => {
-      const { docId, item } = records[i];
-      batch.set(doc(db, primaryCollection, docId), sanitizeDocument({
+    // ── Incremental: fingerprint each record and push ONLY new/modified
+    // ones. Unchanged records (fingerprint matches `lastSyncedHashes`)
+    // are skipped — never re-uploaded, never duplicated. Hashes are
+    // recorded only after the batch commits are confirmed.
+    const summary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+    const toPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+    for (const { docId, item } of records) {
+      const payload = {
         ...item,
         syncedAt: new Date().toISOString(),
         source: 'Cloud DB Sync',
-      }), { merge: true });
+      };
+      const key = `${primaryCollection}/${docId}`;
+      const { hash } = fingerprintPayload(payload);
+      if (isUnchanged(key, hash)) {
+        summary.unchangedSkipped++;
+        clearDirty(key);
+        continue;
+      }
+      toPush.push({ key, docId, payload, hash, isNew: !hasSyncedHash(key) });
+    }
+
+    await commitInBatches(toPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+      const { docId, payload } = toPush[i];
+      batch.set(doc(db, primaryCollection, docId), sanitizeDocument(payload), { merge: true });
+    });
+    for (const rec of toPush) {
+      recordSyncedHash(rec.key, rec.hash);
+      clearDirty(rec.key);
+      if (rec.isNew) summary.added++;
+      else summary.updated++;
+    }
+
+    // Surface the incremental outcome in System Messages (the runner's
+    // per-module toast is suppressed during Sync All; this log line is
+    // the durable record of what was pushed vs skipped).
+    addSystemMessage({
+      module: mod.label,
+      level: 'success',
+      localRecords: records.length,
+      syncedRecords: summary.added + summary.updated,
+      message: formatSyncSummary(mod.label, summary),
     });
 
-    return records.length;
+    return summary.added + summary.updated;
   };
 
   /**
@@ -994,14 +1043,18 @@ export default function FirestoreSyncTab() {
         } else {
           const synced = r.value || 0;
           if (synced === 0 && localCount > 0) {
-            // Found records but wrote none — surface the exact reason
-            // instead of silently reporting "Synced 0 records".
+            // Incremental sync: 0 pushed usually means every record was
+            // already in sync (fingerprints matched) — a success, not a
+            // warning. The module's own System Message (written by the
+            // generic handler) carries the exact added/updated/skipped
+            // breakdown; this line only fires when a dedicated handler
+            // returned 0 without logging one.
             addSystemMessage({
               module: mod.label,
-              level: 'warning',
+              level: 'success',
               localRecords: localCount,
               syncedRecords: 0,
-              message: `Found ${localCount} local record(s) in [${mod.localKeys.join(', ')}] but synced 0 — the module's sync function returned 0 (empty after normalization/dedupe, or its guard returned early). Cloud collection untouched.`,
+              message: `Up to date — ${localCount} local record(s) already synced (0 new/changed pushed). Cloud collection untouched.`,
             });
           } else {
             addSystemMessage({
@@ -1402,15 +1455,36 @@ export default function FirestoreSyncTab() {
         }
       }
 
-      const count = pending.length;
-      await commitInBatches(count, SYNC_BATCH_SIZE, (batch, i) => {
-        const { docId, payload } = pending[i];
+      // ── Incremental: fingerprint each pending mark payload and push
+      // ONLY new/modified ones (fingerprint excludes `updatedAt`).
+      const marksSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const marksToPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const { docId, payload } of pending) {
+        const key = `schools/munyaka-primary-js/marks/${docId}`;
+        const { hash } = fingerprintPayload(payload);
+        if (isUnchanged(key, hash)) {
+          marksSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        marksToPush.push({ key, docId, payload, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(marksToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { docId, payload } = marksToPush[i];
         batch.set(doc(db, "schools", "munyaka-primary-js", "marks", docId), payload, { merge: true });
       });
+      for (const rec of marksToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) marksSummary.added++;
+        else marksSummary.updated++;
+      }
+      const count = marksSummary.added + marksSummary.updated;
 
       await fetchCloudMarks();
       setIsSyncingMarks(false);
-      showSuccess(`Successfully synchronized ${Math.max(count, cloudMarksCount)} assessment records and learner scores to Firestore!`);
+      showSuccess(formatSyncSummary('Assessment Marks', marksSummary));
       return count;
     } catch (e: any) {
       setIsSyncingMarks(false);
@@ -1542,14 +1616,34 @@ export default function FirestoreSyncTab() {
         return;
       }
 
-      await commitInBatches(recordsToSync.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const record = recordsToSync[i];
-        batch.set(doc(db, 'learner_promotions', record.id), sanitizeDocument(record), { merge: true });
+      // ── Incremental: push only new/modified promotion records.
+      const promoteSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const promoteToPush: Array<{ key: string; id: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const record of recordsToSync) {
+        const key = `learner_promotions/${record.id}`;
+        const { hash } = fingerprintPayload(record);
+        if (isUnchanged(key, hash)) {
+          promoteSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        promoteToPush.push({ key, id: record.id, payload: record, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(promoteToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { id, payload } = promoteToPush[i];
+        batch.set(doc(db, 'learner_promotions', id), sanitizeDocument(payload), { merge: true });
       });
+      for (const rec of promoteToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) promoteSummary.added++;
+        else promoteSummary.updated++;
+      }
 
       setLastSynced(new Date());
-      showSuccess(`Successfully synchronized ${recordsToSync.length} Promote Learners records to 'learner_promotions' Firestore collection!`);
-      return recordsToSync.length;
+      showSuccess(formatSyncSummary('Promote Learners', promoteSummary));
+      return promoteSummary.added + promoteSummary.updated;
       await handleTestCloudTables();
     } catch (err: any) {
       console.error('Promote Learners Firestore sync error:', err);
@@ -1639,14 +1733,34 @@ export default function FirestoreSyncTab() {
         return;
       }
 
-      await commitInBatches(recordsToSync.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const record = recordsToSync[i];
-        batch.set(doc(db, 'settings', record.id), sanitizeDocument(record), { merge: true });
+      // ── Incremental: push only new/modified settings records.
+      const settingsSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const settingsToPush: Array<{ key: string; id: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const record of recordsToSync) {
+        const key = `settings/${record.id}`;
+        const { hash } = fingerprintPayload(record);
+        if (isUnchanged(key, hash)) {
+          settingsSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        settingsToPush.push({ key, id: record.id, payload: record, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(settingsToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { id, payload } = settingsToPush[i];
+        batch.set(doc(db, 'settings', id), sanitizeDocument(payload), { merge: true });
       });
+      for (const rec of settingsToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) settingsSummary.added++;
+        else settingsSummary.updated++;
+      }
 
       setLastSynced(new Date());
-      showSuccess(`Successfully synchronized ${recordsToSync.length} Settings records to 'settings' Firestore collection!`);
-      return recordsToSync.length;
+      showSuccess(formatSyncSummary('Settings', settingsSummary));
+      return settingsSummary.added + settingsSummary.updated;
       await handleTestCloudTables();
     } catch (err: any) {
       console.error('Settings Firestore sync error:', err);
@@ -1715,23 +1829,44 @@ export default function FirestoreSyncTab() {
         return;
       }
 
+      // ── Incremental: push only new/modified archive records (mirrored
+      // to every TRANSFERRED_ARCHIVE_COLLECTIONS collection).
+      const archiveSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const archiveToPush: Array<{ key: string; id: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const record of recordsToSync) {
+        const key = `transferred_learners/${record.id}`;
+        const { hash } = fingerprintPayload(record);
+        if (isUnchanged(key, hash)) {
+          archiveSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        archiveToPush.push({ key, id: record.id, payload: record, hash, isNew: !hasSyncedHash(key) });
+      }
+
       // Each record mirrors to TRANSFERRED_ARCHIVE_COLLECTIONS (2 ops), so
       // halve the chunk size to keep total ops/commit <= SYNC_BATCH_SIZE.
       await commitInBatches(
-        recordsToSync.length,
+        archiveToPush.length,
         Math.floor(SYNC_BATCH_SIZE / Math.max(1, TRANSFERRED_ARCHIVE_COLLECTIONS.length)),
         (batch, i) => {
-          const record = recordsToSync[i];
-          const payload = sanitizeDocument(record);
+          const { id, payload } = archiveToPush[i];
+          const clean = sanitizeDocument(payload);
           TRANSFERRED_ARCHIVE_COLLECTIONS.forEach((collectionName) => {
-            batch.set(doc(db, collectionName, record.id), payload, { merge: true });
+            batch.set(doc(db, collectionName, id), clean, { merge: true });
           });
         },
       );
+      for (const rec of archiveToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) archiveSummary.added++;
+        else archiveSummary.updated++;
+      }
 
       setLastSynced(new Date());
-      showSuccess(`Successfully synchronized ${recordsToSync.length} Transferred Archive records to 'transferred_learners' Firestore collection!`);
-      return recordsToSync.length;
+      showSuccess(formatSyncSummary('Transferred Archive', archiveSummary));
+      return archiveSummary.added + archiveSummary.updated;
       await handleTestCloudTables();
     } catch (err: any) {
       console.error('Transferred Archive Firestore sync error:', err);
@@ -1817,18 +1952,40 @@ export default function FirestoreSyncTab() {
           }
         }
       } catch {}
-      await commitInBatches(gamesArray.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const game = gamesArray[i];
+      // ── Incremental: push only new/modified games-hub records. The
+      // fingerprint excludes `lastSyncedAt`, so unchanged stats skip.
+      const gamesSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const gamesToPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const game of gamesArray) {
         const docId = String(game.id || game.gameId || `game_${Date.now()}`);
-        batch.set(doc(db, "games_hub", docId), sanitizeDocument({ ...game, lastSyncedAt: new Date().toISOString() }), { merge: true });
+        const payload = { ...game, lastSyncedAt: new Date().toISOString() };
+        const key = `games_hub/${docId}`;
+        const { hash } = fingerprintPayload(payload);
+        if (isUnchanged(key, hash)) {
+          gamesSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        gamesToPush.push({ key, docId, payload, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(gamesToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { docId, payload } = gamesToPush[i];
+        batch.set(doc(db, "games_hub", docId), sanitizeDocument(payload), { merge: true });
       });
+      for (const rec of gamesToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) gamesSummary.added++;
+        else gamesSummary.updated++;
+      }
 
       const snapshot = await getDocs(collection(db, "games_hub")).catch(() => ({ size: 0, docs: [] }));
       setCloudGamesCount(snapshot?.size || gamesArray.length);
       setCloudGamesList((snapshot?.docs || []).map((d: any) => ({ id: d.id, ...(d.data() || {}) })));
 
-      showSuccess(`Successfully synced ${gamesArray.length} Games Hub items to Firestore!`);
-      return gamesArray.length;
+      showSuccess(formatSyncSummary('Games Hub', gamesSummary));
+      return gamesSummary.added + gamesSummary.updated;
     } catch (err: any) {
       console.error("Games Hub sync error:", err);
       showError(err.message || 'Unknown error');
@@ -2602,10 +2759,11 @@ export default function FirestoreSyncTab() {
         });
       }
 
-      let countSynced = 0;
-
-      await commitInBatches(communicationRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const comm = communicationRecords[i];
+      // ── Incremental: build payloads first, fingerprint, push only
+      // new/modified communications (fingerprint excludes `lastSyncedAt`).
+      const commSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const commToPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const comm of communicationRecords) {
         const timeStr = String(comm?.timestamp || Date.now());
         const chanStr = String(comm?.channel || comm?.category || 'noticeboard').toLowerCase();
 
@@ -2614,7 +2772,7 @@ export default function FirestoreSyncTab() {
         const cleanChan = chanStr.replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
         const docId = `comm_${cleanTime}_${cleanChan}`;
 
-        batch.set(doc(db, 'communications', docId), sanitizeDocument({
+        const payload = {
           id: comm?.id || docId,
           title: comm?.title || '',
           category: comm?.category || '',
@@ -2626,17 +2784,36 @@ export default function FirestoreSyncTab() {
           senderName: comm?.senderName || '',
           timestamp: comm?.timestamp || cleanTime,
           lastSyncedAt: new Date().toISOString()
-        }), { merge: true });
+        };
 
-        countSynced++;
+        const key = `communications/${docId}`;
+        const { hash } = fingerprintPayload(payload);
+        if (isUnchanged(key, hash)) {
+          commSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        commToPush.push({ key, docId, payload, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(commToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { docId, payload } = commToPush[i];
+        batch.set(doc(db, 'communications', docId), sanitizeDocument(payload), { merge: true });
       });
+      for (const rec of commToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) commSummary.added++;
+        else commSummary.updated++;
+      }
+      const countSynced = commSummary.added + commSummary.updated;
       setCloudCommunicationCount(countSynced);
       setLastSynced(new Date());
 
       const snap = await getDocs(collection(db, 'communications'));
       setCloudCommunicationList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
 
-      showSuccess(`Successfully synchronized ${countSynced} Communication records to 'communications' Firestore collection!`);
+      showSuccess(formatSyncSummary('Communications', commSummary));
       return countSynced;
     } catch (err: any) {
       console.error('Communication Firestore sync error:', err);
@@ -2746,10 +2923,11 @@ export default function FirestoreSyncTab() {
         });
       }
 
-      let countSynced = 0;
-
-      await commitInBatches(examTypeRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const et = examTypeRecords[i];
+      // ── Incremental: build payloads first, fingerprint, push only
+      // new/modified exam types (fingerprint excludes `lastSyncedAt`).
+      const examTypeSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const examTypeToPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const et of examTypeRecords) {
         const codeStr = String(et?.code || et?.name || 'exam').toLowerCase();
         const termStr = String(et?.term || 'term1').toLowerCase();
         const yearNum = String(et?.year || '2025');
@@ -2760,7 +2938,7 @@ export default function FirestoreSyncTab() {
         const cleanYear = yearNum.replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
         const docId = `exam_type_${cleanCode}_${cleanTerm}_${cleanYear}`;
 
-        batch.set(doc(db, 'exam_types', docId), sanitizeDocument({
+        const payload = {
           id: et?.id || docId,
           name: et?.name,
           code: et?.code,
@@ -2771,17 +2949,36 @@ export default function FirestoreSyncTab() {
           passingScore: Number(et?.passingScore || 50),
           totalMarksBaseline: Number(et?.totalMarksBaseline || 100),
           lastSyncedAt: new Date().toISOString()
-        }), { merge: true });
+        };
 
-        countSynced++;
+        const key = `exam_types/${docId}`;
+        const { hash } = fingerprintPayload(payload);
+        if (isUnchanged(key, hash)) {
+          examTypeSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        examTypeToPush.push({ key, docId, payload, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(examTypeToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { docId, payload } = examTypeToPush[i];
+        batch.set(doc(db, 'exam_types', docId), sanitizeDocument(payload), { merge: true });
       });
+      for (const rec of examTypeToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) examTypeSummary.added++;
+        else examTypeSummary.updated++;
+      }
+      const countSynced = examTypeSummary.added + examTypeSummary.updated;
       setCloudExamTypesCount(countSynced);
       setLastSynced(new Date());
 
       const snap = await getDocs(collection(db, 'exam_types'));
       setCloudExamTypesList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
 
-      showSuccess(`Successfully synchronized ${countSynced} Exam Types to 'exam_types' Firestore collection!`);
+      showSuccess(formatSyncSummary('Exam Types', examTypeSummary));
       return countSynced;
     } catch (err: any) {
       console.error('Exam Types Firestore sync error:', err);
@@ -2885,10 +3082,11 @@ export default function FirestoreSyncTab() {
         });
       }
 
-      let countSynced = 0;
-
-      await commitInBatches(learningAreaRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const area = learningAreaRecords[i];
+      // ── Incremental: build payloads first, fingerprint, push only
+      // new/modified learning areas (fingerprint excludes `lastSyncedAt`).
+      const learningAreaSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const learningAreaToPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const area of learningAreaRecords) {
         const gradeStr = String(area?.targetGradeLevel || area?.sectionName || 'grade').toLowerCase();
         const codeStr = String(area?.codeOrAbbreviation || area?.subjectName || 'subject').toLowerCase();
 
@@ -2897,7 +3095,7 @@ export default function FirestoreSyncTab() {
         const cleanCode = codeStr.replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
         const docId = `learning_area_${cleanGrade}_${cleanCode}`;
 
-        batch.set(doc(db, 'learning_areas', docId), sanitizeDocument({
+        const payload = {
           id: area?.id || docId,
           subjectName: area?.subjectName || area?.name || '',
           codeOrAbbreviation: area?.codeOrAbbreviation || area?.code || '',
@@ -2910,10 +3108,29 @@ export default function FirestoreSyncTab() {
           type: area?.type || 'Core',
           description: area?.description || '',
           lastSyncedAt: new Date().toISOString()
-        }), { merge: true });
+        };
 
-        countSynced++;
+        const key = `learning_areas/${docId}`;
+        const { hash } = fingerprintPayload(payload);
+        if (isUnchanged(key, hash)) {
+          learningAreaSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        learningAreaToPush.push({ key, docId, payload, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(learningAreaToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { docId, payload } = learningAreaToPush[i];
+        batch.set(doc(db, 'learning_areas', docId), sanitizeDocument(payload), { merge: true });
       });
+      for (const rec of learningAreaToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) learningAreaSummary.added++;
+        else learningAreaSummary.updated++;
+      }
+      const countSynced = learningAreaSummary.added + learningAreaSummary.updated;
       setCloudLearningAreasCount(countSynced);
       setLastSynced(new Date());
 
@@ -2922,7 +3139,7 @@ export default function FirestoreSyncTab() {
       const refreshedDocs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       setCloudLearningAreasList(refreshedDocs);
 
-      showSuccess(`Successfully synchronized ${countSynced} Learning Areas to 'learning_areas' Firestore collection!`);
+      showSuccess(formatSyncSummary('Learning Areas', learningAreaSummary));
       return countSynced;
     } catch (err: any) {
       console.error('Learning Areas Firestore sync error:', err);
@@ -3059,14 +3276,37 @@ export default function FirestoreSyncTab() {
               });
             }
 
-      await commitInBatches(recordsToSync.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const record = recordsToSync[i];
-        batch.set(doc(db, 'fees', record.id), sanitizeDocument(record), { merge: true });
+      // ── Incremental: push only new/modified fee records. NOTE: the
+      // synthesized learner-balance fallback generates a random
+      // `transaction_ref` per run, so those records legitimately look
+      // "updated" each sync — real transaction records are stable.
+      const feesSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const feesToPush: Array<{ key: string; id: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const record of recordsToSync) {
+        const key = `fees/${record.id}`;
+        const { hash } = fingerprintPayload(record);
+        if (isUnchanged(key, hash)) {
+          feesSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        feesToPush.push({ key, id: record.id, payload: record, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(feesToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { id, payload } = feesToPush[i];
+        batch.set(doc(db, 'fees', id), sanitizeDocument(payload), { merge: true });
       });
+      for (const rec of feesToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) feesSummary.added++;
+        else feesSummary.updated++;
+      }
 
       setLastSynced(new Date());
-      showSuccess(`Successfully synchronized ${recordsToSync.length} Fees & Finance records to 'fees' Firestore collection!`);
-      return recordsToSync.length;
+      showSuccess(formatSyncSummary('Fees & Finance', feesSummary));
+      return feesSummary.added + feesSummary.updated;
 
       // Refresh cloud counts
       await handleTestCloudTables();
@@ -3147,10 +3387,11 @@ export default function FirestoreSyncTab() {
         ...studentAllocations.map((item: any) => ({ ...item, recordType: 'allocation' }))
       ];
 
-      let countSynced = 0;
-
-      await commitInBatches(allRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const item = allRecords[i];
+      // ── Incremental: build payloads first, fingerprint, push only
+      // new/modified ICT records (fingerprint excludes `syncedAt`).
+      const ictSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const ictToPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      allRecords.forEach((item: any, i: number) => {
         const serialOrId = item?.id || item?.serialNumber || item?.code || item?.item_id || `item_${i + 1}`;
         const categoryRaw = item?.category || item?.recordType || 'General';
 
@@ -3174,11 +3415,29 @@ export default function FirestoreSyncTab() {
           rawPayload: item
         };
 
-        batch.set(doc(db, 'ict_lab_records', docId), sanitizeDocument(mappedData), { merge: true });
-        countSynced++;
+        const key = `ict_lab_records/${docId}`;
+        const { hash } = fingerprintPayload(mappedData);
+        if (isUnchanged(key, hash)) {
+          ictSummary.unchangedSkipped++;
+          clearDirty(key);
+          return;
+        }
+        ictToPush.push({ key, docId, payload: mappedData, hash, isNew: !hasSyncedHash(key) });
       });
+
+      await commitInBatches(ictToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { docId, payload } = ictToPush[i];
+        batch.set(doc(db, 'ict_lab_records', docId), sanitizeDocument(payload), { merge: true });
+      });
+      for (const rec of ictToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) ictSummary.added++;
+        else ictSummary.updated++;
+      }
+      const countSynced = ictSummary.added + ictSummary.updated;
       setLastSynced(new Date());
-      showSuccess(`Successfully synchronized ${countSynced} ICT Lab records to 'ict_lab_records' Firestore collection!`);
+      showSuccess(formatSyncSummary('ICT Lab', ictSummary));
       return countSynced;
 
       await handleTestCloudTables();
@@ -3255,10 +3514,11 @@ export default function FirestoreSyncTab() {
         ...equipment.map((item: any) => ({ ...item, recordType: 'equipment' }))
       ];
 
-      let countSynced = 0;
-
-      await commitInBatches(allStoreRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const item = allStoreRecords[i];
+      // ── Incremental: build payloads first, fingerprint, push only
+      // new/modified store records (fingerprint excludes `syncedAt`).
+      const storeSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const storeToPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      allStoreRecords.forEach((item: any, i: number) => {
         const itemIdOrSku = item?.id || item?.sku || item?.code || item?.item_id || `item_${i + 1}`;
         const categoryRaw = item?.category || item?.recordType || 'General';
 
@@ -3281,11 +3541,29 @@ export default function FirestoreSyncTab() {
           rawPayload: item
         };
 
-        batch.set(doc(db, 'store_records', docId), sanitizeDocument(mappedData), { merge: true });
-        countSynced++;
+        const key = `store_records/${docId}`;
+        const { hash } = fingerprintPayload(mappedData);
+        if (isUnchanged(key, hash)) {
+          storeSummary.unchangedSkipped++;
+          clearDirty(key);
+          return;
+        }
+        storeToPush.push({ key, docId, payload: mappedData, hash, isNew: !hasSyncedHash(key) });
       });
+
+      await commitInBatches(storeToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { docId, payload } = storeToPush[i];
+        batch.set(doc(db, 'store_records', docId), sanitizeDocument(payload), { merge: true });
+      });
+      for (const rec of storeToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) storeSummary.added++;
+        else storeSummary.updated++;
+      }
+      const countSynced = storeSummary.added + storeSummary.updated;
       setLastSynced(new Date());
-      showSuccess(`Successfully synchronized ${countSynced} Store & Inventory records to 'store_records' Firestore collection!`);
+      showSuccess(formatSyncSummary('Store & Inventory', storeSummary));
       return countSynced;
 
       await handleTestCloudTables();
@@ -3324,27 +3602,37 @@ export default function FirestoreSyncTab() {
       if (!staffMembers.length) {
               staffMembers = [];
             }
-      
+
             // Use canonical deduplication utility to prefer flat records over legacy rawPayload-wrapped docs
             const deduplicated = deduplicateStaffRecords(staffMembers);
 
-            let countSynced = 0;
+            // ── Incremental sync (per-record dirty tracking + fingerprinting) ──
+            // Only NEW or MODIFIED records are pushed. A record whose
+            // normalized payload fingerprint matches `lastSyncedHashes`
+            // is skipped entirely — unchanged staff are never re-uploaded
+            // and never duplicated. Tombstoned (deleted) staff are never
+            // upserted; their cloud documents are deleted once (below).
+            const tombstones = readStaffTombstones();
+            const summary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+            const toPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
 
-            await commitInBatches(deduplicated.length, SYNC_BATCH_SIZE, (batch, i) => {
-              const st = deduplicated[i];
+            for (const st of deduplicated) {
+              if (!st || typeof st !== 'object') continue;
+              // Deleted staff must never be resurrected by a sync.
+              if (isTombstonedStaff(st, tombstones)) continue;
+
               // Use canonical ID generation for Firestore document IDs
               const canonicalId = getCanonicalStaffId(st);
               const cleanIdSlug = String(canonicalId).toLowerCase().replace(/[^a-z0-9]/g, '_');
               const docId = `staff_${cleanIdSlug}`;
-      
+
               // Use flat schema - all core fields at root level, NO rawPayload wrapping
               const flat = toFlatStaffSchema(st);
               const fullName = flat.name ?? st?.name ?? st?.fullName ?? 'Unnamed Staff';
               const role = flat.role ?? st?.role ?? st?.designation ?? st?.jobTitle ?? st?.category ?? 'Staff Member';
-              const tscOrId = flat.tscNumber ?? st?.tscNumber ?? st?.tsc_no ?? st?.nationalId ?? st?.staffId ?? st?.id ?? '';
-      
+
               const email = flat.email ?? `${fullName.toLowerCase().replace(/[^a-z]/g, '.')}@munyaka.sc.ke`;
-      
+
               const mappedData = {
                 id: flat.id || canonicalId,
                 canonicalId,
@@ -3363,13 +3651,93 @@ export default function FirestoreSyncTab() {
                 generatedPassword: st?.generatedPassword ?? flat.generatedPassword ?? null,
                 syncedAt: flat.updatedAt ?? new Date().toISOString(),
               };
-      
-              batch.set(doc(db, 'staff', docId), sanitizeDocument(mappedData), { merge: true });
-              countSynced++;
-            });
 
+              const key = staffSyncKey(st);
+              const { hash } = fingerprintPayload(mappedData);
+              if (isUnchanged(key, hash)) {
+                // Unchanged since last confirmed sync — never re-upload.
+                summary.unchangedSkipped++;
+                clearDirty(key);
+                continue;
+              }
+              toPush.push({
+                key,
+                docId,
+                payload: mappedData,
+                hash,
+                isNew: !hasSyncedHash(key),
+              });
+            }
+
+            // Upsert ONLY new/modified records. The canonical school-scoped
+            // path `schools/munyaka-primary-js/staff/<canonicalId>` (even
+            // 4-segment) is the realtime engine's home; the legacy
+            // top-level `staff/<docId>` mirror is kept so existing readers
+            // (staffMasterService, TeacherDashboard lock reads) keep
+            // working. Hashes are recorded ONLY after the batch commits.
+            // Two writes per record (school-scoped + legacy mirror) → halve
+            // the batch size so total ops per commit stay ≤ SYNC_BATCH_SIZE.
+            await commitInBatches(toPush.length, Math.floor(SYNC_BATCH_SIZE / 2), (batch, i) => {
+              const { docId, payload } = toPush[i];
+              const clean = sanitizeDocument(payload);
+              batch.set(doc(db, 'schools', 'munyaka-primary-js', 'staff', docId), clean, { merge: true });
+              batch.set(doc(db, 'staff', docId), clean, { merge: true });
+            });
+            for (const rec of toPush) {
+              recordSyncedHash(rec.key, rec.hash);
+              clearDirty(rec.key);
+              if (rec.isNew) summary.added++;
+              else summary.updated++;
+            }
+
+            // Delete ONLY tombstoned staff whose cloud documents have not
+            // been purged yet (never a blanket collection wipe).
+            const pendingTombstones = pendingStaffTombstones();
+            for (const tombstone of pendingTombstones) {
+              const candidateIds = new Set<string>();
+              for (const v of [...(tombstone.ids || []), ...(tombstone.emails || [])]) {
+                const s = String(v || '').trim();
+                if (!s) continue;
+                candidateIds.add(s);
+                candidateIds.add(`staff_${s.toLowerCase().replace(/[^a-z0-9]/g, '_')}`);
+                // Derive canonical doc ids from the tombstone's own
+                // identifiers (TSC / staffId / email) so the cloud copy is
+                // found even when the person no longer exists locally.
+                try {
+                  const cid = getCanonicalStaffId({ tscNumber: s, staffId: s, email: s } as any);
+                  candidateIds.add(cid);
+                  candidateIds.add(`staff_${String(cid).toLowerCase().replace(/[^a-z0-9]/g, '_')}`);
+                } catch {}
+              }
+              // Also derive the canonical doc ids from any local record
+              // that matches this tombstone (covers TSC/email-derived ids).
+              for (const st of deduplicated) {
+                if (isTombstonedStaff(st, [tombstone])) {
+                  const cid = getCanonicalStaffId(st);
+                  candidateIds.add(cid);
+                  candidateIds.add(`staff_${String(cid).toLowerCase().replace(/[^a-z0-9]/g, '_')}`);
+                }
+              }
+              let deletedAny = false;
+              for (const cid of candidateIds) {
+                try {
+                  await deleteDoc(doc(db, 'schools', 'munyaka-primary-js', 'staff', cid));
+                  deletedAny = true;
+                } catch {}
+                try {
+                  await deleteDoc(doc(db, 'staff', cid));
+                  deletedAny = true;
+                } catch {}
+                forgetSyncedHash(`staff/${cid}`);
+                clearDirty(`staff/${cid}`);
+              }
+              if (deletedAny) summary.deleted++;
+              markTombstonePurged(tombstone);
+            }
+
+            const countSynced = summary.added + summary.updated;
             setLastSynced(new Date());
-            showSuccess(`Successfully synchronized ${countSynced} staff members to 'staff' Firestore collection!`);
+            showSuccess(formatSyncSummary('Staff Directory', summary));
             return countSynced;
       
             await handleTestCloudTables();
@@ -3412,10 +3780,11 @@ export default function FirestoreSyncTab() {
         ];
       }
 
-      let countSynced = 0;
-
-      await commitInBatches(reportRecords.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const rep = reportRecords[i];
+      // ── Incremental: build payloads first, fingerprint, push only
+      // new/modified report cards (fingerprint excludes `syncedAt`).
+      const reportSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const reportToPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      reportRecords.forEach((rep: any, i: number) => {
         const admNo = String(rep?.studentAdmission ?? rep?.admissionNumber ?? rep?.admission_number ?? rep?.admNo ?? `adm_${i + 1}`).trim();
         const term = String(rep?.term ?? rep?.termName ?? 'Term 1').trim();
         const year = String(rep?.year ?? rep?.academicYear ?? '2025').trim();
@@ -3442,11 +3811,29 @@ export default function FirestoreSyncTab() {
           rawPayload: rep
         };
 
-        batch.set(doc(db, 'report_cards', docId), sanitizeDocument(mappedData), { merge: true });
-        countSynced++;
+        const key = `report_cards/${docId}`;
+        const { hash } = fingerprintPayload(mappedData);
+        if (isUnchanged(key, hash)) {
+          reportSummary.unchangedSkipped++;
+          clearDirty(key);
+          return;
+        }
+        reportToPush.push({ key, docId, payload: mappedData, hash, isNew: !hasSyncedHash(key) });
       });
+
+      await commitInBatches(reportToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { docId, payload } = reportToPush[i];
+        batch.set(doc(db, 'report_cards', docId), sanitizeDocument(payload), { merge: true });
+      });
+      for (const rec of reportToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) reportSummary.added++;
+        else reportSummary.updated++;
+      }
+      const countSynced = reportSummary.added + reportSummary.updated;
       setLastSynced(new Date());
-      showSuccess(`Successfully synchronized ${countSynced} Report Cards to 'report_cards' Firestore collection!`);
+      showSuccess(formatSyncSummary('Report Cards', reportSummary));
       return countSynced;
 
       await handleTestCloudTables();
@@ -3543,16 +3930,37 @@ export default function FirestoreSyncTab() {
         }
       }
 
-      await commitInBatches(prepared.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const { docId, payload } = prepared[i];
+      // ── Incremental: fingerprint each prepared exam payload and push
+      // ONLY new/modified exams (fingerprint excludes `synced_at`).
+      const examSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const examsToPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const { docId, payload } of prepared) {
+        const key = `exam_creator_records/${docId}`;
+        const { hash } = fingerprintPayload(payload);
+        if (isUnchanged(key, hash)) {
+          examSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        examsToPush.push({ key, docId, payload, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(examsToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { docId, payload } = examsToPush[i];
         batch.set(doc(db, 'exam_creator_records', docId), payload, { merge: true });
-        countSynced++;
       });
+      for (const rec of examsToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) examSummary.added++;
+        else examSummary.updated++;
+      }
+      countSynced = examSummary.added + examSummary.updated;
       setLastSynced(new Date());
       if (failedExams.length > 0) {
         showError(`Exam Creator: synced ${countSynced} record(s); ${failedExams.length} skipped (${failedExams.join(', ')}).`);
       } else {
-        showSuccess(`Successfully synchronized ${countSynced} Exam Creator records to 'exam_creator_records' Firestore collection!`);
+        showSuccess(formatSyncSummary('Exam Creator', examSummary));
       }
       return countSynced;
 
@@ -3895,21 +4303,41 @@ export default function FirestoreSyncTab() {
         };
       });
 
-      // Each mark mirrors to two collections (2 ops), so halve the chunk
-      // size to keep total ops/commit <= SYNC_BATCH_SIZE.
-      await commitInBatches(marksPayload.length, Math.floor(SYNC_BATCH_SIZE / 2), (batch, i) => {
-        const mark = marksPayload[i];
+      // ── Incremental: fingerprint each mark and push ONLY new/modified
+      // ones (fingerprint excludes `updated_at`). Each changed mark still
+      // mirrors to both collections (2 ops), so halve the chunk size.
+      const marksSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const marksToPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const mark of marksPayload) {
         const docId = `${mark.admission_number}_${mark.learning_area}_${mark.term}_${mark.academic_year}`.toLowerCase().replace(/[^a-z0-9_]/g, '_');
-        const sanitizedMark = sanitizeDocument(mark);
+        const key = `assessment_marks/${docId}`;
+        const { hash } = fingerprintPayload(mark);
+        if (isUnchanged(key, hash)) {
+          marksSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        marksToPush.push({ key, docId, payload: mark, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(marksToPush.length, Math.floor(SYNC_BATCH_SIZE / 2), (batch, i) => {
+        const { docId, payload } = marksToPush[i];
+        const sanitizedMark = sanitizeDocument(payload);
         batch.set(doc(db, 'assessment_marks', docId), sanitizedMark, { merge: true });
 
         // Also save to schools/munyaka-primary-js/marks
         batch.set(doc(db, 'schools', 'munyaka-primary-js', 'marks', docId), sanitizedMark, { merge: true });
       });
+      for (const rec of marksToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) marksSummary.added++;
+        else marksSummary.updated++;
+      }
 
       setLastSynced(new Date());
-      showSuccess(`Successfully synchronized ${marksPayload.length} assessment records to Firestore!`);
-      return marksPayload.length;
+      showSuccess(formatSyncSummary('Assessment Marks', marksSummary));
+      return marksSummary.added + marksSummary.updated;
 
       await handleTestCloudTables();
 
@@ -3970,18 +4398,38 @@ export default function FirestoreSyncTab() {
       localStorage.setItem('munyaka_grades', JSON.stringify(gradesList));
       localStorage.setItem('grades', JSON.stringify(gradesList));
 
-      await commitInBatches(gradesList.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const g = gradesList[i];
-        batch.set(doc(db, 'grades', g.id), sanitizeDocument({
-          ...g,
-          updated_at: new Date().toISOString()
-        }), { merge: true });
+      // ── Incremental: push only new/modified grade cards. The payload
+      // fingerprint excludes `updated_at`, so an unchanged grade card is
+      // skipped instead of re-uploaded on every sync.
+      const gradeSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const gradesToPush: Array<{ key: string; id: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const g of gradesList) {
+        const payload = { ...g, updated_at: new Date().toISOString() };
+        const key = `grades/${g.id}`;
+        const { hash } = fingerprintPayload(payload);
+        if (isUnchanged(key, hash)) {
+          gradeSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        gradesToPush.push({ key, id: g.id, payload, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(gradesToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { id, payload } = gradesToPush[i];
+        batch.set(doc(db, 'grades', id), sanitizeDocument(payload), { merge: true });
       });
+      for (const rec of gradesToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) gradeSummary.added++;
+        else gradeSummary.updated++;
+      }
 
       const gradesSnap = await getDocs(collection(db, 'grades'));
       const countToReport = gradesSnap.size || gradesList.length;
 
-      showSuccess(`Successfully synced ${countToReport} grades to 'grades' collection!`);
+      showSuccess(formatSyncSummary('Grades', gradeSummary));
       return countToReport;
       await handleTestCloudTables();
 
@@ -4049,16 +4497,20 @@ export default function FirestoreSyncTab() {
       // Optionally delete old docs if they are not in our 37 actual streams
       const validDocIds = new Set<string>();
 
-      await commitInBatches(generatedStreams.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const stream = generatedStreams[i];
+      // ── Incremental: build every stream payload first, fingerprint it,
+      // and push ONLY new/modified streams. Unchanged streams are skipped
+      // (the `updated_at` stamp is excluded from the fingerprint).
+      const streamSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const streamsToPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const stream of generatedStreams) {
         const gradeVal = String(stream.grade || 'Grade 1').trim();
         const streamNameVal = String(stream.name || stream.stream_name || 'Blue').trim();
         const normalizedGradeId = gradeVal.toLowerCase().replace(/\s+/g, '_');
         const normalizedStreamName = streamNameVal.toLowerCase().replace(/\s+/g, '_');
         const streamDocId = `${normalizedGradeId}_${normalizedStreamName}`;
-        
+
         validDocIds.add(streamDocId);
-        
+
         const payload = {
           id: streamDocId,
           grade_id: normalizedGradeId,
@@ -4069,8 +4521,26 @@ export default function FirestoreSyncTab() {
           updated_at: new Date().toISOString()
         };
 
-        batch.set(doc(db, 'streams', streamDocId), sanitizeDocument(payload), { merge: false }); // Overwrite completely to purge old mock properties
+        const key = `streams/${streamDocId}`;
+        const { hash } = fingerprintPayload(payload);
+        if (isUnchanged(key, hash)) {
+          streamSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        streamsToPush.push({ key, docId: streamDocId, payload, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(streamsToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { docId, payload } = streamsToPush[i];
+        batch.set(doc(db, 'streams', docId), sanitizeDocument(payload), { merge: false }); // Overwrite completely to purge old mock properties
       });
+      for (const rec of streamsToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) streamSummary.added++;
+        else streamSummary.updated++;
+      }
 
       // Purge any extraneous legacy docs in cloud streams that aren't part of our pure configuration
       existingStreamsSnap.forEach((docSnap) => {
@@ -4083,7 +4553,7 @@ export default function FirestoreSyncTab() {
       const streamsSnap = await getDocs(collection(db, 'streams'));
       const countToReport = streamsSnap.size || validDocIds.size;
 
-      showSuccess(`Successfully synced ${countToReport} actual streams to Firestore (purged old mock items)!`);
+      showSuccess(formatSyncSummary('Streams', streamSummary));
       return countToReport;
 
       await handleTestCloudTables();
@@ -4170,12 +4640,33 @@ export default function FirestoreSyncTab() {
         };
       });
 
-      await commitInBatches(attendancePayload.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const record = attendancePayload[i];
-        batch.set(doc(db, 'attendance_records', record.id), sanitizeDocument(record), { merge: true });
+      // ── Incremental: push only new/modified attendance records. The
+      // fingerprint excludes `updated_at`, so unchanged days are skipped.
+      const attendanceSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const attendanceToPush: Array<{ key: string; id: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const record of attendancePayload) {
+        const key = `attendance_records/${record.id}`;
+        const { hash } = fingerprintPayload(record);
+        if (isUnchanged(key, hash)) {
+          attendanceSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        attendanceToPush.push({ key, id: record.id, payload: record, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(attendanceToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { id, payload } = attendanceToPush[i];
+        batch.set(doc(db, 'attendance_records', id), sanitizeDocument(payload), { merge: true });
       });
-      showSuccess(`Successfully synced ${attendancePayload.length} attendance records to Firestore!`);
-      return attendancePayload.length;
+      for (const rec of attendanceToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) attendanceSummary.added++;
+        else attendanceSummary.updated++;
+      }
+      showSuccess(formatSyncSummary('Attendance', attendanceSummary));
+      return attendanceSummary.added + attendanceSummary.updated;
 
       await handleTestCloudTables();
 
@@ -4405,14 +4896,37 @@ export default function FirestoreSyncTab() {
       localStorage.setItem('munyaka_learners_v2', JSON.stringify(normalizedLearners));
       localStorage.setItem('munyaka_learners_directory', JSON.stringify(normalizedLearners));
 
-      // Push all normalized local records to Firestore in chunked
-      // WriteBatches (<= SYNC_BATCH_SIZE ops/commit). The previous single
-      // unbounded batch exceeded Firestore's 500-op limit on large
-      // schools and stalled the Universal Sync run at "Module 0 of 27".
-      await commitInBatches(normalizedLearners.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const learner = normalizedLearners[i];
-        batch.set(doc(db, "learners", learner.id), sanitizeDocument(learner), { merge: true });
+      // ── Incremental: push ONLY new/modified learners. The fingerprint
+      // excludes `updated_at`, so unchanged learners are skipped instead
+      // of being re-uploaded (and re-duplicated) on every sync. Hashes
+      // are recorded only after the batch commits are confirmed.
+      const learnerSummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const learnersToPush: Array<{ key: string; id: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const learner of normalizedLearners) {
+        const key = `learners/${learner.id}`;
+        const { hash } = fingerprintPayload(learner);
+        if (isUnchanged(key, hash)) {
+          learnerSummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        learnersToPush.push({ key, id: learner.id, payload: learner, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      // Push changed records to Firestore in chunked WriteBatches
+      // (<= SYNC_BATCH_SIZE ops/commit). The previous single unbounded
+      // batch exceeded Firestore's 500-op limit on large schools and
+      // stalled the Universal Sync run at "Module 0 of 27".
+      await commitInBatches(learnersToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { id, payload } = learnersToPush[i];
+        batch.set(doc(db, "learners", id), sanitizeDocument(payload), { merge: true });
       });
+      for (const rec of learnersToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) learnerSummary.added++;
+        else learnerSummary.updated++;
+      }
 
       setLastSynced(new Date());
 
@@ -4422,8 +4936,8 @@ export default function FirestoreSyncTab() {
       setCloudLearnersList(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
       setCloudCount(snapshot.size);
 
-      showSuccess(`Successfully synced ${normalizedLearners.length} learners to Firestore!`);
-      return normalizedLearners.length;
+      showSuccess(formatSyncSummary('Learners', learnerSummary));
+      return learnerSummary.added + learnerSummary.updated;
 
       window.dispatchEvent(new Event('learners_updated'));
       handleTestCloudTables().catch(console.error);
@@ -4558,14 +5072,36 @@ export default function FirestoreSyncTab() {
         synced_at: new Date().toISOString()
       });
 
-      await commitInBatches(recordsToSync.length, SYNC_BATCH_SIZE, (batch, i) => {
-        const record = recordsToSync[i];
-        batch.set(doc(db, 'library_records', record.id), sanitizeDocument(record), { merge: true });
+      // ── Incremental: push only new/modified library records. The
+      // fingerprint excludes `synced_at`, so unchanged books/resources
+      // (including the built-in samples) are skipped after first sync.
+      const librarySummary: ModuleSyncSummary = { added: 0, updated: 0, unchangedSkipped: 0, deleted: 0 };
+      const libraryToPush: Array<{ key: string; id: string; payload: Record<string, any>; hash: string; isNew: boolean }> = [];
+      for (const record of recordsToSync) {
+        const key = `library_records/${record.id}`;
+        const { hash } = fingerprintPayload(record);
+        if (isUnchanged(key, hash)) {
+          librarySummary.unchangedSkipped++;
+          clearDirty(key);
+          continue;
+        }
+        libraryToPush.push({ key, id: record.id, payload: record, hash, isNew: !hasSyncedHash(key) });
+      }
+
+      await commitInBatches(libraryToPush.length, SYNC_BATCH_SIZE, (batch, i) => {
+        const { id, payload } = libraryToPush[i];
+        batch.set(doc(db, 'library_records', id), sanitizeDocument(payload), { merge: true });
       });
+      for (const rec of libraryToPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+        if (rec.isNew) librarySummary.added++;
+        else librarySummary.updated++;
+      }
 
       setLastSynced(new Date());
-      showSuccess(`Successfully synchronized ${recordsToSync.length} Library & E-Resources records to 'library_records' Firestore collection!`);
-      return recordsToSync.length;
+      showSuccess(formatSyncSummary('Library & E-Resources', librarySummary));
+      return librarySummary.added + librarySummary.updated;
 
       // Refresh cloud counts
       await handleTestCloudTables();

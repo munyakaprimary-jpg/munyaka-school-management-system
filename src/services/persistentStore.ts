@@ -48,6 +48,7 @@ import {
   STAFF_ARRAY_KEYS,
   filterDeletedStaff,
 } from '@/utils/staffTombstones';
+import { markDirty, staffSyncKey } from '@/services/incrementalSyncEngine';
 
 // ─── In-memory cache ────────────────────────────────────────────────────────
 
@@ -194,6 +195,58 @@ export function writeStorage<T>(key: string, value: T): boolean {
       Array.isArray(valueToPersist)
     ) {
       valueToPersist = mergeDuplicateGradeRecords(valueToPersist as any[]) as unknown as T;
+    }
+  }
+
+  // ── Incremental-sync dirty tracking ──────────────────────────────────────
+  // Diff the incoming array against the currently stored one (by record
+  // identity, case-insensitive) and mark every NEW or CHANGED record
+  // dirty so the next module sync pushes ONLY those records. Records
+  // whose content is identical to what is already stored are NOT marked
+  // — re-saving an unchanged array never dirties anything. Staff records
+  // additionally get a fresh `updatedAt` stamp when they actually change.
+  // This runs for every array write (staff, learners, grades, …) so all
+  // add/edit paths are covered without touching each call site.
+  if (Array.isArray(valueToPersist)) {
+    try {
+      const lsNow = getLocalStorage();
+      const prevRaw = lsNow ? lsNow.getItem(key) : null;
+      let prevList: any[] = [];
+      if (prevRaw) {
+        try {
+          const p = JSON.parse(prevRaw);
+          if (Array.isArray(p)) prevList = p;
+        } catch { /* treat as empty */ }
+      }
+      const identityOf = (rec: any): string =>
+        normalizeKey(
+          rec?.id || rec?.admissionNumber || rec?.admissionNo || rec?.admNo ||
+          rec?.learnerId || rec?.studentId || rec?.staffId || rec?.name || '',
+        );
+      const prevById = new Map<string, any>();
+      prevList.forEach((rec: any, i: number) => {
+        const id = identityOf(rec) || `_idx_${i}`;
+        if (!prevById.has(id)) prevById.set(id, rec);
+      });
+      const isStaffKey = STAFF_ARRAY_KEYS.has(key);
+      const collectionForKey = isStaffKey ? 'staff' : key;
+      (valueToPersist as any[]).forEach((rec: any, i: number) => {
+        if (!rec || typeof rec !== 'object') return;
+        const id = identityOf(rec) || `_idx_${i}`;
+        const prev = prevById.get(id);
+        const changed = !prev || JSON.stringify(prev) !== JSON.stringify(rec);
+        if (!changed) return;
+        if (isStaffKey) {
+          // Stamp updatedAt on the persisted copy + mark canonical id dirty.
+          rec.updatedAt = new Date().toISOString();
+          markDirty(staffSyncKey(rec));
+        } else {
+          const docId = String(rec.id || rec.admissionNumber || rec.admissionNo || rec.admNo || rec.learnerId || rec.studentId || rec.staffId || rec.name || '').trim();
+          if (docId) markDirty(`${collectionForKey}/${docId}`);
+        }
+      });
+    } catch {
+      /* dirty tracking is best-effort — fingerprint compare still protects */
     }
   }
 

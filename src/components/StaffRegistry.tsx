@@ -61,6 +61,7 @@ import { comprehensiveCbcLearningAreas } from '@/data/defaultCbcLearningAreas';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
 import { purgeStaffMember } from '@/services/staffPurgeService';
 import { isCurrentSessionStaff, isTombstonedStaff } from '@/utils/staffTombstones';
+import { stampStaffDirty, markStaffDirty } from '@/services/incrementalSyncEngine';
 
 export type StaffCategoryRole =
   | 'Class Teacher'
@@ -706,12 +707,16 @@ export default function StaffRegistry() {
       portalPassword: editingStaff?.portalPassword || editingStaff?.accessCode || password || generateRandomCode()
     };
 
+    // Stamp updatedAt + mark the canonical id dirty so the next Staff
+    // Directory sync pushes ONLY this changed record (incremental sync).
+    const stampedRecord = stampStaffDirty(staffRecord as any) as StaffMember;
+
     let updatedList: StaffMember[];
     if (editingStaff) {
-      updatedList = staffList.map(s => s.id === editingStaff.id ? staffRecord : s);
+      updatedList = staffList.map(s => s.id === editingStaff.id ? stampedRecord : s);
       toast.success("Staff profile updated successfully");
     } else {
-      updatedList = [staffRecord, ...staffList];
+      updatedList = [stampedRecord, ...staffList];
       toast.success("Staff member registered successfully with auto-generated auth profile");
     }
 
@@ -722,10 +727,10 @@ export default function StaffRegistry() {
 
     // Sync to Firestore staff collection
     try {
-      const staffDocId = String(staffRecord.id || '');
+      const staffDocId = String(stampedRecord.id || '');
       if (staffDocId && db) {
         await setDoc(doc(db, 'staff', staffDocId), sanitizeDocument({
-          ...staffRecord,
+          ...stampedRecord,
           homeroomGrade: category === 'Class Teacher' ? homeroomGrade : '',
           homeroomStream: category === 'Class Teacher' ? homeroomStream : '',
           isClassLocked: category === 'Class Teacher' ? isClassLocked : false,
@@ -737,10 +742,10 @@ export default function StaffRegistry() {
     }
 
     addPendingSyncItem({
-      id: staffRecord.id,
+      id: stampedRecord.id,
       type: 'staff',
       action: editingStaff ? 'update' : 'create',
-      payload: staffRecord,
+      payload: stampedRecord,
     });
 
     setIsModalOpen(false);
@@ -862,13 +867,12 @@ export default function StaffRegistry() {
       fallbackSubjects.splice(badgeIndex, 1);
     }
 
-    const updatedData = {
+    const updatedData = stampStaffDirty({
       ...staffObj,
       subjectAssignments: rawAssignments,
       teachingSubjects: updatedSubjects.length > 0 ? updatedSubjects : fallbackSubjects,
       subjects: updatedSubjects.length > 0 ? updatedSubjects : fallbackSubjects,
-      updatedAt: new Date().toISOString()
-    };
+    });
 
     try {
       const canonicalId = getCanonicalStaffId(updatedData) || updatedData.id;

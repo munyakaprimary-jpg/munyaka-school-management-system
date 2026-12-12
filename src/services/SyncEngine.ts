@@ -7,6 +7,13 @@ import {
   isEmptyValue,
 } from '@/utils/dataBackup';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
+import {
+  fingerprintPayload,
+  isUnchanged,
+  hasSyncedHash,
+  recordSyncedHash,
+  clearDirty,
+} from '@/services/incrementalSyncEngine';
 
 export interface ConnectionStatus {
   isOnline: boolean;
@@ -257,12 +264,26 @@ export const syncUsersToCloud = async (): Promise<{ success: boolean; count: num
 
     localStorage.setItem('munyaka_users', JSON.stringify(recordsToSync));
 
+    // ── Incremental: push ONLY new/modified user records. The fingerprint
+    // excludes `updatedAt` (stamped fresh above), so unchanged users are
+    // skipped instead of re-uploaded on every sync. Hashes are recorded
+    // only after each write is confirmed; failures stay dirty for retry.
+    let pushedCount = 0;
     try {
       const dbInstance = db;
       if (dbInstance) {
         for (const authUser of recordsToSync) {
+          const key = `users/${authUser.id}`;
+          const { hash } = fingerprintPayload(authUser);
+          if (isUnchanged(key, hash)) {
+            clearDirty(key);
+            continue;
+          }
           const docRef = doc(dbInstance, 'users', authUser.id);
           await setDoc(docRef, sanitizeDocument(authUser, `users/${authUser.id}`), { merge: true });
+          recordSyncedHash(key, hash);
+          clearDirty(key);
+          pushedCount++;
         }
       }
     } catch (fbErr) {
@@ -270,7 +291,7 @@ export const syncUsersToCloud = async (): Promise<{ success: boolean; count: num
     }
 
     localStorage.setItem('cloud_users', JSON.stringify(recordsToSync));
-    return { success: true, count: recordsToSync.length };
+    return { success: true, count: pushedCount };
   } catch (err: any) {
     return { success: false, count: 0, error: err?.message || 'Users sync failed' };
   }
@@ -316,8 +337,11 @@ export const syncEventsNoticesToCloud = async (): Promise<{ success: boolean; co
 
     const recordsToSync = Array.from(combinedMap.values());
     const dbInstance = db;
-    const batch = writeBatch(dbInstance);
 
+    // ── Incremental: fingerprint each record and push ONLY new/modified
+    // ones (fingerprint excludes `syncedAt`). Hashes are recorded only
+    // after the batch commit is confirmed.
+    const toPush: Array<{ key: string; docId: string; payload: Record<string, any>; hash: string }> = [];
     recordsToSync.forEach((item, idx) => {
       const dateStr = String(item?.date || '2025-05-02').toLowerCase();
       const catStr = String(item?.category || 'general').toLowerCase();
@@ -325,16 +349,31 @@ export const syncEventsNoticesToCloud = async (): Promise<{ success: boolean; co
       const cleanCat = catStr.replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
       const docId = `event_${cleanDate}_${cleanCat}_${idx}`;
 
-      const docRef = doc(dbInstance, 'events_notices', docId);
-      batch.set(docRef, sanitizeDocument({ ...item, syncedAt: new Date().toISOString() }, `events_notices/${docId}`), { merge: true });
+      const payload = { ...item, syncedAt: new Date().toISOString() };
+      const key = `events_notices/${docId}`;
+      const { hash } = fingerprintPayload(payload);
+      if (isUnchanged(key, hash)) {
+        clearDirty(key);
+        return;
+      }
+      toPush.push({ key, docId, payload, hash });
     });
 
-    if (recordsToSync.length > 0) {
+    if (toPush.length > 0) {
+      const batch = writeBatch(dbInstance);
+      toPush.forEach(({ docId, payload }) => {
+        const docRef = doc(dbInstance, 'events_notices', docId);
+        batch.set(docRef, sanitizeDocument(payload, `events_notices/${docId}`), { merge: true });
+      });
       await batch.commit();
+      for (const rec of toPush) {
+        recordSyncedHash(rec.key, rec.hash);
+        clearDirty(rec.key);
+      }
     }
 
     localStorage.setItem('cloud_events_notices', JSON.stringify(recordsToSync));
-    return { success: true, count: recordsToSync.length };
+    return { success: true, count: toPush.length };
   } catch (err: any) {
     return { success: false, count: 0, error: err?.message || 'Events & Notices sync failed' };
   }
@@ -372,14 +411,35 @@ export const syncTimetablesToCloud = async (): Promise<{ success: boolean; count
       return { success: true, count: 0 };
     }
 
+    // ── Incremental: fingerprint each timetable and push ONLY
+    // new/modified ones (fingerprint excludes `synced_at`).
+    const toPush: Array<{ key: string; docId: string; payload: any; hash: string }> = [];
+    for (const { docId, payload } of records) {
+      const key = `timetables/${docId}`;
+      const { hash } = fingerprintPayload(payload);
+      if (isUnchanged(key, hash)) {
+        clearDirty(key);
+        continue;
+      }
+      toPush.push({ key, docId, payload, hash });
+    }
+
+    if (toPush.length === 0) {
+      return { success: true, count: 0 };
+    }
+
     const dbInstance = db;
     const batch = writeBatch(dbInstance);
-    records.forEach(({ docId, payload }) => {
+    toPush.forEach(({ docId, payload }) => {
       batch.set(doc(dbInstance, 'timetables', docId), sanitizeDocument(payload, `timetables/${docId}`), { merge: true });
     });
 
     await batch.commit();
-    return { success: true, count: records.length };
+    for (const rec of toPush) {
+      recordSyncedHash(rec.key, rec.hash);
+      clearDirty(rec.key);
+    }
+    return { success: true, count: toPush.length };
   } catch (err: any) {
     return { success: false, count: 0, error: err?.message || 'Timetable sync failed' };
   }
