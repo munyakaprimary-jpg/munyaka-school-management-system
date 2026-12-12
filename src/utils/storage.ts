@@ -3,6 +3,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { Learner } from '@/types/learners';
+import { normalizeKey } from '@/utils/caseNormalize';
+import { isTombstonedStaff } from '@/utils/staffTombstones';
 
 export const CURRENT_SCHEMA_VERSION = 'persistent-storage-v1';
 
@@ -828,12 +830,30 @@ const BACKUP_PROTECTED_KEYS: ReadonlySet<string> = new Set([
 export interface BackupManifest {
   /** Human-readable explanation of what the file contains. */
   note: string;
-  /** Number of storage keys captured in `data`. */
+  /**
+   * Number of genuine top-level collections captured. Mirror/alias keys
+   * that hold the same records (e.g. the many learner directory mirrors)
+   * and the `munyaka_central_db` / `munyaka_master_state` envelopes are
+   * folded into their canonical collection, so this is NOT a raw count of
+   * localStorage keys.
+   */
   totalKeys: number;
-  /** Total record count across all collections. */
+  /**
+   * Total genuine record count across all collections — deduplicated by
+   * canonical record identity across mirror keys, with tombstoned
+   * (deleted) records excluded. Sync metadata (tombstone registry,
+   * lastSyncedHashes, dirty queue, pending sync) is reported separately
+   * in `metadata` and never counted as school records.
+   */
   totalRecords: number;
-  /** Record count per storage key/collection. */
+  /** Deduplicated record count per canonical collection. */
   collections: Record<string, number>;
+  /** Sync-metadata entry counts (tombstones, hashes, queues) — not records. */
+  metadata: Record<string, number>;
+  /** Records excluded from the counts because they are tombstoned. */
+  tombstonedExcluded: number;
+  /** Duplicate mirror copies removed by deduplication. */
+  duplicatesRemoved: number;
   /** Explicit key list + dynamic prefixes captured (for audit). */
   capturedKeys: string[];
   capturedPrefixes: string[];
@@ -862,12 +882,382 @@ export interface BackupImportResult {
   manifest?: BackupManifest;
 }
 
-/** Record count for one stored value (array length / object entries). */
-function countBackupRecords(key: string, value: any): number {
+/**
+ * Canonical collection for a storage key. The app mirrors the same
+ * records into many keys (learner directories, staff registries, fee
+ * stores, attendance mirrors, …) and also nests copies inside the
+ * `munyaka_central_db` / `munyaka_master_state` envelopes. Counting raw
+ * keys therefore inflates both the collection count and the record
+ * count several-fold (the old manifest reported "112 collections /
+ * 25,579 records" for what is really ~30 collections). Every key maps
+ * to ONE canonical collection here; unmapped keys keep their own name.
+ * Mirrors the module registry in universalFirestoreSync.ts.
+ */
+const BACKUP_CANONICAL_COLLECTIONS: Record<string, string> = {
+  // Learners (standalone master collection + every mirror)
+  munyaka_learners: 'learners',
+  munyaka_learners_directory: 'learners',
+  munyaka_learners_v2: 'learners',
+  munyaka_learners_db: 'learners',
+  munyaka_learners_legacy: 'learners',
+  munyaka_master_learners: 'learners',
+  munyaka_master_learner_list: 'learners',
+  munyaka_app_learners_v1: 'learners',
+  school_learners_data: 'learners',
+  munyaka_students: 'learners',
+  munyaka_students_master: 'learners',
+  school_learners_master: 'learners',
+  cached_learners: 'learners',
+  learners: 'learners',
+  students: 'learners',
+  school_students: 'learners',
+  // Staff registry + user accounts
+  munyaka_staff: 'staff',
+  munyaka_staff_registry: 'staff',
+  munyaka_staff_directory: 'staff',
+  munyaka_staff_db: 'staff',
+  munyaka_staff_v2: 'staff',
+  munyaka_staff_master: 'staff',
+  munyaka_staff_master_v2: 'staff',
+  munyaka_master_staff_list: 'staff',
+  munyaka_staff_members: 'staff',
+  munyaka_staff_backup: 'staff',
+  munyaka_staff_prereg: 'staff',
+  staff_registry: 'staff',
+  staff_list: 'staff',
+  staff: 'staff',
+  teachers: 'staff',
+  munyaka_user_accounts: 'users',
+  munyaka_users: 'users',
+  munyaka_system_users: 'users',
+  cloud_users: 'users',
+  // Staff check-ins / staff attendance (unified arrays + per-person keys)
+  munyaka_staff_attendance: 'staff_attendance',
+  munyaka_teacher_attendance: 'staff_attendance',
+  munyaka_teacher_checkins: 'staff_attendance',
+  munyaka_staff_checkins: 'staff_attendance',
+  munyaka_checkins: 'staff_attendance',
+  // Learner attendance / roll-call mirrors
+  munyaka_attendance_records: 'attendance',
+  munyaka_attendance: 'attendance',
+  attendance_records: 'attendance',
+  student_attendance: 'attendance',
+  attendance: 'attendance',
+  daily_roll_call: 'attendance',
+  roll_call_records: 'attendance',
+  munyaka_roll_call: 'attendance',
+  school_attendance_v1: 'attendance',
+  roll_call: 'attendance',
+  school_attendance_logs: 'attendance',
+  // Fees & finance
+  munyaka_fees_records: 'fees',
+  munyaka_transactions: 'fees',
+  munyaka_fee_payments_db: 'fees',
+  munyaka_payments: 'fees',
+  munyaka_fee_transactions: 'fees',
+  munyaka_fees: 'fees',
+  munyaka_student_fees: 'fees',
+  munyaka_payment_records: 'fees',
+  fee_records: 'fees',
+  payments: 'fees',
+  munyaka_fee_structures: 'fee_structures',
+  fee_structures: 'fee_structures',
+  munyaka_fee_structures_db: 'fee_structures',
+  // Marks / assessments / exams / report cards
+  munyaka_marks: 'marks',
+  munyaka_marks_records: 'marks',
+  munyaka_assessment_scores: 'marks',
+  munyaka_assessments: 'marks',
+  marked_student_submissions: 'marks',
+  assessment_submissions: 'marks',
+  student_submissions: 'marks',
+  munyaka_completed_assessments: 'marks',
+  all_set_exams: 'exams',
+  assessments: 'exams',
+  question_bank: 'exams',
+  munyaka_exams: 'exams',
+  exams: 'exams',
+  munyaka_report_cards: 'report_cards',
+  report_cards: 'report_cards',
+  term_reports: 'report_cards',
+  student_reports: 'report_cards',
+  reportCards: 'report_cards',
+  munyaka_exam_types: 'exam_types',
+  exam_types: 'exam_types',
+  examTypes: 'exam_types',
+  munyaka_assessment_results: 'assessment_results',
+  // Grades / streams / learning areas
+  munyaka_grades: 'grades',
+  grades: 'grades',
+  configured_streams: 'streams',
+  munyaka_streams: 'streams',
+  streams: 'streams',
+  munyaka_learning_areas: 'learning_areas',
+  munyaka_flat_learning_areas_v2: 'learning_areas',
+  learning_areas: 'learning_areas',
+  cbc_learning_areas: 'learning_areas',
+  munyaka_cbc_learning_area_clusters: 'learning_areas',
+  // Timetable / library / ICT / science / store
+  'school-timetable-data': 'timetable',
+  'school-timetable-grades': 'timetable',
+  munyaka_timetable: 'timetable',
+  munyaka_library_books: 'library',
+  munyaka_library_inventory: 'library',
+  munyaka_library_circulation: 'library',
+  munyaka_library_loans: 'library',
+  school_library_inventory_v1: 'library',
+  school_library_logs_v1: 'library',
+  textbook_inventory: 'library',
+  library_inventory: 'library',
+  library_books: 'library',
+  munyaka_ict_assets: 'ict_lab',
+  munyaka_ict_logs: 'ict_lab',
+  munyaka_ict_lab: 'ict_lab',
+  ict_hardware_inventory: 'ict_lab',
+  munyaka_lab_accessories: 'ict_lab',
+  ict_accessories: 'ict_lab',
+  munyaka_ict_maintenance: 'ict_lab',
+  ict_maintenance_logs: 'ict_lab',
+  munyaka_station_allocations: 'ict_lab',
+  ict_student_stations: 'ict_lab',
+  munyaka_lab_reservations: 'ict_lab',
+  munyaka_system_devices: 'ict_lab',
+  munyaka_science_lab: 'science_lab',
+  munyaka_science_lab_inventory: 'science_lab',
+  munyaka_store: 'store',
+  store_inventory: 'store',
+  munyaka_stationery: 'store',
+  stationery: 'store',
+  munyaka_consumables: 'store',
+  consumables: 'store',
+  munyaka_equipment: 'store',
+  equipment: 'store',
+  munyaka_inventory: 'store',
+  munyaka_asset_logs: 'store',
+  munyaka_store_items: 'store',
+  // Communications / events / notices / games / canteen / visitors / discipline
+  munyaka_communications: 'communications',
+  communications: 'communications',
+  announcements: 'communications',
+  broadcasts: 'communications',
+  munyaka_events: 'events_notices',
+  munyaka_events_v2: 'events_notices',
+  munyaka_notices: 'events_notices',
+  munyaka_notices_v2: 'events_notices',
+  munyaka_notices_board: 'events_notices',
+  munyaka_games_v1: 'games',
+  'munyaka:games:meta': 'games',
+  munyaka_canteen: 'canteen',
+  canteen_records: 'canteen',
+  munyaka_cafeteria: 'canteen',
+  cafeteria_records: 'canteen',
+  munyaka_visitors: 'visitors',
+  visitor_logs: 'visitors',
+  security_visitor_logs: 'visitors',
+  munyaka_discipline: 'discipline',
+  discipline_records: 'discipline',
+  munyaka_behavior_records: 'discipline',
+  behavior_records: 'discipline',
+  // Promotions / transferred archive
+  munyaka_promotions: 'promotions',
+  promotion_history: 'promotions',
+  promotion_logs: 'promotions',
+  learner_promotions: 'promotions',
+  munyaka_transferred_archive: 'transferred_archive',
+  munyaka_transferred_learners: 'transferred_archive',
+  // Settings (single-document stores — counted as one record each)
+  munyaka_system_settings: 'settings',
+  munyaka_system_settings_v3: 'settings',
+  munyaka_settings: 'settings',
+  school_profile: 'settings',
+  munyaka_school_profile: 'settings',
+  security_auth_settings: 'settings',
+  system_settings: 'settings',
+  munyaka_security_settings: 'settings',
+  munyaka_rbac_matrix: 'settings',
+  munyaka_app_theme: 'settings',
+  munyaka_idle_auto_logout_minutes: 'settings',
+  munyaka_active_term: 'settings',
+  activeTerm: 'settings',
+  munyaka_term_locked: 'settings',
+  munyaka_login_quote: 'settings',
+  munyaka_login_quote_config: 'settings',
+  munyaka_login_quote_settings: 'settings',
+  munyaka_billing_settings: 'settings',
+  // Subscriptions
+  munyaka_subscriptions: 'subscriptions',
+};
+
+/** Dynamic per-person / per-date key prefixes → canonical collection. */
+const BACKUP_DYNAMIC_COLLECTIONS: ReadonlyArray<readonly [string, string]> = [
+  ['munyaka_staff_attendance_', 'staff_attendance'],
+  ['munyaka_checkin_', 'staff_attendance'],
+  ['munyaka_master_staff_register_', 'staff_attendance'],
+  ['munyaka_attendance_v2_', 'attendance'],
+  ['munyaka_attendance_records_', 'attendance'],
+];
+
+/** Canonical collection for a storage key (itself when unmapped). */
+function canonicalCollectionFor(key: string): string {
+  const mapped = BACKUP_CANONICAL_COLLECTIONS[key];
+  if (mapped) return mapped;
+  for (const [prefix, collection] of BACKUP_DYNAMIC_COLLECTIONS) {
+    if (key.startsWith(prefix)) return collection;
+  }
+  return key;
+}
+
+/**
+ * Sync-metadata keys: captured in every backup (so a restore cannot
+ * resurrect deleted records or re-push everything), but they are NOT
+ * school records and must never inflate the record totals. Reported
+ * separately under `manifest.metadata`.
+ */
+const BACKUP_METADATA_KEYS: ReadonlySet<string> = new Set([
+  DELETED_TOMBSTONES_KEY,
+  'deletedTombstones',
+  DELETED_STAFF_TOMBSTONES_KEY,
+  LEGACY_DELETED_LEARNER_IDS_KEY,
+  LAST_SYNCED_HASHES_KEY,
+  DIRTY_QUEUE_KEY,
+  PURGED_TOMBSTONES_KEY,
+  'munyaka_pending_sync',
+  'munyaka_sync_queue',
+  'munyaka_last_sync',
+]);
+
+/** Envelope keys whose contents duplicate the standalone stores. */
+const BACKUP_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
+  'munyaka_central_db',
+  'munyaka_master_state',
+]);
+
+/** Fields inside the central envelopes that hold record collections. */
+const ENVELOPE_COLLECTION_FIELDS: Record<string, string> = {
+  learners: 'learners',
+  students: 'learners',
+  staff: 'staff',
+  teachers: 'staff',
+  attendance: 'attendance',
+  attendanceRecords: 'attendance',
+  checkIns: 'staff_attendance',
+  checkins: 'staff_attendance',
+  staffAttendance: 'staff_attendance',
+  teacherAttendance: 'staff_attendance',
+  fees: 'fees',
+  feeRecords: 'fees',
+  transactions: 'fees',
+  payments: 'fees',
+  marks: 'marks',
+  assessmentScores: 'marks',
+  grades: 'grades',
+  streams: 'streams',
+  learningAreas: 'learning_areas',
+  examTypes: 'exam_types',
+  libraryBooks: 'library',
+  ictAssets: 'ict_lab',
+  subscriptions: 'subscriptions',
+};
+
+/** Identity fields tried (in order) to deduplicate a record. */
+const BACKUP_IDENTITY_FIELDS = [
+  'id', '_id', 'docId', 'documentId', 'recordId', 'canonicalId', 'canonical_id',
+  'learnerId', 'studentId', 'staffId', 'staff_id', 'teacherId', 'userId', 'uid',
+  'admissionNo', 'admissionNumber', 'admNo', 'admNumber', 'assessmentNo', 'assessmentNumber',
+  'upi', 'tscNumber', 'tsc_number', 'tscNo', 'nationalId', 'national_id', 'id_no', 'idNo',
+  'accessCode', 'code', 'teacherCode', 'tempAccessCode', 'access_key', 'ref', 'pin',
+  'phone', 'phoneNumber', 'email', 'domainEmail', 'username', 'userEmail',
+  'isbn', 'sku', 'certificateNumber',
+] as const;
+
+/** Weak identity fields — only trusted with a discriminator (see below). */
+const BACKUP_WEAK_IDENTITY_FIELDS: ReadonlySet<string> = new Set(['name', 'fullName', 'title']);
+
+/**
+ * Discriminator fields that make a weak identity (name/title) unique:
+ * the same learner/staff member legitimately appears once per date,
+ * term, subject or class, so name+date / name+term / name+subject are
+ * distinct records while name alone (across mirror keys) is a duplicate.
+ */
+const BACKUP_DISCRIMINATOR_FIELDS = [
+  'date', 'checkInDate', 'attendanceDate', 'day', 'timestamp', 'createdAt',
+  'term', 'termId', 'year', 'academicYear', 'session',
+  'subject', 'subjectId', 'learningArea', 'learningAreaId',
+  'gradeId', 'grade', 'classId', 'className', 'stream', 'streamId',
+  'examId', 'examType', 'assessmentId', 'eventId',
+  'bookId', 'assetId', 'deviceId', 'visitorId',
+] as const;
+
+/** Collections whose records are events — a weak identity needs a discriminator. */
+const BACKUP_EVENT_COLLECTIONS: ReadonlySet<string> = new Set([
+  'attendance', 'staff_attendance', 'marks', 'exams', 'assessment_results',
+  'fees', 'promotions', 'visitors', 'discipline', 'canteen', 'communications',
+  'events_notices', 'games', 'library', 'ict_lab', 'science_lab', 'store',
+]);
+
+/** Canonical id form (trimmed, whitespace-collapsed, lower-cased). */
+function backupCanonId(value: unknown): string {
+  return normalizeKey(value);
+}
+
+/**
+ * Deduplication identity for one record within a canonical collection.
+ * Strong ids (admission no, staff id, email, …) identify a record on
+ * their own; weak ids (name/title) are only trusted together with a
+ * discriminator (date/term/subject/…) for event-like collections.
+ * Returns '' when the record carries no usable identity — such records
+ * are counted individually (never merged), so nothing is under-counted.
+ */
+function backupRecordIdentity(collection: string, record: any): string {
+  if (!record || typeof record !== 'object') return '';
+  for (const field of BACKUP_IDENTITY_FIELDS) {
+    const cid = backupCanonId(record[field]);
+    if (cid) {
+      // `learner-<raw>` and `<raw>` are the same learner.
+      const bare = cid.startsWith('learner-') ? cid.slice('learner-'.length) : cid;
+      return `id:${bare}`;
+    }
+  }
+  // Fee-structure composite key ({year, term, gradeId}).
+  if (record.year !== undefined && record.term !== undefined && record.gradeId !== undefined) {
+    return `id:${backupCanonId(`${record.year}_${record.term}_${record.gradeId}`)}`;
+  }
+  for (const field of BACKUP_WEAK_IDENTITY_FIELDS) {
+    const cid = backupCanonId(record[field]);
+    if (!cid) continue;
+    if (BACKUP_EVENT_COLLECTIONS.has(collection)) {
+      for (const disc of BACKUP_DISCRIMINATOR_FIELDS) {
+        const dv = backupCanonId(record[disc]);
+        if (dv) return `weak:${cid}|${disc}=${dv}`;
+      }
+      // No discriminator — fall through to the content fingerprint so
+      // distinct same-name events are not merged away.
+    } else {
+      return `weak:${cid}`;
+    }
+  }
+  return '';
+}
+
+/** Stable content fingerprint for records without a usable identity. */
+function backupContentFingerprint(record: any): string {
+  try {
+    const json = JSON.stringify(record);
+    let hash = 0;
+    for (let i = 0; i < json.length; i++) {
+      hash = (hash * 31 + json.charCodeAt(i)) | 0;
+    }
+    return `fp:${json.length}:${hash}`;
+  } catch {
+    return '';
+  }
+}
+
+/** Entry count for a sync-metadata value (reported separately, never as records). */
+function countBackupMetadataEntries(key: string, value: any): number {
   if (value === null || value === undefined) return 0;
   if (Array.isArray(value)) return value.length;
   if (typeof value === 'object') {
-    // Tombstone registry: count every tombstoned id across collections.
     if (key === DELETED_TOMBSTONES_KEY || key === 'deletedTombstones') {
       let total = 0;
       for (const bucket of Object.values(value as Record<string, any>)) {
@@ -877,18 +1267,92 @@ function countBackupRecords(key: string, value: any): number {
       }
       return total;
     }
-    // Central DB envelope: learners + staff + attendance + checkIns arrays.
-    if (key === 'munyaka_central_db') {
-      let total = 0;
-      for (const field of ['learners', 'staff', 'attendance', 'checkIns']) {
-        const v = (value as Record<string, any>)[field];
-        if (Array.isArray(v)) total += v.length;
-      }
-      return total;
-    }
     return Object.keys(value).length;
   }
   return 1;
+}
+
+/**
+ * Flatten one stored value into countable records for `collection`:
+ *   • arrays → their elements (the genuine records);
+ *   • plain objects → one synthesized record per entry, keyed by the
+ *     entry key (map-shaped stores such as attendance-by-date or
+ *     marks-by-learner) — nested property keys are never counted;
+ *   • scalars → a single record.
+ * Single-document settings stores count as exactly one record.
+ */
+function backupRecordsOf(collection: string, value: any): any[] {
+  if (value === null || value === undefined || value === '') return [];
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'object') {
+    if (collection === 'settings') return [value];
+    return Object.entries(value).map(([entryKey, entryValue]) =>
+      entryValue && typeof entryValue === 'object' && !Array.isArray(entryValue)
+        ? { __backupKey: entryKey, ...(entryValue as Record<string, any>) }
+        : { __backupKey: entryKey, value: entryValue },
+    );
+  }
+  return [value];
+}
+
+/** Tombstone buckets from the collected payload (canonical ids per collection). */
+function collectManifestTombstones(
+  data: Record<string, any>,
+): Map<string, Set<string>> {
+  const buckets = new Map<string, Set<string>>();
+  const absorb = (collection: string, rawId: unknown) => {
+    const cid = backupCanonId(rawId);
+    if (!cid) return;
+    let set = buckets.get(collection);
+    if (!set) {
+      set = new Set<string>();
+      buckets.set(collection, set);
+    }
+    set.add(cid);
+    if (cid.startsWith('learner-')) set.add(cid.slice('learner-'.length));
+  };
+  const registry = data[DELETED_TOMBSTONES_KEY] ?? data['deletedTombstones'];
+  if (registry && typeof registry === 'object' && !Array.isArray(registry)) {
+    for (const [collection, bucket] of Object.entries(registry as Record<string, any>)) {
+      if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) continue;
+      for (const id of Object.keys(bucket)) absorb(collection, id);
+    }
+  }
+  const legacyLearners = data[LEGACY_DELETED_LEARNER_IDS_KEY];
+  if (Array.isArray(legacyLearners)) {
+    for (const id of legacyLearners) absorb('learners', id);
+  }
+  return buckets;
+}
+
+/** True when a record is tombstoned in `collection` (case-insensitive). */
+function isManifestRecordTombstoned(
+  collection: string,
+  record: any,
+  buckets: Map<string, Set<string>>,
+): boolean {
+  if (!record || typeof record !== 'object') return false;
+  if (collection === 'staff' || collection === 'users') {
+    if (isTombstonedStaff(record)) return true;
+  }
+  const ids = buckets.get(collection);
+  if (!ids || ids.size === 0) return false;
+  const candidates: string[] = [];
+  for (const field of BACKUP_IDENTITY_FIELDS) {
+    const cid = backupCanonId(record[field]);
+    if (cid) candidates.push(cid);
+  }
+  const keyField = backupCanonId(record.__backupKey);
+  if (keyField) candidates.push(keyField);
+  if (record.year !== undefined && record.term !== undefined && record.gradeId !== undefined) {
+    candidates.push(backupCanonId(`${record.year}_${record.term}_${record.gradeId}`));
+  }
+  return candidates.some((cid) => {
+    if (ids.has(cid)) return true;
+    if (cid.startsWith('learner-') && ids.has(cid.slice('learner-'.length))) return true;
+    if (cid.includes('@') && ids.has(cid.split('@')[0])) return true;
+    return false;
+  });
 }
 
 /** True when a parsed payload carries no records ([] / {} / null / ''). */
@@ -952,16 +1416,85 @@ export function collectBackupData(): Record<string, any> {
   return data;
 }
 
-/** Build the manifest/summary for a collected backup payload. */
+/**
+ * Build the manifest/summary for a collected backup payload.
+ *
+ * Counts GENUINE top-level collections and records only:
+ *   • mirror/alias keys (the many learner/staff/fees/attendance mirrors)
+ *     are folded into their canonical collection and deduplicated by
+ *     canonical record identity, so the same record stored under five
+ *     keys counts once;
+ *   • the `munyaka_central_db` / `munyaka_master_state` envelopes are
+ *     unfolded into their canonical collections and deduplicated the
+ *     same way (their contents duplicate the standalone stores);
+ *   • records whose ids are in `deletedTombstones` (plus the legacy
+ *     staff/learner tombstones) are excluded;
+ *   • object-shaped stores count their entries (map values), never
+ *     nested property keys or raw string lengths;
+ *   • sync metadata (tombstone registry, lastSyncedHashes, dirty queue,
+ *     pending sync) is reported separately under `metadata` and never
+ *     counted as school records.
+ *
+ * The backup FILE still captures every raw key verbatim — only the
+ * displayed counts are canonicalized.
+ */
 export function buildBackupManifest(data: Record<string, any>): BackupManifest {
+  const tombstoneBuckets = collectManifestTombstones(data);
+  const identities = new Map<string, Set<string>>();
   const collections: Record<string, number> = {};
+  const metadata: Record<string, number> = {};
   let totalRecords = 0;
+  let tombstonedExcluded = 0;
+  let duplicatesRemoved = 0;
+
+  const absorbRecords = (collection: string, records: any[]) => {
+    let seen = identities.get(collection);
+    if (!seen) {
+      seen = new Set<string>();
+      identities.set(collection, seen);
+    }
+    for (const record of records) {
+      if (isManifestRecordTombstoned(collection, record, tombstoneBuckets)) {
+        tombstonedExcluded++;
+        continue;
+      }
+      const identity =
+        backupRecordIdentity(collection, record) || backupContentFingerprint(record);
+      if (identity) {
+        if (seen.has(identity)) {
+          duplicatesRemoved++;
+          continue;
+        }
+        seen.add(identity);
+      }
+      collections[collection] = (collections[collection] || 0) + 1;
+      totalRecords++;
+    }
+  };
+
   for (const [key, value] of Object.entries(data)) {
-    if (key === 'deletedTombstones') continue; // alias — counted under its canonical key
-    const count = countBackupRecords(key, value);
-    collections[key] = count;
-    totalRecords += count;
+    if (key === 'deletedTombstones') continue; // alias — reported under its canonical key
+    if (BACKUP_METADATA_KEYS.has(key)) {
+      const count = countBackupMetadataEntries(key, value);
+      if (count > 0) metadata[key] = count;
+      continue;
+    }
+    if (BACKUP_ENVELOPE_KEYS.has(key)) {
+      // Unfold the envelope into canonical collections; records already
+      // present in the standalone stores deduplicate away.
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        for (const [field, collection] of Object.entries(ENVELOPE_COLLECTION_FIELDS)) {
+          const fieldValue = (value as Record<string, any>)[field];
+          if (fieldValue === undefined || fieldValue === null) continue;
+          absorbRecords(collection, backupRecordsOf(collection, fieldValue));
+        }
+      }
+      continue;
+    }
+    const collection = canonicalCollectionFor(key);
+    absorbRecords(collection, backupRecordsOf(collection, value));
   }
+
   return {
     note:
       'Full Munyaka school-data backup. Contains every active local store: ' +
@@ -970,11 +1503,16 @@ export function buildBackupManifest(data: Record<string, any>): BackupManifest {
       'learning areas, exams, marks & assessment results, library, ICT assets, ' +
       'timetable, notices/events, subscriptions, settings, munyaka_central_db, ' +
       'deletedTombstones and sync metadata (lastSyncedHashes, dirty queue, pending sync). ' +
+      'Counts are canonical: mirror keys and envelope copies are deduplicated, ' +
+      'tombstoned records are excluded, and sync metadata is reported separately. ' +
       'This file exports SCHOOL DATA only — it does not contain application source code.',
     totalKeys: Object.keys(collections).length,
     totalRecords,
     collections,
-    capturedKeys: Object.keys(collections),
+    metadata,
+    tombstonedExcluded,
+    duplicatesRemoved,
+    capturedKeys: Object.keys(data),
     capturedPrefixes: [...BACKUP_DYNAMIC_PREFIXES],
     excludedKeys: [...BACKUP_EXCLUDED_KEYS],
   };

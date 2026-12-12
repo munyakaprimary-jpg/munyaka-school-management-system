@@ -27,7 +27,8 @@ import {
   Download,
   Upload,
   Cloud,
-  Sun
+  Sun,
+  Loader2
 } from 'lucide-react';
 import {
   exportAllData,
@@ -48,6 +49,12 @@ import {
   unwrapSettingsValue,
 } from '@/utils/schoolSettings';
 import { pushPublicBrandingToFirestore } from '@/services/publicBrandingSync';
+import {
+  flushUniversalQueue,
+  isUniversalFlushInProgress,
+  isUniversalSyncActivated,
+  pullCloudUpdatesViaRest,
+} from '@/services/universalFirestoreSync';
 import {
   hydrateSettingsFromFirestore,
   saveAllSettings,
@@ -337,11 +344,45 @@ export default function Settings() {
   // Live manifest of what a full backup would capture right now.
   const [backupManifest, setBackupManifest] = useState(() => buildBackupManifest(collectBackupData()));
   const [lastRestore, setLastRestore] = useState<BackupImportResult | null>(null);
-  const refreshBackupManifest = () => {
+  const [isRefreshingManifest, setIsRefreshingManifest] = useState(false);
+  const [manifestRefreshedAt, setManifestRefreshedAt] = useState<string | null>(null);
+  const manifestRefreshInFlightRef = useRef(false);
+  /**
+   * Truly re-compute the Full Backup Contents from the LIVE store:
+   *   1. If online and sync is activated, run a safe delta sync check
+   *      first — flush the queued per-record deltas (single-flight:
+   *      skipped while a flush is already running, and the flush itself
+   *      coalesces onto any in-flight round), then pull newer cloud
+   *      records. The remote-echo guard (`applyingRemote` +
+   *      `lastSyncedHashes`) inside the sync engine prevents our own
+   *      writes from bouncing back as "remote" changes.
+   *   2. Re-read localStorage from scratch and rebuild the canonical
+   *      manifest (mirror keys deduplicated, tombstoned records
+   *      excluded, sync metadata reported separately).
+   */
+  const refreshBackupManifest = async () => {
+    if (manifestRefreshInFlightRef.current) return;
+    manifestRefreshInFlightRef.current = true;
+    setIsRefreshingManifest(true);
     try {
+      const online = typeof navigator === 'undefined' || navigator.onLine;
+      if (online && isUniversalSyncActivated() && !isUniversalFlushInProgress()) {
+        try {
+          await flushUniversalQueue();
+          await pullCloudUpdatesViaRest({ force: true });
+        } catch {
+          /* sync check is best-effort — counts still refresh from local */
+        }
+      }
       setBackupManifest(buildBackupManifest(collectBackupData()));
+      setManifestRefreshedAt(
+        new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      );
     } catch {
       /* manifest is best-effort diagnostics */
+    } finally {
+      manifestRefreshInFlightRef.current = false;
+      setIsRefreshingManifest(false);
     }
   };
 
@@ -1121,10 +1162,16 @@ export default function Settings() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={refreshBackupManifest}
+                      onClick={() => void refreshBackupManifest()}
+                      disabled={isRefreshingManifest}
                       className="h-7 px-2 rounded-lg text-indigo-600 hover:bg-indigo-50 font-bold text-xs gap-1"
                     >
-                      <RefreshCw size={12} /> Refresh
+                      {isRefreshingManifest ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <RefreshCw size={12} />
+                      )}
+                      {isRefreshingManifest ? 'Refreshing...' : 'Refresh'}
                     </Button>
                   </div>
                 </div>
@@ -1150,6 +1197,31 @@ export default function Settings() {
                         {key}: {count.toLocaleString()}
                       </Badge>
                     ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                  <span>
+                    Counts are canonical — mirror keys deduplicated
+                    {backupManifest.duplicatesRemoved > 0 && (
+                      <> ({backupManifest.duplicatesRemoved.toLocaleString()} duplicate copies removed)</>
+                    )}
+                    {backupManifest.tombstonedExcluded > 0 && (
+                      <>, {backupManifest.tombstonedExcluded.toLocaleString()} tombstoned excluded</>
+                    )}
+                    .
+                  </span>
+                  {Object.keys(backupManifest.metadata).length > 0 && (
+                    <span>
+                      Sync metadata (not records):{' '}
+                      {Object.entries(backupManifest.metadata)
+                        .map(([key, count]) => `${key}: ${count.toLocaleString()}`)
+                        .join(' · ')}
+                    </span>
+                  )}
+                  {manifestRefreshedAt && (
+                    <span className="font-semibold text-slate-600">
+                      Last refreshed: {manifestRefreshedAt}
+                    </span>
+                  )}
                 </div>
               </div>
 

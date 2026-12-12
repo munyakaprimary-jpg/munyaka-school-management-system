@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -39,7 +39,8 @@ import {
   FileJson,
   CheckCircle,
   XCircle,
-  Info
+  Info,
+  Loader2
 } from 'lucide-react';
 import { showSuccess, showError } from '@/utils/toast';
 import {
@@ -50,6 +51,12 @@ import {
   collectBackupData,
   type BackupImportResult,
 } from '@/utils/storage';
+import {
+  flushUniversalQueue,
+  isUniversalFlushInProgress,
+  isUniversalSyncActivated,
+  pullCloudUpdatesViaRest,
+} from '@/services/universalFirestoreSync';
 import { cn } from '@/lib/utils';
 
 // --- Types ---
@@ -174,11 +181,40 @@ const SystemAndAccountManagement = () => {
   const [restoreResult, setRestoreResult] = useState<BackupImportResult | null>(null);
   // Live manifest of what a full backup would capture right now.
   const [backupManifest, setBackupManifest] = useState(() => buildBackupManifest(collectBackupData()));
-  const refreshBackupManifest = () => {
+  const [isRefreshingManifest, setIsRefreshingManifest] = useState(false);
+  const [manifestRefreshedAt, setManifestRefreshedAt] = useState<string | null>(null);
+  const manifestRefreshInFlightRef = useRef(false);
+  /**
+   * Truly re-compute the backup contents from the LIVE store: safe delta
+   * sync check first (only when online + activated, single-flight via
+   * `isUniversalFlushInProgress` and the engine's own coalescing; the
+   * remote-echo guard `applyingRemote` + `lastSyncedHashes` prevents
+   * echo loops), then a fresh canonical recount (mirror keys
+   * deduplicated, tombstoned records excluded, sync metadata separate).
+   */
+  const refreshBackupManifest = async () => {
+    if (manifestRefreshInFlightRef.current) return;
+    manifestRefreshInFlightRef.current = true;
+    setIsRefreshingManifest(true);
     try {
+      const online = typeof navigator === 'undefined' || navigator.onLine;
+      if (online && isUniversalSyncActivated() && !isUniversalFlushInProgress()) {
+        try {
+          await flushUniversalQueue();
+          await pullCloudUpdatesViaRest({ force: true });
+        } catch {
+          /* sync check is best-effort — counts still refresh from local */
+        }
+      }
       setBackupManifest(buildBackupManifest(collectBackupData()));
+      setManifestRefreshedAt(
+        new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      );
     } catch {
       /* manifest is best-effort diagnostics */
+    } finally {
+      manifestRefreshInFlightRef.current = false;
+      setIsRefreshingManifest(false);
     }
   };
   const [isRestoring, setIsRestoring] = useState(false);
@@ -405,6 +441,25 @@ const SystemAndAccountManagement = () => {
                   <Badge className="rounded-lg bg-indigo-50 text-indigo-600 font-bold text-[10px] border-none px-2.5 py-0.5">
                     {backupManifest.totalKeys} collections · {backupManifest.totalRecords.toLocaleString()} records
                   </Badge>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void refreshBackupManifest()}
+                    disabled={isRefreshingManifest}
+                    className="h-7 px-2 rounded-lg text-indigo-600 hover:bg-indigo-50 font-bold text-xs gap-1"
+                  >
+                    {isRefreshingManifest ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <RefreshCw size={12} />
+                    )}
+                    {isRefreshingManifest ? 'Refreshing...' : 'Refresh'}
+                  </Button>
+                  {manifestRefreshedAt && (
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Last refreshed: {manifestRefreshedAt}
+                    </span>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1.5 mt-3 max-h-28 overflow-y-auto pr-1">
                   {Object.entries(backupManifest.collections)
@@ -419,6 +474,24 @@ const SystemAndAccountManagement = () => {
                       </Badge>
                     ))}
                 </div>
+                <p className="text-[11px] text-slate-500 mt-2">
+                  Counts are canonical — mirror keys deduplicated
+                  {backupManifest.duplicatesRemoved > 0 && (
+                    <> ({backupManifest.duplicatesRemoved.toLocaleString()} duplicate copies removed)</>
+                  )}
+                  {backupManifest.tombstonedExcluded > 0 && (
+                    <>, {backupManifest.tombstonedExcluded.toLocaleString()} tombstoned excluded</>
+                  )}
+                  .
+                  {Object.keys(backupManifest.metadata).length > 0 && (
+                    <>
+                      {' '}Sync metadata (not records):{' '}
+                      {Object.entries(backupManifest.metadata)
+                        .map(([key, count]) => `${key}: ${count.toLocaleString()}`)
+                        .join(' · ')}
+                    </>
+                  )}
+                </p>
               </div>
               <Button
                 className="shrink-0 h-14 px-8 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold gap-2 shadow-lg shadow-emerald-100"
