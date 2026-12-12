@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { useUnifiedLicense } from '../utils/subscriptionUtils';
@@ -533,9 +534,9 @@ export const SyncButton: React.FC = () => {
         )}
       </button>
 
-      {showSyncModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto animate-fadeIn">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden">
+      {showSyncModal && createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center px-4 pt-12 pb-6 bg-black/40 backdrop-blur-sm overflow-y-auto animate-fadeIn">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 w-full max-w-lg max-h-[80vh] flex flex-col overflow-hidden">
             <div className="shrink-0 bg-gradient-to-r from-teal-700 to-indigo-700 p-6 text-white flex items-center justify-between">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-12 h-12 rounded-2xl bg-white/10 flex items-center justify-center shrink-0">
@@ -650,7 +651,8 @@ export const SyncButton: React.FC = () => {
               </Button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );
