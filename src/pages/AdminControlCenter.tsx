@@ -9,14 +9,12 @@ import {
   DropdownMenuSeparator, 
   DropdownMenuTrigger 
 } from '@/components/ui/dropdown-menu';
-import { 
-  Users, 
-  Plus, 
-  Shield, 
-  Trash2, 
-  RefreshCw, 
-  Upload, 
-  Download, 
+import {
+  Users,
+  Plus,
+  Shield,
+  Trash2,
+  RefreshCw,
   ExternalLink,
   MoreVertical,
   Lock,
@@ -35,7 +33,6 @@ import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { getStaffMaster } from '@/services/staffMasterService';
 import { purgeStaffMember } from '@/services/staffPurgeService';
 import { filterDeletedStaff } from '@/utils/staffTombstones';
-import { downloadDatabaseBackup, parseAndImportBackup } from '@/utils/storage';
 
 export const AdminControlCenter: React.FC = () => {
   const [staff, setStaff] = useState<any[]>([]);
@@ -181,99 +178,16 @@ export const AdminControlCenter: React.FC = () => {
     setRevealedPasswords(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const handleRestore = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      try {
-        // Full-backup restore (all collections + sync metadata), with the
-        // same anti-wipe / tombstone-merge safeguards as every other
-        // Database & Backups surface. Legacy staff-only files
-        // ({ staff: [...] }) are still accepted via the flat-format path.
-        const result = parseAndImportBackup(evt.target?.result as string);
-        if (result.success) {
-          loadStaff();
-          showSuccess(`Backup restored successfully (${result.keysRestored.length} collections). Reloading...`);
-          setTimeout(() => window.location.reload(), 1000);
-        } else if (result.keysRestored.length > 0) {
-          loadStaff();
-          showError(`Backup restored with errors: ${result.errors.join('; ')}`);
-        } else {
-          showError(result.errors.join('; ') || 'Invalid backup file format.');
-        }
-      } catch (err) {
-        showError('Invalid backup file format.');
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
-  };
-
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-black text-slate-900 tracking-tight">Admin Control Center</h1>
-          <p className="text-slate-500 font-medium">Manage staff records, authentication access, and system backups.</p>
+          <p className="text-slate-500 font-medium">Manage staff records and authentication access.</p>
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-6">
-        {/* Backup & Restore Card */}
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <Shield className="w-5 h-5 text-indigo-600" />
-              <CardTitle className="text-lg">System Backup & Recovery</CardTitle>
-            </div>
-            <CardDescription>Export or import secure local database backups</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-indigo-100 dark:bg-indigo-900/30 flex items-center justify-center">
-                  <Download className="w-6 h-6 text-indigo-600" />
-                </div>
-                <div>
-                  <p className="font-bold">Export Backup</p>
-                  <p className="text-sm text-slate-500">Full backup — learners, staff, check-ins, fees, settings, tombstones & sync metadata</p>
-                </div>
-              </div>
-              <Button
-                onClick={() => {
-                  try {
-                    downloadDatabaseBackup();
-                    showSuccess('Backup exported successfully.');
-                  } catch {
-                    showError('Failed to export database backup.');
-                  }
-                }}
-                className="rounded-xl bg-indigo-600 hover:bg-indigo-700"
-              >
-                <Download className="w-4 h-4 mr-2" /> Export
-              </Button>
-            </div>
-            <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-900/30 flex items-center justify-center">
-                  <Upload className="w-6 h-6 text-amber-600" />
-                </div>
-                <div>
-                  <p className="font-bold">Restore Backup</p>
-                  <p className="text-sm text-slate-500">Import data from a backup file</p>
-                </div>
-              </div>
-              <label>
-                <input type="file" accept=".json" onChange={handleRestore} className="hidden" />
-                <Button asChild className="rounded-xl bg-amber-600 hover:bg-amber-700 cursor-pointer">
-                  <span><Upload className="w-4 h-4 mr-2" />Import</span>
-                </Button>
-              </label>
-            </div>
-          </CardContent>
-        </Card>
-
         {/* Staff Account Management / Unified Auth Cards */}
         <Card>
           <CardHeader>

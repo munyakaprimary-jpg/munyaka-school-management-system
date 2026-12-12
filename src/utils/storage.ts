@@ -574,6 +574,28 @@ export const PURGED_TOMBSTONES_KEY = 'munyaka_purged_staff_tombstones_v1';
  * are simply skipped at export time.
  */
 export const BACKUP_EXTRA_KEYS: readonly string[] = [
+  // ── Canonical active stores (single Settings backup flow) ──
+  // Explicitly listed so the Settings Export/Restore flow always covers
+  // every active store, even if STORAGE_KEYS above ever changes. Capture
+  // deduplicates by key, so overlap with STORAGE_KEYS is harmless.
+  'munyaka_app_learners_v1', // learners (primary store)
+  'munyaka_staff', // staff
+  'munyaka_staff_attendance', // staff_attendance
+  'munyaka_attendance_records', // attendance_records
+  'munyaka_fees_records', // fees
+  'munyaka_transactions', // transactions
+  'munyaka_grades', // grades
+  'munyaka_learning_areas', // learning_areas
+  'munyaka_exam_types', // exam_types
+  'munyaka_assessment_scores', // assessment_scores
+  'munyaka_assessment_results', // assessment_results
+  'munyaka_library_books', // library
+  'munyaka_ict_assets', // ict_assets
+  'munyaka_subscriptions', // subscriptions
+  'munyaka_system_settings', // settings
+  'munyaka_system_settings_v3', // settings (user settings)
+  'deletedTombstones', // deletedTombstones (alias of DELETED_TOMBSTONES_KEY)
+  'munyaka_last_synced_hashes_v1', // lastSyncedHashes
   // ── Standalone learners master collection + mirrors ──
   'munyaka_learners', // unified learners persistence store (learnersStore.ts)
   'munyaka_learners_directory',
@@ -630,6 +652,8 @@ export const BACKUP_EXTRA_KEYS: readonly string[] = [
   // ── Fees / finance mirrors ──
   'munyaka_fee_structures',
   'munyaka_fee_structures_db',
+  'munyaka_fees_records',
+  'munyaka_transactions',
   'munyaka_fees',
   'munyaka_payments',
   'munyaka_fee_transactions',
@@ -640,6 +664,8 @@ export const BACKUP_EXTRA_KEYS: readonly string[] = [
   'payments',
   // ── Assessments / exams / marks ──
   'munyaka_assessment_results',
+  'munyaka_assessment_scores',
+  'munyaka_exam_types',
   'munyaka_marks',
   'munyaka_marks_records',
   'all_set_exams',
@@ -655,6 +681,7 @@ export const BACKUP_EXTRA_KEYS: readonly string[] = [
   'report_cards',
   // ── Attendance mirrors (learner roll-call) ──
   'munyaka_attendance',
+  'munyaka_attendance_records',
   'attendance_records',
   'student_attendance',
   'attendance',
@@ -665,6 +692,8 @@ export const BACKUP_EXTRA_KEYS: readonly string[] = [
   'roll_call',
   'school_attendance_logs',
   // ── Grades / streams / learning areas ──
+  'munyaka_grades',
+  'munyaka_learning_areas',
   'grades',
   'configured_streams',
   'munyaka_streams',
@@ -678,6 +707,8 @@ export const BACKUP_EXTRA_KEYS: readonly string[] = [
   'school-timetable-grades',
   'munyaka_timetable',
   // ── Library / ICT / science / store ──
+  'munyaka_library_books',
+  'munyaka_ict_assets',
   'munyaka_library_inventory',
   'munyaka_library_circulation',
   'munyaka_library_loans',
@@ -707,6 +738,9 @@ export const BACKUP_EXTRA_KEYS: readonly string[] = [
   'munyaka_transferred_archive',
   'munyaka_transferred_learners',
   // ── Settings mirrors ──
+  'munyaka_system_settings',
+  'munyaka_system_settings_v3',
+  'munyaka_subscriptions',
   'munyaka_settings',
   'munyaka_school_profile',
   'school_profile',

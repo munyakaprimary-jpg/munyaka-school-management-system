@@ -1282,13 +1282,27 @@ export default function Settings() {
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  A full backup captures every active store — the standalone learners master
-                  collection, staff check-ins / staff attendance, fees, attendance, grades,
-                  learning areas, exams, marks &amp; assessment results, library, ICT assets,
-                  timetable, notices/events, subscriptions, settings,{' '}
-                  <code className="font-mono">munyaka_central_db</code>,{' '}
-                  <code className="font-mono">deletedTombstones</code> and sync metadata
-                  (lastSyncedHashes, dirty queue, pending sync). It exports{' '}
+                  A full backup captures every active store —{' '}
+                  <code className="font-mono">learners</code>,{' '}
+                  <code className="font-mono">staff</code>,{' '}
+                  <code className="font-mono">staff_attendance</code>,{' '}
+                  <code className="font-mono">attendance_records</code>,{' '}
+                  <code className="font-mono">fees</code>,{' '}
+                  <code className="font-mono">transactions</code>,{' '}
+                  <code className="font-mono">grades</code>,{' '}
+                  <code className="font-mono">learning_areas</code>,{' '}
+                  <code className="font-mono">exam_types</code>,{' '}
+                  <code className="font-mono">assessment_scores</code>,{' '}
+                  <code className="font-mono">assessment_results</code>,{' '}
+                  <code className="font-mono">library</code>,{' '}
+                  <code className="font-mono">ict_assets</code>,{' '}
+                  <code className="font-mono">subscriptions</code>,{' '}
+                  <code className="font-mono">settings</code>,{' '}
+                  <code className="font-mono">deletedTombstones</code> and{' '}
+                  <code className="font-mono">lastSyncedHashes</code> — plus the standalone
+                  learners master collection, staff check-ins, timetable, notices/events,{' '}
+                  <code className="font-mono">munyaka_central_db</code> and sync metadata
+                  (dirty queue, pending sync). It exports{' '}
                   <strong>school data only</strong> — not application source code. Live
                   sessions are never included.
                 </p>
@@ -1341,7 +1355,7 @@ export default function Settings() {
                       <div className="flex items-center gap-2 text-indigo-600 font-bold mb-1">
                         <Download size={18} /> Export Backup
                       </div>
-                      <p className="text-xs text-muted-foreground">Download a complete JSON snapshot of learners, staff, marks, and settings.</p>
+                      <p className="text-xs text-muted-foreground">Download a complete JSON snapshot of every active store — learners, staff, staff_attendance, attendance_records, fees, transactions, grades, learning_areas, exam_types, assessment_scores, assessment_results, library, ict_assets, subscriptions, settings, deletedTombstones &amp; lastSyncedHashes.</p>
                     </div>
                     <Button
                       variant="outline"
@@ -1377,9 +1391,9 @@ export default function Settings() {
                   <div className="p-5 border rounded-2xl bg-white shadow-sm flex flex-col justify-between space-y-3">
                     <div>
                       <div className="flex items-center gap-2 text-emerald-600 font-bold mb-1">
-                        <Upload size={18} /> Restore Data
+                        <Upload size={18} /> Restore Backup
                       </div>
-                      <p className="text-xs text-muted-foreground">Restore database state from an existing JSON backup archive.</p>
+                      <p className="text-xs text-muted-foreground">Restore database state from an existing JSON backup archive — every active store, with anti-wipe guards and tombstone merging.</p>
                     </div>
                     <label className="w-full">
                       <input
