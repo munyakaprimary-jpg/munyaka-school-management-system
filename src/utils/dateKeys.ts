@@ -341,20 +341,25 @@ export function isBeforeShiftEnd(value: unknown): boolean {
 }
 
 /**
- * True when a departure time falls before the early-departure cutoff
- * (shift end − early-departure threshold). `shiftEndMinutes` defaults to
- * the legacy 15:30 cutoff; the Attendance Monitor passes the configured
- * `settings.attendanceRules` values instead.
+ * True when a departure time falls strictly before the official
+ * departure / shift-end time. There is NO buffer window: any checkout
+ * earlier than shift end is an Early Departure; at/after shift end is
+ * Departed. `shiftEndMinutes` defaults to the legacy 15:30 cutoff; the
+ * Attendance Monitor passes the configured `settings.attendanceRules`
+ * shift end instead.
+ *
+ * @deprecated The third `earlyThresholdMinutes` argument is ignored —
+ * the buffer setting was removed. Kept only so legacy callers compile.
  */
 export function isBeforeEarlyDepartureCutoff(
   value: unknown,
   shiftEndMinutes: number = SHIFT_END_MINUTES,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   earlyThresholdMinutes = 0,
 ): boolean {
   const minutes = parseTimeToMinutes(value);
   if (minutes === null) return false;
-  const cutoff = shiftEndMinutes - Math.max(0, earlyThresholdMinutes || 0);
-  return minutes < cutoff;
+  return minutes < shiftEndMinutes;
 }
 
 /** True when an arrival time is later than expected arrival + late threshold. */

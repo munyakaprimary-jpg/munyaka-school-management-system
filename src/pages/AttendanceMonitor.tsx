@@ -1202,7 +1202,7 @@ export default function AttendanceMonitor() {
                 </span>
                 <span className={theme.subtitleText}>
                   Shift end <strong className={theme.cardText}>{activeRules.shiftEndTime}</strong>
-                  <span className="opacity-70"> (early departure if out before {activeRules.earlyDepartureThresholdMinutes} min prior)</span>
+                  <span className="opacity-70"> (any checkout before shift end = early departure)</span>
                 </span>
                 <span className="inline-flex flex-wrap items-center gap-2">
                   <Link

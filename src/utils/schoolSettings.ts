@@ -343,8 +343,8 @@ export const TERM_LOCKED_STORAGE_KEY = 'munyaka_term_locked';
  PRESENT / DEPARTED / EARLY DEPARTURE derivation:
 
    • arrival after expectedArrivalTime + lateThresholdMinutes → late
-   • checkout before (shiftEndTime − earlyDepartureThresholdMinutes)
-     → Early Departure
+   • ANY checkout strictly before shiftEndTime (the Official Departure /
+     Shift End Time) → Early Departure (no buffer window)
    • checkout at/after shiftEndTime → Departed
    • checked in with no checkout → Present
 */
@@ -357,8 +357,13 @@ export interface AttendanceRules {
   lateThresholdMinutes: number;
   /** Official departure / shift-end time, 24h "HH:MM" (e.g. "16:00"). */
   shiftEndTime: string;
-  /** Minutes before shift end: leaving earlier than this counts as early. */
-  earlyDepartureThresholdMinutes: number;
+  /**
+   * @deprecated Removed — there is no early-departure buffer window.
+   * Any checkout strictly before `shiftEndTime` is an Early Departure.
+   * Kept optional only so legacy saved blobs / Firestore docs that still
+   * carry the field normalize cleanly (it is ignored by classification).
+   */
+  earlyDepartureThresholdMinutes?: number;
 }
 
 /** Clean defaults used when no rules have been saved yet. */
@@ -366,7 +371,6 @@ export const DEFAULT_ATTENDANCE_RULES: AttendanceRules = {
   expectedArrivalTime: '07:30',
   lateThresholdMinutes: 15,
   shiftEndTime: '16:00',
-  earlyDepartureThresholdMinutes: 30,
 };
 
 /** Normalize a "HH:MM" (24h) time string; returns null when unusable. */
@@ -414,10 +418,10 @@ export function normalizeAttendanceRules(raw: unknown): AttendanceRules {
     shiftEndTime:
       normalizeClockTime(src.shiftEndTime) ??
       DEFAULT_ATTENDANCE_RULES.shiftEndTime,
-    earlyDepartureThresholdMinutes: normalizeThresholdMinutes(
-      src.earlyDepartureThresholdMinutes,
-      DEFAULT_ATTENDANCE_RULES.earlyDepartureThresholdMinutes,
-    ),
+    // NOTE: `earlyDepartureThresholdMinutes` is intentionally NOT carried
+    // into the normalized rules — the buffer window was removed. Any
+    // checkout strictly before shiftEndTime is an Early Departure. Legacy
+    // blobs that still contain the field are simply ignored here.
   };
 }
 
