@@ -360,6 +360,10 @@ export default function AttendanceMonitor() {
   // reads the latest cloud evidence without re-subscribing.
   const firestoreCheckInsRef = useRef<ExtraCheckIn[]>([]);
 
+  // QUERY DATE input ref — used to open the native calendar picker via
+  // showPicker() when the icon/label area (not the input itself) is clicked.
+  const dateInputRef = useRef<HTMLInputElement>(null);
+
   const theme = THEME_CONFIGS[monitorTheme];
 
   /**
@@ -756,26 +760,52 @@ export default function AttendanceMonitor() {
       >
         <div className="flex flex-col lg:flex-row lg:items-center gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <CalendarDays size={18} className={theme.subtitleText} />
-            <span className={cn("text-xs font-black uppercase tracking-widest whitespace-nowrap", theme.subtitleText)}>
+            <CalendarDays size={18} className={cn(theme.subtitleText, "pointer-events-none shrink-0")} />
+            <span
+              role="button"
+              tabIndex={0}
+              title="Open calendar"
+              onClick={() => {
+                try { dateInputRef.current?.showPicker?.(); } catch { /* noop */ }
+                dateInputRef.current?.focus();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  try { dateInputRef.current?.showPicker?.(); } catch { /* noop */ }
+                }
+              }}
+              className={cn("text-xs font-black uppercase tracking-widest whitespace-nowrap cursor-pointer select-none", theme.subtitleText)}
+            >
               Query date
             </span>
             <input
+              ref={dateInputRef}
               type="date"
               data-testid="attendance-monitor-date"
               aria-label="Attendance query date"
               value={activeQueryDate}
+              onClick={(e) => {
+                // Open the native calendar picker on ANY click inside the
+                // field (Electron/Chromium WebView often ignores clicks on
+                // the native indicator alone). showPicker() throws if the
+                // picker is already open or unsupported — swallow silently.
+                try { e.currentTarget.showPicker?.(); } catch { /* noop */ }
+              }}
               onChange={(e) => {
                 const next = normalizeDateKey(e.target.value);
                 if (next) setQueryDate(next);
               }}
               className={cn(
-                "rounded-xl px-3 py-2 text-sm font-bold border focus-visible:outline-none focus-visible:ring-2",
+                "rounded-xl px-3 py-2 text-sm font-bold border cursor-pointer focus-visible:outline-none focus-visible:ring-2",
+                // Theme-aware color-scheme so the native calendar indicator
+                // renders crisp/visible in every theme (dark icon on light
+                // theme, light icon on dark themes).
                 monitorTheme === 'light'
-                  ? "bg-white border-slate-200 text-slate-900"
+                  ? "bg-white border-slate-200 text-slate-900 [color-scheme:light]"
                   : monitorTheme === 'emerald'
-                  ? "bg-emerald-950/40 border-emerald-500/30 text-emerald-50"
-                  : "bg-slate-800/80 border-slate-700 text-slate-100"
+                  ? "bg-emerald-950/40 border-emerald-500/30 text-emerald-50 [color-scheme:dark]"
+                  : "bg-slate-800/80 border-slate-700 text-slate-100 [color-scheme:dark]"
               )}
             />
             <span className={cn("text-xs font-semibold whitespace-nowrap", theme.subtitleText)}>
