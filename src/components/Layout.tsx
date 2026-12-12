@@ -534,24 +534,24 @@ export const SyncButton: React.FC = () => {
       </button>
 
       {showSyncModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-fadeIn">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg overflow-hidden">
-            <div className="bg-gradient-to-r from-teal-700 to-indigo-700 p-6 text-white flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-white/10 flex items-center justify-center">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto animate-fadeIn">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="shrink-0 bg-gradient-to-r from-teal-700 to-indigo-700 p-6 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-12 h-12 rounded-2xl bg-white/10 flex items-center justify-center shrink-0">
                   <Cloud className="w-6 h-6 text-teal-200 animate-pulse" />
                 </div>
-                <div>
-                  <h3 className="text-lg font-black tracking-wide">Sync Queue & Pending Items</h3>
-                  <p className="text-xs text-teal-100 font-medium">Review and push local records to the cloud database</p>
+                <div className="min-w-0">
+                  <h3 className="text-lg font-black tracking-wide truncate">Sync Queue & Pending Items</h3>
+                  <p className="text-xs text-teal-100 font-medium truncate">Review and push local records to the cloud database</p>
                 </div>
               </div>
               <button onClick={() => setShowSyncModal(false)} className="text-white/80 hover:text-white p-2 rounded-xl hover:bg-white/10">✕</button>
             </div>
-            <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
-              <div className="flex items-center justify-between text-xs text-slate-500 font-medium pb-2 border-b border-slate-100 dark:border-slate-800">
-                <span>Target: Munyaka Central Firestore DB</span>
-                <span className={pendingItemsList.length === 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400 px-2.5 py-0.5 rounded-full font-bold' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400 px-2.5 py-0.5 rounded-full font-bold'}>
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-6 space-y-4 pr-1">
+              <div className="flex items-center justify-between gap-3 text-xs text-slate-500 font-medium pb-2 border-b border-slate-100 dark:border-slate-800 min-w-0">
+                <span className="truncate">Target: Munyaka Central Firestore DB</span>
+                <span className={`shrink-0 ${pendingItemsList.length === 0 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400 px-2.5 py-0.5 rounded-full font-bold' : 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400 px-2.5 py-0.5 rounded-full font-bold'}`}>
                   {pendingItemsList.length} Items Pending
                 </span>
               </div>
@@ -569,13 +569,13 @@ export const SyncButton: React.FC = () => {
                         <div key={item.id} className="p-3 bg-emerald-50/60 dark:bg-emerald-900/10 rounded-2xl border border-emerald-100 dark:border-emerald-900/40 flex items-start justify-between gap-3 min-w-0">
                           <div className="min-w-0">
                             <p className="font-bold text-slate-800 dark:text-slate-200 text-sm truncate">{item.title}</p>
-                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-500">
-                              <span className="font-mono bg-white dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">{item.moduleKey}/{item.docId}</span>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-500 min-w-0">
+                              <span className="font-mono bg-white dark:bg-slate-800 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 min-w-0 break-all">{item.moduleKey}/{item.docId}</span>
                               <span className="capitalize">{item.operation}</span>
                               <span>•</span>
                               <span>{new Date(item.at).toLocaleTimeString()}</span>
                             </div>
-                            {item.lastIssue && <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1 break-words">{item.lastIssue}</p>}
+                            {item.lastIssue && <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1 break-all">{item.lastIssue}</p>}
                           </div>
                           <span className={item.outcome === 'synced' ? 'text-[11px] font-bold text-emerald-700 bg-emerald-100 dark:bg-emerald-900/30 px-2 py-1 rounded-lg border border-emerald-200 shrink-0' : 'text-[11px] font-bold text-amber-700 bg-amber-100 dark:bg-amber-900/30 px-2 py-1 rounded-lg border border-amber-200 shrink-0'}>
                             {item.outcome === 'synced' ? 'Synced' : 'Retrying'}
@@ -611,9 +611,9 @@ export const SyncButton: React.FC = () => {
                             {index + 1}
                           </div>
                           <div className="min-w-0">
-                            <p className="font-bold text-slate-900 dark:text-white text-sm break-words">{item.title}</p>
-                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-500">
-                              <span className="font-mono bg-slate-200/70 dark:bg-slate-700 px-1.5 py-0.5 rounded">{item.moduleKey}/{item.docId}</span>
+                            <p className="font-bold text-slate-900 dark:text-white text-sm break-all">{item.title}</p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-slate-500 min-w-0">
+                              <span className="font-mono bg-slate-200/70 dark:bg-slate-700 px-1.5 py-0.5 rounded min-w-0 break-all">{item.moduleKey}/{item.docId}</span>
                               <span className="capitalize font-bold">{item.operation}</span>
                               <span>•</span>
                               <span>{item.moduleLabel}</span>
@@ -627,7 +627,7 @@ export const SyncButton: React.FC = () => {
                               )}
                             </div>
                             {item.lastIssue && (
-                              <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1 break-words">Last issue: {item.lastIssue}</p>
+                              <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1 break-all">Last issue: {item.lastIssue}</p>
                             )}
                             {item.nextRetryAt && item.nextRetryAt > Date.now() && (
                               <p className="text-[11px] text-slate-400 mt-0.5">Next retry {new Date(item.nextRetryAt).toLocaleTimeString()}</p>
@@ -643,7 +643,7 @@ export const SyncButton: React.FC = () => {
                 </div>
               )}
             </div>
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3">
+            <div className="shrink-0 p-4 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3">
               <Button variant="outline" onClick={() => setShowSyncModal(false)} className="rounded-xl">Cancel</Button>
               <Button onClick={handleSync} disabled={isSyncing || (pendingItemsList.length === 0 && !isUniversalFlushInProgress())} className="rounded-xl text-white font-bold px-6 gap-2 bg-teal-700 hover:bg-teal-800">
                 {isSyncing ? <><Loader2 className="w-4 h-4 animate-spin" /><span>Synchronizing...</span></> : <><Cloud className="w-4 h-4" /><span>Synchronize Now</span></>}
