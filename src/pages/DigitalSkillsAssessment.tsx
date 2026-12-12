@@ -12,6 +12,7 @@ import { Progress } from "@/components/ui/progress";
 import { Award, Keyboard, FileCheck, Plus, Search, Download, Eye, Edit, CheckCircle2, AlertCircle, AlertTriangle, TrendingUp, Target, Activity, FileText, Layers, ClipboardCheck, Star, Monitor, Globe, Table, Presentation, Shield, BarChart3, Users, TrendingDown, TrendingUp as TrendingUpIcon, Trash2, X, Code, Zap, Database, Cpu } from 'lucide-react';
 import { cn } from "@/lib/utils";
 import { keysEqual, isAllKey } from '@/utils/caseNormalize';
+import { deleteEntity } from '@/services/cascadeDelete';
 
 interface CompetencyRecord {
   id: string;
@@ -396,6 +397,10 @@ const DigitalSkillsAssessment = () => {
   }, [records]);
 
   const handleDelete = (id: string | number) => {
+    // Unified cascading delete: tombstone + local scrub + queued
+    // 4-segment Firestore delete + hash cleanup.
+    const target = records.find(r => r.id === id);
+    void deleteEntity('marks', String(id), { record: target });
     setRecords(prev => prev.filter(r => r.id !== id));
   };
 

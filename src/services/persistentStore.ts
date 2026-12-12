@@ -48,11 +48,182 @@ import {
   STAFF_ARRAY_KEYS,
   filterDeletedStaff,
 } from '@/utils/staffTombstones';
+import {
+  filterTombstoned,
+  tombstonedIdsFor,
+} from '@/utils/deletedTombstones';
 import { markDirty, staffSyncKey } from '@/services/incrementalSyncEngine';
 
 // ─── In-memory cache ────────────────────────────────────────────────────────
 
 const memoryCache = new Map<string, unknown>();
+
+/**
+ * localStorage key → tombstone collection. Keys listed here are filtered
+ * against the unified tombstone registry on every read/write, so a
+ * deleted Staff/Learner/Exam/Fee/Grade record can never be handed back
+ * from cache or storage after `deleteEntity` tombstoned it.
+ */
+const KEY_TO_TOMBSTONE_COLLECTION: Record<string, string> = {
+  // Learners
+  'school_learners_data': 'learners',
+  'munyaka_students': 'learners',
+  'munyaka_learners_db': 'learners',
+  'munyaka_learners': 'learners',
+  'munyaka_learners_directory': 'learners',
+  'munyaka_learners_v2': 'learners',
+  'munyaka_app_learners_v1': 'learners',
+  'munyaka_master_learner_list': 'learners',
+  'munyaka_master_learners': 'learners',
+  'cached_learners': 'learners',
+  // Staff / users (legacy staff tombstones also apply via filterDeletedStaff)
+  'munyaka_staff_directory': 'staff',
+  'munyaka_staff': 'staff',
+  'munyaka_staff_v2': 'staff',
+  'munyaka_staff_db': 'staff',
+  'munyaka_staff_registry': 'staff',
+  'munyaka_staff_master': 'staff',
+  'munyaka_staff_master_v2': 'staff',
+  'munyaka_master_staff_list': 'staff',
+  'munyaka_staff_backup': 'staff',
+  'munyaka_staff_prereg': 'staff',
+  'munyaka_staff_members': 'staff',
+  'staff_registry': 'staff',
+  'staff_list': 'staff',
+  'staff': 'staff',
+  'teachers': 'staff',
+  'employees': 'staff',
+  'staff_registry_data': 'staff',
+  'munyaka_user_accounts': 'users',
+  'cloud_users': 'users',
+  // Exams / marks
+  'munyaka_exam_types': 'exam_types',
+  'exam_types': 'exam_types',
+  'examTypes': 'exam_types',
+  'all_set_exams': 'exam_creator_records',
+  'assessments': 'exam_creator_records',
+  'question_bank': 'exam_creator_records',
+  'munyaka_exams': 'exam_creator_records',
+  'exams': 'exam_creator_records',
+  'munyaka_marks_records': 'marks',
+  'munyaka_assessment_scores': 'marks',
+  'marked_student_submissions': 'marks',
+  'assessment_submissions': 'marks',
+  'student_submissions': 'marks',
+  'munyaka_completed_assessments': 'marks',
+  'munyaka_report_cards': 'report_cards',
+  'report_cards': 'report_cards',
+  'term_reports': 'report_cards',
+  'student_reports': 'report_cards',
+  'reportCards': 'report_cards',
+  // Fees
+  'munyaka_fees_records': 'fees',
+  'munyaka_transactions': 'fees',
+  'munyaka_fee_payments_db': 'fees',
+  'munyaka_payments': 'fees',
+  'munyaka_fee_transactions': 'fees',
+  'fee_records': 'fees',
+  'payments': 'fees',
+  'munyaka_fees': 'fees',
+  'munyaka_student_fees': 'fees',
+  'munyaka_payment_records': 'fees',
+  'munyaka_fee_structures': 'fee_structures',
+  'fee_structures': 'fee_structures',
+  // Grades / streams / learning areas
+  'munyaka_grades': 'grades',
+  'grades': 'grades',
+  'configured_streams': 'streams',
+  'munyaka_flat_learning_areas_v2': 'learning_areas',
+  'munyaka_learning_areas': 'learning_areas',
+  'learning_areas': 'learning_areas',
+  'cbc_learning_areas': 'learning_areas',
+  'munyaka_cbc_learning_area_clusters': 'learning_areas',
+  // Attendance
+  'munyaka_attendance_records': 'attendance_records',
+  'munyaka_attendance': 'attendance_records',
+  'attendance_records': 'attendance_records',
+  'student_attendance': 'attendance_records',
+  'attendance': 'attendance_records',
+  'daily_roll_call': 'attendance_records',
+  'school_attendance_logs': 'attendance_records',
+  'munyaka_staff_attendance': 'staff_attendance',
+  'munyaka_teacher_attendance': 'staff_attendance',
+  'munyaka_teacher_checkins': 'staff_attendance',
+  'munyaka_staff_checkins': 'staff_attendance',
+  'munyaka_checkins': 'staff_attendance',
+  // Library / ICT / science / store
+  'munyaka_library_inventory': 'library_records',
+  'munyaka_library_books': 'library_records',
+  'munyaka_library_circulation': 'library_records',
+  'munyaka_library_loans': 'library_records',
+  'school_library_inventory_v1': 'library_records',
+  'school_library_logs_v1': 'library_records',
+  'textbook_inventory': 'library_records',
+  'library_inventory': 'library_records',
+  'library_books': 'library_records',
+  'munyaka_ict_assets': 'ict_lab_records',
+  'munyaka_ict_logs': 'ict_lab_records',
+  'munyaka_ict_lab': 'ict_lab_records',
+  'ict_hardware_inventory': 'ict_lab_records',
+  'munyaka_lab_accessories': 'ict_lab_records',
+  'ict_accessories': 'ict_lab_records',
+  'munyaka_ict_maintenance': 'ict_lab_records',
+  'ict_maintenance_logs': 'ict_lab_records',
+  'munyaka_science_lab_inventory': 'science_lab',
+  'munyaka_science_lab': 'science_lab',
+  'munyaka_store': 'store_records',
+  'store_inventory': 'store_records',
+  'munyaka_stationery': 'store_records',
+  'stationery': 'store_records',
+  'munyaka_consumables': 'store_records',
+  'consumables': 'store_records',
+  'munyaka_equipment': 'store_records',
+  'equipment': 'store_records',
+  'munyaka_inventory': 'store_records',
+  'munyaka_asset_logs': 'store_records',
+  'munyaka_store_items': 'store_records',
+  // Promotions / transfers / comms / events / games / canteen / visitors / discipline
+  'munyaka_promotions': 'learner_promotions',
+  'promotion_history': 'learner_promotions',
+  'promotion_logs': 'learner_promotions',
+  'learner_promotions': 'learner_promotions',
+  'munyaka_transferred_archive': 'transferred_learners',
+  'munyaka_transferred_learners': 'transferred_learners',
+  'munyaka_communications': 'communications',
+  'communications': 'communications',
+  'announcements': 'communications',
+  'broadcasts': 'communications',
+  'munyaka_events_v2': 'events_notices',
+  'munyaka_events': 'events_notices',
+  'munyaka_notices': 'events_notices',
+  'munyaka_notices_v2': 'events_notices',
+  'munyaka_notices_board': 'events_notices',
+  'munyaka_games_v1': 'games_hub',
+  'munyaka:games:meta': 'games_hub',
+  'munyaka_canteen': 'canteen_records',
+  'canteen_records': 'canteen_records',
+  'munyaka_cafeteria': 'canteen_records',
+  'cafeteria_records': 'canteen_records',
+  'munyaka_visitors': 'visitors',
+  'visitor_logs': 'visitors',
+  'security_visitor_logs': 'visitors',
+  'munyaka_discipline': 'discipline_records',
+  'discipline_records': 'discipline_records',
+  'munyaka_behavior_records': 'discipline_records',
+  'behavior_records': 'discipline_records',
+  'munyaka_subscriptions': 'subscriptions',
+  'munyaka_billing_settings': 'subscriptions',
+};
+
+/** Apply tombstone filtering for a storage key (no-op when nothing tombstoned). */
+function applyTombstoneFilter<T>(key: string, value: T): T {
+  if (!Array.isArray(value)) return value;
+  const collection = KEY_TO_TOMBSTONE_COLLECTION[key];
+  if (!collection) return value;
+  const ids = tombstonedIdsFor(collection);
+  if (ids.size === 0 && collection !== 'staff' && collection !== 'users') return value;
+  return filterTombstoned(collection, value as any[], ids) as unknown as T;
+}
 
 function cacheGet<T>(key: string): T | null {
   if (memoryCache.has(key)) {
@@ -74,9 +245,17 @@ function cacheSet<T>(key: string, value: T): void {
  * Writes through to cache on every read from localStorage.
  */
 export function readStorage<T>(key: string, fallback: T): T {
-  // 1. Memory cache hit
+  // 1. Memory cache hit — still tombstone-filtered, so a record deleted
+  //    after this key was cached can never be handed back.
   const cached = cacheGet<T>(key);
-  if (cached !== null && cached !== undefined) return cached;
+  if (cached !== null && cached !== undefined) {
+    if (Array.isArray(cached)) {
+      const cleaned = applyTombstoneFilter(key, cached);
+      if (cleaned !== cached) cacheSet(key, cleaned);
+      return cleaned;
+    }
+    return cached;
+  }
 
   // 2. localStorage
   const ls = getLocalStorage();
@@ -92,8 +271,11 @@ export function readStorage<T>(key: string, fallback: T): T {
           cacheSet(key, cleaned as unknown as T);
           return cleaned as unknown as T;
         }
-        cacheSet(key, parsed);
-        return parsed;
+        // Unified tombstones: learners, exams, fees, grades, … — a deleted
+        // record is filtered out of every read, cache or storage alike.
+        const tombstoneCleaned = applyTombstoneFilter(key, parsed);
+        cacheSet(key, tombstoneCleaned);
+        return tombstoneCleaned;
       }
     }
   }
@@ -186,6 +368,13 @@ export function writeStorage<T>(key: string, value: T): boolean {
       valueToPersist = filterDeletedStaff(valueToPersist as any[]) as unknown as T;
     }
 
+    // Unified tombstones: the anti-wipe merge above preserves local-only
+    // records — a tombstoned record (learner, exam, fee, grade, …) must
+    // never ride that merge back in, nor arrive via an incoming payload.
+    if (Array.isArray(valueToPersist)) {
+      valueToPersist = applyTombstoneFilter(key, valueToPersist);
+    }
+
     // Grades keys: non-destructively merge any duplicate grade cards
     // (same name, different ids — e.g. created on two devices before
     // duplicate blocking existed) by unioning their streams. Nothing is
@@ -196,6 +385,13 @@ export function writeStorage<T>(key: string, value: T): boolean {
     ) {
       valueToPersist = mergeDuplicateGradeRecords(valueToPersist as any[]) as unknown as T;
     }
+  }
+
+  // Unified tombstones also bind non-protected array keys (marks, fees,
+  // library, …): a tombstoned record is dropped before it is persisted,
+  // cached, or diffed for sync — deletions can never resurrect.
+  if (Array.isArray(valueToPersist)) {
+    valueToPersist = applyTombstoneFilter(key, valueToPersist);
   }
 
   // ── Incremental-sync dirty tracking ──────────────────────────────────────
@@ -436,6 +632,12 @@ export function notifyDataChanged(key?: string): void {
 export function invalidateStorageCache(key: string): void {
   memoryCache.delete(key);
 }
+
+/**
+ * Re-exported so delete paths can drop stale cached arrays for every key
+ * a collection mirrors (see `deleteEntity` in cascadeDelete.ts).
+ */
+export { KEY_TO_TOMBSTONE_COLLECTION };
 
 /**
  * Drop-in replacement for localStorage.setItem with change notification.

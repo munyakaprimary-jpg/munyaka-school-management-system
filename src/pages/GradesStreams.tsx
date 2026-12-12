@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils';
 import { normalizeKey, keysEqual, mergeDuplicateGradeRecords } from '@/utils/caseNormalize';
 import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { capitalizeWords } from '@/utils/capitalize';
+import { deleteEntity, useLiveRecords } from '@/services/cascadeDelete';
 
 type Grade = GradeInfo;
 type Stream = StreamInfo;
@@ -120,7 +121,7 @@ const GradesStreams = () => {
   // key, so users don't lose data when the key name is unified. If both
   // are missing or corrupted, falls through to an empty array (the page
   // will show its friendly empty state rather than crashing).
-  const [grades, setGrades] = useState<Grade[]>(() => {
+  const [gradesRaw, setGrades] = useState<Grade[]>(() => {
     const keys = [STORAGE_KEY, LEGACY_STORAGE_KEY];
     for (const k of keys) {
       try {
@@ -137,6 +138,9 @@ const GradesStreams = () => {
     }
     return [];
   });
+  // Reactive tombstone binding: deleted grades/streams vanish instantly
+  // (including their learner totals) without a reload.
+  const grades = useLiveRecords('grades', gradesRaw);
 
   const [isGradeOpen, setIsGradeOpen] = useState(false);
   const [isStreamOpen, setIsStreamOpen] = useState(false);
@@ -482,12 +486,21 @@ const GradesStreams = () => {
     setIsVerifying(false);
   };
 
-  const executeDelete = () => {
+  const executeDelete = async () => {
     if (!pendingDelete) return;
 
+    // Unified cascading delete: tombstones the grade/stream id, scrubs
+    // local mirrors, queues the 4-segment Firestore delete
+    // (`schools/munyaka-primary-js/grades/<id>`), cleans hashes, and
+    // fires reactive events so every screen updates instantly.
     if (pendingDelete.type === 'grade') {
+      const target = grades.find(g => g.id === pendingDelete.gradeId);
+      await deleteEntity('grades', pendingDelete.gradeId, { record: target });
       setGrades(grades.filter(g => g.id !== pendingDelete.gradeId));
     } else if (pendingDelete.type === 'stream' && pendingDelete.streamId) {
+      const parent = grades.find(g => g.id === pendingDelete.gradeId);
+      const targetStream = parent?.streams.find(s => s.id === pendingDelete.streamId);
+      await deleteEntity('streams', pendingDelete.streamId, { record: targetStream });
       setGrades(grades.map(g =>
         g.id === pendingDelete.gradeId
           ? { ...g, streams: g.streams.filter(s => s.id !== pendingDelete.streamId) }

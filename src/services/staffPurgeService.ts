@@ -28,6 +28,7 @@ import { doc, deleteDoc } from 'firebase/firestore';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { idbStore } from '@/services/idbStore';
 import { invalidateStorageCache } from '@/services/persistentStore';
+import { deleteEntity } from '@/services/cascadeDelete';
 import { getCanonicalStaffId } from '@/utils/staffCanonicalUtils';
 import {
   STAFF_STORAGE_KEYS,
@@ -418,6 +419,22 @@ export async function purgeStaffMember(seed: any): Promise<StaffPurgeResult | nu
   const { merged, ids, emails } = collectTargetRecords(seed);
   if (ids.size === 0 && emails.size === 0) return null;
 
+  // 0. Unified cascade delete — tombstones the canonical id (+ every
+  //    alias) in the shared registry, scrubs attendance/check-in lists,
+  //    allocations and backup snapshots, queues the 4-segment Firestore
+  //    deletes (`schools/<school>/staff/<id>` + `users` mirror), cleans
+  //    `lastSyncedHashes`, and fires the reactive fan-out. The detailed
+  //    local purge below then removes the remaining auth-store mirrors
+  //    (object maps, central DB) exactly as before.
+  const cascade = await deleteEntity('staff', merged.id || merged.staffId || merged.email, {
+    record: merged,
+    identifiers: [...ids, ...emails],
+    docIds: deriveFirestoreDocIds(merged, ids),
+    mirrorCollections: ['users'],
+    includeTopLevel: true,
+    skipLocalPurge: false,
+  });
+
   // 1. Tombstone FIRST — every later merge/pull filters on this.
   const tombstone = addStaffTombstone(merged);
 
@@ -468,5 +485,6 @@ export async function purgeStaffMember(seed: any): Promise<StaffPurgeResult | nu
     /* ignore */
   }
 
+  void cascade;
   return { target: merged, tombstone, cleanedKeys, firestoreDocIds, sessionRevoked };
 }

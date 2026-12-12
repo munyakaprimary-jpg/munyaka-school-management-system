@@ -49,6 +49,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { showSuccess } from '@/utils/toast';
+import { deleteEntity } from '@/services/cascadeDelete';
 import { notifyDataChanged } from '@/utils/storage';
 import { format, isToday, isSameDay, addDays } from 'date-fns';
 import { Notice, SchoolEvent } from '@/types/notice';
@@ -209,6 +210,9 @@ export default function NoticeAndEvents({ defaultTab = 'announcements' }: { defa
   const [eventPendingDelete, setEventPendingDelete] = useState<SchoolEvent | null>(null);
 
   const handleDeleteNotice = (notice: Notice) => {
+    // Unified cascading delete: tombstone + local scrub + queued
+    // 4-segment Firestore delete + hash cleanup.
+    void deleteEntity('events_notices', notice.id, { record: notice });
     setNotices(prev => prev.filter(n => n.id !== notice.id));
     setNoticePendingDelete(null);
     showSuccess('Notice deleted successfully');
@@ -220,6 +224,9 @@ export default function NoticeAndEvents({ defaultTab = 'announcements' }: { defa
    * from `events.length` in the render tree.
    */
   const onDeleteEvent = (event: SchoolEvent) => {
+    // Unified cascading delete: tombstone + local scrub + queued
+    // 4-segment Firestore delete + hash cleanup.
+    void deleteEntity('events_notices', event.id, { record: event });
     setEvents(prev => prev.filter(e => e.id !== event.id));
     setEventPendingDelete(null);
     showSuccess(`Event "${event.title}" deleted successfully`);

@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Task, Status, Priority } from '../types/tasks';
 import { lsRead, safeWrite } from '@/utils/storageUtils';
+import { deleteEntity } from '@/services/cascadeDelete';
 
 const STORAGE_KEY = 'taskflow_tasks';
 
@@ -28,6 +29,10 @@ export const useTasks = () => {
   };
 
   const deleteTask = (id: string) => {
+    // Unified cascading delete: tombstone + local scrub + queued
+    // 4-segment Firestore delete + hash cleanup.
+    const target = tasks.find((t) => t.id === id);
+    void deleteEntity('tasks', id, { record: target });
     setTasks((prev) => prev.filter((t) => t.id !== id));
   };
 

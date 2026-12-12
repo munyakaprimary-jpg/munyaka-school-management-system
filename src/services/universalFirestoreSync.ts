@@ -85,6 +85,11 @@ import {
 } from '@/utils/dataBackup';
 import { normalizeKey, mergeDuplicateGradeRecords } from '@/utils/caseNormalize';
 import { filterDeletedStaff, isTombstonedStaff } from '@/utils/staffTombstones';
+import {
+  filterTombstoned,
+  isRecordTombstoned,
+  tombstonedIdsFor,
+} from '@/utils/deletedTombstones';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -288,6 +293,10 @@ const EXCLUDED_KEYS = new Set<string>([
   'munyaka_last_synced_hashes_v1',
   'munyaka_dirty_queue_v1',
   'munyaka_purged_staff_tombstones_v1',
+  // Unified tombstone registry — device-local deletion ledger; never pushed.
+  'munyaka_deleted_tombstones_v1',
+  'deletedStaffTombstones',
+  'deleted_learner_ids',
   'munyaka_last_sync_status',
   'munyaka_last_sync',
   'munyaka_hydration_done',
@@ -1264,6 +1273,53 @@ function recordRecentSync(item: QueuedMutation, outcome: 'synced' | 'retrying', 
   }
 }
 
+/**
+ * Queue a 4-segment Firestore deletion for `collection`/`docId` and clean
+ * its `lastSyncedHashes` entry. Used by the unified `deleteEntity` helper
+ * (cascadeDelete.ts) so every delete button converges on the same
+ * offline-safe queue. The path is always
+ * `schools/<schoolId>/<collection>/<canonicalId>` (even segments).
+ */
+export function queueFirestoreDelete(collection: string, docId: string, moduleKey?: string): boolean {
+  const cleanDocId = String(docId || '').trim();
+  const cleanCollection = String(collection || '').trim();
+  if (!cleanDocId || !cleanCollection) return false;
+  const collectionPath = `schools/${getActiveSchoolId()}/${cleanCollection}`;
+  enqueueMutation({
+    moduleKey: moduleKey || cleanCollection,
+    collectionPath,
+    docId: cleanDocId,
+    action: 'delete',
+  });
+  // Clean the remote-echo hash guard entry for this document.
+  try {
+    const hashes = readHashes();
+    const hashKey = `${collectionPath}/${cleanDocId}`;
+    if (hashKey in hashes) {
+      delete hashes[hashKey];
+      writeHashes(hashes);
+    }
+  } catch {
+    /* hashes are an optimisation only */
+  }
+  scheduleFlush();
+  return true;
+}
+
+/** Drop the universal-sync hash for one document (post-delete cleanup). */
+export function forgetUniversalHash(collectionPath: string, docId: string): void {
+  try {
+    const hashes = readHashes();
+    const hashKey = `${collectionPath}/${docId}`;
+    if (hashKey in hashes) {
+      delete hashes[hashKey];
+      writeHashes(hashes);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 function enqueueMutation(mutation: Omit<QueuedMutation, 'id' | 'queuedAt'>): void {
   // Guard at the door: never queue a mutation whose document path can't
   // be made even-segment. Reconstruct a missing docId from the payload
@@ -2142,18 +2198,32 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
         );
         return;
       }
+      // Unified tombstones: a tombstoned record must never be pushed back
+      // to Firestore (e.g. a stale local array still carrying it). Filter
+      // both sides so the diff neither re-creates nor re-deletes it — the
+      // explicit 4-segment delete queued by `deleteEntity` owns removal.
+      const tombstoneIds = tombstonedIdsFor(mod.collection);
+      const livePrevList =
+        tombstoneIds.size > 0
+          ? prevList.filter((rec) => !isRecordTombstoned(mod.collection, rec, tombstoneIds))
+          : prevList;
+      const liveNextList =
+        tombstoneIds.size > 0
+          ? nextList.filter((rec) => !isRecordTombstoned(mod.collection, rec, tombstoneIds))
+          : nextList;
+
       // Case-insensitive identity: prev/next maps are keyed by the
       // lowercased record key so a case-only id change ("ADM-001" →
       // "adm-001") is treated as the same record (update), never as a
       // delete + create pair. The Firestore doc id pushed keeps the
       // record's original casing.
       const prevById = new Map<string, any>();
-      prevList.forEach((rec, i) => {
+      livePrevList.forEach((rec, i) => {
         const key = recordKeyOf(rec, i);
         if (key) prevById.set(key, rec);
       });
       const nextKeys = new Set<string>();
-      nextList.forEach((rec, i) => {
+      liveNextList.forEach((rec, i) => {
         const id = recordIdOf(rec, i);
         const key = recordKeyOf(rec, i);
         if (!id || !key || !isPlainObject(rec)) return;
@@ -2468,6 +2538,12 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
       if (mod.key === 'staff' || mod.key === 'users') {
         mergedList = filterDeletedStaff(mergedList);
       }
+      // Unified tombstones: a record deleted via `deleteEntity` (any
+      // collection) must NEVER be resurrected by a remote snapshot — the
+      // cloud copy is deleted by the queued 4-segment delete, but a stale
+      // snapshot (or another device's not-yet-flushed copy) can still
+      // carry it. Filter by the module's Firestore collection.
+      mergedList = filterTombstoned(mod.collection, mergedList);
       const serialized = JSON.stringify(mergedList);
       const targets = mod.aliases && mod.aliases.length > 0 ? mod.aliases : [mod.localKeys[0]];
       for (const key of targets) {
@@ -2584,8 +2660,28 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
       // object shape
       const localObj = readLocalObject(mod);
       const mergedObj: Record<string, any> = { ...localObj };
+      // Unified tombstones (object-shaped modules: marks, attendance, …):
+      // drop tombstoned local entries and never merge tombstoned remote
+      // docs back in — a deleted learner's marks/attendance stay deleted.
+      const tombstoneIds = tombstonedIdsFor(mod.collection);
+      if (tombstoneIds.size > 0) {
+        for (const [entryKey, entryVal] of Object.entries(mergedObj)) {
+          if (
+            tombstoneIds.has(normalizeKey(entryKey)) ||
+            isRecordTombstoned(mod.collection, entryVal, tombstoneIds)
+          ) {
+            delete mergedObj[entryKey];
+          }
+        }
+      }
       for (const { id: docId, data } of docs) {
         if (pendingIds.has(docId)) continue;
+        if (
+          tombstoneIds.has(normalizeKey(docId)) ||
+          isRecordTombstoned(mod.collection, data, tombstoneIds)
+        ) {
+          continue;
+        }
         const clean = stripCloudMeta(data, mod.stripOnPull);
         // Settings-style docs carry their payload at the root; marks-style
         // docs are the record itself. Either way the doc id is the key.

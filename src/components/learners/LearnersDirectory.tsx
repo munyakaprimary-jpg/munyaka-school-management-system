@@ -11,6 +11,7 @@ import { findAssessmentBirthCertDuplicate, formatAssessmentDuplicateError } from
 import { matchesBoundClass, getTeacherBoundClass, parseBoundClass } from '@/utils/classLockUtils';
 import { useAuth } from '@/context/AuthContext';
 import { normalizeKey, keysEqual, isAllKey, dedupeCaseInsensitive } from '@/utils/caseNormalize';
+import { deleteEntity, useLiveRecords } from '@/services/cascadeDelete';
 
 interface Learner {
   id: string;
@@ -111,9 +112,12 @@ const getStoredLearnersList = (): Learner[] => {
 
 export default function LearnersDirectory() {
   const { user } = useAuth();
-  const [learners, setLearners] = useState<Learner[]>(() => {
+  const [learnersRaw, setLearners] = useState<Learner[]>(() => {
     return getStoredLearnersList();
   });
+  // Reactive tombstone binding: deleted learners vanish from this list
+  // (and every count derived from it) the moment `deleteEntity` runs.
+  const learners = useLiveRecords('learners', learnersRaw);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGrade, setSelectedGrade] = useState('all');
   const [selectedStream, setSelectedStream] = useState('all');
@@ -211,10 +215,19 @@ export default function LearnersDirectory() {
     setShowPasswordModal(true);
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!verifyActiveAdminPassword(adminPasswordInput)) {
       setPasswordError("Incorrect admin password");
       return;
+    }
+
+    // Unified cascading delete: tombstones every alias, scrubs roll_call
+    // registers / marks / fee ledgers / report cards, decrements
+    // grade/stream counts, queues the 4-segment Firestore delete, and
+    // fires reactive events so every screen updates instantly.
+    const targets = learners.filter(l => deleteTargetIds.includes(l.id));
+    for (const target of targets) {
+      await deleteEntity('learners', target.id, { record: target, includeTopLevel: true });
     }
 
     const updated = learners.filter(l => !deleteTargetIds.includes(l.id));

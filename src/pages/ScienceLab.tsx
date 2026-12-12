@@ -14,6 +14,7 @@ import {
   Wrench,
   X
 } from 'lucide-react';
+import { deleteEntity } from '@/services/cascadeDelete';
 
 export default function ScienceLab() {
   const [labStock, setLabStock] = useState<any[]>([]);
@@ -94,6 +95,10 @@ export default function ScienceLab() {
   };
 
   const handleDeleteItem = (id: string) => {
+    // Unified cascading delete: tombstone + local scrub + queued
+    // 4-segment Firestore delete + hash cleanup.
+    const target = labStock.find(item => item.id === id);
+    void deleteEntity('science_lab', id, { record: target });
     const updated = labStock.filter(item => item.id !== id);
     setLabStock(updated);
     localStorage.setItem('munyaka_science_lab_inventory', JSON.stringify(updated));

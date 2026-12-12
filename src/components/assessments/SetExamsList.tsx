@@ -42,6 +42,7 @@ import { generateExamPDF } from "@/utils/examPdfGenerator";
 import { useBackToAssessmentsMenu } from "@/hooks/useBackToAssessmentsMenu";
 import { useAuth } from "@/context/AuthContext";
 import { cn } from "@/lib/utils";
+import { deleteEntity } from "@/services/cascadeDelete";
 import type { Assessment, Question } from "@/types/questions";
 
 const QUESTION_BANK_KEY = "question_bank";
@@ -1408,9 +1409,13 @@ const SetExamsList: React.FC = () => {
 
   // ── Actions ───────────────────────────────────────────────────────────────
   const handleDelete = useCallback(
-    (id: string, title: string) => {
+    async (id: string, title: string) => {
       if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return;
       try {
+        // Unified cascading delete: tombstones the exam, scrubs local
+        // mirrors, queues the 4-segment Firestore delete
+        // (`schools/munyaka-primary-js/exam_creator_records/<id>`).
+        await deleteEntity("exam_creator_records", id, { record: { id, title } });
         const raw = localStorage.getItem(ASSESSMENTS_KEY);
         if (raw) {
           const parsed: Assessment[] = JSON.parse(raw);

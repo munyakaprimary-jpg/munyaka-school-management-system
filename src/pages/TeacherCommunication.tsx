@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { CentralDataService } from '@/services/centralDataService';
 import { showSuccess, showError } from '@/utils/toast';
+import { deleteEntity } from '@/services/cascadeDelete';
 import { useNotifications } from '@/components/ui/notification-provider';
 import { addPendingSyncItem } from '@/utils/storage';
 
@@ -201,6 +202,10 @@ const TeacherCommunication = () => {
   };
 
   const handleDelete = (id: string) => {
+    // Unified cascading delete: tombstone + local scrub + queued
+    // 4-segment Firestore delete + hash cleanup.
+    const target = communications.find(c => c.id === id);
+    void deleteEntity('communications', id, { record: target });
     const updated = communications.filter(c => c.id !== id);
     setCommunications(updated);
     try {

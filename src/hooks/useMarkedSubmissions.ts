@@ -17,6 +17,7 @@ import {
   saveMarkedSubmissions as saveMarkedSubmissionsRaw,
   StudentSubmission,
 } from "@/types/assessment";
+import { deleteEntity } from "@/services/cascadeDelete";
 
 interface UseMarkedSubmissionsResult {
   /** Newest-first list of marked submissions. */
@@ -94,6 +95,10 @@ export function useMarkedSubmissions(): UseMarkedSubmissionsResult {
   }, []);
 
   const deleteSubmission = useCallback((id: string) => {
+    // Unified cascading delete: tombstones the marks record, scrubs the
+    // local ledger, queues the 4-segment Firestore delete
+    // (`schools/munyaka-primary-js/marks/<id>`), cleans hashes.
+    void deleteEntity("marks", id, { record: { id } });
     const ok = deleteMarkedSubmissionRaw(id);
     if (ok) {
       setSubmissions((prev) => prev.filter((s) => s.id !== id));

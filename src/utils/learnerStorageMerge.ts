@@ -2,6 +2,12 @@
 // Combines learner records across all known localStorage keys, deduplicates by
 // admission number / ID / assessment number, and provides synchronized write-through.
 
+import {
+  filterTombstoned,
+  isRecordTombstoned,
+  tombstonedIdsFor,
+} from '@/utils/deletedTombstones';
+
 const LEARNER_STORAGE_KEYS = [
   'munyaka_learners_directory',
   'munyaka_learners',
@@ -35,6 +41,9 @@ export const normalizeLearnerRecord = (l: any) => {
 
 export const mergeStoredLearners = (): any[] => {
   const mergedMap = new Map<string, any>();
+  // Unified tombstones: a deleted learner (any alias id/admission form)
+  // can never re-enter the merged roster from a stale storage mirror.
+  const tombstoneIds = tombstonedIdsFor('learners');
 
   // Gather set of archived/transferred learner IDs or admission numbers from munyaka_transferred_archive
   const archivedIds = new Set<string>();
@@ -77,6 +86,7 @@ export const mergeStoredLearners = (): any[] => {
       for (const item of list) {
         const normalized = normalizeLearnerRecord(item);
         if (!normalized) continue;
+        if (isRecordTombstoned('learners', normalized, tombstoneIds)) continue;
 
         // Check if learner is in transferred archive or has transferred status.
         // Exclusion is by exact id/admission number ONLY (case-insensitive) —
@@ -133,7 +143,12 @@ export const mergeStoredLearners = (): any[] => {
 
 export const saveMergedLearners = (learners: any[]) => {
   try {
-    const valid = (learners || []).map(normalizeLearnerRecord).filter(Boolean);
+    // Unified tombstones bind every write: a deleted learner can never be
+    // re-persisted by a stale component state or a sync merge.
+    const valid = filterTombstoned(
+      'learners',
+      (learners || []).map(normalizeLearnerRecord).filter(Boolean) as any[],
+    );
 
     // ── NON-DESTRUCTIVE GUARD ──────────────────────────────────────────────
     // If the incoming list is empty but existing data is non-empty, BLOCK

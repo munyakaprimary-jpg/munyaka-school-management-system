@@ -29,6 +29,7 @@ import { Share } from '@capacitor/share';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { downloadAppFile } from '@/utils/fileDownloader';
 import { showSuccess, showError } from '@/utils/toast';
+import { deleteEntity } from '@/services/cascadeDelete';
 import { RegisterBookModal } from '@/components/library/RegisterBookModal';
 import { IssueBookModal } from '@/components/library/IssueBookModal';
 import { Book, BorrowLog, getLogStatusInfo } from '@/types/library';
@@ -175,6 +176,10 @@ export const LibrarianPortalView: React.FC = () => {
       return;
     }
 
+    // Unified cascading delete: tombstone + local scrub + queued
+    // 4-segment Firestore delete + hash cleanup.
+    const target = historyLogs.find(log => log.id === id);
+    void deleteEntity('library_records', id, { record: target });
     const updated = historyLogs.filter(log => log.id !== id);
     setHistoryLogs(updated);
     localStorage.setItem('school_library_logs_v1', JSON.stringify(updated));

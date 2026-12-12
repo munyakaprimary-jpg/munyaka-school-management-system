@@ -13,6 +13,7 @@ import { ArtifactViewerModal } from '@/components/portfolio/ArtifactViewerModal'
 import { GRADES_DATA } from '@/lib/mock-data';
 import { getStudents } from '@/services/persistentStore';
 import { showSuccess } from '@/utils/toast';
+import { deleteEntity } from '@/services/cascadeDelete';
 import { keysEqual, isAllKey } from '@/utils/caseNormalize';
 
 const Portfolio = () => {
@@ -92,6 +93,10 @@ const Portfolio = () => {
   };
 
   const handleDeleteArtifact = (id: string, artifactTitle: string) => {
+    // Unified cascading delete: tombstone + local scrub + queued
+    // 4-segment Firestore delete + hash cleanup.
+    const target = artifacts.find(a => a.id === id);
+    void deleteEntity('games_hub', id, { record: target });
     setArtifacts(prev => prev.filter(a => a.id !== id));
     if (selectedArtifact?.id === id) setSelectedArtifact(null);
     showSuccess(`Removed "${artifactTitle}"`);

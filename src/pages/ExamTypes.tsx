@@ -27,11 +27,11 @@ import {
   query,
   orderBy,
   addDoc,
-  deleteDoc,
   doc,
   serverTimestamp,
   setDoc,
 } from "firebase/firestore";
+import { deleteEntity, useLiveRecords } from "@/services/cascadeDelete";
 
 interface ExamType {
   id: string;
@@ -52,7 +52,9 @@ const ExamTypes = () => {
   const navigate = useNavigate();
   const isAdmin = user?.role === "admin";
 
-  const [examTypes, setExamTypes] = useState<ExamType[]>([]);
+  const [examTypesRaw, setExamTypes] = useState<ExamType[]>([]);
+  // Reactive tombstone binding: deleted exam types disappear instantly.
+  const examTypes = useLiveRecords("exam_types", examTypesRaw);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -169,7 +171,14 @@ const ExamTypes = () => {
     }
 
     try {
-      await deleteDoc(doc(db, "exam_types", examToDelete.id));
+      // Unified cascading delete: tombstones the exam type, scrubs local
+      // mirrors, queues the 4-segment Firestore delete
+      // (`schools/munyaka-primary-js/exam_types/<id>`), cleans hashes.
+      await deleteEntity("exam_types", examToDelete.id, {
+        record: examToDelete,
+        includeTopLevel: true,
+      });
+      setExamTypes((prev) => prev.filter((e) => e.id !== examToDelete.id));
       setIsDeleteOpen(false);
       showSuccess(`Removed "${examToDelete.title}" successfully.`);
       setExamToDelete(null);

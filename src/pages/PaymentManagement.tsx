@@ -29,6 +29,7 @@ import { useSchoolStore } from '@/store/useSchoolStore';
 import { INITIAL_SEED_DATA } from '@/data/initialSeedData';
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
 import { getStoredStaff } from '@/utils/storage';
+import { deleteEntity } from '@/services/cascadeDelete';
 
 export default function PaymentManagement() {
   const [ownerBypass, setOwnerBypass] = useState(() => {
@@ -99,6 +100,12 @@ export default function PaymentManagement() {
   const [showToast, setShowToast] = useState(false);
 
   const handleDeleteInvoice = (indexToDelete: number) => {
+    // Unified cascading delete: tombstone + local scrub + queued
+    // 4-segment Firestore delete + hash cleanup.
+    const target = invoices[indexToDelete];
+    if (target) {
+      void deleteEntity('subscriptions', String((target as any).id || indexToDelete), { record: target });
+    }
     // Functional state update ensures immediate UI re-render
     setInvoices((prevInvoices) => {
       const updatedList = prevInvoices.filter((_, index) => index !== indexToDelete);

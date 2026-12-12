@@ -1,5 +1,7 @@
 import { db } from '../config/firebase';
 import { doc, deleteDoc } from 'firebase/firestore';
+import { deleteEntity } from '@/services/cascadeDelete';
+import { addTombstones } from '@/utils/deletedTombstones';
 
 const UNIFIED_STORAGE_KEY = 'munyaka_learners_v2';
 const DELETED_IDS_KEY = 'deleted_learner_ids';
@@ -37,6 +39,7 @@ export const getLearnerDocIdVariants = (learner: any): string[] => {
 /**
  * Tracks deleted identifiers so the Firestore listener never re-hydrates a purged
  * record. Both the bare and the `learner-` prefixed forms are stored.
+ * Also mirrors into the unified tombstone registry (`deletedTombstones.learners`).
  */
 export const trackDeletedId = (learner: any) => {
   if (!learner) return;
@@ -50,6 +53,7 @@ export const trackDeletedId = (learner: any) => {
     if (targetAssess) deletedSet.add(targetAssess);
 
     localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(Array.from(deletedSet)));
+    addTombstones('learners', Array.from(deletedSet));
   } catch {}
 };
 
@@ -93,6 +97,20 @@ export const purgeLearnerPermanently = async (targetLearner: any, setLearnersLis
   if (targetAdm) existingDeleted.add(targetAdm);
   if (targetAssess) existingDeleted.add(targetAssess);
   localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(Array.from(existingDeleted)));
+
+  // 2b. Unified cascade delete — tombstones every alias in the shared
+  //     registry, scrubs roll_call registers / marks / fee ledgers /
+  //     report cards, decrements grade/stream counts, queues the
+  //     4-segment Firestore delete
+  //     (`schools/munyaka-primary-js/learners/<canonicalId>`), cleans
+  //     `lastSyncedHashes`, and fires the reactive fan-out so every
+  //     screen updates instantly.
+  await deleteEntity('learners', sourceId || targetAdm, {
+    record: targetLearner,
+    identifiers: [rawId, prefixedId, targetAdm, targetAssess],
+    docIds: [...targetDocIds, targetAdm].filter(Boolean),
+    includeTopLevel: true,
+  });
 
   // 3. Purge from Central Local Storage (`munyaka_learners_v2`) and all other storage keys using unified merge utility
   const { mergeStoredLearners, saveMergedLearners } = await import('@/utils/learnerStorageMerge');

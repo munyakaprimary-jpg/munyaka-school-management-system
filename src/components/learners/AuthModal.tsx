@@ -1,7 +1,6 @@
 import React from 'react';
 import { Button } from "@/components/ui/button";
-import { deleteDoc, doc } from 'firebase/firestore';
-import { db } from '@/config/firebase';
+import { deleteEntity } from '@/services/cascadeDelete';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -28,20 +27,15 @@ const AuthModal: React.FC<AuthModalProps> = ({
     try {
       if (learnerToDelete?.id) {
         const learnerId = String(learnerToDelete.id);
-        const currentList = JSON.parse(localStorage.getItem('munyaka_learners') || localStorage.getItem('munyaka_learners_v2') || '[]');
-        const updatedList = currentList.filter(
-          (item: any) => String(item.id) !== learnerId && String(item.admissionNo || item.admission_number || item.admNo) !== learnerId
-        );
-        localStorage.setItem('munyaka_learners', JSON.stringify(updatedList));
-        localStorage.setItem('cached_learners', JSON.stringify(updatedList));
-
-        if (db) {
-          try {
-            await deleteDoc(doc(db, "learners", learnerId));
-          } catch (cloudErr) {
-            console.warn("[Firestore] Offline/local delete completed:", cloudErr);
-          }
-        }
+        // Unified cascading delete: tombstones every alias, scrubs all
+        // learner mirrors + roll_call/marks/fees dependents, queues the
+        // 4-segment Firestore delete
+        // (`schools/munyaka-primary-js/learners/<canonicalId>`), cleans
+        // hashes, and fires reactive events for instant cross-screen updates.
+        await deleteEntity('learners', learnerId, {
+          record: { id: learnerId, name: learnerToDelete.name },
+          includeTopLevel: true,
+        });
 
         window.dispatchEvent(new Event('learners_updated'));
         window.dispatchEvent(new Event('storage'));

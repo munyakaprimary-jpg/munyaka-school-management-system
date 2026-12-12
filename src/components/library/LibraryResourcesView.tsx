@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
+import { deleteEntity } from '@/services/cascadeDelete';
 import {
   BookOpen,
   Search,
@@ -150,6 +151,10 @@ export default function LibraryResourcesView() {
   };
 
   const handleDeleteBook = (id: string) => {
+    // Unified cascading delete: tombstone + local scrub + queued
+    // 4-segment Firestore delete + hash cleanup.
+    const target = books.find(b => b.id === id);
+    void deleteEntity('library_records', id, { record: target });
     const updated = books.filter(b => b.id !== id);
     setBooks(updated);
     localStorage.setItem('munyaka_library_inventory', JSON.stringify(updated));

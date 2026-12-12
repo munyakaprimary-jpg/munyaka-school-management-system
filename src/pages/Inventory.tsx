@@ -18,6 +18,7 @@ import IssueAssetModal from '@/components/inventory/IssueAssetModal';
 import ReceiveAssetModal from '@/components/inventory/ReceiveAssetModal';
 import { localData } from '@/services/localDataService';
 import { cn } from '@/lib/utils';
+import { deleteEntity } from '@/services/cascadeDelete';
 
 export interface AssetItem {
   id: string;
@@ -220,6 +221,10 @@ const Inventory = () => {
 
   const handleDeleteAsset = () => {
     if (!assetToDelete) return;
+    // Unified cascading delete: tombstone + local scrub + queued
+    // 4-segment Firestore delete + hash cleanup.
+    const target = assets.find(a => a.id === assetToDelete);
+    void deleteEntity('store_records', assetToDelete, { record: target });
     setAssets(prev => prev.filter(a => a.id !== assetToDelete));
     setIsDeleteOpen(false);
     setAssetToDelete(null);

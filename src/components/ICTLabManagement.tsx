@@ -45,6 +45,7 @@ import {
 } from 'lucide-react';
 import { showSuccess, showError } from '@/utils/toast';
 import { notifyDataChanged } from '@/utils/storage';
+import { deleteEntity } from '@/services/cascadeDelete';
 import { cn } from '@/lib/utils';
 import AddICTAssetModal from '@/components/ict/AddICTAssetModal';
 import { ICTAsset, ICTCategory, ICTStatus } from '@/types/ict';
@@ -461,6 +462,10 @@ const ICTLabManagement = () => {
   };
 
   const handleDelete = (id: string) => {
+    // Unified cascading delete: tombstone + local scrub + queued
+    // 4-segment Firestore delete + hash cleanup.
+    const target = assets.find(a => a.id === id);
+    void deleteEntity('ict_lab_records', id, { record: target });
     setAssets(prev => prev.filter(a => a.id !== id));
     showSuccess("Asset record removed.");
   };

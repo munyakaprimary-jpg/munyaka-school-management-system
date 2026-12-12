@@ -1137,11 +1137,14 @@ export default function FirestoreSyncTab() {
   const handleClearCloudLibrary = async () => {
     if (!confirm(`Are you sure you want to delete all ${validCloudLibraryList.length} cloud library records from Firestore?`)) return;
     try {
-      const { collection, getDocs, deleteDoc, doc } = await import('firebase/firestore');
+      const { collection, getDocs } = await import('firebase/firestore');
+      const { deleteEntity } = await import('@/services/cascadeDelete');
       const snap = await getDocs(collection(db, 'library_records'));
       let deleted = 0;
       for (const d of snap.docs) {
-        await deleteDoc(doc(db, 'library_records', d.id));
+        // Unified cascading delete: tombstone + local scrub + queued
+        // 4-segment Firestore delete + hash cleanup per record.
+        await deleteEntity('library_records', d.id, { record: d.data(), includeTopLevel: true });
         deleted++;
       }
       showSuccess(`Successfully cleared ${deleted} library record(s) from Firestore.`);
@@ -3712,12 +3715,11 @@ export default function FirestoreSyncTab() {
               }
               let deletedAny = false;
               for (const cid of candidateIds) {
+                // Unified cascading delete: tombstones the canonical id,
+                // queues the 4-segment Firestore delete, cleans hashes.
                 try {
-                  await deleteDoc(doc(db, 'schools', 'munyaka-primary-js', 'staff', cid));
-                  deletedAny = true;
-                } catch {}
-                try {
-                  await deleteDoc(doc(db, 'staff', cid));
+                  const { deleteEntity } = await import('@/services/cascadeDelete');
+                  await deleteEntity('staff', cid, { docIds: [cid], includeTopLevel: true });
                   deletedAny = true;
                 } catch {}
                 forgetSyncedHash(`staff/${cid}`);
@@ -6574,7 +6576,8 @@ export default function FirestoreSyncTab() {
                           const schoolId = "munyaka-primary-js";
                           if (!confirm(`Are you sure you want to purge ${unregisteredMarkIds.size} orphaned learner mark(s) and ${malformedSubjectDocs.length} legacy subject document(s) from Firestore?`)) return;
                           try {
-                            const { collection, getDocs, deleteDoc, doc } = await import('firebase/firestore');
+                            const { collection, getDocs } = await import('firebase/firestore');
+                            const { deleteEntity } = await import('@/services/cascadeDelete');
                             const marksColRef = collection(db, "schools", schoolId, "marks");
                             const snap = await getDocs(marksColRef);
                             let deletedCount = 0;
@@ -6582,7 +6585,8 @@ export default function FirestoreSyncTab() {
                               const data = dSnap.data();
                               const adm = String(data.admission_number || data.admissionNumber || data.learner_id || '').trim().replace(/^learner-/i, '').toLowerCase();
                               if (unregisteredMarkIds.has(adm) || malformedSubjectDocs.includes(dSnap.id) || malformedSubjectDocs.some(s => adm.includes(s))) {
-                                await deleteDoc(doc(db, "schools", schoolId, "marks", dSnap.id));
+                                // Unified cascading delete per orphaned mark.
+                                await deleteEntity('marks', dSnap.id, { record: data });
                                 deletedCount++;
                               }
                             }

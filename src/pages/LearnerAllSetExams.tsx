@@ -41,6 +41,7 @@ import { showSuccess, showError } from "@/utils/toast";
 import { generateExamPDF } from "@/utils/examPdfGenerator";
 import { useBackToAssessmentsMenu } from "@/hooks/useBackToAssessmentsMenu";
 import { useAuth } from "@/context/AuthContext";
+import { deleteEntity } from "@/services/cascadeDelete";
 import { cn } from "@/lib/utils";
 import type { Assessment, Question } from "@/types/questions";
 
@@ -1402,9 +1403,12 @@ const LearnerAllSetExams: React.FC = () => {
 
   // ── Actions ───────────────────────────────────────────────────────────────
   const handleDelete = useCallback(
-    (id: string, title: string) => {
+    async (id: string, title: string) => {
       if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return;
       try {
+        // Unified cascading delete (see SetExamsList): tombstone + local
+        // scrub + queued 4-segment Firestore delete + hash cleanup.
+        await deleteEntity("exam_creator_records", id, { record: { id, title } });
         const raw = localStorage.getItem(ASSESSMENTS_KEY);
         if (raw) {
           const parsed: Assessment[] = JSON.parse(raw);
