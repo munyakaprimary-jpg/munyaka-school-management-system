@@ -171,8 +171,8 @@ export const LibrarianPortalView: React.FC = () => {
     const adminPassword = prompt("🔒 Enter Admin Password to authorize circulation record deletion:");
     if (adminPassword === null) return; // Cancelled
 
-    // Verify admin password against standard system credentials or fallback admin key
-    if (adminPassword !== 'admin123' && adminPassword !== 'Munyaka2025!' && adminPassword !== 'admin') {
+    // Verify admin password against the active admin credential
+    if (!verifyActiveAdminPassword(adminPassword)) {
       showError("Incorrect admin password. Deletion unauthorized.");
       return;
     }

@@ -502,13 +502,13 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
       const accessCodeMatches = matchesStaffAccessCode(storedAccessCode, cleanPass);
 
-            // Fallback: match against staffId (e.g., MUN-1234) when no accessCode field is set
-            const staffIdMatch = storedStaffId !== '' && cleanPass.toUpperCase() === storedStaffId.toUpperCase();
+      // Fallback: match against staffId (e.g., MUN-1234) when no accessCode field is set
+      const staffIdMatch = storedStaffId !== '' && cleanPass.toUpperCase() === storedStaffId.toUpperCase();
 
-            // Fallback: match against nationalId when no accessCode field is set
-            const nationalIdMatch = storedNationalId !== '' && cleanPass === storedNationalId;
+      // Fallback: match against nationalId when no accessCode field is set
+      const nationalIdMatch = storedNationalId !== '' && cleanPass === storedNationalId;
 
-            const isAccessCodeValid = accessCodeMatches || staffIdMatch || nationalIdMatch;
+      const isAccessCodeValid = accessCodeMatches || staffIdMatch || nationalIdMatch;
 
       if (!isAccessCodeValid) {
         showError("Invalid access code for this staff member.");
