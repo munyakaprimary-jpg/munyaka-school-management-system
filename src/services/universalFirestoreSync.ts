@@ -74,6 +74,7 @@ import {
   isValidLoginQuoteText,
   normalizeAttendanceRules,
   normalizeSettings,
+  normalizeTermValue,
   quoteTimestampMs,
   readLiveQuoteSettings,
   resolveLoginQuoteText,
@@ -2173,8 +2174,12 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
       } else if (nextVal !== prevVal && nextVal !== '') {
         // Generic scalar settings (theme, idle minutes, active term,
         // term lock): push the exact string under the module's primary
-        // key so the pull path can find it by doc id.
-        pushSet(mod.localKeys[0], { key: mod.localKeys[0], value: nextVal });
+        // key so the pull path can find it by doc id. The active-term
+        // scalar is repaired first so a repeatedly escaped value can
+        // never be re-escaped and pushed back to Firestore.
+        const pushValue =
+          mod.key === 'activeTerm' ? normalizeTermValue(nextVal) || nextVal : nextVal;
+        pushSet(mod.localKeys[0], { key: mod.localKeys[0], value: pushValue });
       }
     } else if (mod.shape === 'array') {
       const prevList: any[] = (() => {
@@ -2283,6 +2288,20 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
         if (quoteKey in nextMap && !isValidLoginQuoteText(String(nextMap[quoteKey] ?? ''), nextMap)) {
           delete nextMap[quoteKey];
         }
+      }
+      // Term repair on push: `currentTerm` (and its `academic.activeTerm`
+      // mirror) must never carry repeated JSON/backslash escaping into
+      // the single `settings/general` document — normalize to the
+      // canonical label before diffing/pushing.
+      for (const termKey of ['currentTerm', 'term', 'activeTerm']) {
+        if (termKey in nextMap && typeof nextMap[termKey] === 'string') {
+          const cleanedTerm = normalizeTermValue(nextMap[termKey]);
+          if (cleanedTerm !== '') nextMap[termKey] = cleanedTerm;
+        }
+      }
+      if (isPlainObject(nextMap.academic) && typeof nextMap.academic.activeTerm === 'string') {
+        const cleanedAcademicTerm = normalizeTermValue(nextMap.academic.activeTerm);
+        if (cleanedAcademicTerm !== '') nextMap.academic.activeTerm = cleanedAcademicTerm;
       }
 
       // Anti-wipe guard: never push an empty settings blob over the
@@ -2564,12 +2583,19 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
       const docEntry = docs.find((d) => d.id === mod.localKeys[0]);
       if (docEntry) {
         const rawValue = docEntry.data.value;
-        const value =
+        const rawStringValue =
           typeof rawValue === 'string'
             ? rawValue
             : rawValue === null || rawValue === undefined
               ? ''
               : String(rawValue);
+        // Active-term scalar: repair repeated JSON/backslash escaping on
+        // pull so the escaped form never lands in localStorage (and can
+        // never be re-escaped by a later push).
+        const value =
+          mod.key === 'activeTerm'
+            ? normalizeTermValue(rawStringValue) || rawStringValue
+            : rawStringValue;
         const isQuoteScalar = mod.key === 'loginQuote';
         const usable = isQuoteScalar ? isValidLoginQuoteText(value) : value !== '';
         // Freshness guard (quote scalar only): never let a stale scalar
@@ -2634,11 +2660,17 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
             if (rules) mergedObj.attendanceRules = rules;
             continue;
           }
-          const unwrapped =
+          const unwrappedRaw =
             rawVal !== null && typeof rawVal === 'object'
               ? unwrapSettingsValue(rawVal)
               : String(rawVal);
-          if (unwrapped === '') continue;
+          if (unwrappedRaw === '') continue;
+          // Term fields: repair repeated JSON/backslash escaping on pull
+          // so the canonical label is what lands in the local blob.
+          const unwrapped =
+            fieldKey === 'currentTerm' || fieldKey === 'term' || fieldKey === 'activeTerm'
+              ? normalizeTermValue(unwrappedRaw) || unwrappedRaw
+              : unwrappedRaw;
           const isQuoteField =
             fieldKey === 'loginQuote' ||
             fieldKey === 'activeLoginQuote' ||
@@ -2697,7 +2729,12 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
             typeof clean.key === 'string' && clean.key.trim() !== ''
               ? clean.key
               : docId;
-          const unwrapped = unwrapSettingsValue(clean.value ?? clean);
+          const unwrappedRaw = unwrapSettingsValue(clean.value ?? clean);
+          // Term fields: repair repeated JSON/backslash escaping on pull.
+          const unwrapped =
+            fieldKey === 'currentTerm' || fieldKey === 'term' || fieldKey === 'activeTerm'
+              ? normalizeTermValue(unwrappedRaw) || unwrappedRaw
+              : unwrappedRaw;
           if (unwrapped !== '') {
             // Quote isolation: a settings doc whose field is NOT an
             // explicit quote key must never be copied into the quote

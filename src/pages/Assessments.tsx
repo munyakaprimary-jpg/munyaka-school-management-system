@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { useBackToAssessmentsMenu } from "@/hooks/useBackToAssessmentsMenu";
 import { mergeStoredLearners } from "@/utils/learnerStorageMerge";
 import { isAllKey, normalizeKey, dedupeCaseInsensitive } from "@/utils/caseNormalize";
+import { normalizeTermValue } from "@/utils/schoolSettings";
 
 // Educational Tier Subject Mappings & Parsing Logic
 const TIER_SUBJECTS: Record<string, string[]> = {
@@ -157,11 +158,14 @@ const Assessments = () => {
     return DEFAULT_EXAM_TYPES;
   });
 
-  // Helper function to ensure consistent string formatting
+  // Helper function to ensure consistent string formatting.
+  // Delegates to `normalizeTermValue` so repeatedly JSON/backslash-escaped
+  // stored terms (e.g. `"\"\\\"\"\\\\\"Term 3\\\\\\\"\\\"\"\""`) are repaired
+  // to the canonical `Term 1` / `Term 2` / `Term 3` label at hydration.
     const formatTerm = (val: any): string => {
-      if (!val) return 'Term 3'; // Safety fallback
-      const s = val.toString().trim();
-      return s.toLowerCase().includes('term') ? s : `Term ${s}`;
+      const cleaned = normalizeTermValue(val);
+      if (!cleaned) return 'Term 3'; // Safety fallback
+      return cleaned.toLowerCase().includes('term') ? cleaned : `Term ${cleaned}`;
     };
   
     // Subscribe to exam_types Firestore collection using onSnapshot and sync active exam type selection from Exam Types menu
@@ -1163,7 +1167,7 @@ ${filteredStudents.length} learner(s) included.
           <div className="flex items-center gap-3">
             <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 animate-pulse shrink-0" />
             <div className="text-sm font-semibold">
-              <strong>Academic Archive Mode:</strong> Reviewing historical marks for <strong>{historyTerm} {historyYear}</strong> ({historyGrade}, {historyExamType}). All filters below are fully enabled in read-only mode for audit and reporting.
+              <strong>Academic Archive Mode:</strong> Reviewing historical marks for <strong>{normalizeTermValue(historyTerm) || historyTerm} {historyYear}</strong> ({historyGrade}, {historyExamType}). All filters below are fully enabled in read-only mode for audit and reporting.
             </div>
           </div>
           <Button
@@ -1271,7 +1275,7 @@ ${filteredStudents.length} learner(s) included.
           <div className="flex flex-col">
             <label className="text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">Term</label>
             {historyMode ? (
-              <Select value={historyTerm} onValueChange={setHistoryTerm}>
+              <Select value={normalizeTermValue(historyTerm) || historyTerm} onValueChange={setHistoryTerm}>
                 <SelectTrigger className="w-full px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-lg shadow-sm h-9">
                   <SelectValue placeholder="Term" />
                 </SelectTrigger>
@@ -1283,16 +1287,16 @@ ${filteredStudents.length} learner(s) included.
               </Select>
             ) : (
               <div className="relative pointer-events-none select-none">
-                <Select value={term} onValueChange={() => {}}>
+                <Select value={normalizeTermValue(term) || term} onValueChange={() => {}}>
                   <SelectTrigger
                     disabled={true}
                     className="w-full px-2.5 py-1.5 text-xs bg-gray-100 border border-gray-200 rounded-lg shadow-sm h-9 opacity-90 pointer-events-none focus:ring-0"
                     tabIndex={-1}
                   >
-                    <SelectValue placeholder={term} />
+                    <SelectValue placeholder={normalizeTermValue(term) || term} />
                   </SelectTrigger>
                   <SelectContent className="hidden">
-                    <SelectItem value={term}>{term}</SelectItem>
+                    <SelectItem value={normalizeTermValue(term) || term}>{normalizeTermValue(term) || term}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

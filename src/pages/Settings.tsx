@@ -46,6 +46,7 @@ import {
   dispatchSchoolSettingsUpdated,
   extractLiveSchoolSettings,
   normalizeSettings,
+  normalizeTermValue,
   repairCorruptedSettingsStorage,
   safeLogoUrl,
   unwrapSettingsValue,
@@ -220,7 +221,7 @@ function buildSettingsFromRaw(raw: any, base: SystemSettings): SystemSettings {
     yearEstablished: flat.yearEstablished || (base as any).yearEstablished,
     motto: flat.motto || base.motto,
     logoUrl: flat.logoUrl || base.logoUrl || '',
-    currentTerm: unwrapSettingsValue(raw?.currentTerm) || base.currentTerm,
+    currentTerm: normalizeTermValue(raw?.currentTerm) || unwrapSettingsValue(raw?.currentTerm) || base.currentTerm,
     academicYear: unwrapSettingsValue(raw?.academicYear) || base.academicYear,
     gradingSystem: unwrapSettingsValue(raw?.gradingSystem) || base.gradingSystem,
     maxUploadSize: unwrapSettingsValue(raw?.maxUploadSize) || base.maxUploadSize,
@@ -670,8 +671,9 @@ export default function Settings() {
       applyLiveSchoolSettings(liveBranding);
 
       if (cleanSettings.currentTerm) {
-        localStorage.setItem('munyaka_active_term', cleanSettings.currentTerm);
-        localStorage.setItem('activeTerm', cleanSettings.currentTerm);
+        const cleanTerm = normalizeTermValue(cleanSettings.currentTerm) || cleanSettings.currentTerm;
+        localStorage.setItem('munyaka_active_term', cleanTerm);
+        localStorage.setItem('activeTerm', cleanTerm);
       }
       localStorage.setItem('munyaka_term_locked', String(cleanSettings.isTermLocked));
       // Persist the idle auto-logout timeout under its own key and inside system settings
@@ -1010,7 +1012,7 @@ export default function Settings() {
                       {settings.isTermLocked ? '🔒 Term Locked' : '🔓 Term Unlocked'}
                     </button>
                   </div>
-                  <Select value={settings.currentTerm} onValueChange={(val) => updateSettings({...settings, currentTerm: val})}>
+                  <Select value={normalizeTermValue(settings.currentTerm) || settings.currentTerm} onValueChange={(val) => updateSettings({...settings, currentTerm: normalizeTermValue(val) || val})}>
                     <SelectTrigger className="h-11">
                       <SelectValue placeholder="Select active term..." />
                     </SelectTrigger>

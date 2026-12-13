@@ -21,6 +21,7 @@ import {
   flushOfflineQueue
 } from '@/services/firestoreSync';
 import { useLiveRecords } from '@/services/cascadeDelete';
+import { normalizeTermValue } from '@/utils/schoolSettings';
 
 interface Learner {
   id?: string;
@@ -1141,8 +1142,8 @@ export default function Attendance() {
 
             {reportPeriod === 'termly' && (
               <select
-                value={selectedTerm}
-                onChange={(e) => setSelectedTerm(e.target.value)}
+                value={normalizeTermValue(selectedTerm) || selectedTerm}
+                onChange={(e) => setSelectedTerm(normalizeTermValue(e.target.value) || e.target.value)}
                 className="bg-white/10 text-white border border-white/20 rounded-xl px-2.5 py-1.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-white/40 [&>option]:bg-slate-900 [&>option]:text-white"
               >
                 <option value="Term 1">Term 1</option>

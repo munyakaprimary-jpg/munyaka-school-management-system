@@ -6,6 +6,7 @@ import { Learner } from '@/types/learners';
 import { normalizeKey } from '@/utils/caseNormalize';
 import { isTombstonedStaff } from '@/utils/staffTombstones';
 import { normalizeStaffList } from '@/utils/staffCanonicalUtils';
+import { normalizeTermValue } from '@/utils/schoolSettings';
 
 export const CURRENT_SCHEMA_VERSION = 'persistent-storage-v1';
 
@@ -1578,9 +1579,66 @@ export function buildBackupManifest(data: Record<string, any>): BackupManifest {
   };
 }
 
+/**
+ * Repair term values inside a backup payload before it is written to a
+ * file or restored: scalar term keys (`munyaka_active_term` / `activeTerm`)
+ * and the `currentTerm` / `term` / `academic.activeTerm` fields of every
+ * settings-shaped blob are passed through `normalizeTermValue` so a
+ * repeatedly JSON/backslash-escaped term can never round-trip through a
+ * backup file and re-corrupt the TERM selectors. Mutates and returns the
+ * payload (callers own it).
+ */
+function repairTermValuesInBackup(data: Record<string, any>): Record<string, any> {
+  const repairSettingsBlob = (blob: any): any => {
+    if (!blob || typeof blob !== 'object' || Array.isArray(blob)) return blob;
+    const out = { ...blob };
+    for (const field of ['currentTerm', 'term', 'activeTerm']) {
+      if (typeof out[field] === 'string') {
+        const cleaned = normalizeTermValue(out[field]);
+        if (cleaned !== '') out[field] = cleaned;
+      }
+    }
+    if (out.academic && typeof out.academic === 'object' && !Array.isArray(out.academic)) {
+      const academic = { ...out.academic };
+      if (typeof academic.activeTerm === 'string') {
+        const cleaned = normalizeTermValue(academic.activeTerm);
+        if (cleaned !== '') academic.activeTerm = cleaned;
+      }
+      out.academic = academic;
+    }
+    if (out.general && typeof out.general === 'object' && !Array.isArray(out.general)) {
+      out.general = repairSettingsBlob(out.general);
+    }
+    return out;
+  };
+
+  for (const key of Object.keys(data)) {
+    const value = data[key];
+    if (key === 'munyaka_active_term' || key === 'activeTerm') {
+      if (typeof value === 'string') {
+        const cleaned = normalizeTermValue(value);
+        if (cleaned !== '') data[key] = cleaned;
+      }
+      continue;
+    }
+    if (
+      key === 'munyaka_system_settings' ||
+      key === 'munyaka_system_settings_v3' ||
+      key === 'munyaka_settings' ||
+      key === 'school_profile' ||
+      key === 'munyaka_school_profile' ||
+      key === 'system_settings' ||
+      key === 'munyaka_user_settings'
+    ) {
+      data[key] = repairSettingsBlob(value);
+    }
+  }
+  return data;
+}
+
 /** Build the full backup envelope (manifest + data) without serializing. */
 export function buildFullBackup(): FullBackupEnvelope {
-  const data = collectBackupData();
+  const data = repairTermValuesInBackup(collectBackupData());
   return {
     backupType: BACKUP_TYPE,
     version: BACKUP_VERSION,
@@ -1849,9 +1907,18 @@ export function parseAndImportBackup(jsonStr: string): BackupImportResult {
       // Staff stores: normalize on backup import — accessCode is the ONLY
       // credential; a legacy `password`-only record is migrated into
       // accessCode once and the stale password field is deleted.
-      const normalizedValue = STAFF_BACKUP_KEYS.has(key) && Array.isArray(value)
-        ? normalizeStaffList(value)
-        : value;
+      // Term-bearing stores: repair repeated JSON/backslash escaping on
+      // the scalar term keys and settings blobs so an escaped term from
+      // an old backup file can never re-corrupt the TERM selectors.
+      const termRepairedValue =
+        key === 'munyaka_active_term' || key === 'activeTerm'
+          ? typeof value === 'string'
+            ? normalizeTermValue(value) || value
+            : value
+          : repairTermValuesInBackup({ [key]: value })[key];
+      const normalizedValue = STAFF_BACKUP_KEYS.has(key) && Array.isArray(termRepairedValue)
+        ? normalizeStaffList(termRepairedValue)
+        : termRepairedValue;
 
       localStorage.setItem(key, typeof normalizedValue === 'string' ? normalizedValue : JSON.stringify(normalizedValue));
       keysRestored.push(key);

@@ -38,6 +38,7 @@ import { showSuccess, showError } from "@/utils/toast";
 import { notifyDataChanged } from "@/utils/storage";
 import { useFileDownload, MUNYAKA_HEADERS } from "@/utils/fileDownloader";
 import { getAllAssessmentResults } from "@/utils/assessmentResults";
+import { normalizeTermValue } from "@/utils/schoolSettings";
 import { CentralDataService } from "@/services/centralDataService";
 import { readGradesAndStreams, getStreamsForGrade } from "@/services/gradesStreamsConfig";
 import { saveMarkedSubmission } from "@/types/assessment";
@@ -532,7 +533,7 @@ const TeacherGradingDashboard: React.FC<TeacherGradingDashboardProps> = ({
       if (settingsRaw) {
         const settings = JSON.parse(settingsRaw);
         academicYear = settings.academicYear || academicYear;
-        term = settings.term || term;
+        term = normalizeTermValue(settings.term || settings.currentTerm || settings.academic?.activeTerm) || settings.term || term;
       }
     } catch { /* ignore */ }
 
@@ -556,7 +557,7 @@ const TeacherGradingDashboard: React.FC<TeacherGradingDashboardProps> = ({
         if (settingsRaw) {
           const settings = JSON.parse(settingsRaw);
           academicYear = settings.academicYear || academicYear;
-          term = settings.term || term;
+          term = normalizeTermValue(settings.term || settings.currentTerm || settings.academic?.activeTerm) || settings.term || term;
         }
       } catch { /* ignore */ }
 

@@ -15,6 +15,7 @@ import { DEFAULT_CBC_CLUSTERS } from '@/data/initialSeedData';
 import { getTeacherBoundClass, parseBoundClass, getStaffAllocationPairs } from '@/utils/classLockUtils';
 import { PrintPreviewModal } from '@/components/common/PrintPreviewModal';
 import { deleteEntity } from '@/services/cascadeDelete';
+import { normalizeTermValue } from '@/utils/schoolSettings';
 import html2pdf from 'html2pdf.js';
 
 interface Allocation {
@@ -548,8 +549,8 @@ export default function Timetable() {
               <div className="flex flex-col gap-1 flex-1 min-w-[110px] lg:flex-none">
                 <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Term</label>
                 <select
-                  value={selectedTerm}
-                  onChange={(e) => setSelectedTerm(e.target.value)}
+                  value={normalizeTermValue(selectedTerm) || selectedTerm}
+                  onChange={(e) => setSelectedTerm(normalizeTermValue(e.target.value) || e.target.value)}
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 >
                   {TERMS.map(term => (

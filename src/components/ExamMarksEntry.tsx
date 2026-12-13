@@ -12,6 +12,7 @@ import { Card } from '@/components/ui/card';
 import { showSuccess, showError } from '@/utils/toast';
 import { CentralDataService } from '@/services/centralDataService';
 import { saveGranularMarks, subscribeGranularMarks } from '@/services/granularFirestoreSync';
+import { normalizeTermValue } from '@/utils/schoolSettings';
 
 interface Learner {
   id: string;
@@ -30,13 +31,13 @@ interface ExamMarksEntryProps {
 
 const getActiveTerm = () => {
   const saved = localStorage.getItem('munyaka_active_term') || localStorage.getItem('activeTerm');
-  if (saved) return saved;
+  if (saved) return normalizeTermValue(saved) || saved;
   const settingsRaw = localStorage.getItem("munyaka_system_settings_v3") || localStorage.getItem("munyaka_system_settings");
   if (settingsRaw) {
     try {
       const settings = JSON.parse(settingsRaw);
       const term = settings.academic?.activeTerm || settings.term || settings.currentTerm;
-      if (term) return term;
+      if (term) return normalizeTermValue(term) || term;
     } catch (e) {}
   }
   return 'Term 3';
@@ -47,12 +48,12 @@ const ExamMarksEntry: React.FC<ExamMarksEntryProps> = ({
   selectedExamPeriod,
   onSubmit,
 }) => {
-  const [selectedTerm, setSelectedTerm] = useState(() => selectedExamPeriod || getActiveTerm());
+  const [selectedTerm, setSelectedTerm] = useState(() => normalizeTermValue(selectedExamPeriod) || selectedExamPeriod || getActiveTerm());
 
   // Auto-update on mount & storage change / settings update
   useEffect(() => {
     if (selectedExamPeriod) {
-      setSelectedTerm(selectedExamPeriod);
+      setSelectedTerm(normalizeTermValue(selectedExamPeriod) || selectedExamPeriod);
       return;
     }
     const active = getActiveTerm();
@@ -77,7 +78,7 @@ const ExamMarksEntry: React.FC<ExamMarksEntryProps> = ({
     };
   }, [selectedExamPeriod]);
 
-  const effectiveTerm = selectedExamPeriod || selectedTerm;
+  const effectiveTerm = normalizeTermValue(selectedExamPeriod) || normalizeTermValue(selectedTerm) || selectedExamPeriod || selectedTerm;
 
   const [searchTerm, setSearchTerm] = useState('');
   const [marks, setMarks] = useState<Record<string, Record<string, string>>>({});
@@ -155,7 +156,7 @@ const ExamMarksEntry: React.FC<ExamMarksEntryProps> = ({
       const settings = JSON.parse(settingsRaw);
       academicYear = settings.academicYear || settings.academic?.activeYear || academicYear;
       if (!selectedExamPeriod) {
-        activeTerm = settings.currentTerm || settings.academic?.activeTerm || settings.term || activeTerm;
+        activeTerm = normalizeTermValue(settings.currentTerm || settings.academic?.activeTerm || settings.term) || settings.currentTerm || settings.academic?.activeTerm || settings.term || activeTerm;
       }
       if (settings.isTermLocked !== undefined) {
         isTermLocked = Boolean(settings.isTermLocked);
@@ -257,7 +258,7 @@ const ExamMarksEntry: React.FC<ExamMarksEntryProps> = ({
           <AlertCircle className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" />
           <div className="flex-1 flex items-center justify-between flex-wrap gap-2">
             <div>
-              <h4 className="font-bold text-amber-900 text-sm">Archived & Locked Term ({selectedExamPeriod || termKeyLegacy})</h4>
+              <h4 className="font-bold text-amber-900 text-sm">Archived & Locked Term ({normalizeTermValue(selectedExamPeriod) || selectedExamPeriod || termKeyLegacy})</h4>
               <p className="text-xs text-amber-700 mt-0.5">This term has been archived. Grading inputs are locked and read-only.</p>
             </div>
             <span className="bg-amber-100 text-amber-800 text-xs font-black px-3 py-1 rounded-full uppercase tracking-wider flex items-center gap-1">
@@ -279,8 +280,8 @@ const ExamMarksEntry: React.FC<ExamMarksEntryProps> = ({
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium text-slate-700">Term:</span>
                   <select
-                    value={effectiveTerm}
-                    onChange={(e) => setSelectedTerm(e.target.value)}
+                    value={normalizeTermValue(effectiveTerm) || effectiveTerm}
+                    onChange={(e) => setSelectedTerm(normalizeTermValue(e.target.value) || e.target.value)}
                     disabled={isTermLocked || isLocked || !!selectedExamPeriod}
                     className="bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-sm font-semibold text-slate-800 shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
                   >
@@ -289,7 +290,7 @@ const ExamMarksEntry: React.FC<ExamMarksEntryProps> = ({
                     <option value="Term 3">Term 3</option>
                   </select>
                 </div>
-                <h2 className="text-lg font-bold text-slate-800">Marks Entry — {effectiveTerm}</h2>
+                <h2 className="text-lg font-bold text-slate-800">Marks Entry — {normalizeTermValue(effectiveTerm) || effectiveTerm}</h2>
               </div>
               {isLocked && (
                 <span className="bg-slate-100 text-slate-600 border border-slate-200 text-xs font-black px-2.5 py-0.5 rounded-lg flex items-center gap-1 shadow-xs" data-testid="header-locked-badge">

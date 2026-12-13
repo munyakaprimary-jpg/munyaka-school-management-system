@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { getLocalStorage } from '@/utils/storage';
+import { normalizeTermValue } from '@/utils/schoolSettings';
 
 export interface AcademicCalendar {
   activeTerm: string;
@@ -22,7 +23,7 @@ const parseSettings = (
     const parsed = JSON.parse(raw);
     if (parsed?.academic) {
       return {
-        activeTerm: parsed.academic.activeTerm || FALLBACK_TERM,
+        activeTerm: normalizeTermValue(parsed.academic.activeTerm) || parsed.academic.activeTerm || FALLBACK_TERM,
         activeYear: parsed.academic.activeYear || FALLBACK_YEAR,
       };
     }
@@ -98,9 +99,12 @@ export const useAcademicCalendar = (): AcademicCalendar => {
     };
   }, [loadSettings]);
 
-  /** Human-readable term label — normalises "term1" → "Term 1". */
+  /** Human-readable term label — normalises "term1" → "Term 1" and repairs
+   *  repeatedly JSON/backslash-escaped stored values to the canonical label. */
   const activeTerm = useMemo(() => {
     if (!rawSettings) return FALLBACK_TERM;
+    const cleaned = normalizeTermValue(rawSettings.activeTerm);
+    if (cleaned) return cleaned;
     const t = rawSettings.activeTerm;
     if (t.startsWith('term')) {
       const num = t.replace('term', '');
@@ -140,4 +144,4 @@ export const getActiveAcademic = (): { activeTerm: string; activeYear: string } 
 export const formatTermBadge = (
   activeTerm: string,
   activeYear: string
-): string => `${activeTerm}, ${activeYear}`;
+): string => `${normalizeTermValue(activeTerm) || activeTerm}, ${activeYear}`;

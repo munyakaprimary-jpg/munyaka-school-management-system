@@ -148,6 +148,80 @@ export function isWrappedSettingsValue(value: unknown): boolean {
 }
 
 /**
+ * Normalize any term-shaped value to a clean display string.
+ *
+ * Term values have been repeatedly JSON/backslash-escaped across
+ * state → localStorage → Firestore/REST sync → backup import cycles,
+ * so a stored term can arrive as e.g. `"\"\\\"\"\\\\\"Term 3\\\\\\\"\\\"\"\""`
+ * (nested `\"` / `\\` sequences around the real label). This helper
+ * unwraps that corruption in a bounded loop until stable:
+ *   • `\\` → `\` and `\"` → `"` (repeated JSON-style unescaping),
+ *   • a fully-quoted string is JSON-parsed when possible,
+ *   • leading/trailing `"` or `'` characters are stripped,
+ *   • whitespace is trimmed and internal runs collapsed.
+ * The cleaned value is then mapped case-insensitively to the canonical
+ * labels `Term 1` / `Term 2` / `Term 3` (also accepting the slug forms
+ * `term1` / `term-1` / `term_1`); anything else falls back to the
+ * cleaned string itself. Non-string input is first unwrapped via
+ * `unwrapSettingsValue` so per-field wrapper docs (`{ value: ... }`)
+ * are handled too. Returns `''` for empty/unusable input so callers
+ * can layer their own defaults.
+ *
+ * NOTE: distinct from `normalizeTerm` in `firestoreKeys.ts`, which
+ * produces Firestore doc-id slugs (`Term 1` → `term-1`). This helper
+ * produces the human-readable label and must be applied at every
+ * hydration/render/save boundary so escaped strings are repaired once
+ * and never re-escaped on save.
+ */
+export function normalizeTermValue(val: unknown): string {
+  let s = unwrapSettingsValue(val);
+  if (s === '') return '';
+
+  // Bounded unescape loop: each pass removes one layer of JSON/backslash
+  // escaping and/or one pair of surrounding quotes. Terminates when a
+  // pass changes nothing (or after 8 passes, far beyond observed depth).
+  for (let pass = 0; pass < 8; pass++) {
+    const before = s;
+    s = s.trim();
+    // Fully-quoted JSON string (possibly double-encoded): parse it.
+    if (
+      s.length >= 2 &&
+      ((s.startsWith('"') && s.endsWith('"')) ||
+        (s.startsWith("'") && s.endsWith("'")))
+    ) {
+      if (s.startsWith('"')) {
+        try {
+          const parsed: unknown = JSON.parse(s);
+          if (typeof parsed === 'string') s = parsed;
+        } catch {
+          /* not valid JSON — fall through to manual unescaping */
+        }
+      }
+      if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
+        s = s.slice(1, -1);
+      }
+    }
+    // Manual unescape: `\\` → `\`, `\"` → `"`, `\'` → `'`.
+    s = s.replace(/\\(.)/g, '$1');
+    // Strip any remaining leading/trailing quote characters left behind
+    // by partial escaping (e.g. `\"Term 3\"` after one unescape pass).
+    s = s.replace(/^["']+/, '').replace(/["']+$/, '');
+    s = s.trim().replace(/\s+/g, ' ');
+    if (s === before) break;
+  }
+
+  if (s === '') return '';
+
+  // Canonical mapping: accept "Term 1", "term1", "term-1", "term_1",
+  // "TERM 2", etc. — anything that reduces to `term` + digit 1–3.
+  const compact = s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const match = compact.match(/^term([123])$/);
+  if (match) return `Term ${match[1]}`;
+
+  return s;
+}
+
+/**
  * Safely coerce any value to a finite number, falling back to `0`.
  * Handles wrapper objects, numeric strings, and invalid values.
  * Use for learner counts, grade/stream statistics, fee amounts, etc.

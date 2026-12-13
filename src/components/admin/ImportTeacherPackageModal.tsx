@@ -8,6 +8,7 @@ import { doc, setDoc } from 'firebase/firestore';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { attendanceKey, marksKey, checkInKey } from '@/utils/firestoreKeys';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
+import { normalizeTermValue } from '@/utils/schoolSettings';
 
 interface ImportTeacherPackageModalProps {
   isOpen: boolean;
@@ -83,10 +84,10 @@ export function ImportTeacherPackageModal({ isOpen, onClose, onImportComplete }:
         // Merge by student ID & subject without overwriting other streams
         const updatedMarks = [...existingMarks];
         marks.forEach((incoming: any) => {
-          const idx = updatedMarks.findIndex(m => 
-            m.admissionNumber === incoming.admissionNumber && 
-            m.subject === incoming.subject && 
-            m.term === incoming.term
+          const idx = updatedMarks.findIndex(m =>
+            m.admissionNumber === incoming.admissionNumber &&
+            m.subject === incoming.subject &&
+            (normalizeTermValue(m.term) || m.term) === (normalizeTermValue(incoming.term) || incoming.term)
           );
           if (idx >= 0) {
             updatedMarks[idx] = incoming;
@@ -97,7 +98,7 @@ export function ImportTeacherPackageModal({ isOpen, onClose, onImportComplete }:
         localStorage.setItem("munyaka_marks", JSON.stringify(updatedMarks));
 
         // Sync to Firestore marks
-        const term = fileContent.term || 'Term 1';
+        const term = normalizeTermValue(fileContent.term) || fileContent.term || 'Term 1';
         const exam = fileContent.exam || 'MidTerm';
         const subject = fileContent.subject || 'General';
         const markDocKey = marksKey(term, exam, grade, stream, subject);

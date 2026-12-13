@@ -19,6 +19,7 @@ import { notifyDataChanged, readStorage, addPendingSyncItem } from '@/utils/stor
 import AdminAuthModal, { verifyAdminPassword } from "@/components/common/AdminAuthModal";
 
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
+import { normalizeTermValue } from '@/utils/schoolSettings';
 import { useStudentsStore, useTransactionsStore } from '@/hooks/usePersistentStorage';
 import { deleteEntity, useLiveRecords } from '@/services/cascadeDelete';
 
@@ -123,6 +124,20 @@ const normalizeStreamName = (name: string): string => {
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
 };
 
+/**
+ * Convert any term-shaped value to the Fees slug form (`term1`/`term2`/`term3`)
+ * used as the fee-structure record key. Repairs repeated JSON/backslash
+ * escaping via `normalizeTermValue` first, then maps the canonical label
+ * back to its slug so stored keys (`2026_term1_Grade 4`) keep matching.
+ */
+const toFeeTermSlug = (val: unknown): string => {
+  const cleaned = normalizeTermValue(val);
+  const match = cleaned.toLowerCase().replace(/[^a-z0-9]/g, '').match(/^term([123])$/);
+  if (match) return `term${match[1]}`;
+  const raw = String(val ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  return /^term[123]$/.test(raw) ? raw : '';
+};
+
 /** Read academic year/term from User Settings */
 const readAcademicContext = (): { year: string; term: string } => {
   try {
@@ -131,7 +146,8 @@ const readAcademicContext = (): { year: string; term: string } => {
       const parsed = JSON.parse(raw);
       const year = parsed?.academic?.activeYear;
       const term = parsed?.academic?.activeTerm;
-      if (year && term) return { year: String(year), term: String(term) };
+      const slug = toFeeTermSlug(term);
+      if (year && slug) return { year: String(year), term: slug };
     }
   } catch (e) {
     console.error('Failed to read academic context:', e);

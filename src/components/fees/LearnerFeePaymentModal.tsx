@@ -21,6 +21,7 @@ import {
 import { showSuccess } from '@/utils/toast';
 import { isAllKey, dedupeCaseInsensitive } from '@/utils/caseNormalize';
 import { PaymentMethod, Transaction } from '@/types/fees';
+import { normalizeTermValue } from '@/utils/schoolSettings';
 
 interface Learner {
   id: string;
@@ -107,7 +108,7 @@ const LearnerFeePaymentModal: React.FC<LearnerFeePaymentModalProps> = ({
     return initialYear || activeAcademicYear || academicCalendar.activeYear || new Date().getFullYear().toString();
   });
   const [term, setTerm] = useState<string>(() => {
-    return initialTerm || activeTerm || academicCalendar.activeTerm || 'term1';
+    return normalizeTermValue(initialTerm) || normalizeTermValue(activeTerm) || normalizeTermValue(academicCalendar.activeTerm) || initialTerm || activeTerm || academicCalendar.activeTerm || 'term1';
   });
 
   // Grades & Streams configuration
@@ -136,7 +137,7 @@ const LearnerFeePaymentModal: React.FC<LearnerFeePaymentModalProps> = ({
       const resolvedTerm = initialTerm || activeTerm || academicCalendar.activeTerm;
 
       if (resolvedYear) setAcademicYear(String(resolvedYear));
-      if (resolvedTerm) setTerm(String(resolvedTerm));
+      if (resolvedTerm) setTerm(normalizeTermValue(resolvedTerm) || String(resolvedTerm));
 
       try {
         const userSettingsRaw = localStorage.getItem('munyaka_user_settings');
@@ -146,7 +147,7 @@ const LearnerFeePaymentModal: React.FC<LearnerFeePaymentModalProps> = ({
             setAcademicYear(String(parsed.academic.activeYear));
           }
           if (parsed?.academic?.activeTerm && !initialTerm && !activeTerm) {
-            setTerm(String(parsed.academic.activeTerm));
+            setTerm(normalizeTermValue(parsed.academic.activeTerm) || String(parsed.academic.activeTerm));
           }
         }
       } catch {}
@@ -174,7 +175,7 @@ const LearnerFeePaymentModal: React.FC<LearnerFeePaymentModalProps> = ({
       if (userSettingsRaw) {
         const parsed = JSON.parse(userSettingsRaw);
         if (parsed?.academic?.activeYear) setAcademicYear(String(parsed.academic.activeYear));
-        if (parsed?.academic?.activeTerm) setTerm(String(parsed.academic.activeTerm));
+        if (parsed?.academic?.activeTerm) setTerm(normalizeTermValue(parsed.academic.activeTerm) || String(parsed.academic.activeTerm));
       }
     } catch {}
 

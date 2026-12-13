@@ -5,6 +5,7 @@ import { BarChart3, Download, Filter, TrendingUp, Users, BookOpen, Award, FileTe
 import { showSuccess, showError } from "@/utils/toast";
 import { db } from "@/config/firebase";
 import { collection, query, orderBy, onSnapshot } from "firebase/firestore";
+import { normalizeTermValue } from "@/utils/schoolSettings";
 
 interface ExamType {
   id: string;
@@ -41,7 +42,7 @@ const ResultAnalysis: React.FC = () => {
           return {
             id: doc.id,
             title: data.title || data.name || "",
-            term: data.term || "Term 1",
+            term: normalizeTermValue(data.term) || data.term || "Term 1",
             academicYear: data.academicYear || data.year || new Date().getFullYear(),
             status: data.status || "Active",
           };
@@ -127,7 +128,7 @@ const ResultAnalysis: React.FC = () => {
             <div className="flex items-center gap-2 bg-indigo-50 border border-indigo-100 px-4 py-2 rounded-2xl">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
               <span className="text-xs font-semibold text-indigo-900">
-                Live Exam Type: {selectedExamType} ({examTypesList.find(e => e.title === selectedExamType)?.term || selectedTerm}, {examTypesList.find(e => e.title === selectedExamType)?.academicYear || new Date().getFullYear()})
+                Live Exam Type: {selectedExamType} ({normalizeTermValue(examTypesList.find(e => e.title === selectedExamType)?.term) || examTypesList.find(e => e.title === selectedExamType)?.term || normalizeTermValue(selectedTerm) || selectedTerm}, {examTypesList.find(e => e.title === selectedExamType)?.academicYear || new Date().getFullYear()})
               </span>
             </div>
           )}
@@ -140,8 +141,8 @@ const ResultAnalysis: React.FC = () => {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Term</label>
                 <select
-                  value={selectedTerm}
-                  onChange={(e) => setSelectedTerm(e.target.value)}
+                  value={normalizeTermValue(selectedTerm) || selectedTerm}
+                  onChange={(e) => setSelectedTerm(normalizeTermValue(e.target.value) || e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 bg-white"
                 >
                   <option value="Term 1">Term 1</option>

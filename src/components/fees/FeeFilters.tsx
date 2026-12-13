@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useGradesStreamsConfig } from "@/hooks/useGradesStreams";
 import { isAllKey, keysEqual } from "@/utils/caseNormalize";
+import { normalizeTermValue } from "@/utils/schoolSettings";
 
 interface FeeFiltersProps {
   year: string;
@@ -90,7 +91,14 @@ const FeeFilters = ({ year, setYear, term, setTerm, grade, setGrade, stream, set
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Term</Label>
-            <Select value={term} onValueChange={setTerm}>
+            <Select
+              value={(() => {
+                const cleaned = normalizeTermValue(term);
+                const slug = cleaned.toLowerCase().replace(/[^a-z0-9]/g, '');
+                return /^term[123]$/.test(slug) ? slug : term;
+              })()}
+              onValueChange={(v) => setTerm(normalizeTermValue(v) || v)}
+            >
               <SelectTrigger className="rounded-lg h-10 px-3 bg-slate-50 border-slate-200 text-sm font-medium text-slate-800">
                 <SelectValue />
               </SelectTrigger>

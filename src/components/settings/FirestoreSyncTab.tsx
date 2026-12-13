@@ -41,6 +41,7 @@ import {
   extractLiveSchoolSettings,
   normalizeSettings,
   normalizeSettingsPayload,
+  normalizeTermValue,
 } from '@/utils/schoolSettings';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import {
@@ -5962,7 +5963,7 @@ export default function FirestoreSyncTab() {
                             <div className="font-mono text-xs text-muted-foreground">{s.sourceKey || s.id}</div>
                           </TableCell>
                           <TableCell className="p-2 text-xs whitespace-nowrap">
-                            <span className="font-medium text-slate-800">{s.currentTerm || s.term || '—'}</span>
+                            <span className="font-medium text-slate-800">{normalizeTermValue(s.currentTerm || s.term) || s.currentTerm || s.term || '—'}</span>
                             <span className="text-muted-foreground"> ({s.academicYear || s.academic_year || s.year || '—'})</span>
                           </TableCell>
                           <TableCell className="p-2 whitespace-nowrap">

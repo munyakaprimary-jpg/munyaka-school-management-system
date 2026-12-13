@@ -32,6 +32,7 @@ import {
   setDoc,
 } from "firebase/firestore";
 import { deleteEntity, useLiveRecords } from "@/services/cascadeDelete";
+import { normalizeTermValue } from "@/utils/schoolSettings";
 
 interface ExamType {
   id: string;
@@ -94,7 +95,7 @@ const ExamTypes = () => {
           return {
             id: doc.id,
             title: data.title || data.name || "",
-            term: data.term || "Term 1",
+            term: normalizeTermValue(data.term) || data.term || "Term 1",
             academicYear: data.academicYear || data.year || CURRENT_YEAR,
             status: data.status || "Active",
             createdAt: data.createdAt,
@@ -123,7 +124,7 @@ const ExamTypes = () => {
         exam.term.toLowerCase().includes(searchTerm.toLowerCase()) ||
         String(exam.academicYear).includes(searchTerm);
 
-      const matchesTerm = filterTerm === "all" || exam.term === filterTerm;
+      const matchesTerm = filterTerm === "all" || (normalizeTermValue(exam.term) || exam.term) === (normalizeTermValue(filterTerm) || filterTerm);
       const matchesStatus = filterStatus === "all" || exam.status === filterStatus;
 
       return matchesSearch && matchesTerm && matchesStatus;
@@ -200,7 +201,7 @@ const ExamTypes = () => {
       })
     );
     // Also set the active term for the marks entry page
-    localStorage.setItem("munyaka_active_term", exam.term);
+    localStorage.setItem("munyaka_active_term", normalizeTermValue(exam.term) || exam.term);
     navigate("/assessments");
   };
 
@@ -430,7 +431,7 @@ const ExamTypes = () => {
                   <div className="flex flex-wrap gap-3 mt-3 text-sm text-slate-500">
                     <span className="flex items-center gap-1">
                       <span className="font-medium text-slate-700">Term:</span>
-                      {exam.term}
+                      {normalizeTermValue(exam.term) || exam.term}
                     </span>
                     <span className="flex items-center gap-1">
                       <span className="font-medium text-slate-700">Year:</span>

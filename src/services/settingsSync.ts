@@ -63,6 +63,7 @@ import {
   normalizeRbacMatrix,
   normalizeSecuritySettings,
   normalizeSettingsPayload,
+  normalizeTermValue,
   readAttendanceRules,
   readLiveQuoteSettings,
   readLiveSchoolSettings,
@@ -220,7 +221,13 @@ export async function saveAllSettings(input: SaveAllSettingsInput): Promise<Save
   }
 
   // ── 3. Academic Setup scalars (active term / term lock) ──────────────
-  const activeTerm = typeof cleanSettings.currentTerm === 'string' ? cleanSettings.currentTerm : '';
+  // Repair any repeated JSON/backslash escaping on the term before it is
+  // persisted or pushed, so an escaped value can never be re-escaped on
+  // save and round-trip back into localStorage/Firestore.
+  const activeTerm =
+    normalizeTermValue(cleanSettings.currentTerm) ||
+    (typeof cleanSettings.currentTerm === 'string' ? cleanSettings.currentTerm : '');
+  if (activeTerm) cleanSettings.currentTerm = activeTerm;
   if (activeTerm) {
     persistLocal(ACTIVE_TERM_STORAGE_KEY, activeTerm);
     persistLocal('activeTerm', activeTerm);
@@ -530,10 +537,11 @@ export async function hydrateSettingsFromFirestore(): Promise<HydratedSettings |
     persistLocal(IDLE_AUTO_LOGOUT_STORAGE_KEY, String(idleAutoLogoutMinutes));
   }
 
-  const activeTerm = scalarValue(termDoc);
+  const activeTerm = normalizeTermValue(scalarValue(termDoc)) || scalarValue(termDoc);
   if (activeTerm) {
     persistLocal(ACTIVE_TERM_STORAGE_KEY, activeTerm);
     persistLocal('activeTerm', activeTerm);
+    mergedSettings.currentTerm = activeTerm;
   }
 
   const lockRaw = scalarValue(lockDoc);

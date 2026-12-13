@@ -59,6 +59,7 @@ import { eatTodayKey, formatDisplayDate } from '@/utils/dateKeys';
 import {
   readAttendanceRules,
   normalizeAttendanceRules,
+  normalizeTermValue,
   unwrapSettingsValue,
   type AttendanceRules,
 } from '@/utils/schoolSettings';
@@ -264,7 +265,7 @@ export const AdminControlCenter: React.FC = () => {
   // ── Academic & term governance state ────────────────────────────────────
   const initialBlob = useMemo(() => readSettingsBlob(), []);
   const [currentTerm, setCurrentTerm] = useState<string>(
-    () => unwrapSettingsValue(initialBlob.currentTerm) || localStorage.getItem('munyaka_active_term') || 'Term 3',
+    () => normalizeTermValue(initialBlob.currentTerm) || normalizeTermValue(localStorage.getItem('munyaka_active_term')) || unwrapSettingsValue(initialBlob.currentTerm) || localStorage.getItem('munyaka_active_term') || 'Term 3',
   );
   const [academicYear, setAcademicYear] = useState<string>(
     () => unwrapSettingsValue(initialBlob.academicYear) || String(new Date().getFullYear()),
@@ -306,9 +307,10 @@ export const AdminControlCenter: React.FC = () => {
       // canonical settings-sync entry point (single settings document —
       // never per-field queue keys). Attendance rules are preserved by
       // saveAllSettings' guard.
+      const cleanTerm = normalizeTermValue(currentTerm) || currentTerm;
       const merged = {
         ...readSettingsBlob(),
-        currentTerm,
+        currentTerm: cleanTerm,
         academicYear,
         isTermLocked,
         autoLockTerms,
@@ -318,8 +320,8 @@ export const AdminControlCenter: React.FC = () => {
       // munyaka_term_locked locally; mirror them here as a belt-and-braces
       // so every legacy reader sees the change immediately.
       try {
-        localStorage.setItem('munyaka_active_term', currentTerm);
-        localStorage.setItem('activeTerm', currentTerm);
+        localStorage.setItem('munyaka_active_term', cleanTerm);
+        localStorage.setItem('activeTerm', cleanTerm);
         localStorage.setItem('munyaka_term_locked', String(isTermLocked));
       } catch {
         /* best effort */
@@ -329,7 +331,7 @@ export const AdminControlCenter: React.FC = () => {
       if (result.failedPaths.length > 0) {
         showSuccess('Term controls saved locally — cloud push will retry on next sync.');
       } else {
-        showSuccess(`Term controls saved: ${currentTerm} · ${academicYear} · ${isTermLocked ? 'Locked' : 'Unlocked'}.`);
+        showSuccess(`Term controls saved: ${cleanTerm} · ${academicYear} · ${isTermLocked ? 'Locked' : 'Unlocked'}.`);
       }
     } catch {
       showError('Failed to save term controls. Please try again.');
@@ -963,8 +965,8 @@ export const AdminControlCenter: React.FC = () => {
                 <label htmlFor="acc-current-term" className="text-xs font-bold text-slate-600 dark:text-slate-300">Current Active Term</label>
                 <select
                   id="acc-current-term"
-                  value={currentTerm}
-                  onChange={(e) => setCurrentTerm(e.target.value)}
+                  value={normalizeTermValue(currentTerm) || currentTerm}
+                  onChange={(e) => setCurrentTerm(normalizeTermValue(e.target.value) || e.target.value)}
                   className="w-full h-11 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 >
                   <option value="Term 1">Term 1</option>
