@@ -3,6 +3,7 @@ import { STORAGE_KEYS } from '@/constants/storageKeys';
 import { generateLearnerId, formatLearnerDoc, deduplicateLearnersById as dedupeLearnersById } from '@/services/learnerService';
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
 import { deleteEntity } from '@/services/cascadeDelete';
+import { normalizeStaffCredential, normalizeStaffList, resolveStaffAccessCode } from '@/utils/staffCanonicalUtils';
 
 export { STORAGE_KEYS };
 
@@ -45,13 +46,16 @@ export const CentralDataService = {
   getStaff: (): any[] => {
     const res = readStorage<any[]>('munyaka_staff_db', []);
     // DISABLED: No automatic seeding from initialSeedData. Empty state stays as [].
-    return res || [];
+    // Normalize on load: accessCode is the ONLY credential (legacy password migrated + stripped).
+    return normalizeStaffList(res || []);
   },
 
   saveStaff: (staffList: any[]): boolean => {
-    writeStorage(STORAGE_KEYS.STAFF, staffList);
-    writeStorage('munyaka_staff_directory', staffList);
-    writeStorage('munyaka_master_staff_list', staffList);
+    // Normalize on save: never persist a stale separate `password` field.
+    const normalized = normalizeStaffList(staffList || []);
+    writeStorage(STORAGE_KEYS.STAFF, normalized);
+    writeStorage('munyaka_staff_directory', normalized);
+    writeStorage('munyaka_master_staff_list', normalized);
     window.dispatchEvent(new Event('staff-changed'));
     window.dispatchEvent(new Event('munyaka:staff-directory-changed'));
     window.dispatchEvent(new Event('munyaka:data-changed'));
@@ -62,13 +66,14 @@ export const CentralDataService = {
     const staff = CentralDataService.getStaff();
     const id = record.id || `staff_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const staffId = record.staffId || record.staff_id || `MUN-${Math.floor(1000 + Math.random() * 9000)}`;
-    const tempAccessCode = record.tempAccessCode || record.access_key || record.ref || 'MUN-2345';
+    // Single canonical credential: accessCode only (legacy password migrated in)
+    const accessCode = resolveStaffAccessCode(record) || 'MUN-2345';
     const joined = record.joined || record.joinedDate || new Date().toISOString().slice(0, 10);
     const name = record.name || record.full_name || 'New Staff';
     const role = record.role || 'Subject Teacher';
     const status = record.status || 'Pre-Registered';
 
-    const newRecord = {
+    const newRecord = normalizeStaffCredential({
       ...record,
       id,
       name,
@@ -76,9 +81,9 @@ export const CentralDataService = {
       role,
       status,
       staffId,
-      tempAccessCode,
+      accessCode,
       joined,
-    };
+    });
 
     staff.push(newRecord);
     CentralDataService.saveStaff(staff);
@@ -89,7 +94,14 @@ export const CentralDataService = {
     const staff = CentralDataService.getStaff();
     const index = staff.findIndex(s => s.id === id);
     if (index !== -1) {
-      staff[index] = { ...staff[index], ...updates };
+      // Normalize the merged record: accessCode only, stale password stripped.
+      // Preserve the existing credential if the update carries none.
+      const merged = normalizeStaffCredential({ ...staff[index], ...updates });
+      if (!resolveStaffAccessCode(merged)) {
+        const existingCode = resolveStaffAccessCode(staff[index]);
+        if (existingCode) merged.accessCode = existingCode;
+      }
+      staff[index] = merged;
       CentralDataService.saveStaff(staff);
     }
   },

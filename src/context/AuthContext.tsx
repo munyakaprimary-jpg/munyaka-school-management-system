@@ -16,6 +16,7 @@ import {
   isAdminCredentialsCustomized,
 } from '@/services/adminCredentials';
 import { getStaffMaster, initializeStaffMaster } from '@/services/staffMasterService';
+import { resolveStaffAccessCode, matchesStaffAccessCode } from '@/utils/staffCanonicalUtils';
 import { mapRoleLabelToRbacKey, getExactStaffRoleTitle } from '@/constants/roles';
 import { startHeartbeatService, stopHeartbeatService } from '@/services/deviceHeartbeat';
 import { auth } from '@/config/firebase';
@@ -48,6 +49,8 @@ interface User {
 
 interface StoredUser extends User {
   password?: string;
+  /** Staff accounts: the single canonical credential (mirrors staff.accessCode). */
+  accessCode?: string;
   alternativePasswords?: string[];
   isActive?: boolean | number;
   emailConfirmed?: boolean;
@@ -223,7 +226,9 @@ const initializeUsersStorage = () => {
         assignedGrade: r.assignedGrade,
         assignedStream: r.assignedStream,
         assignedSubjects: r.assignedSubjects ?? [],
-        tempAccessCode: r.tempAccessCode,
+        // Single canonical credential (getStaffMaster already migrated any
+        // legacy password into accessCode and stripped the dual fields)
+        accessCode: (r as any).accessCode,
         status: (r.status as any) || 'active',
         datePreRegistered: (r as any).datePreRegistered || new Date().toISOString(),
         activatedAt: (r as any).activatedAt || '',
@@ -241,8 +246,10 @@ const initializeUsersStorage = () => {
       phone: staff.phone,
       role: mapSystemRoleToUserRole(staff.systemRole),
       avatar: String(staff.fullName || '').split(' ').map(n => n[0] || '').join('').substring(0, 2).toUpperCase(),
-      password: staff.tempAccessCode,
-      alternativePasswords: [staff.nationalId, 'munyaka5239'],
+      // Staff ledger mirrors the single canonical credential only.
+      // (Admin/owner accounts keep their own password handling below.)
+      accessCode: resolveStaffAccessCode(staff as any) || undefined,
+      alternativePasswords: [staff.nationalId],
       isActive: staff.status !== 'Suspended',
       emailConfirmed: true,
       staffId: staff.staffId,
@@ -483,23 +490,17 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         return false;
       }
 
-      // Verify unified access code - single canonical credential field
-            // Case-insensitive matching for MUN-XXXX codes, exact match for customized codes
-            const storedAccessCode = String((matchedStaff as any).accessCode || (matchedStaff as any).code || (matchedStaff as any).teacherCode || (matchedStaff as any).tempAccessCode || (matchedStaff as any).password || '').trim();
-            const storedStaffId = String((matchedStaff as any).staffId || (matchedStaff as any).staff_id || '').trim();
-            const storedNationalId = String((matchedStaff as any).nationalId || (matchedStaff as any).id_no || '').trim();
-      
-            // Normalize the entered access code for comparison
-            const cleanPass = String(inputPass || '').trim();
+      // Verify STRICTLY against staff.accessCode — the single canonical
+      // credential shown on the Staff Card and in the CSV export.
+      // Trimmed; case-insensitive for MUN-XXXX codes, exact for custom codes.
+      const storedAccessCode = resolveStaffAccessCode(matchedStaff as any);
+      const storedStaffId = String((matchedStaff as any).staffId || (matchedStaff as any).staff_id || '').trim();
+      const storedNationalId = String((matchedStaff as any).nationalId || (matchedStaff as any).id_no || '').trim();
 
-            // Case-insensitive match for MUN-XXXX format codes, exact match for custom codes
-            const isMunCode = /^MUN-[A-Z0-9]+$/i.test(storedAccessCode);
-            let accessCodeMatches = false;
-            if (isMunCode) {
-              accessCodeMatches = storedAccessCode.toUpperCase() === cleanPass.toUpperCase();
-            } else {
-              accessCodeMatches = storedAccessCode === cleanPass;
-            }
+      // Normalize the entered access code for comparison
+      const cleanPass = String(inputPass || '').trim();
+
+      const accessCodeMatches = matchesStaffAccessCode(storedAccessCode, cleanPass);
 
             // Fallback: match against staffId (e.g., MUN-1234) when no accessCode field is set
             const staffIdMatch = storedStaffId !== '' && cleanPass.toUpperCase() === storedStaffId.toUpperCase();
@@ -589,7 +590,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         }
       }
 
+      // Staff ledger entries authenticate against their accessCode mirror
+      // (same value as staff.accessCode); admin/owner entries keep password.
       const isPasswordValid =
+        (foundUser.accessCode ? matchesStaffAccessCode(foundUser.accessCode, inputPass) : false) ||
         foundUser.password === inputPass ||
         (foundUser.alternativePasswords?.includes(inputPass));
 

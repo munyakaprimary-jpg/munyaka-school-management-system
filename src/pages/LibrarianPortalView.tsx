@@ -30,6 +30,7 @@ import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { downloadAppFile } from '@/utils/fileDownloader';
 import { showSuccess, showError } from '@/utils/toast';
 import { deleteEntity } from '@/services/cascadeDelete';
+import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { RegisterBookModal } from '@/components/library/RegisterBookModal';
 import { IssueBookModal } from '@/components/library/IssueBookModal';
 import { Book, BorrowLog, getLogStatusInfo } from '@/types/library';

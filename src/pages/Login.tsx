@@ -1104,10 +1104,10 @@ const Login: React.FC = () => {
                                   </div>
                                 </div>
 
-                                {/* Password / Access Code */}
+                                {/* Access Code — the single staff credential (staff.accessCode) */}
                                 <div className="space-y-2">
                                   <Label htmlFor="staff-password" className="text-xs font-black uppercase tracking-widest text-slate-500">
-                                    Password / Access Code
+                                    Access Code
                                   </Label>
                                   <div className="relative">
                                     <Key className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500" size={18} />
@@ -1116,21 +1116,21 @@ const Login: React.FC = () => {
                                       type={showStaffPassword ? "text" : "password"}
                                       value={staffPassword}
                                       onChange={e => { setStaffPassword(e.target.value); if (staffAuthError) setStaffAuthError(''); }}
-                                      placeholder="Enter your password or access code"
+                                      placeholder="Enter your access code (e.g. MUN-1234)"
                                       autoComplete="new-password"
                                       className="h-12 md:h-14 pl-12 pr-12 rounded-xl bg-slate-950/60 border border-slate-800 text-white font-mono font-bold text-base focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 placeholder-slate-500"
                                     />
                                     <button
                                       type="button"
                                       onClick={() => setShowStaffPassword(prev => !prev)}
-                                      aria-label={showStaffPassword ? "Hide password or access code" : "Show password or access code"}
+                                      aria-label={showStaffPassword ? "Hide access code" : "Show access code"}
                                       className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors cursor-pointer"
                                     >
                                       {showStaffPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                                     </button>
                                   </div>
                                   <p className="text-[10px] text-slate-500 font-medium">
-                                    Enter your assigned staff portal password.
+                                    Enter the access code shown on your staff record (e.g. MUN-1234).
                                   </p>
                                 </div>
 

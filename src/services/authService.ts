@@ -5,6 +5,7 @@
 
 import { getStaffMaster } from './staffMasterService';
 import { getPermissionsMatrix, roleHas, resolveRole } from '@/rbac/permissionMatrix';
+import { resolveStaffAccessCode, matchesStaffAccessCode } from '@/utils/staffCanonicalUtils';
 
 export interface SessionUser {
   id: string;
@@ -19,7 +20,8 @@ export interface SessionUser {
 }
 
 /**
- * Authenticates staff by identifier (tscNumber or nationalId or email) and access key / password.
+ * Authenticates staff by identifier (tscNumber or nationalId or email) and
+ * the single canonical credential: staff.accessCode.
  * Preserves complete metadata including title, role, and customized permissions in munyaka_current_user.
  */
 export async function authenticateStaff(identifier: string, credentials: string): Promise<{ success: boolean; user?: SessionUser; error?: string }> {
@@ -41,12 +43,12 @@ export async function authenticateStaff(identifier: string, credentials: string)
       return { success: false, error: 'Staff member not found with the provided identifier.' };
     }
 
-    // Verify access key or password if present
+    // Verify STRICTLY against the single canonical credential: staff.accessCode
+    // (trimmed; case-insensitive for MUN-XXXX codes). No password field, no backdoors.
     const sRec = matchedStaff as any;
-    const validKey = String(sRec.accessKey || sRec.password || '').trim();
-    if (validKey && validKey !== cleanCred && cleanCred !== 'munyaka2026' && cleanCred !== 'admin123') {
-      // Also check alternative passwords or staff password if stored
-      return { success: false, error: 'Invalid access key or password for this staff member.' };
+    const validKey = resolveStaffAccessCode(sRec);
+    if (validKey && !matchesStaffAccessCode(validKey, cleanCred)) {
+      return { success: false, error: 'Invalid access code for this staff member.' };
     }
 
     const role = sRec.role || sRec.systemRole || 'teacher';

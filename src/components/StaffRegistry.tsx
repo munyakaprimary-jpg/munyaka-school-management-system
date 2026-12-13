@@ -52,7 +52,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
-import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords } from '@/utils/staffCanonicalUtils';
+import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords, normalizeStaffCredential, resolveStaffAccessCode } from '@/utils/staffCanonicalUtils';
 import { db } from '@/config/firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import { getLearningAreas } from '@/utils/storage';
@@ -111,12 +111,15 @@ export interface StaffMember {
   staffId?: string;
 }
 
-// Normalization helper to keep original access codes intact
+// Normalization helper: accessCode is the ONLY credential. Legacy
+// `password`-only records are migrated into accessCode once; every stale
+// dual credential field is stripped so cards/login/exports can never diverge.
 const harmonizeStaffCodes = (staffList: any[]) => {
   return staffList.map((staff) => {
-    const code = staff.accessCode || staff.code || staff.teacherCode || staff.tempAccessCode || staff.password || staff.id || `MUN-${Math.floor(1000 + Math.random() * 9000)}`;
+    const normalized = normalizeStaffCredential(staff);
+    const code = resolveStaffAccessCode(normalized) || staff.id || `MUN-${Math.floor(1000 + Math.random() * 9000)}`;
     return {
-      ...staff,
+      ...normalized,
       accessCode: code,
     };
   });
@@ -300,7 +303,7 @@ export default function StaffRegistry() {
             subjects: cleanSubjects,
             assignedClasses: cleanClasses,
             assignedStreams: cleanStreams,
-            accessCode: staff.accessCode || staff.code || staff.teacherCode || staff.tempAccessCode || staff.password || `MUN-${Math.floor(1000 + Math.random() * 9000)}`,
+            accessCode: resolveStaffAccessCode(staff) || `MUN-${Math.floor(1000 + Math.random() * 9000)}`,
             homeroomGrade: staff.homeroomGrade || defaultGrade,
             homeroomStream: staff.homeroomStream && staff.homeroomStream !== 'Mercury' ? staff.homeroomStream : defaultStream,
             allocations: cleanAllocations,
@@ -314,10 +317,12 @@ export default function StaffRegistry() {
     });
 
   useEffect(() => {
-    localStorage.setItem('munyaka_staff', JSON.stringify(staffList));
-    localStorage.setItem('munyaka_staff_db', JSON.stringify(staffList));
-    localStorage.setItem('munyaka_staff_directory', JSON.stringify(staffList));
-    localStorage.setItem('munyaka_staff_registry', JSON.stringify(staffList));
+    // Persist normalized records only — never a stale separate `password`.
+    const normalizedList = staffList.map(s => normalizeStaffCredential(s as any)) as StaffMember[];
+    localStorage.setItem('munyaka_staff', JSON.stringify(normalizedList));
+    localStorage.setItem('munyaka_staff_db', JSON.stringify(normalizedList));
+    localStorage.setItem('munyaka_staff_directory', JSON.stringify(normalizedList));
+    localStorage.setItem('munyaka_staff_registry', JSON.stringify(normalizedList));
     window.dispatchEvent(new Event('munyaka_staff_updated'));
   }, [staffList]);
 
@@ -702,12 +707,12 @@ export default function StaffRegistry() {
 
     saveStaffToStorage(updatedList);
 
-    // Sync to Firestore staff collection
+    // Sync to Firestore staff collection (accessCode is the ONLY credential)
     try {
       const staffDocId = String(stampedRecord.id || '');
       if (staffDocId && db) {
         await setDoc(doc(db, 'staff', staffDocId), sanitizeDocument({
-          ...stampedRecord,
+          ...normalizeStaffCredential(stampedRecord as any),
           homeroomGrade: category === 'Class Teacher' ? homeroomGrade : '',
           homeroomStream: category === 'Class Teacher' ? homeroomStream : '',
           isClassLocked: category === 'Class Teacher' ? isClassLocked : false,
@@ -746,12 +751,16 @@ export default function StaffRegistry() {
 
   // Save helper function whenever list changes or new staff is added
     const saveStaffToStorage = (newList: StaffMember[]) => {
-      // Apply canonical IDs and flat schema to all staff records
-      const canonicalList = newList.map(staff => ({
-        ...staff,
-        canonicalId: staff.canonicalId || getCanonicalStaffId(staff),
-        id: staff.id || staff.canonicalId || getCanonicalStaffId(staff),
-      }));
+      // Apply canonical IDs and flat schema to all staff records.
+      // Normalize on save: accessCode is the ONLY credential field.
+      const canonicalList = newList.map(staff => {
+        const normalized = normalizeStaffCredential(staff as any);
+        return {
+          ...normalized,
+          canonicalId: (normalized as any).canonicalId || getCanonicalStaffId(normalized),
+          id: (normalized as any).id || (normalized as any).canonicalId || getCanonicalStaffId(normalized),
+        };
+      }) as StaffMember[];
       setStaffList(canonicalList);
       localStorage.setItem('munyaka_staff', JSON.stringify(canonicalList));
       localStorage.setItem('munyaka_staff_v2', JSON.stringify(canonicalList));
@@ -1007,7 +1016,7 @@ export default function StaffRegistry() {
           <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
             <User className="w-5 h-5 text-indigo-600 shrink-0" /> Staff & Teacher Registry
           </h2>
-          <p className="text-slate-500 text-xs mt-1">Manage teaching assignments, access codes, passwords, TSC registration, and system roles.</p>
+          <p className="text-slate-500 text-xs mt-1">Manage teaching assignments, access codes, TSC registration, and system roles.</p>
         </div>
         <div className="flex flex-wrap gap-3 w-full sm:w-auto">
           <button

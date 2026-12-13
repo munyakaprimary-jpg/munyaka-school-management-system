@@ -47,6 +47,7 @@ import { Link } from 'react-router-dom';
 import { showSuccess, showError } from '@/utils/toast';
 import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { getStaffMaster } from '@/services/staffMasterService';
+import { normalizeStaffList, resolveStaffAccessCode } from '@/utils/staffCanonicalUtils';
 import { purgeStaffMember } from '@/services/staffPurgeService';
 import { filterDeletedStaff } from '@/utils/staffTombstones';
 import AdminHarmonizationHub from '@/components/admin/AdminHarmonizationHub';
@@ -224,7 +225,7 @@ const SectionHeader: React.FC<{
 
 export const AdminControlCenter: React.FC = () => {
   const [staff, setStaff] = useState<any[]>([]);
-  // Track revealed passwords by staff id / email
+  // Track revealed access codes by staff id / email
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
   const [staffToRemove, setStaffToRemove] = useState<any | null>(null);
   const [isAdminPasswordModalOpen, setIsAdminPasswordModalOpen] = useState(false);
@@ -474,14 +475,16 @@ export const AdminControlCenter: React.FC = () => {
         try {
           const parsed = JSON.parse(registryList);
           if (Array.isArray(parsed)) {
-            setStaff(filterDeletedStaff(parsed));
+            // Normalize on load: accessCode is the ONLY credential; any
+            // legacy `password` is migrated into it once and stripped.
+            setStaff(filterDeletedStaff(normalizeStaffList(parsed)));
             return;
           }
         } catch {}
       }
       const masterList = getStaffMaster();
       if (Array.isArray(masterList) && masterList.length > 0) {
-        setStaff(filterDeletedStaff(masterList));
+        setStaff(filterDeletedStaff(normalizeStaffList(masterList)));
       } else {
         setStaff([]);
       }
@@ -491,30 +494,46 @@ export const AdminControlCenter: React.FC = () => {
   };
 
   const persistStaffList = (updatedList: any[]) => {
-    setStaff(updatedList);
-    localStorage.setItem('munyaka_staff', JSON.stringify(updatedList));
-    localStorage.setItem('munyaka_staff_db', JSON.stringify(updatedList));
-    localStorage.setItem('munyaka_staff_directory', JSON.stringify(updatedList));
-    localStorage.setItem('munyaka_staff_registry', JSON.stringify(updatedList));
+    // Normalize on save: never persist a stale separate `password` field.
+    const normalized = normalizeStaffList(updatedList);
+    setStaff(normalized);
+    localStorage.setItem('munyaka_staff', JSON.stringify(normalized));
+    localStorage.setItem('munyaka_staff_db', JSON.stringify(normalized));
+    localStorage.setItem('munyaka_staff_directory', JSON.stringify(normalized));
+    localStorage.setItem('munyaka_staff_registry', JSON.stringify(normalized));
     window.dispatchEvent(new Event('munyaka_staff_updated'));
   };
 
-  const handleCopyPassword = (u: any) => {
-    const pwd = u.password || u.temp_password || 'Munyaka2025!';
-    navigator.clipboard.writeText(pwd);
-    showSuccess(`Copied password for ${u.name}`);
+  const generateAccessCode = () => {
+    const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    let code = '';
+    for (let i = 0; i < 4; i++) {
+      code += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return `MUN-${code}`;
   };
 
-  const handleResetPassword = (u: any) => {
-    const newPwd = 'Munyaka' + Math.floor(1000 + Math.random() * 9000) + '!';
+  const handleCopyAccessCode = (u: any) => {
+    const code = resolveStaffAccessCode(u);
+    if (!code) {
+      showError(`No access code on file for ${u.name}. Use Reset Access Code to generate one.`);
+      return;
+    }
+    navigator.clipboard.writeText(code);
+    showSuccess(`Copied access code for ${u.name}`);
+  };
+
+  const handleResetAccessCode = (u: any) => {
+    const newCode = generateAccessCode();
     const updated = staff.map(item => {
       if ((item.id && item.id === u.id) || item.email === u.email) {
-        return { ...item, password: newPwd, temp_password: newPwd, lastPasswordChange: new Date().toISOString() };
+        // Regenerate the single canonical credential — no password field.
+        return { ...normalizeStaffList([item])[0], accessCode: newCode, loginEnabled: true };
       }
       return item;
     });
     persistStaffList(updated);
-    showSuccess(`Password reset for ${u.name}. New password: ${newPwd}`);
+    showSuccess(`Access code reset for ${u.name}. New access code: ${newCode}`);
   };
 
   const handleUpdateEmail = (u: any, newEmailPrefix: string) => {
@@ -573,7 +592,7 @@ export const AdminControlCenter: React.FC = () => {
     return true;
   };
 
-  const togglePasswordReveal = (key: string) => {
+  const toggleAccessCodeReveal = (key: string) => {
     setRevealedPasswords(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
@@ -659,14 +678,15 @@ export const AdminControlCenter: React.FC = () => {
               </Badge>
             </div>
             <CardDescription>
-              Unified authentication source. View emails, passwords, class/stream allocations, and manage security access directly from each card.
+              Unified authentication source. View emails, access codes, class/stream allocations, and manage security access directly from each card.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="space-y-3 max-h-[560px] overflow-y-auto pr-1 min-w-0">
               {staff.map((u) => {
                 const loginEnabled = u.loginEnabled !== false;
-                const passwordValue = u.password || u.temp_password || 'Munyaka2025!';
+                // Single canonical credential — exactly what logs the teacher in
+                const accessCodeValue = resolveStaffAccessCode(u);
                 const cardKey = u.id || u.email;
                 const isRevealed = !!revealedPasswords[cardKey];
                 const chips = allocationChipsFor(u);
@@ -697,21 +717,21 @@ export const AdminControlCenter: React.FC = () => {
                           </span>
                           <span>•</span>
                           <span className="inline-flex items-center gap-1 bg-white dark:bg-slate-900 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-800">
-                            <span>Password:</span>
+                            <span>Access Code:</span>
                             <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                              {isRevealed ? passwordValue : '••••••••'}
+                              {isRevealed ? (accessCodeValue || '—') : '••••••••'}
                             </span>
                             <button
-                              onClick={() => togglePasswordReveal(cardKey)}
+                              onClick={() => toggleAccessCodeReveal(cardKey)}
                               className="text-slate-400 hover:text-slate-600 p-0.5"
-                              title={isRevealed ? "Hide password" : "Show password"}
+                              title={isRevealed ? "Hide access code" : "Show access code"}
                             >
                               {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                             </button>
                             <button
-                              onClick={() => handleCopyPassword(u)}
+                              onClick={() => handleCopyAccessCode(u)}
                               className="text-indigo-500 hover:text-indigo-700 p-0.5"
-                              title="Copy password to clipboard"
+                              title="Copy access code to clipboard"
                             >
                               <Copy className="w-3.5 h-3.5" />
                             </button>
@@ -744,18 +764,18 @@ export const AdminControlCenter: React.FC = () => {
                         <DropdownMenuContent align="end" className="w-56">
                           <DropdownMenuItem
                             className="flex items-center gap-2 cursor-pointer"
-                            onClick={() => handleCopyPassword(u)}
+                            onClick={() => handleCopyAccessCode(u)}
                           >
                             <Lock className="w-4 h-4" />
-                            Copy Password
+                            Copy Access Code
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
                             className="flex items-center gap-2 text-amber-600 cursor-pointer"
-                            onClick={() => handleResetPassword(u)}
+                            onClick={() => handleResetAccessCode(u)}
                           >
                             <RotateCcw className="w-4 h-4" />
-                            Reset Password
+                            Reset Access Code
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             className="flex items-center gap-2 text-blue-600 cursor-pointer"

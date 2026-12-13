@@ -2,8 +2,7 @@ import { PreRegisteredStaff } from '@/types/staff-access';
 
 // Default staff ledger so that teachers, bursars, and other staff can
 // sign in to the portal. Each entry's `staffId` is the login username
-// and `tempAccessCode` is the primary password. The National ID and
-// "munyaka5239" also work as fallback passwords.
+// and `accessCode` is the single canonical login credential.
 export const INITIAL_PRE_REGISTERED_STAFF: PreRegisteredStaff[] = [
   {
     id: 'PR-1787658909839',
@@ -15,7 +14,7 @@ export const INITIAL_PRE_REGISTERED_STAFF: PreRegisteredStaff[] = [
     phone: '+254 700 000 111',
     systemRole: 'head_teacher',
     assignedSubjects: ['Administration'],
-    tempAccessCode: 'MUN-9632',
+    accessCode: 'MUN-9632',
     status: 'Active',
     datePreRegistered: '2026-08-25',
   },
@@ -29,7 +28,7 @@ export const INITIAL_PRE_REGISTERED_STAFF: PreRegisteredStaff[] = [
     phone: '+254 733 456 789',
     systemRole: 'subject_teacher',
     assignedSubjects: ['Pre-Technical', 'Computer Science'],
-    tempAccessCode: 'MUN-2647',
+    accessCode: 'MUN-2647',
     status: 'Active',
     datePreRegistered: '2026-08-25',
   },
@@ -43,7 +42,7 @@ export const INITIAL_PRE_REGISTERED_STAFF: PreRegisteredStaff[] = [
     phone: '+254 712 345 678',
     systemRole: 'class_teacher',
     assignedSubjects: ['Mathematics', 'Science & Tech'],
-    tempAccessCode: 'MUN-9020',
+    accessCode: 'MUN-9020',
     status: 'Active',
     datePreRegistered: '2026-08-25',
   },
@@ -57,7 +56,7 @@ export const INITIAL_PRE_REGISTERED_STAFF: PreRegisteredStaff[] = [
     phone: '+254 701 112 233',
     systemRole: 'class_teacher',
     assignedSubjects: ['Kiswahili', 'CRE'],
-    tempAccessCode: 'MUN-7496',
+    accessCode: 'MUN-7496',
     status: 'Active',
     datePreRegistered: '2026-08-25',
   },
@@ -71,7 +70,7 @@ export const INITIAL_PRE_REGISTERED_STAFF: PreRegisteredStaff[] = [
     phone: '+254 722 987 654',
     systemRole: 'senior_teacher',
     assignedSubjects: ['English', 'Social Studies'],
-    tempAccessCode: 'MUN-2116',
+    accessCode: 'MUN-2116',
     status: 'Active',
     datePreRegistered: '2026-08-25',
   },
@@ -85,7 +84,7 @@ export const INITIAL_PRE_REGISTERED_STAFF: PreRegisteredStaff[] = [
     phone: '0768234567',
     systemRole: 'subject_teacher',
     assignedSubjects: [],
-    tempAccessCode: 'MUN-7849',
+    accessCode: 'MUN-7849',
     status: 'Active',
     datePreRegistered: '2026-08-25',
   },

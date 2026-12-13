@@ -1,4 +1,4 @@
-import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords } from '@/utils/staffCanonicalUtils';
+import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords, normalizeStaffCredential, normalizeStaffList } from '@/utils/staffCanonicalUtils';
 
 export const deduplicateStaff = (list: any[]) => {
   const seen = new Set();
@@ -30,7 +30,8 @@ export const getStoredStaff = () => {
     const raw = localStorage.getItem('munyaka_staff');
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    const clean = deduplicateStaff(Array.isArray(parsed) ? parsed : []);
+    // Normalize on load: accessCode only (legacy password migrated + stripped)
+    const clean = normalizeStaffList(deduplicateStaff(Array.isArray(parsed) ? parsed : []));
     localStorage.setItem('munyaka_staff', JSON.stringify(clean));
     return clean;
   } catch {
@@ -40,19 +41,20 @@ export const getStoredStaff = () => {
 
 export const saveStaffMember = (newStaff: any) => {
   const existing = getStoredStaff();
-  const newKey = (newStaff.email || newStaff.fullName || newStaff.name || '').trim().toLowerCase();
+  const normalizedNew = normalizeStaffCredential(newStaff);
+  const newKey = (normalizedNew.email || normalizedNew.fullName || normalizedNew.name || '').trim().toLowerCase();
   const idx = existing.findIndex((s: any) => {
     const sKey = (s.email || s.fullName || s.name || '').trim().toLowerCase();
-    return (s.id && newStaff.id && s.id === newStaff.id) ||
-           (s.accessCode && newStaff.accessCode && s.accessCode === newStaff.accessCode) ||
+    return (s.id && normalizedNew.id && s.id === normalizedNew.id) ||
+           (s.accessCode && normalizedNew.accessCode && s.accessCode === normalizedNew.accessCode) ||
            (newKey && sKey === newKey);
   });
   if (idx >= 0) {
-    existing[idx] = { ...existing[idx], ...newStaff };
+    existing[idx] = normalizeStaffCredential({ ...existing[idx], ...normalizedNew });
   } else {
-    existing.push(newStaff);
+    existing.push(normalizedNew);
   }
-  const clean = deduplicateStaff(existing);
+  const clean = normalizeStaffList(deduplicateStaff(existing));
   localStorage.setItem('munyaka_staff', JSON.stringify(clean));
   localStorage.setItem('munyaka_staff_backup', JSON.stringify(clean));
   window.dispatchEvent(new CustomEvent('staff-updated', { detail: clean }));

@@ -1,7 +1,7 @@
 import { CentralDataService } from './centralDataService';
 import { db } from '@/config/firebase';
 import { collection, getDocs } from 'firebase/firestore';
-import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords } from '@/utils/staffCanonicalUtils';
+import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords, normalizeStaffCredential, resolveStaffAccessCode, matchesStaffAccessCode } from '@/utils/staffCanonicalUtils';
 
 export type MasterSystemRole =
   | 'hoi'
@@ -34,9 +34,9 @@ export interface MasterStaffRecord {
   allocations?: any[];
   status?: string;
   staffId?: string;
-  tempAccessCode?: string;
-  /** Canonical staff login credential. Defaults to MUN-XXXX format.
-   *  Legacy `password` values are auto-migrated into this field on load. */
+  /** The ONLY staff login credential (MUN-XXXX format, e.g. MUN-4L2L).
+   *  Legacy `password` values are auto-migrated into this field on load
+   *  and the stale `password` property is deleted. */
   accessCode?: string;
   loginEnabled?: boolean;
   joinedDate?: string;
@@ -136,18 +136,13 @@ export const setActiveStaffSession = (staff: any): void => {
  */
 /**
  * Auto-migrate a legacy staff record: if it only has a `password` field,
- * promote it to the unified `accessCode` field so existing logins keep working.
- * Returns a new object (never mutates the input).
+ * promote it to the unified `accessCode` field so existing logins keep working,
+ * and delete every stale dual credential field. Returns a new object
+ * (never mutates the input).
  */
 const migrateLegacyStaffCredential = (record: any): any => {
-  if (!record) return record;
-  const hasAccessCode = Boolean(record.accessCode || record.code || record.teacherCode || record.tempAccessCode);
-  if (hasAccessCode) return record;
-  // Legacy: only a `password` exists — promote it to accessCode
-  if (record.password && !record.accessCode) {
-    return { ...record, accessCode: record.password };
-  }
-  return record;
+  if (!record || typeof record !== 'object') return record;
+  return normalizeStaffCredential(record);
 };
 
 export const fetchStaffFromFirestore = async (): Promise<any[]> => {
@@ -159,21 +154,21 @@ export const fetchStaffFromFirestore = async (): Promise<any[]> => {
       const flat = toFlatStaffSchema(d);
       const exactRole = flat.role || flat.category || flat.designation || flat.assignedRole || 'Subject Teacher';
       const sysRole = flat.systemRole || mapDesignationToSystemRole(flat.assignedRole || flat.role || exactRole);
-      // Unified accessCode: prefer accessCode, then code/teacherCode/tempAccessCode, then legacy password
-      const accessCode = flat.accessCode || flat.code || flat.teacherCode || flat.tempAccessCode || flat.password || '';
+      // Unified accessCode: the ONLY credential. Legacy password fields on
+      // the cloud doc are migrated into accessCode once and stripped.
+      const accessCode = resolveStaffAccessCode(d) || flat.accessCode || '';
       const loginEnabled = flat.loginEnabled ?? true;
       const canonicalId = flat.canonicalId || getCanonicalStaffId(d);
 
-      return {
+      return normalizeStaffCredential({
         id: flat.id || canonicalId || docSnap.id,
         ...flat,
         role: exactRole,
         systemRole: sysRole,
         accessCode,
-        tempAccessCode: accessCode,
         loginEnabled,
         canonicalId,
-      };
+      });
     });
   } catch (e) {
     return [];
@@ -199,9 +194,10 @@ export const verifyStaffLogin = async (identifier: string, accessCode: string): 
     }
   })();
 
-  // Merge and deduplicate staff records
+  // Merge and deduplicate staff records (normalized: accessCode only)
   const map = new Map<string, any>();
-  [...additionalAccounts, ...firestoreStaff, ...localStaff].forEach((s: any) => {
+  [...additionalAccounts, ...firestoreStaff, ...localStaff].forEach((raw: any) => {
+    const s = normalizeStaffCredential(raw);
     if (s && (s.email || s.id || s.staffId)) {
       const emailKey = String(s.email || '').trim().toLowerCase();
       const idKey = String(s.id || s.staffId || '').trim().toLowerCase();
@@ -210,13 +206,15 @@ export const verifyStaffLogin = async (identifier: string, accessCode: string): 
         map.set(lookupKey, s);
       } else if (lookupKey && map.has(lookupKey)) {
         const existing = map.get(lookupKey);
-        map.set(lookupKey, {
+        const mergedAccessCode = resolveStaffAccessCode(s) || resolveStaffAccessCode(existing);
+        const merged = normalizeStaffCredential({
           ...existing,
           ...s,
-          accessCode: s.accessCode || existing.accessCode,
           loginEnabled: s.loginEnabled !== undefined ? s.loginEnabled : existing.loginEnabled,
           role: s.role || existing.role,
         });
+        if (mergedAccessCode) merged.accessCode = mergedAccessCode;
+        map.set(lookupKey, merged);
       }
     }
   });
@@ -239,22 +237,15 @@ export const verifyStaffLogin = async (identifier: string, accessCode: string): 
     return { success: false, error: 'Login is disabled for this staff account. Contact Admin.' };
   }
 
-  // Unified credential: accessCode is the canonical field
-  const storedAccessCode = String(matched.accessCode || matched.code || matched.teacherCode || matched.tempAccessCode || matched.password || '').trim();
+  // Unified credential: authenticate STRICTLY against staff.accessCode
+  // (legacy password fields were migrated into it on load and stripped).
+  const storedAccessCode = String(resolveStaffAccessCode(matched) || '').trim();
 
   // Normalize the entered access code for comparison
   const cleanPass = String(pass || '').trim();
 
   // Case-insensitive matching for MUN-XXXX style codes, exact match for custom codes
-  const isMunCode = /^MUN-[A-Z0-9]+$/i.test(storedAccessCode);
-  let accessCodeMatches = false;
-  if (isMunCode) {
-    // Case-insensitive match for MUN-XXXX format codes
-    accessCodeMatches = storedAccessCode.toUpperCase() === cleanPass.toUpperCase();
-  } else {
-    // Exact match for customized codes/passwords
-    accessCodeMatches = storedAccessCode === cleanPass;
-  }
+  const accessCodeMatches = matchesStaffAccessCode(storedAccessCode, cleanPass);
 
   // Fallback: match against staffId (e.g., MUN-1234) when no accessCode field is set
   const storedStaffId = String(matched.staffId || matched.staff_id || '').trim();
@@ -346,11 +337,12 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
       const key = String(s.id || s.phone || s.email || s.name || s.staffId).trim().toLowerCase();
       if (!map.has(key)) {
         // Auto-migrate legacy password-only records to unified accessCode
+        // and strip every stale dual credential field.
         const migrated = migrateLegacyStaffCredential(s);
         // Deterministic fallback (no Math.random — a read must never
         // produce a different payload than the previous read).
-        const accessCode = migrated.accessCode || migrated.code || migrated.teacherCode || migrated.tempAccessCode || migrated.staffId || 'MUN-1234';
-        map.set(key, { ...migrated, accessCode, tempAccessCode: accessCode });
+        const accessCode = resolveStaffAccessCode(migrated) || migrated.staffId || 'MUN-1234';
+        map.set(key, { ...migrated, accessCode });
       }
     }
   });
@@ -367,7 +359,7 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
     const exactRole = s.role || s.category || s.title || 'Subject Teacher';
     const sysRole = s.systemRole || mapDesignationToSystemRole(exactRole);
     // Unified accessCode: canonical field, with legacy password migration already applied
-    const accessCode = s.accessCode || s.code || s.teacherCode || s.tempAccessCode || s.staffId || 'MUN-1234';
+    const accessCode = resolveStaffAccessCode(s) || s.staffId || 'MUN-1234';
     return {
       id: s.id || s.staffId || `staff_${s.email || s.phone || s.name || 'unknown'}`,
       name: s.name || s.full_name || 'Staff Member',
@@ -384,9 +376,8 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
       allocations: s.allocations || s.subjectAllocations || s.detailedAssignments || [],
       status: s.status || 'Active',
       staffId: s.staffId || s.staff_id || '',
-      tempAccessCode: accessCode,
+      // accessCode is the ONLY credential field — no tempAccessCode/code mirrors
       accessCode: accessCode,
-      code: accessCode,
     };
   });
 
@@ -434,7 +425,7 @@ export const getCategorizedMetrics = (_schoolId?: string | null) => {
   };
 };
 
-export const addStaffMaster = (record: Omit<MasterStaffRecord, 'id' | 'staffId' | 'tempAccessCode' | 'joinedDate'>): MasterStaffRecord => {
+export const addStaffMaster = (record: Omit<MasterStaffRecord, 'id' | 'staffId' | 'joinedDate'>): MasterStaffRecord => {
   const created = CentralDataService.addStaff({
     name: record.name,
     nationalId: record.nationalId,
@@ -447,7 +438,8 @@ export const addStaffMaster = (record: Omit<MasterStaffRecord, 'id' | 'staffId' 
     assignedStream: record.assignedStream,
     assignedSubjects: record.assignedSubjects,
     status: record.status || 'Pre-Registered',
-    accessCode: record.accessCode,
+    // Single canonical credential (legacy password migrated in if present)
+    accessCode: resolveStaffAccessCode(record) || undefined,
     loginEnabled: record.loginEnabled,
   });
   const canonicalId = getCanonicalStaffId(created);
@@ -466,8 +458,7 @@ export const addStaffMaster = (record: Omit<MasterStaffRecord, 'id' | 'staffId' 
     assignedStream: (created as any).assignedStream || record.assignedStream,
     status: (created.status as any) || 'Pre-Registered',
     staffId: (created as any).staffId,
-    tempAccessCode: (created as any).tempAccessCode,
-    accessCode: (created as any).accessCode || record.accessCode,
+    accessCode: resolveStaffAccessCode(created) || resolveStaffAccessCode(record) || undefined,
     loginEnabled: (created as any).loginEnabled !== false,
     joinedDate: (created as any).joined,
   };
@@ -476,9 +467,13 @@ export const addStaffMaster = (record: Omit<MasterStaffRecord, 'id' | 'staffId' 
 export const updateStaffMaster = (id: string, updates: Partial<MasterStaffRecord>): void => {
   // If updating by ID, ensure canonical ID is used for the staff record
   const canonicalId = getCanonicalStaffId({ id });
-  // Preserve credential fields - never overwrite with undefined/empty
-  const safeUpdates: any = { ...updates, canonicalId };
+  // Normalize: accessCode is the ONLY credential; any legacy password field
+  // in the update is migrated into accessCode and stripped. Never overwrite
+  // the stored credential with undefined/empty.
+  const normalized = normalizeStaffCredential({ ...(updates as any) });
+  const safeUpdates: any = { ...normalized, canonicalId };
   if (updates.accessCode !== undefined) safeUpdates.accessCode = updates.accessCode;
+  else if (normalized.accessCode !== undefined) safeUpdates.accessCode = normalized.accessCode;
   CentralDataService.updateStaff(id, safeUpdates);
 };
 

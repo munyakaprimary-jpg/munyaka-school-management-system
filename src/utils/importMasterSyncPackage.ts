@@ -2,6 +2,7 @@ import { showSuccess, showError } from '@/utils/toast';
 import { upsertLearnerIntoList, dedupeLearnersByIdentity } from '@/utils/learnerIdentity';
 import { normalizeKey } from '@/utils/caseNormalize';
 import { fingerprintPayload, recordSyncedHash, readLastSyncedHashes } from '@/services/incrementalSyncEngine';
+import { normalizeStaffList } from '@/utils/staffCanonicalUtils';
 
 export interface MasterImportResult {
   success: boolean;
@@ -436,6 +437,16 @@ export async function importMasterSyncPackage(file: File): Promise<MasterImportR
           'munyaka_sync_queue',
         ]);
 
+        // Staff stores: normalize credentials on import — accessCode is the
+        // ONLY credential field (legacy password migrated in once, stripped).
+        const STAFF_IMPORT_KEYS = new Set([
+          'munyaka_staff', 'munyaka_staff_directory', 'munyaka_staff_registry',
+          'munyaka_staff_v2', 'munyaka_staff_db', 'munyaka_staff_master',
+          'munyaka_staff_master_v2', 'munyaka_master_staff_list',
+          'munyaka_staff_members', 'munyaka_staff_backup', 'munyaka_staff_prereg',
+          'staff_registry', 'staff_list', 'staff', 'teachers',
+        ]);
+
         const writeStore = (key: string, val: any) => {
           if (val === undefined || val === null) return;
           if (IMPORT_EXCLUDED_KEYS.has(key)) {
@@ -443,6 +454,9 @@ export async function importMasterSyncPackage(file: File): Promise<MasterImportR
             return;
           }
           if (skipKeys.has(key) || PACKAGE_META_KEYS.has(key)) return;
+          if (STAFF_IMPORT_KEYS.has(key) && Array.isArray(val)) {
+            val = normalizeStaffList(val);
+          }
           // Anti-wipe: never overwrite a non-empty local collection with
           // an empty one from the package.
           if (Array.isArray(val) && val.length === 0) {

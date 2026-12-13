@@ -71,7 +71,7 @@ const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({ open, onClose
       );
 
       if (staffExists) {
-        // Staff password reset - generate new access code and password
+        // Staff credential is the single accessCode — reset via the registry
         toast.info('Staff account found. Please contact the System Administrator to reset your access code via the Staff & Teacher Registry.');
         setStep('success');
         setIsLoading(false);

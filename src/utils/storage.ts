@@ -5,6 +5,7 @@
 import { Learner } from '@/types/learners';
 import { normalizeKey } from '@/utils/caseNormalize';
 import { isTombstonedStaff } from '@/utils/staffTombstones';
+import { normalizeStaffList } from '@/utils/staffCanonicalUtils';
 
 export const CURRENT_SCHEMA_VERSION = 'persistent-storage-v1';
 
@@ -363,7 +364,8 @@ export function deleteStudent(id: string): boolean {
 }
 
 export function getStoredStaff(): StaffRecord[] {
-  return lsRead<StaffRecord[]>(STORAGE_KEYS.STAFF, []);
+  // Normalize on load: accessCode is the ONLY credential field.
+  return normalizeStaffList(lsRead<StaffRecord[]>(STORAGE_KEYS.STAFF, []));
 }
 
 export function getLearningAreas(): LearningAreaCluster[] {
@@ -573,6 +575,29 @@ export const PURGED_TOMBSTONES_KEY = 'munyaka_purged_staff_tombstones_v1';
  * STORAGE_KEYS. Grouped by domain; keys that don't exist on this device
  * are simply skipped at export time.
  */
+/**
+ * Staff-record stores whose arrays are credential-normalized on backup
+ * import: `accessCode` is the ONLY credential field (legacy `password`
+ * migrated in once, stale dual fields deleted).
+ */
+export const STAFF_BACKUP_KEYS: ReadonlySet<string> = new Set([
+  'munyaka_staff',
+  'munyaka_staff_directory',
+  'munyaka_staff_registry',
+  'munyaka_staff_v2',
+  'munyaka_staff_db',
+  'munyaka_staff_master',
+  'munyaka_staff_master_v2',
+  'munyaka_master_staff_list',
+  'munyaka_staff_members',
+  'munyaka_staff_backup',
+  'munyaka_staff_prereg',
+  'staff_registry',
+  'staff_list',
+  'staff',
+  'teachers',
+]);
+
 export const BACKUP_EXTRA_KEYS: readonly string[] = [
   // ── Canonical active stores (single Settings backup flow) ──
   // Explicitly listed so the Settings Export/Restore flow always covers
@@ -637,6 +662,7 @@ export const BACKUP_EXTRA_KEYS: readonly string[] = [
   'munyaka_staff_checkins',
   'munyaka_checkins',
   // ── Central DB envelope ──
+  // (STAFF_BACKUP_KEYS below is the credential-normalization subset)
   'munyaka_central_db',
   'munyaka_master_state',
   // ── Sync metadata: tombstones + fingerprints + queues ──
@@ -1820,7 +1846,14 @@ export function parseAndImportBackup(jsonStr: string): BackupImportResult {
         }
       }
 
-      localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
+      // Staff stores: normalize on backup import — accessCode is the ONLY
+      // credential; a legacy `password`-only record is migrated into
+      // accessCode once and the stale password field is deleted.
+      const normalizedValue = STAFF_BACKUP_KEYS.has(key) && Array.isArray(value)
+        ? normalizeStaffList(value)
+        : value;
+
+      localStorage.setItem(key, typeof normalizedValue === 'string' ? normalizedValue : JSON.stringify(normalizedValue));
       keysRestored.push(key);
     } catch (err: any) {
       errors.push(`Failed to restore ${key}: ${err?.message || err}`);
