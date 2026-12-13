@@ -13,8 +13,7 @@ import { useNavigate } from "react-router-dom";
 import { DEFAULT_EXAM_TYPES } from "@/lib/assessment-constants";
 import { db } from "@/config/firebase";
 import { collection, query, orderBy, onSnapshot } from "firebase/firestore";
-import { useFileDownload } from "@/utils/fileDownloader";
-import { MUNYAKA_HEADERS } from "@/utils/downloadHelper";
+import { useFileDownload, MUNYAKA_HEADERS } from "@/utils/fileDownloader";
 import { saveTeacherInputResult } from "@/utils/assessmentResults";
 import { cn } from "@/lib/utils";
 import { useBackToAssessmentsMenu } from "@/hooks/useBackToAssessmentsMenu";
@@ -950,74 +949,126 @@ const Assessments = () => {
 
   // ====== UNIFIED DOWNLOAD HANDLER: CSV export ======
   // Builds the CSV with EXACTLY these first rows in order:
-  //   1. MUNYAKA PRIMARY AND JUNIOR
-  //   2. P.O. BOX 5239, ELDORET
-  //   3. MOTTO: Knowledge Is Power
-  //   4. [blank]
-  //   5. Column headers
-  //   6. Data rows
+  //   1. MUNYAKA PRIMARY AND JUNIOR SCHOOL
+  //   2. P.O BOX 5239-30100 ELDORET
+  //   3. MOTTO: KNOWLEDGE IS POWER
+  //   4. Grade: <active grade>
+  //   5. Exam Type: <active exam type>
+  //   6. Term: <normalized active term>
+  //   7. Stream: <selected stream>
+  //   8. Academic Year: <active year>
+  //   9. [blank]
+  //  10. Column headers
+  //  11. Data rows
   const handleDownloadCSV = async () => {
     if (filteredStudents.length === 0) {
       showError("No students found to export.");
       return;
     }
 
+    // RFC 4180 / Excel-safe cell escaping: wrap fields containing a
+    // comma, double quote, or newline in "..." and double any internal
+    // quotes. Applied to EVERY cell (header, metadata, data, summary)
+    // so columns always align cleanly in Excel.
+    const escapeCsvCell = (value: unknown): string => {
+      const text = value === null || value === undefined ? "" : String(value);
+      return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    };
+    const csvRow = (cells: unknown[]): string => cells.map(escapeCsvCell).join(",");
+
+    // Active filter metadata — history/archive mode uses the history
+    // selections, live mode uses the current filters. Term is run
+    // through normalizeTermValue so any stored JSON/backslash escaping
+    // (e.g. "\"Term 2\"") is cleaned to the plain `Term 2` label.
+    const cleanTerm = normalizeTermValue(activeTerm) || activeTerm;
+    const cleanGrade = (activeGrade || "").trim();
+    const cleanExamType = (activeExamType || "").trim();
+    const cleanStream = (stream || "").trim() || "All Streams";
+    const cleanYear = (activeYear || "").trim();
+
     // ============================================
-    // STEP 1: Build the first 4 institutional rows
+    // STEP 1: Build the institutional header rows
     // These are pushed to the array FIRST so they appear as the
     // topmost rows in the exported CSV file.
     // ============================================
     const headerRows: string[] = [
-      MUNYAKA_HEADERS.schoolLine1,         // "MUNYAKA PRIMARY AND JUNIOR"
-      MUNYAKA_HEADERS.schoolLine2,         // "P.O. BOX 5239, ELDORET"
+      MUNYAKA_HEADERS.schoolLine1,         // "MUNYAKA PRIMARY AND JUNIOR SCHOOL"
+      MUNYAKA_HEADERS.schoolLine2,         // "P.O. BOX 5239-30100, ELDORET"
       MUNYAKA_HEADERS.schoolLine3,         // "MOTTO: Knowledge Is Power"
+    ];
+
+    // ============================================
+    // STEP 2: Selected-filter metadata rows (label in col A, value in col B)
+    // ============================================
+    const metadataRows: string[] = [
+      csvRow(["Grade", cleanGrade]),
+      csvRow(["Exam Type", cleanExamType]),
+      csvRow(["Term", cleanTerm]),
+      csvRow(["Stream", cleanStream]),
+      csvRow(["Academic Year", cleanYear]),
       "",                                  // Blank separator row
     ];
 
     // ============================================
-    // STEP 2: Build the column headers row
+    // STEP 3: Build the column headers row
     // ============================================
     const columnHeaders = ["Learner Name", "Admission/ID", "Stream", ...allTierSubjects, "Total"];
 
     // ============================================
-    // STEP 3: Build the per-student data rows
+    // STEP 4: Build the per-student data rows
     // ============================================
     const dataRows: string[] = filteredStudents.map(student => {
       const id = student.id || student.admissionNumber;
       const studentMarks = marksMatrix[id] || {};
       const scores = allTierSubjects.map(subj => studentMarks[subj] !== undefined ? studentMarks[subj] : "");
       const total = studentTotals[id] || 0;
-      return [
-        `"${(student.name || "").replace(/"/g, '""')}"`,
-        `"${(student.admissionNumber || student.id || "").replace(/"/g, '""')}"`,
-        `"${(student.stream || "").replace(/"/g, '""')}"`,
+      return csvRow([
+        student.name || "",
+        student.admissionNumber || student.id || "",
+        student.stream || "",
         ...scores,
         total
-      ].join(",");
+      ]);
     });
 
     // ============================================
-    // STEP 4: Build the optional summary rows
+    // STEP 5: Build the optional summary rows
     // (Subject Totals + Subject MSS) — these go AFTER the data.
     // ============================================
     const summaryRows: string[] = [
-      ["SUBJECT TOTALS", "", "", ...allTierSubjects.map(subj => subjectTotals[subj] || 0), grandTotalSum].join(","),
-      ["SUBJECT MSS", "", "", ...allTierSubjects.map(subj => subjectMSS[subj] || 0), grandTotalMSS].join(","),
+      csvRow(["SUBJECT TOTALS", "", "", ...allTierSubjects.map(subj => subjectTotals[subj] || 0), grandTotalSum]),
+      csvRow(["SUBJECT MSS", "", "", ...allTierSubjects.map(subj => subjectMSS[subj] || 0), grandTotalMSS]),
     ];
 
     // ============================================
-    // STEP 5: Concatenate every section in the EXACT order required:
-    //   institutional header (4 rows) -> column headers (1 row) -> data rows -> summary rows
+    // STEP 6: Concatenate every section in the EXACT order required:
+    //   institutional header (3 rows) -> filter metadata (5 rows + blank)
+    //   -> column headers (1 row) -> data rows -> summary rows
+    // Every cell passes through RFC 4180 escaping so columns align in Excel.
     // ============================================
     const csvContent = [
-      ...headerRows,
-      columnHeaders.join(","),
+      ...headerRows.map(row => escapeCsvCell(row)),
+      ...metadataRows,
+      csvRow(columnHeaders),
       ...dataRows,
       ...summaryRows,
     ].join("\n");
 
+    // Sanitized filename: Grade, Exam Type, Term, Stream and Academic Year
+    // (active/history-aware values, filesystem-safe characters only).
+    const sanitizeFilePart = (value: string): string =>
+      value.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    const filenameParts = [
+      "Marks_Entry",
+      sanitizeFilePart(cleanGrade),
+      sanitizeFilePart(cleanExamType),
+      sanitizeFilePart(cleanTerm),
+      sanitizeFilePart(cleanStream),
+      sanitizeFilePart(cleanYear),
+    ].filter(Boolean);
+
     await csvExport.download({
-      filename: `Marks_Entry_${grade.replace(/\s+/g, "_")}_${stream.replace(/\s+/g, "_")}_${academicYear}.csv`,
+      filename: `${filenameParts.join("_")}.csv`,
       data: csvContent,
       mimeType: 'text/csv;charset=utf-8;',
       fileType: 'csv',
