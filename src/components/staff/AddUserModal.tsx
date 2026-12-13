@@ -21,7 +21,7 @@ export default function AddUserModal({ isOpen, onClose, onSubmit }: any) {
     phone: '',
     role: 'Subject Teacher',
     staffId: '',
-    password: ''
+    accessCode: ''
   });
 
   if (!isOpen) return null;
@@ -158,16 +158,16 @@ export default function AddUserModal({ isOpen, onClose, onSubmit }: any) {
             </div>
           </div>
 
-          {/* Password */}
+          {/* Access Code */}
           <div>
             <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1">
-              Password
+              Access Code
             </label>
             <input
-              type="password"
-              value={formData.password}
-              onChange={e => setFormData({ ...formData, password: e.target.value })}
-              placeholder="Enter password"
+              type="text"
+              value={formData.accessCode}
+              onChange={e => setFormData({ ...formData, accessCode: e.target.value })}
+              placeholder="e.g. MUN-1234"
               className="w-full px-3.5 py-2.5 text-sm text-gray-900 bg-gray-50 border border-gray-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:border-transparent transition"
             />
           </div>

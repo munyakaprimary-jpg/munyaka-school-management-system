@@ -35,10 +35,9 @@ export interface MasterStaffRecord {
   status?: string;
   staffId?: string;
   tempAccessCode?: string;
+  /** Canonical staff login credential. Defaults to MUN-XXXX format.
+   *  Legacy `password` values are auto-migrated into this field on load. */
   accessCode?: string;
-  password?: string;
-  portalPassword?: string;
-  generatedPassword?: string;
   loginEnabled?: boolean;
   joinedDate?: string;
 }
@@ -135,6 +134,22 @@ export const setActiveStaffSession = (staff: any): void => {
  * to the offline localStorage registry.
  * Uses flat schema (no rawPayload wrapping) and canonical document IDs.
  */
+/**
+ * Auto-migrate a legacy staff record: if it only has a `password` field,
+ * promote it to the unified `accessCode` field so existing logins keep working.
+ * Returns a new object (never mutates the input).
+ */
+const migrateLegacyStaffCredential = (record: any): any => {
+  if (!record) return record;
+  const hasAccessCode = Boolean(record.accessCode || record.code || record.teacherCode || record.tempAccessCode);
+  if (hasAccessCode) return record;
+  // Legacy: only a `password` exists — promote it to accessCode
+  if (record.password && !record.accessCode) {
+    return { ...record, accessCode: record.password };
+  }
+  return record;
+};
+
 export const fetchStaffFromFirestore = async (): Promise<any[]> => {
   try {
     const snapshot = await getDocs(collection(db, 'staff'));
@@ -144,8 +159,8 @@ export const fetchStaffFromFirestore = async (): Promise<any[]> => {
       const flat = toFlatStaffSchema(d);
       const exactRole = flat.role || flat.category || flat.designation || flat.assignedRole || 'Subject Teacher';
       const sysRole = flat.systemRole || mapDesignationToSystemRole(flat.assignedRole || flat.role || exactRole);
-      const password = flat.password || '';
-      const accessCode = flat.accessCode || flat.code || flat.tempAccessCode || '';
+      // Unified accessCode: prefer accessCode, then code/teacherCode/tempAccessCode, then legacy password
+      const accessCode = flat.accessCode || flat.code || flat.teacherCode || flat.tempAccessCode || flat.password || '';
       const loginEnabled = flat.loginEnabled ?? true;
       const canonicalId = flat.canonicalId || getCanonicalStaffId(d);
 
@@ -154,11 +169,8 @@ export const fetchStaffFromFirestore = async (): Promise<any[]> => {
         ...flat,
         role: exactRole,
         systemRole: sysRole,
-        password,
         accessCode,
         tempAccessCode: accessCode,
-        portalPassword: flat.portalPassword || password,
-        generatedPassword: flat.generatedPassword || password,
         loginEnabled,
         canonicalId,
       };
@@ -170,12 +182,12 @@ export const fetchStaffFromFirestore = async (): Promise<any[]> => {
 
 export const verifyStaffLogin = async (identifier: string, accessCode: string): Promise<{ success: boolean; user?: any; error?: string }> => {
   const id = String(identifier || '').trim().toLowerCase();
-  const pass = String(accessCode || '').trim(); // Case-sensitive password as entered
+  const pass = String(accessCode || '').trim();
 
   if (!id) return { success: false, error: 'Please enter your staff ID, phone, or email.' };
-  if (!pass) return { success: false, error: 'Please enter your password or access code.' };
+  if (!pass) return { success: false, error: 'Please enter your access code.' };
 
-  // Read from all unified staff storage sources, prioritizing additional accounts (Unified Auth store) first
+  // Read from all unified staff storage sources
   const firestoreStaff = await fetchStaffFromFirestore();
   const localStaff = getStaffMaster();
   const additionalAccounts = (() => {
@@ -187,7 +199,7 @@ export const verifyStaffLogin = async (identifier: string, accessCode: string): 
     }
   })();
 
-  // Merge and prioritize additionalAccounts so user account credentials (password & loginEnabled) take precedence
+  // Merge and deduplicate staff records
   const map = new Map<string, any>();
   [...additionalAccounts, ...firestoreStaff, ...localStaff].forEach((s: any) => {
     if (s && (s.email || s.id || s.staffId)) {
@@ -197,12 +209,11 @@ export const verifyStaffLogin = async (identifier: string, accessCode: string): 
       if (lookupKey && !map.has(lookupKey)) {
         map.set(lookupKey, s);
       } else if (lookupKey && map.has(lookupKey)) {
-        // Merge fields, letting additionalAccounts take precedence for password/loginEnabled
         const existing = map.get(lookupKey);
         map.set(lookupKey, {
           ...existing,
           ...s,
-          password: s.password || existing.password,
+          accessCode: s.accessCode || existing.accessCode,
           loginEnabled: s.loginEnabled !== undefined ? s.loginEnabled : existing.loginEnabled,
           role: s.role || existing.role,
         });
@@ -228,40 +239,36 @@ export const verifyStaffLogin = async (identifier: string, accessCode: string): 
     return { success: false, error: 'Login is disabled for this staff account. Contact Admin.' };
   }
 
-  const storedPassword = String(matched.password || matched.temp_password || '').trim();
-  const storedAccessCode = String(matched.accessCode || matched.code || matched.pin || matched.tempAccessCode || matched.access_key || matched.ref || '').trim();
-  const storedPortalPassword = String(matched.portalPassword || '').trim();
-  const storedGeneratedPassword = String(matched.generatedPassword || '').trim();
-  const storedStaffId = String(matched.staffId || matched.staff_id || '').trim();
-  const storedNationalId = String(matched.nationalId || matched.id_no || '').trim();
+  // Unified credential: accessCode is the canonical field
+  const storedAccessCode = String(matched.accessCode || matched.code || matched.teacherCode || matched.tempAccessCode || matched.password || '').trim();
 
-  // Normalize the entered password/pass for comparison
+  // Normalize the entered access code for comparison
   const cleanPass = String(pass || '').trim();
-  const cleanPassNorm = cleanPass.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-  // Check each stored credential field
-  const passwordMatches = storedPassword !== '' && (storedPassword === cleanPass || storedPassword.toLowerCase() === cleanPassNorm);
-  const accessCodeMatches = storedAccessCode !== '' && (storedAccessCode === cleanPass || storedAccessCode.toLowerCase() === cleanPassNorm);
-  const portalPasswordMatches = storedPortalPassword !== '' && (storedPortalPassword === cleanPass || storedPortalPassword.toLowerCase() === cleanPassNorm);
-  const generatedPasswordMatches = storedGeneratedPassword !== '' && (storedGeneratedPassword === cleanPass || storedGeneratedPassword.toLowerCase() === cleanPassNorm);
+  // Case-insensitive matching for MUN-XXXX style codes, exact match for custom codes
+  const isMunCode = /^MUN-[A-Z0-9]+$/i.test(storedAccessCode);
+  let accessCodeMatches = false;
+  if (isMunCode) {
+    // Case-insensitive match for MUN-XXXX format codes
+    accessCodeMatches = storedAccessCode.toUpperCase() === cleanPass.toUpperCase();
+  } else {
+    // Exact match for customized codes/passwords
+    accessCodeMatches = storedAccessCode === cleanPass;
+  }
 
-  // Fallback: match against staffId (e.g., MUN-1234) when no password field is set
+  // Fallback: match against staffId (e.g., MUN-1234) when no accessCode field is set
+  const storedStaffId = String(matched.staffId || matched.staff_id || '').trim();
   const staffIdMatch = storedStaffId !== '' && cleanPass.toUpperCase() === storedStaffId.toUpperCase();
 
-  // Fallback: match against nationalId when no password field is set
+  // Fallback: match against nationalId when no accessCode field is set
+  const storedNationalId = String(matched.nationalId || matched.id_no || '').trim();
   const nationalIdMatch = storedNationalId !== '' && cleanPass === storedNationalId;
 
-  const isPasswordValid =
-    passwordMatches ||
-    accessCodeMatches ||
-    portalPasswordMatches ||
-    generatedPasswordMatches ||
-    staffIdMatch ||
-    nationalIdMatch;
+  const isAccessCodeValid = accessCodeMatches || staffIdMatch || nationalIdMatch;
 
-  if (!isPasswordValid) {
-    console.warn(`[StaffLogin] Password mismatch for ${matched.email || matched.name}.`);
-    return { success: false, error: `Invalid password or access code for ${matched.name || identifier}. Please check your credentials.` };
+  if (!isAccessCodeValid) {
+    console.warn(`[StaffLogin] Access code mismatch for ${matched.email || matched.name}.`);
+    return { success: false, error: `Invalid access code for ${matched.name || identifier}. Please check your credentials.` };
   }
 
   return { success: true, user: matched };
@@ -338,10 +345,12 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
     if (s && (s.id || s.phone || s.name || s.staffId || s.email)) {
       const key = String(s.id || s.phone || s.email || s.name || s.staffId).trim().toLowerCase();
       if (!map.has(key)) {
+        // Auto-migrate legacy password-only records to unified accessCode
+        const migrated = migrateLegacyStaffCredential(s);
         // Deterministic fallback (no Math.random — a read must never
         // produce a different payload than the previous read).
-        const accessCode = s.accessCode || s.code || s.password || s.pin || s.tempAccessCode || s.access_key || s.ref || s.staffId || 'MUN-1234';
-        map.set(key, { ...s, accessCode, tempAccessCode: accessCode });
+        const accessCode = migrated.accessCode || migrated.code || migrated.teacherCode || migrated.tempAccessCode || migrated.staffId || 'MUN-1234';
+        map.set(key, { ...migrated, accessCode, tempAccessCode: accessCode });
       }
     }
   });
@@ -357,10 +366,8 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
     const override = localOverrides[s.id || s.email] || {};
     const exactRole = s.role || s.category || s.title || 'Subject Teacher';
     const sysRole = s.systemRole || mapDesignationToSystemRole(exactRole);
-    const accessCode = s.accessCode || s.code || s.password || s.pin || s.tempAccessCode || s.access_key || s.ref || s.staffId || 'MUN-1234';
-    const password = s.password || s.portalPassword || s.generatedPassword || accessCode;
-    const portalPassword = s.portalPassword || s.password || accessCode;
-    const generatedPassword = s.generatedPassword || s.password || accessCode;
+    // Unified accessCode: canonical field, with legacy password migration already applied
+    const accessCode = s.accessCode || s.code || s.teacherCode || s.tempAccessCode || s.staffId || 'MUN-1234';
     return {
       id: s.id || s.staffId || `staff_${s.email || s.phone || s.name || 'unknown'}`,
       name: s.name || s.full_name || 'Staff Member',
@@ -380,9 +387,6 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
       tempAccessCode: accessCode,
       accessCode: accessCode,
       code: accessCode,
-      password,
-      portalPassword,
-      generatedPassword,
     };
   });
 
@@ -443,10 +447,7 @@ export const addStaffMaster = (record: Omit<MasterStaffRecord, 'id' | 'staffId' 
     assignedStream: record.assignedStream,
     assignedSubjects: record.assignedSubjects,
     status: record.status || 'Pre-Registered',
-    password: record.password,
     accessCode: record.accessCode,
-    portalPassword: record.portalPassword,
-    generatedPassword: record.generatedPassword,
     loginEnabled: record.loginEnabled,
   });
   const canonicalId = getCanonicalStaffId(created);
@@ -467,9 +468,6 @@ export const addStaffMaster = (record: Omit<MasterStaffRecord, 'id' | 'staffId' 
     staffId: (created as any).staffId,
     tempAccessCode: (created as any).tempAccessCode,
     accessCode: (created as any).accessCode || record.accessCode,
-    password: (created as any).password || record.password,
-    portalPassword: (created as any).portalPassword || record.portalPassword,
-    generatedPassword: (created as any).generatedPassword || record.generatedPassword,
     loginEnabled: (created as any).loginEnabled !== false,
     joinedDate: (created as any).joined,
   };
@@ -480,10 +478,7 @@ export const updateStaffMaster = (id: string, updates: Partial<MasterStaffRecord
   const canonicalId = getCanonicalStaffId({ id });
   // Preserve credential fields - never overwrite with undefined/empty
   const safeUpdates: any = { ...updates, canonicalId };
-  if (updates.password !== undefined) safeUpdates.password = updates.password;
   if (updates.accessCode !== undefined) safeUpdates.accessCode = updates.accessCode;
-  if (updates.portalPassword !== undefined) safeUpdates.portalPassword = updates.portalPassword;
-  if (updates.generatedPassword !== undefined) safeUpdates.generatedPassword = updates.generatedPassword;
   CentralDataService.updateStaff(id, safeUpdates);
 };
 

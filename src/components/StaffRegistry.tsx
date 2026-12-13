@@ -102,18 +102,11 @@ export interface StaffMember {
   homeroomStream?: string;
   isClassLocked?: boolean;
   allocations?: StaffAllocationRecord[];
+  /** Canonical staff login credential. Defaults to MUN-XXXX format. */
   accessCode?: string;
-  portalPassword?: string;
-  code?: string;
-  tempAccessCode?: string;
   fullName?: string;
   status: 'Active' | 'On Leave' | 'Inactive';
   createdAt?: string;
-  // Authentication fields - canonical fields kept in sync
-  password?: string;
-  generatedPassword?: string;
-  passwordHash?: string;
-  lastPasswordChange?: string;
   loginEnabled?: boolean;
   staffId?: string;
 }
@@ -121,22 +114,12 @@ export interface StaffMember {
 // Normalization helper to keep original access codes intact
 const harmonizeStaffCodes = (staffList: any[]) => {
   return staffList.map((staff) => {
-    const code = staff.accessCode || staff.code || staff.teacherCode || staff.tempAccessCode || staff.id || `MUN-${Math.floor(1000 + Math.random() * 9000)}`;
+    const code = staff.accessCode || staff.code || staff.teacherCode || staff.tempAccessCode || staff.password || staff.id || `MUN-${Math.floor(1000 + Math.random() * 9000)}`;
     return {
       ...staff,
       accessCode: code,
-      code: code,
-      teacherCode: code
     };
   });
-};
-
-// Password hashing utility (client-side SHA-256)
-const hashPassword = async (plain: string): Promise<string> => {
-  const encoded = new TextEncoder().encode(String(plain || '').trim());
-  const hashBuffer = await crypto.subtle.digest('SHA-256', encoded);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 };
 
 const generateRandomCode = () => {
@@ -148,14 +131,7 @@ const generateRandomCode = () => {
   return `MUN-${code}`;
 };
 
-const generateRandomPassword = () => {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%';
-  let password = '';
-  for (let i = 0; i < 12; i++) {
-    password += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return password;
-};
+// Removed: generateRandomPassword — access codes now use the unified MUN-XXXX format
 
 export default function StaffRegistry() {
   const navigate = useNavigate();
@@ -174,7 +150,7 @@ export default function StaffRegistry() {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [status, setStatus] = useState<'Active' | 'On Leave' | 'Inactive'>('Active');
-  const [password, setPassword] = useState('');
+  const [accessCode, setAccessCode] = useState('');
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
   const [assignedClasses, setAssignedClasses] = useState<string[]>([]);
   const [assignedStreams, setAssignedStreams] = useState<string[]>([]);
@@ -207,11 +183,11 @@ export default function StaffRegistry() {
     return dedupeCaseInsensitive(rawStreams);
   }, [assignedClasses, getStreamsForGrade, allGlobalStreams]);
 
-  // Generator for Password
-  const generateSecurePassword = () => {
-    const newPass = generateRandomPassword();
-    setPassword(newPass);
-    toast.success(`Generated password: ${newPass}`);
+  // Generator for Access Code (MUN-XXXX format)
+  const generateSecureAccessCode = () => {
+    const newCode = generateRandomCode();
+    setAccessCode(newCode);
+    toast.success(`Generated access code: ${newCode}`);
   };
 
   const [staffList, setStaffList] = useState<StaffMember[]>(() => {
@@ -324,15 +300,12 @@ export default function StaffRegistry() {
             subjects: cleanSubjects,
             assignedClasses: cleanClasses,
             assignedStreams: cleanStreams,
-            accessCode: staff.accessCode || staff.code || staff.teacherCode || staff.tempAccessCode || `MUN-${Math.floor(1000 + Math.random() * 9000)}`,
+            accessCode: staff.accessCode || staff.code || staff.teacherCode || staff.tempAccessCode || staff.password || `MUN-${Math.floor(1000 + Math.random() * 9000)}`,
             homeroomGrade: staff.homeroomGrade || defaultGrade,
             homeroomStream: staff.homeroomStream && staff.homeroomStream !== 'Mercury' ? staff.homeroomStream : defaultStream,
             allocations: cleanAllocations,
             status: staff.status || 'Active',
             createdAt: staff.createdAt || new Date().toISOString(),
-            // New auth fields with defaults
-            password: staff.password || staff.tempAccessCode || undefined,
-            lastPasswordChange: staff.lastPasswordChange || undefined,
             loginEnabled: staff.loginEnabled !== false // default true
           };
         });
@@ -377,7 +350,7 @@ export default function StaffRegistry() {
     setHomeroomStream('');
     setAllocations([]);
     setActiveSubjectForAllocation(null);
-    setPassword(generateRandomPassword());
+    setAccessCode(generateRandomCode());
     setIsModalOpen(true);
   };
 
@@ -395,7 +368,7 @@ export default function StaffRegistry() {
     setEmail(rawEmail);
     setPhone(staff.phone);
     setStatus(staff.status);
-    setPassword(staff.password || staff.tempAccessCode || '••••••••'); // masked
+    setAccessCode(staff.accessCode || '••••••••'); // masked
     
     const loadedSubs = staff.subjects || [];
     setSelectedSubjects(loadedSubs);
@@ -532,31 +505,28 @@ export default function StaffRegistry() {
     toast.success(`Access code ${code} copied to clipboard!`);
   };
 
-  const handleCopyPassword = (staff: StaffMember) => {
-    if (staff.password && staff.password !== '••••••••') {
-      navigator.clipboard.writeText(staff.password);
-      toast.success('Password copied to clipboard!');
+  const handleCopyAccessCode = (staff: StaffMember) => {
+    if (staff.accessCode && staff.accessCode !== '••••••••') {
+      navigator.clipboard.writeText(staff.accessCode);
+      toast.success('Access code copied to clipboard!');
     }
   };
 
-  const handleResetPassword = async (staff: StaffMember) => {
-    const newPassword = generateRandomPassword();
-    const hashedPassword = await hashPassword(newPassword);
+  const handleResetAccessCode = (staff: StaffMember) => {
+    const newCode = generateRandomCode();
     
-    const updatedList = staffList.map(s => 
-      s.id === staff.id 
-        ? { 
-            ...s, 
-            password: newPassword, // Store plain for display, but we also store hash
-            passwordHash: hashedPassword,
-            lastPasswordChange: new Date().toISOString(),
+    const updatedList = staffList.map(s =>
+      s.id === staff.id
+        ? {
+            ...s,
+            accessCode: newCode,
             loginEnabled: true
-          } 
+          }
         : s
     );
     
     setStaffList(updatedList);
-    toast.success(`Password reset for ${staff.name}. New password: ${newPassword}`);
+    toast.success(`Access code reset for ${staff.name}. New code: ${newCode}`);
     
     // Also update the session if this staff is currently logged in
     const currentSession = localStorage.getItem('munyaka_session');
@@ -686,9 +656,6 @@ export default function StaffRegistry() {
     const rbacRoleKey = mapRoleLabelToRbacKey(category);
     const title = category;
     
-    // Hash password for storage
-    const passwordHash = await hashPassword(password);
-    
     const staffRecord: StaffMember = {
       id: generatedMunId,
       name: fullName.trim(),
@@ -711,14 +678,10 @@ export default function StaffRegistry() {
       homeroomStream: category === 'Class Teacher' ? homeroomStream : undefined,
       isClassLocked: category === 'Class Teacher' ? isClassLocked : false,
       createdAt: editingStaff ? editingStaff.createdAt : new Date().toISOString(),
-      // Auth fields - ALWAYS generated for both teaching and non-teaching staff
+      // Auth fields - unified accessCode (MUN-XXXX format)
       staffId: editingStaff?.staffId || `MUN-${Math.floor(1000 + Math.random() * 9000)}`,
-      password: password || generateRandomCode(),
-      passwordHash: passwordHash,
-      lastPasswordChange: new Date().toISOString(),
+      accessCode: accessCode || editingStaff?.accessCode || generateRandomCode(),
       loginEnabled: status === 'Active',
-      accessCode: editingStaff?.accessCode || generateRandomCode(),
-      portalPassword: editingStaff?.portalPassword || editingStaff?.accessCode || password || generateRandomCode()
     };
 
     // Stamp updatedAt + mark the canonical id dirty so the next Staff
@@ -1663,18 +1626,18 @@ export default function StaffRegistry() {
                 </div>
               </div>
 
-              {/* Password Row */}
+              {/* Access Code Row */}
               <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl space-y-2">
                 <span className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
-                  <Shield className="w-4 h-4 text-indigo-500" /> Login Password
+                  <Shield className="w-4 h-4 text-indigo-500" /> Login Access Code
                 </span>
-                <p className="text-[11px] text-slate-500">Auto-generated secure password for staff login. Share securely with the staff member.</p>
+                <p className="text-[11px] text-slate-500">Unified staff access code (MUN-XXXX format). Share securely with the staff member.</p>
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1">
                     <input
                       type={showPassword === 'modal' ? 'text' : 'password'}
                       readOnly
-                      value={password}
+                      value={accessCode}
                       className="w-full bg-white border border-slate-200 rounded-lg py-2 px-3 text-sm font-mono font-bold tracking-wider text-slate-800 text-center select-all focus:outline-none focus:ring-0 pr-10"
                     />
                     <button
@@ -1687,7 +1650,7 @@ export default function StaffRegistry() {
                   </div>
                   <button
                     type="button"
-                    onClick={generateSecurePassword}
+                    onClick={generateSecureAccessCode}
                     className="px-3 py-2 bg-white hover:bg-slate-100 border border-slate-200 hover:border-slate-300 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-800 transition-all flex items-center gap-1.5 shadow-sm"
                   >
                     <RotateCcw className="w-3.5 h-3.5" /> Generate New

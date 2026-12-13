@@ -96,6 +96,9 @@ export interface StaffMember {
   assignedStream?: string;
   homeroomGrade?: string;
   homeroomStream?: string;
+  /** Canonical staff login credential. Defaults to MUN-XXXX format.
+   *  Legacy `password` values are auto-migrated into this field on load. */
+  accessCode?: string;
   tempAccessCode?: string;
   datePreRegistered: string;
   activatedAt?: string;

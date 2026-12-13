@@ -127,8 +127,6 @@ export function AddStaffModal({ isOpen, onClose, onStaffAdded }: AddStaffModalPr
       name: fullName.trim(),
       phone: phone.trim(),
       role: role,
-      code: accessCode,
-      tempAccessCode: accessCode,
       assignedGrades: selectedGrades,
       assignedStreams: selectedStreams,
       assignedClasses: [...selectedGrades, ...selectedStreams],
