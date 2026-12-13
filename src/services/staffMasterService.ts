@@ -32,6 +32,16 @@ export interface MasterStaffRecord {
   assignedStream?: string;
   assignedSubjects?: string[];
   allocations?: any[];
+  subjectAssignments?: any[];
+  assignedClasses?: string[];
+  assignedGrades?: string[];
+  assignedStreams?: string[];
+  streams?: string[];
+  subjects?: string[];
+  learningAreas?: string[];
+  teachingSubjects?: string[];
+  /** Independent per-grade/per-stream allocation rules (structured source of truth). */
+  allocationRules?: Array<{ id: string; grade: string; streams: string[]; subjects: string[] }>;
   status?: string;
   staffId?: string;
   /** The ONLY staff login credential (MUN-XXXX format, e.g. MUN-4L2L).

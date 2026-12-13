@@ -8,6 +8,8 @@
  * 3. deduplicateStaffRecords() - backward-compatible dedup with legacy support
  */
 
+import { deriveLegacyAllocationFields, normalizeAllocationRules } from '@/utils/staffAllocationRules';
+
 /**
  * Generates a deterministic canonical document ID for a staff record in Firestore.
  * Prefers TSC number, falling back to staffId, email, or name.
@@ -150,6 +152,11 @@ export function toFlatStaffSchema(staff: any): Record<string, any> {
   const canonicalId = getCanonicalStaffId(staff);
   const exactRole = staff.role || staff.category || staff.designation || staff.assignedRole || 'Subject Teacher';
   const accessCode = resolveStaffAccessCode(staff) || `MUN-${Math.floor(1000 + Math.random() * 9000)}`;
+  // Independent allocation rules are the structured source of truth; every
+  // flat field is derived from them so cards/timetables/mark-entry keep
+  // working. Records without rules keep their existing flat fields.
+  const derived = deriveLegacyAllocationFields(normalizeAllocationRules(staff.allocationRules));
+  const hasRules = derived.allocationRules.length > 0;
 
   return {
     // Core canonical ID
@@ -171,10 +178,18 @@ export function toFlatStaffSchema(staff: any): Record<string, any> {
     tscNumber: staff.tscNumber || staff.tsc_number || '',
     nationalId: staff.nationalId || staff.id_no || '',
 
-    // Assignment data (flat arrays, no nesting)
-    allocations: Array.isArray(staff.allocations) ? staff.allocations : [],
-    assignedClasses: Array.isArray(staff.assignedClasses) ? staff.assignedClasses : (staff.assignedGrade ? [staff.assignedGrade] : []),
-    assignedStreams: Array.isArray(staff.assignedStreams) ? staff.assignedStreams : (staff.assignedStream ? [staff.assignedStream] : []),
+    // Assignment data — structured rules + derived flat arrays (no nesting
+    // beyond rule objects; arrays inside rule objects are Firestore-safe).
+    allocationRules: derived.allocationRules,
+    allocations: hasRules ? derived.allocations : (Array.isArray(staff.allocations) ? staff.allocations : []),
+    subjectAssignments: hasRules ? derived.subjectAssignments : (Array.isArray(staff.subjectAssignments) ? staff.subjectAssignments : (Array.isArray(staff.allocations) ? staff.allocations : [])),
+    assignedClasses: hasRules ? derived.assignedClasses : (Array.isArray(staff.assignedClasses) ? staff.assignedClasses : (staff.assignedGrade ? [staff.assignedGrade] : [])),
+    assignedGrades: hasRules ? derived.assignedGrades : (Array.isArray(staff.assignedGrades) ? staff.assignedGrades : (Array.isArray(staff.assignedClasses) ? staff.assignedClasses : (staff.assignedGrade ? [staff.assignedGrade] : []))),
+    assignedStreams: hasRules ? derived.assignedStreams : (Array.isArray(staff.assignedStreams) ? staff.assignedStreams : (staff.assignedStream ? [staff.assignedStream] : [])),
+    streams: hasRules ? derived.streams : (Array.isArray(staff.streams) ? staff.streams : (Array.isArray(staff.assignedStreams) ? staff.assignedStreams : [])),
+    subjects: hasRules ? derived.subjects : (Array.isArray(staff.subjects) ? staff.subjects : []),
+    learningAreas: hasRules ? derived.learningAreas : (Array.isArray(staff.learningAreas) ? staff.learningAreas : (Array.isArray(staff.subjects) ? staff.subjects : [])),
+    teachingSubjects: hasRules ? derived.teachingSubjects : (Array.isArray(staff.teachingSubjects) ? staff.teachingSubjects : (Array.isArray(staff.subjects) ? staff.subjects : [])),
 
     // Homeroom data
     homeroomGrade: staff.homeroomGrade || staff.assignedGrade || '',
@@ -224,6 +239,11 @@ export function deduplicateStaffRecords(list: any[]): any[] {
       const merged = normalizeStaffCredential({
         ...existing,
         ...staff,
+        // Allocation rules win when present on either side; flat fields are
+        // re-derived from them so structured + flat data never diverge.
+        allocationRules: normalizeAllocationRules(staff.allocationRules).length > 0
+          ? normalizeAllocationRules(staff.allocationRules)
+          : normalizeAllocationRules(existing.allocationRules),
         assignedClasses: staff.assignedClasses?.length ? staff.assignedClasses : existing.assignedClasses,
         assignedStreams: staff.assignedStreams?.length ? staff.assignedStreams : existing.assignedStreams,
         allocations: staff.allocations?.length ? staff.allocations : existing.allocations,
@@ -231,6 +251,20 @@ export function deduplicateStaffRecords(list: any[]): any[] {
         role: staff.role || existing.role,
         systemRole: staff.systemRole || existing.systemRole,
       });
+      const mergedRules = normalizeAllocationRules(merged.allocationRules);
+      if (mergedRules.length > 0) {
+        const derived = deriveLegacyAllocationFields(mergedRules);
+        merged.allocationRules = derived.allocationRules;
+        merged.assignedClasses = derived.assignedClasses;
+        merged.assignedGrades = derived.assignedGrades;
+        merged.assignedStreams = derived.assignedStreams;
+        merged.streams = derived.streams;
+        merged.subjects = derived.subjects;
+        merged.learningAreas = derived.learningAreas;
+        merged.teachingSubjects = derived.teachingSubjects;
+        merged.allocations = derived.allocations;
+        merged.subjectAssignments = derived.subjectAssignments;
+      }
       if (mergedAccessCode) merged.accessCode = mergedAccessCode;
       map.set(primaryKey, merged);
     }

@@ -445,13 +445,35 @@ function scrubStaffDependents(ids: ReadonlySet<string>, record: any): string[] {
     if (!list) continue;
     let changed = false;
     const next = list.map((rec: any) => {
-      if (!rec || typeof rec !== 'object' || !Array.isArray(rec.allocations)) return rec;
-      const keptAlloc = rec.allocations.filter(
-        (a: any) => !recordMatchesIds('staff', a, ids),
-      );
-      if (keptAlloc.length === rec.allocations.length) return rec;
-      changed = true;
-      return { ...rec, allocations: keptAlloc };
+      if (!rec || typeof rec !== 'object') return rec;
+      let nextRec = rec;
+      if (Array.isArray(rec.allocations)) {
+        const keptAlloc = rec.allocations.filter(
+          (a: any) => !recordMatchesIds('staff', a, ids),
+        );
+        if (keptAlloc.length !== rec.allocations.length) {
+          changed = true;
+          nextRec = { ...nextRec, allocations: keptAlloc };
+        }
+      }
+      // Independent allocation rules: drop rules (or subjects) referencing
+      // deleted grades/streams/subjects so no dangling allocation survives.
+      if (Array.isArray(rec.allocationRules) && rec.allocationRules.length > 0) {
+        const keptRules = rec.allocationRules
+          .filter((rule: any) => rule && typeof rule === 'object' && !recordMatchesIds('staff', rule, ids))
+          .map((rule: any) => {
+            if (!Array.isArray(rule.subjects)) return rule;
+            const keptSubjects = rule.subjects.filter(
+              (s: any) => !recordMatchesIds('staff', { subject: s, name: s }, ids),
+            );
+            return keptSubjects.length === rule.subjects.length ? rule : { ...rule, subjects: keptSubjects };
+          });
+        if (keptRules.length !== rec.allocationRules.length || keptRules.some((r: any, i: number) => r !== rec.allocationRules[i])) {
+          changed = true;
+          nextRec = { ...nextRec, allocationRules: keptRules };
+        }
+      }
+      return nextRec;
     });
     if (changed) {
       writeKey(key, next);

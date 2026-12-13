@@ -4,8 +4,6 @@ import {
   Plus,
   Edit,
   Trash2,
-  Check,
-  BookOpen,
   GraduationCap,
   User,
   Mail,
@@ -53,6 +51,15 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords, normalizeStaffCredential, resolveStaffAccessCode } from '@/utils/staffCanonicalUtils';
+import {
+  StaffAllocationRule,
+  allocationRuleLabels,
+  createEmptyAllocationRule,
+  deriveLegacyAllocationFields,
+  normalizeAllocationRules,
+  rulesFromLegacyStaff,
+} from '@/utils/staffAllocationRules';
+import { AllocationRulesEditor } from '@/components/staff/AllocationRulesEditor';
 import { db } from '@/config/firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import { getLearningAreas } from '@/utils/storage';
@@ -97,7 +104,14 @@ export interface StaffMember {
   phone: string;
   subjects: string[];
   assignedClasses?: string[];
+  assignedGrades?: string[];
   assignedStreams?: string[];
+  streams?: string[];
+  learningAreas?: string[];
+  teachingSubjects?: string[];
+  subjectAssignments?: StaffAllocationRecord[];
+  /** Independent per-grade/per-stream allocation rules (structured source of truth). */
+  allocationRules?: StaffAllocationRule[];
   homeroomGrade?: string;
   homeroomStream?: string;
   isClassLocked?: boolean;
@@ -154,14 +168,12 @@ export default function StaffRegistry() {
   const [phone, setPhone] = useState('');
   const [status, setStatus] = useState<'Active' | 'On Leave' | 'Inactive'>('Active');
   const [accessCode, setAccessCode] = useState('');
-  const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
-  const [assignedClasses, setAssignedClasses] = useState<string[]>([]);
-  const [assignedStreams, setAssignedStreams] = useState<string[]>([]);
+  // Flat grade/stream/subject selection is replaced by allocationRules
+  // (see AllocationRulesEditor); legacy fields are derived from the rules.
   const [homeroomGrade, setHomeroomGrade] = useState('Grade 7');
   const [homeroomStream, setHomeroomStream] = useState('');
   const [isClassLocked, setIsClassLocked] = useState(false);
-  const [allocations, setAllocations] = useState<StaffAllocationRecord[]>([]);
-  const [activeSubjectForAllocation, setActiveSubjectForAllocation] = useState<string | null>(null);
+  const [allocationRules, setAllocationRules] = useState<StaffAllocationRule[]>([]);
   const [staffToDelete, setStaffToDelete] = useState<StaffMember | null>(null);
   const [adminPasswordInput, setAdminPasswordInput] = useState('');
   const [adminPasswordError, setAdminPasswordError] = useState('');
@@ -170,21 +182,25 @@ export default function StaffRegistry() {
   // Grades and streams configuration hook
   const { grades: availableSchoolClasses, getStreamsForGrade, streams: allGlobalStreams } = useGradesAndStreams();
 
-  // Get relevant streams based on selected grades
+  // Streams for the homeroom grade selector (grade-scoped, case-insensitively deduped).
   const availableSchoolStreams = useMemo(() => {
-    if (!assignedClasses || assignedClasses.length === 0) {
-      return allGlobalStreams && allGlobalStreams.length > 0 ? allGlobalStreams : [];
-    }
     const rawStreams: string[] = [];
-    assignedClasses.forEach(cls => {
-      const streamsForThisGrade = getStreamsForGrade(cls);
-      if (streamsForThisGrade && streamsForThisGrade.length > 0) {
-        streamsForThisGrade.forEach(s => rawStreams.push(s));
-      }
-    });
-    // Case-insensitive dedupe: "Yellow" / "YELLOW" collapse to one entry.
+    const streamsForHomeroom = getStreamsForGrade(homeroomGrade);
+    if (streamsForHomeroom && streamsForHomeroom.length > 0) {
+      streamsForHomeroom.forEach(s => rawStreams.push(s));
+    }
+    if (rawStreams.length === 0 && allGlobalStreams && allGlobalStreams.length > 0) {
+      allGlobalStreams.forEach(s => rawStreams.push(s));
+    }
     return dedupeCaseInsensitive(rawStreams);
-  }, [assignedClasses, getStreamsForGrade, allGlobalStreams]);
+  }, [homeroomGrade, getStreamsForGrade, allGlobalStreams]);
+
+  // Backward-compatible flat fields derived live from the allocation rules,
+  // so the homeroom selectors and any legacy consumers stay in sync.
+  const derivedAllocations = useMemo(
+    () => deriveLegacyAllocationFields(allocationRules, getStreamsForGrade),
+    [allocationRules, getStreamsForGrade],
+  );
 
   // Generator for Access Code (MUN-XXXX format)
   const generateSecureAccessCode = () => {
@@ -302,7 +318,13 @@ export default function StaffRegistry() {
             phone: staff.phone || '+254 712 345 678',
             subjects: cleanSubjects,
             assignedClasses: cleanClasses,
+            assignedGrades: cleanClasses,
             assignedStreams: cleanStreams,
+            streams: cleanStreams,
+            learningAreas: cleanSubjects,
+            teachingSubjects: cleanSubjects,
+            subjectAssignments: cleanAllocations,
+            allocationRules: normalizeAllocationRules(staff.allocationRules),
             accessCode: resolveStaffAccessCode(staff) || `MUN-${Math.floor(1000 + Math.random() * 9000)}`,
             homeroomGrade: staff.homeroomGrade || defaultGrade,
             homeroomStream: staff.homeroomStream && staff.homeroomStream !== 'Mercury' ? staff.homeroomStream : defaultStream,
@@ -348,13 +370,9 @@ export default function StaffRegistry() {
     setEmail('');
     setPhone('');
     setStatus('Active');
-    setSelectedSubjects([]);
-    setAssignedClasses([]);
-    setAssignedStreams([]);
     setHomeroomGrade('Grade 7');
     setHomeroomStream('');
-    setAllocations([]);
-    setActiveSubjectForAllocation(null);
+    setAllocationRules([createEmptyAllocationRule(availableSchoolClasses[0] || '')]);
     setAccessCode(generateRandomCode());
     setIsModalOpen(true);
   };
@@ -375,11 +393,7 @@ export default function StaffRegistry() {
     setStatus(staff.status);
     setAccessCode(staff.accessCode || '••••••••'); // masked
     
-    const loadedSubs = staff.subjects || [];
-    setSelectedSubjects(loadedSubs);
-
-    const loadedClasses = staff.assignedClasses || [];
-    setAssignedClasses(loadedClasses);
+    const loadedClasses = staff.assignedClasses || staff.assignedGrades || [];
 
     // Validate loaded streams against valid streams for the loaded classes from central configuration.
     // Case-insensitive: a stored "YELLOW" must survive when the config
@@ -396,7 +410,7 @@ export default function StaffRegistry() {
       }
     });
 
-    const rawLoadedStreams = staff.assignedStreams || [];
+    const rawLoadedStreams = staff.assignedStreams || staff.streams || [];
     const sanitizedStreams = rawLoadedStreams.filter(strm => {
       if (validStreamKeys.size > 0) {
         return validStreamKeys.has(normalizeKey(strm));
@@ -404,54 +418,15 @@ export default function StaffRegistry() {
       return strm && normalizeKey(strm) !== 'mercury';
     });
 
-    setAssignedStreams(sanitizedStreams);
     setHomeroomGrade(staff.homeroomGrade || loadedClasses[0] || 'Grade 7');
     setHomeroomStream(staff.homeroomStream && staff.homeroomStream !== 'Mercury' ? staff.homeroomStream : (sanitizedStreams[0] || ''));
     setIsClassLocked(staff.isClassLocked === true);
-    
-    let loadedAllocs: StaffAllocationRecord[] = [];
-    if (Array.isArray(staff.allocations) && staff.allocations.length > 0) {
-      loadedAllocs = staff.allocations.map(a => ({
-        subject: a.subject,
-        grade: a.grade || loadedClasses[0] || 'Grade 7',
-        stream: a.stream && a.stream !== 'Mercury' ? a.stream : (sanitizedStreams[0] || '')
-      }));
-    } else {
-      loadedSubs.forEach(sub => {
-        loadedAllocs.push({
-          subject: sub,
-          grade: loadedClasses[0] || 'Grade 4',
-          stream: sanitizedStreams[0] || ''
-        });
-      });
-    }
-    setAllocations(loadedAllocs);
-    setActiveSubjectForAllocation(loadedSubs[0] || null);
+
+    // Independent allocation rules: prefer stored rules, else synthesize
+    // from the legacy flat fields so older records open fully editable.
+    const loadedRules = rulesFromLegacyStaff(staff);
+    setAllocationRules(loadedRules.length > 0 ? loadedRules : [createEmptyAllocationRule(loadedClasses[0] || availableSchoolClasses[0] || '')]);
     setIsModalOpen(true);
-  };
-
-  const handleToggleSubject = (subjectName: string) => {
-    if (selectedSubjects.includes(subjectName)) {
-      setSelectedSubjects(selectedSubjects.filter(s => s !== subjectName));
-    } else {
-      setSelectedSubjects([...selectedSubjects, subjectName]);
-    }
-  };
-
-  const handleToggleClass = (className: string) => {
-    if (assignedClasses.includes(className)) {
-      setAssignedClasses(assignedClasses.filter(c => c !== className));
-    } else {
-      setAssignedClasses([...assignedClasses, className]);
-    }
-  };
-
-  const handleToggleStream = (streamName: string) => {
-    if (assignedStreams.includes(streamName)) {
-      setAssignedStreams(assignedStreams.filter(s => s !== streamName));
-    } else {
-      setAssignedStreams([...assignedStreams, streamName]);
-    }
   };
 
   const handleDeleteStaff = (id: string) => {
@@ -676,9 +651,18 @@ export default function StaffRegistry() {
       tscNumber: tscNumber.trim() || '', // Keep tscNumber intact (empty string for non-teaching)
       nationalId: nationalId.trim(),
       status,
-      subjects: isTeachingStaff ? selectedSubjects : [],
-      assignedClasses: isTeachingStaff ? assignedClasses : [],
-      assignedStreams: isTeachingStaff ? assignedStreams : [],
+      // Independent allocation rules are the source of truth; every flat
+      // field below is derived from them for cards/timetables/mark-entry.
+      allocationRules: isTeachingStaff ? derivedAllocations.allocationRules : [],
+      subjects: isTeachingStaff ? derivedAllocations.subjects : [],
+      learningAreas: isTeachingStaff ? derivedAllocations.learningAreas : [],
+      teachingSubjects: isTeachingStaff ? derivedAllocations.teachingSubjects : [],
+      assignedClasses: isTeachingStaff ? derivedAllocations.assignedClasses : [],
+      assignedGrades: isTeachingStaff ? derivedAllocations.assignedGrades : [],
+      assignedStreams: isTeachingStaff ? derivedAllocations.assignedStreams : [],
+      streams: isTeachingStaff ? derivedAllocations.streams : [],
+      allocations: isTeachingStaff ? derivedAllocations.allocations : [],
+      subjectAssignments: isTeachingStaff ? derivedAllocations.subjectAssignments : [],
       homeroomGrade: category === 'Class Teacher' ? homeroomGrade : undefined,
       homeroomStream: category === 'Class Teacher' ? homeroomStream : undefined,
       isClassLocked: category === 'Class Teacher' ? isClassLocked : false,
@@ -853,9 +837,42 @@ export default function StaffRegistry() {
       fallbackSubjects.splice(badgeIndex, 1);
     }
 
+    // Keep independent allocation rules in sync when they exist: drop the
+    // removed subject from the matching grade/stream rule(s), then
+    // re-derive every flat field from the updated rules. Legacy records
+    // without rules keep their existing flat fields untouched.
+    const currentRules = normalizeAllocationRules(staffObj.allocationRules);
+    let ruleDerived: ReturnType<typeof deriveLegacyAllocationFields> | null = null;
+    if (currentRules.length > 0) {
+      const removedSubject = String(
+        (rawAssignments[badgeIndex] as any)?.subject ||
+        (rawAssignments[badgeIndex] as any)?.name ||
+        fallbackSubjects[badgeIndex] ||
+        '',
+      ).trim();
+      const nextRules = currentRules.map((rule) => ({
+        ...rule,
+        subjects: removedSubject
+          ? rule.subjects.filter((s) => normalizeKey(s) !== normalizeKey(removedSubject))
+          : rule.subjects,
+      }));
+      ruleDerived = deriveLegacyAllocationFields(nextRules, getStreamsForGrade);
+    }
+
     const updatedData = stampStaffDirty({
       ...staffObj,
-      subjectAssignments: rawAssignments,
+      ...(ruleDerived
+        ? {
+            allocationRules: ruleDerived.allocationRules,
+            assignedClasses: ruleDerived.assignedClasses,
+            assignedGrades: ruleDerived.assignedGrades,
+            assignedStreams: ruleDerived.assignedStreams,
+            streams: ruleDerived.streams,
+            learningAreas: ruleDerived.learningAreas,
+            allocations: ruleDerived.allocations,
+            subjectAssignments: ruleDerived.subjectAssignments,
+          }
+        : {}),
       teachingSubjects: updatedSubjects.length > 0 ? updatedSubjects : fallbackSubjects,
       subjects: updatedSubjects.length > 0 ? updatedSubjects : fallbackSubjects,
     });
@@ -909,29 +926,23 @@ export default function StaffRegistry() {
     return isTeaching && !isNonTeaching;
   };
   
-  const filteredLearningAreasForClasses = useMemo(() => {
-    if (!assignedClasses || assignedClasses.length === 0) {
-      return [];
-    }
-
-    const filtered = availableLearningAreas.filter(area => {
-      if (!area || !itemMatchesGrades(area, assignedClasses)) return false;
-      return true;
-    });
-
-    // Deduplicate by name
+  // Per-grade learning-area filter used by the Allocation Rules editor:
+  // each rule only offers the learning areas configured for its own grade.
+  const getSubjectsForGrade = (grade: string): string[] => {
+    if (!grade) return [];
+    const filtered = availableLearningAreas.filter(area => area && itemMatchesGrades(area, [grade]));
     const seenNames = new Set<string>();
-    const uniqueList: typeof availableLearningAreas = [];
+    const names: string[] = [];
     filtered.forEach(item => {
       const name = typeof item === 'string' ? item : item.name;
-      if (name && !seenNames.has(name)) {
-        seenNames.add(name);
-        uniqueList.push(item);
+      const key = normalizeKey(name);
+      if (name && key && !seenNames.has(key)) {
+        seenNames.add(key);
+        names.push(name);
       }
     });
-
-    return uniqueList.length > 0 ? uniqueList : [];
-  }, [assignedClasses, availableLearningAreas]);
+    return names;
+  };
 
   function itemMatchesGrades(item: any, selectedGrades: string[]): boolean {
     if (!item) return false;
@@ -1174,8 +1185,25 @@ export default function StaffRegistry() {
                       <td className="py-3.5 px-3 max-w-[280px]">
                         {categoryIsTeaching(staff.category) ? (
                           (() => {
-                            // Read from staff member's subjectAssignments or allocations, as well as fallback fields (teachingSubjects / subjects, assignedGrades, assignedStreams)
+                            // Independent allocation rules first (exact per-grade/stream
+                            // labels); fall back to derived subjectAssignments/allocations.
                             const staffObj: any = staff;
+                            const ruleLabels = allocationRuleLabels(normalizeAllocationRules(staffObj.allocationRules), getStreamsForGrade);
+                            if (ruleLabels.length > 0) {
+                              return (
+                                <div className="flex flex-wrap gap-1.5 max-w-[320px]">
+                                  {ruleLabels.map((label, labelIdx) => (
+                                    <span
+                                      key={`${staff.id || 'staff'}-rule-${labelIdx}-${label}`}
+                                      className="inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200/80 shadow-2xs break-words hyphens-auto group"
+                                      title={label}
+                                    >
+                                      <span>{label}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              );
+                            }
                             const rawAssignments = staffObj.subjectAssignments || staffObj.allocations || [];
                             const fallbackSubjects = staffObj.teachingSubjects || staffObj.subjects || [];
                             const fallbackGrades = staffObj.assignedClasses || staffObj.assignedGrades || (staffObj.homeroomGrade ? [staffObj.homeroomGrade] : []);
@@ -1414,7 +1442,7 @@ export default function StaffRegistry() {
                                           onChange={(e) => setHomeroomStream(e.target.value)}
                                           className="w-full bg-white border border-emerald-300 rounded-xl py-2 px-3 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
                                         >
-                                          {availableSchoolStreams.map((strm) => (
+                                          {(getStreamsForGrade(homeroomGrade).length > 0 ? getStreamsForGrade(homeroomGrade) : allGlobalStreams).map((strm) => (
                                             <option key={strm} value={strm}>{strm}</option>
                                           ))}
                                         </select>
@@ -1667,154 +1695,20 @@ export default function StaffRegistry() {
                 </div>
               </div>
 
-              {/* Class & Stream & Subject Assignments Grid */}
+              {/* Independent Allocation Rules (per-grade/per-stream subjects) */}
               {isTeachingStaff({ category, tscNumber } as StaffMember) && (
-                <div className="space-y-4 bg-slate-50/50 p-4 rounded-xl border border-slate-100">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
-                      <GraduationCap className="w-4 h-4 text-emerald-500" /> Assigned Grades, Streams & Subjects
-                    </h4>
-                    <span className="text-xs text-slate-500 font-medium bg-white px-2 py-1 rounded-full border border-slate-100">
-                      {assignedClasses.length} class(es), {assignedStreams.length} stream(s) selected
-                    </span>
-                  </div>
-                  
-                  {/* Classes/Grades selection */}
-                  <div>
-                    <span className="text-xs font-semibold text-slate-500 block mb-2">Select Grades / Classes <span className="text-rose-500">*</span></span>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-40 overflow-y-auto p-1 custom-scrollbar">
-                      {availableSchoolClasses.map((cls) => {
-                        const isSelected = assignedClasses.includes(cls);
-                        return (
-                          <button
-                            key={cls}
-                            type="button"
-                            onClick={() => handleToggleClass(cls)}
-                            className={`flex items-center gap-2 p-2 rounded-lg text-left text-xs font-medium transition-all duration-200 border ${
-                              isSelected
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700 shadow-sm shadow-emerald-100/50'
-                                : 'bg-white border-slate-150 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
-                            }`}
-                          >
-                            <div className={`w-4 h-4 rounded flex items-center justify-center border transition-all ${
-                              isSelected ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300'
-                            }`}>
-                              {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                            </div>
-                            <span className="truncate">{cls}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Streams selection */}
-                  <div className="border-t border-slate-100 pt-3">
-                    <span className="text-xs font-semibold text-slate-500 block mb-2">Select Streams <span className="text-rose-500">*</span></span>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-1">
-                      {availableSchoolStreams.map((strm) => {
-                        const isSelected = assignedStreams.includes(strm);
-                        return (
-                          <button
-                            key={strm}
-                            type="button"
-                            onClick={() => handleToggleStream(strm)}
-                            className={`flex items-center gap-2 p-2 rounded-lg text-left text-xs font-medium transition-all duration-200 border ${
-                              isSelected
-                                ? 'bg-amber-50 border-amber-200 text-amber-700 shadow-sm shadow-amber-100/50'
-                                : 'bg-white border-slate-150 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
-                            }`}
-                          >
-                            <div className={`w-4 h-4 rounded flex items-center justify-center border transition-all ${
-                              isSelected ? 'bg-amber-600 border-amber-600 text-white' : 'border-slate-300'
-                            }`}>
-                              {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                            </div>
-                            <span className="truncate">{strm}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
+                <AllocationRulesEditor
+                  rules={allocationRules}
+                  onChange={setAllocationRules}
+                  grades={availableSchoolClasses}
+                  getStreamsForGrade={getStreamsForGrade}
+                  getSubjectsForGrade={getSubjectsForGrade}
+                  allSubjects={availableLearningAreas.map((a: any) => (typeof a === 'string' ? a : a.name)).filter(Boolean)}
+                />
               )}
 
-              {/* Subjects & Learning Area Competencies */}
-              {isTeachingStaff({ category, tscNumber } as StaffMember) && (
-                <div className="space-y-3 bg-indigo-50/30 p-4 rounded-xl border border-indigo-100">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h4 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
-                        <BookOpen className="w-4 h-4 text-indigo-500" /> Subject & Learning Area Competencies (Grade & Stream Bound)
-                      </h4>
-                      <p className="text-[11px] text-indigo-600 font-medium mt-0.5">
-                        {assignedClasses.length > 0 && assignedStreams.length > 0
-                          ? `Allocations bound to: ${assignedClasses.join(', ')} [${assignedStreams.join(', ')}]`
-                          : 'Select at least one Grade and Stream above to bind subject allocations.'}
-                      </p>
-                    </div>
-                    <span className="text-xs text-indigo-700 font-bold bg-indigo-100 px-2 py-1 rounded-full border border-indigo-200">
-                      {selectedSubjects.length} selected
-                    </span>
-                  </div>
-                  
-                  {assignedClasses.length === 0 ? (
-                    <div className="p-6 text-center bg-white border border-indigo-100 rounded-xl">
-                      <BookOpen className="w-8 h-8 text-indigo-300 mx-auto mb-2" />
-                      <p className="text-xs font-semibold text-slate-700">Select at least one Grade and Stream above to bind subject allocations.</p>
-                      <p className="text-[11px] text-slate-400 mt-1">Learning areas will be dynamically filtered based on your grade selection.</p>
-                    </div>
-                  ) : filteredLearningAreasForClasses.length === 0 ? (
-                    <div className="p-6 text-center bg-white border border-indigo-100 rounded-xl">
-                      <BookOpen className="w-8 h-8 text-indigo-300 mx-auto mb-2" />
-                      <p className="text-xs font-semibold text-slate-700">No learning areas configured for the selected grade(s).</p>
-                      <p className="text-[11px] text-slate-400 mt-1">Add them under Learning Areas module.</p>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto p-1 custom-scrollbar">
-                      {filteredLearningAreasForClasses.map((item: any) => {
-                        const subName = typeof item === 'string' ? item : item.name;
-                        const subGradeBand = typeof item === 'object' && item.gradeBand ? item.gradeBand : '';
-                        const isSelected = selectedSubjects.includes(subName);
-                        const primaryGrade = assignedClasses[0] || homeroomGrade || '';
-                        const primaryStream = assignedStreams[0] || homeroomStream || '';
-                        return (
-                          <div
-                            key={subName}
-                            onClick={() => handleToggleSubject(subName)}
-                            className={`flex items-center justify-between p-2.5 rounded-xl cursor-pointer text-xs font-medium transition-all duration-200 border ${
-                              isSelected
-                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm shadow-indigo-200'
-                                : 'bg-white border-slate-200 text-slate-700 hover:border-indigo-300 hover:bg-slate-50'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5 truncate">
-                          <div className={`w-4 h-4 rounded flex items-center justify-center border transition-all ${
-                            isSelected ? 'bg-white border-white text-indigo-600' : 'border-slate-300 bg-white'
-                          }`}>
-                            {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                          </div>
-                          <div className="truncate">
-                            <span className="font-semibold block truncate">{subName}</span>
-                            {subGradeBand && (
-                              <span className={`text-[10px] block truncate ${isSelected ? 'text-indigo-200' : 'text-slate-400'}`}>
-                                {subGradeBand}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        {isSelected && (
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-700/80 text-indigo-100 border border-indigo-500/50 whitespace-nowrap ml-2">
-                            {primaryGrade} {assignedStreams.length > 0 ? assignedStreams.join(', ') : ''}
-                          </span>
-                        )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
+              {/* Legacy flat subject competencies are now managed per-rule
+                  inside the Allocation Rules editor above. */}
 
             </form>
 

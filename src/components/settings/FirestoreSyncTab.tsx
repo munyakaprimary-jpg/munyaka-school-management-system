@@ -3643,6 +3643,20 @@ export default function FirestoreSyncTab() {
                 // password fields are migrated into it by toFlatStaffSchema
                 // and never re-emitted, so sync can never resurrect a dual field.
                 accessCode: flat.accessCode ?? null,
+                // Independent allocation rules (structured source of truth)
+                // + derived flat fields for cards/timetables/mark-entry.
+                allocationRules: flat.allocationRules ?? [],
+                assignedClasses: flat.assignedClasses ?? [],
+                assignedGrades: flat.assignedGrades ?? [],
+                assignedStreams: flat.assignedStreams ?? [],
+                streams: flat.streams ?? [],
+                subjects: flat.subjects ?? [],
+                learningAreas: flat.learningAreas ?? [],
+                teachingSubjects: flat.teachingSubjects ?? [],
+                allocations: flat.allocations ?? [],
+                subjectAssignments: flat.subjectAssignments ?? [],
+                homeroomGrade: flat.homeroomGrade ?? '',
+                homeroomStream: flat.homeroomStream ?? '',
                 syncedAt: flat.updatedAt ?? new Date().toISOString(),
               };
 

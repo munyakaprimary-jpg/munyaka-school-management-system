@@ -48,6 +48,7 @@ import { showSuccess, showError } from '@/utils/toast';
 import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { getStaffMaster } from '@/services/staffMasterService';
 import { normalizeStaffList, resolveStaffAccessCode } from '@/utils/staffCanonicalUtils';
+import { allocationRuleLabels, normalizeAllocationRules } from '@/utils/staffAllocationRules';
 import { purgeStaffMember } from '@/services/staffPurgeService';
 import { filterDeletedStaff } from '@/utils/staffTombstones';
 import AdminHarmonizationHub from '@/components/admin/AdminHarmonizationHub';
@@ -170,6 +171,13 @@ function allocationChipsFor(u: any): string[] {
     seen.add(key);
     chips.push(text);
   };
+
+  // Independent allocation rules first — exact per-grade/stream labels.
+  const ruleLabels = allocationRuleLabels(normalizeAllocationRules(u?.allocationRules));
+  if (ruleLabels.length > 0) {
+    ruleLabels.forEach((label) => push(label));
+    return chips;
+  }
   const pushList = (value: unknown) => {
     if (!Array.isArray(value)) return;
     value.forEach((item) => {

@@ -91,7 +91,15 @@ export interface StaffMember {
   subjects?: string[];
   assignedSubjects?: string[];
   assignedClasses?: string[];
+  assignedGrades?: string[];
   assignedStreams?: string[];
+  streams?: string[];
+  learningAreas?: string[];
+  teachingSubjects?: string[];
+  allocations?: Array<{ subject: string; grade: string; stream: string }>;
+  subjectAssignments?: Array<{ subject: string; grade: string; stream: string }>;
+  /** Independent per-grade/per-stream allocation rules (structured source of truth). */
+  allocationRules?: Array<{ id: string; grade: string; streams: string[]; subjects: string[] }>;
   assignedGrade?: string;
   assignedStream?: string;
   homeroomGrade?: string;

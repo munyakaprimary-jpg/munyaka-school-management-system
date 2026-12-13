@@ -10,11 +10,18 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { RefreshCw, UserPlus, Shield, Phone, User, CheckCircle2 } from 'lucide-react';
+import { RefreshCw, UserPlus, Shield, Phone, User } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
 import { stampStaffDirty } from '@/services/incrementalSyncEngine';
+import { useGradesAndStreams } from '@/hooks/useGradesStreams';
+import { getLearningAreas } from '@/utils/storage';
+import {
+  StaffAllocationRule,
+  createEmptyAllocationRule,
+  deriveLegacyAllocationFields,
+} from '@/utils/staffAllocationRules';
+import { AllocationRulesEditor } from '@/components/staff/AllocationRulesEditor';
 
 export interface AddStaffModalProps {
   isOpen: boolean;
@@ -29,8 +36,6 @@ const AVAILABLE_GRADES = [
   'Grade 7', 'Grade 8', 'Grade 9'
 ];
 
-const AVAILABLE_STREAMS = ['East', 'West', 'North', 'South', 'Red', 'Blue', 'Green', 'Gold'];
-
 const AVAILABLE_SUBJECTS = [
   'Mathematics', 'English', 'Kiswahili', 'Science & Technology',
   'Integrated Science', 'Social Studies', 'Creative Arts',
@@ -40,13 +45,37 @@ const AVAILABLE_SUBJECTS = [
 export function AddStaffModal({ isOpen, onClose, onStaffAdded }: AddStaffModalProps) {
   const { toast } = useToast();
 
+  // Live grades/streams configuration + learning areas for the rules editor.
+  const { grades: storeGrades, getStreamsForGrade } = useGradesAndStreams();
+  const availableGrades = storeGrades && storeGrades.length > 0 ? storeGrades : AVAILABLE_GRADES;
+  const getSubjectsForGrade = (_grade: string): string[] => {
+    try {
+      const clusters = getLearningAreas();
+      const names: string[] = [];
+      if (Array.isArray(clusters)) {
+        clusters.forEach((cluster: any) => {
+          const areas = cluster?.learningAreas || cluster?.subjects || cluster?.items || [];
+          if (Array.isArray(areas)) {
+            areas.forEach((la: any) => {
+              const name = typeof la === 'string' ? la : String(la?.name || la?.title || la?.subject || '');
+              if (name && !names.includes(name)) names.push(name);
+            });
+          }
+        });
+      }
+      return names.length > 0 ? names : AVAILABLE_SUBJECTS;
+    } catch {
+      return AVAILABLE_SUBJECTS;
+    }
+  };
+
   // 1. State management for all input fields
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [role, setRole] = useState('Teacher');
-  const [selectedGrades, setSelectedGrades] = useState<string[]>([]);
-  const [selectedStreams, setSelectedStreams] = useState<string[]>([]);
-  const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
+  const [allocationRules, setAllocationRules] = useState<StaffAllocationRule[]>(() => [
+    createEmptyAllocationRule(availableGrades[0] || ''),
+  ]);
 
   // 2. Secure access code generator state that initializes with a random code (e.g. "MUN-" + 4 random alphanumeric characters)
   const generateRandomCode = () => {
@@ -66,8 +95,7 @@ export function AddStaffModal({ isOpen, onClose, onStaffAdded }: AddStaffModalPr
       setFullName('');
       setPhone('');
       setRole('Teacher');
-      setSelectedGrades([]);
-      setSelectedStreams([]);
+      setAllocationRules([createEmptyAllocationRule(availableGrades[0] || '')]);
       setAccessCode(generateRandomCode());
     } else {
       onClose();
@@ -83,24 +111,8 @@ export function AddStaffModal({ isOpen, onClose, onStaffAdded }: AddStaffModalPr
     });
   };
 
-  // 3. Checkbox handlers to select/deselect assigned grades and streams
-  const handleGradeToggle = (grade: string) => {
-    setSelectedGrades(prev =>
-      prev.includes(grade) ? prev.filter(g => g !== grade) : [...prev, grade]
-    );
-  };
-
-  const handleStreamToggle = (stream: string) => {
-    setSelectedStreams(prev =>
-      prev.includes(stream) ? prev.filter(s => s !== stream) : [...prev, stream]
-    );
-  };
-
-  const handleSubjectToggle = (subj: string) => {
-    setSelectedSubjects(prev =>
-      prev.includes(subj) ? prev.filter(s => s !== subj) : [...prev, subj]
-    );
-  };
+  // 3. Allocation rules are edited via AllocationRulesEditor; flat fields
+  // are derived from the rules at submit time.
 
   // 4. Proper form submit handler
   const handleSubmit = (e: React.FormEvent) => {
@@ -115,7 +127,9 @@ export function AddStaffModal({ isOpen, onClose, onStaffAdded }: AddStaffModalPr
       return;
     }
 
-    // Gathers all form inputs into a complete staff object payload with a standardized MUN-XXXX ID and accessCode
+    // Gathers all form inputs into a complete staff object payload with a standardized MUN-XXXX ID and accessCode.
+    // Independent allocation rules are the source of truth; flat fields are derived.
+    const derived = deriveLegacyAllocationFields(allocationRules, getStreamsForGrade);
     const staffIdCode = generateRandomCode();
     // Stamp updatedAt + mark dirty so the next Staff Directory sync pushes
     // ONLY this new record (incremental sync).
@@ -127,9 +141,16 @@ export function AddStaffModal({ isOpen, onClose, onStaffAdded }: AddStaffModalPr
       name: fullName.trim(),
       phone: phone.trim(),
       role: role,
-      assignedGrades: selectedGrades,
-      assignedStreams: selectedStreams,
-      assignedClasses: [...selectedGrades, ...selectedStreams],
+      allocationRules: derived.allocationRules,
+      assignedGrades: derived.assignedGrades,
+      assignedStreams: derived.assignedStreams,
+      assignedClasses: derived.assignedClasses,
+      streams: derived.streams,
+      subjects: derived.subjects,
+      learningAreas: derived.learningAreas,
+      teachingSubjects: derived.teachingSubjects,
+      allocations: derived.allocations,
+      subjectAssignments: derived.subjectAssignments,
       status: 'Active',
       createdAt: new Date().toISOString()
     });
@@ -257,70 +278,16 @@ export function AddStaffModal({ isOpen, onClose, onStaffAdded }: AddStaffModalPr
 
           </div>
 
-          {/* Assigned Grades Checkboxes */}
-          <div className="space-y-3 pt-2 border-t border-slate-100">
-            <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-              Assigned Grades ({selectedGrades.length} selected)
-            </Label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 max-h-40 overflow-y-auto p-2 bg-slate-50 rounded-2xl border border-slate-100">
-              {AVAILABLE_GRADES.map((grade) => {
-                const isChecked = selectedGrades.includes(grade);
-                return (
-                  <label
-                    key={grade}
-                    onClick={() => handleGradeToggle(grade)}
-                    className={`flex items-center gap-2.5 p-2 rounded-xl cursor-pointer text-xs font-medium transition-all select-none ${
-                      isChecked 
-                        ? 'bg-indigo-600 text-white shadow-sm' 
-                        : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-                    }`}
-                  >
-                    <Checkbox
-                      checked={isChecked}
-                      onCheckedChange={() => handleGradeToggle(grade)}
-                      className="hidden" // custom visual pill styling
-                    />
-                    <div className={`w-3.5 h-3.5 rounded-md flex items-center justify-center border ${isChecked ? 'border-white bg-white/20' : 'border-slate-300'}`}>
-                      {isChecked && <CheckCircle2 className="w-3 h-3 text-white" />}
-                    </div>
-                    <span className="truncate">{grade}</span>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Assigned Streams Checkboxes */}
-          <div className="space-y-3">
-            <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-              Assigned Streams ({selectedStreams.length} selected)
-            </Label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {AVAILABLE_STREAMS.map((stream) => {
-                const isChecked = selectedStreams.includes(stream);
-                return (
-                  <label
-                    key={stream}
-                    onClick={() => handleStreamToggle(stream)}
-                    className={`flex items-center gap-2.5 p-2 rounded-xl cursor-pointer text-xs font-medium transition-all select-none ${
-                      isChecked 
-                        ? 'bg-emerald-600 text-white shadow-sm' 
-                        : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-                    }`}
-                  >
-                    <Checkbox
-                      checked={isChecked}
-                      onCheckedChange={() => handleStreamToggle(stream)}
-                      className="hidden"
-                    />
-                    <div className={`w-3.5 h-3.5 rounded-md flex items-center justify-center border ${isChecked ? 'border-white bg-white/20' : 'border-slate-300'}`}>
-                      {isChecked && <CheckCircle2 className="w-3 h-3 text-white" />}
-                    </div>
-                    <span className="truncate">{stream}</span>
-                  </label>
-                );
-              })}
-            </div>
+          {/* Independent Allocation Rules (per-grade/per-stream subjects) */}
+          <div className="pt-2 border-t border-slate-100">
+            <AllocationRulesEditor
+              rules={allocationRules}
+              onChange={setAllocationRules}
+              grades={availableGrades}
+              getStreamsForGrade={getStreamsForGrade}
+              getSubjectsForGrade={getSubjectsForGrade}
+              allSubjects={AVAILABLE_SUBJECTS}
+            />
           </div>
 
           <DialogFooter className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
