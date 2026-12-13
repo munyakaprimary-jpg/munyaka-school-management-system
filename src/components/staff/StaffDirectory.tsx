@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 
 export interface StaffDirectoryProps {
   staffList?: any[];
@@ -10,19 +11,19 @@ export function StaffDirectory({ staffList: externalStaffList = [] }: StaffDirec
       const stored = localStorage.getItem('munyaka_staff');
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return parsed.map((s: any) => withDerivedAllocations(s));
       }
     } catch (e) {
       console.error('Error loading staff:', e);
     }
-    return externalStaffList.length > 0 ? externalStaffList : [];
+    return externalStaffList.length > 0 ? externalStaffList.map((s: any) => withDerivedAllocations(s)) : [];
   });
 
   useEffect(() => {
     const handleSync = (e: any) => {
       const data = e?.detail || JSON.parse(localStorage.getItem('munyaka_staff') || '[]');
       if (Array.isArray(data)) {
-        setStaffList(data);
+        setStaffList(data.map((s: any) => withDerivedAllocations(s)));
       }
     };
 

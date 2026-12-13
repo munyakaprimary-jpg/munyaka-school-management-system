@@ -2,6 +2,7 @@ import { CentralDataService } from './centralDataService';
 import { db } from '@/config/firebase';
 import { collection, getDocs } from 'firebase/firestore';
 import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords, normalizeStaffCredential, resolveStaffAccessCode, matchesStaffAccessCode } from '@/utils/staffCanonicalUtils';
+import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 
 export type MasterSystemRole =
   | 'hoi'
@@ -370,6 +371,9 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
     const sysRole = s.systemRole || mapDesignationToSystemRole(exactRole);
     // Unified accessCode: canonical field, with legacy password migration already applied
     const accessCode = resolveStaffAccessCode(s) || s.staffId || 'MUN-1234';
+    // Independent allocation rules + derived flat fields (rules win when
+    // present; legacy flat fields are synthesized into rules otherwise).
+    const derivedAlloc = withDerivedAllocations(s);
     return {
       id: s.id || s.staffId || `staff_${s.email || s.phone || s.name || 'unknown'}`,
       name: s.name || s.full_name || 'Staff Member',
@@ -383,8 +387,14 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
       assignedGrade: override.assignedGrade || s.assignedGrade || s.assigned_grade || s.grade || '',
       assignedStream: override.assignedStream || s.assignedStream || s.assigned_stream || s.stream || '',
       assignedSubjects: s.assignedSubjects || s.subjectAllocations || s.allocations || [],
-      allocations: s.allocations || s.subjectAllocations || s.detailedAssignments || [],
-      status: s.status || 'Active',
+      // Independent allocation rules + derived flat fields (rules win when
+      // present; legacy flat fields are synthesized into rules otherwise).
+      // Spread BEFORE `allocations` so the explicit legacy fallback below
+      // still applies for records without rules.
+      ...derivedAlloc,
+      allocations: (s.allocationRules && s.allocationRules.length > 0)
+        ? derivedAlloc.allocations
+        : (s.allocations || s.subjectAllocations || s.detailedAssignments || []),
       staffId: s.staffId || s.staff_id || '',
       // accessCode is the ONLY credential field — no tempAccessCode/code mirrors
       accessCode: accessCode,

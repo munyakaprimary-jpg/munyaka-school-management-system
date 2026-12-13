@@ -12,7 +12,7 @@ import { useSchoolStore } from '@/store/useSchoolStore';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DEFAULT_CBC_CLUSTERS } from '@/data/initialSeedData';
-import { getTeacherBoundClass, parseBoundClass } from '@/utils/classLockUtils';
+import { getTeacherBoundClass, parseBoundClass, getStaffAllocationPairs } from '@/utils/classLockUtils';
 import { PrintPreviewModal } from '@/components/common/PrintPreviewModal';
 import { deleteEntity } from '@/services/cascadeDelete';
 import html2pdf from 'html2pdf.js';
@@ -131,6 +131,14 @@ export default function Timetable() {
             pairs.push({ grade: parsed.grade, stream: parsed.stream });
           }
         }
+      }
+    }
+
+    // Independent allocation rules: every grade+stream pair the teacher is
+    // allocated to (empty stream = all streams of that grade).
+    for (const pair of [...getStaffAllocationPairs(matchedStaffRecord), ...getStaffAllocationPairs(currentUser)]) {
+      if (!pairs.some(p => p.grade.toLowerCase() === pair.grade.toLowerCase() && p.stream.toLowerCase() === pair.stream.toLowerCase())) {
+        pairs.push({ grade: pair.grade, stream: pair.stream });
       }
     }
 

@@ -23,6 +23,7 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { readGradesAndStreams, getStreamsForGrade } from '@/services/gradesStreamsConfig';
 import { getStaffMaster } from '@/services/staffMasterService';
+import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 import { useCentralData } from '@/hooks/useCentralData';
 import TeacherExportModule from '@/components/teacher/TeacherExportModule';
 import TeacherSyncQrGenerator from '@/components/teacher/TeacherSyncQrGenerator';
@@ -822,12 +823,16 @@ export default function TeacherDashboard() {
       const userId = String(user?.id || currentUserObj.id || currentUserObj.email || '');
       const userEmail = String(user?.email || currentUserObj.email || '').toLowerCase();
       const userNameKey = String(teacherName).toLowerCase();
-      return staffList.find((st: any) => {
+      const found = staffList.find((st: any) => {
         const stId = String(st.id || st.staffId || st.tscNo || '');
         const stEmail = String(st.email || '').toLowerCase();
         const stName = String(st.name || st.fullName || st.username || '').toLowerCase();
         return (userId && stId === userId) || (userEmail && stEmail === userEmail) || (userNameKey && stName.includes(userNameKey));
-      }) || {};
+      });
+      // Independent allocation rules are the source of truth; derive the
+      // flat assignedClasses/subjects fields so class lock + mark-entry
+      // filters stay consistent even for legacy central-db records.
+      return found ? withDerivedAllocations(found) : {};
     } catch {
       return {};
     }

@@ -4,6 +4,7 @@ import { generateLearnerId, formatLearnerDoc, deduplicateLearnersById as dedupeL
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
 import { deleteEntity } from '@/services/cascadeDelete';
 import { normalizeStaffCredential, normalizeStaffList, resolveStaffAccessCode } from '@/utils/staffCanonicalUtils';
+import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 
 export { STORAGE_KEYS };
 
@@ -47,12 +48,15 @@ export const CentralDataService = {
     const res = readStorage<any[]>('munyaka_staff_db', []);
     // DISABLED: No automatic seeding from initialSeedData. Empty state stays as [].
     // Normalize on load: accessCode is the ONLY credential (legacy password migrated + stripped).
-    return normalizeStaffList(res || []);
+    // Allocation rules are the source of truth; flat fields are derived so
+    // TeacherDashboard/Timetable/mark-entry always see consistent values.
+    return normalizeStaffList(res || []).map((s: any) => withDerivedAllocations(s));
   },
 
   saveStaff: (staffList: any[]): boolean => {
     // Normalize on save: never persist a stale separate `password` field.
-    const normalized = normalizeStaffList(staffList || []);
+    // Rules win when present; legacy flat fields are synthesized into rules.
+    const normalized = normalizeStaffList(staffList || []).map((s: any) => withDerivedAllocations(s));
     writeStorage(STORAGE_KEYS.STAFF, normalized);
     writeStorage('munyaka_staff_directory', normalized);
     writeStorage('munyaka_master_staff_list', normalized);

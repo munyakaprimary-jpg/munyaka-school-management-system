@@ -1,4 +1,5 @@
 import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords, normalizeStaffCredential, normalizeStaffList } from '@/utils/staffCanonicalUtils';
+import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 
 export const deduplicateStaff = (list: any[]) => {
   const seen = new Set();
@@ -30,8 +31,9 @@ export const getStoredStaff = () => {
     const raw = localStorage.getItem('munyaka_staff');
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    // Normalize on load: accessCode only (legacy password migrated + stripped)
-    const clean = normalizeStaffList(deduplicateStaff(Array.isArray(parsed) ? parsed : []));
+    // Normalize on load: accessCode only (legacy password migrated + stripped).
+    // Allocation rules win; flat fields are derived so consumers stay consistent.
+    const clean = normalizeStaffList(deduplicateStaff(Array.isArray(parsed) ? parsed : [])).map((s: any) => withDerivedAllocations(s));
     localStorage.setItem('munyaka_staff', JSON.stringify(clean));
     return clean;
   } catch {

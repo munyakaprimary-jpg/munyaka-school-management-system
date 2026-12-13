@@ -11,6 +11,48 @@ export interface ParsedClass {
 }
 
 /**
+ * All grade+stream pairs a staff record is allocated to, derived from its
+ * independent allocation rules (falling back to legacy flat fields).
+ * `['*']` (All Streams) rules contribute the grade with an empty stream,
+ * meaning "every stream of this grade".
+ */
+export function getStaffAllocationPairs(staffRecord: any): ParsedClass[] {
+  if (!staffRecord || typeof staffRecord !== 'object') return [];
+  const pairs: ParsedClass[] = [];
+  const push = (grade: string, stream: string) => {
+    const g = String(grade || '').trim();
+    const s = String(stream || '').trim();
+    if (!g) return;
+    if (!pairs.some((p) => p.grade.toLowerCase() === g.toLowerCase() && p.stream.toLowerCase() === s.toLowerCase())) {
+      pairs.push({ grade: g, stream: s });
+    }
+  };
+
+  const rules = Array.isArray(staffRecord.allocationRules) ? staffRecord.allocationRules : [];
+  for (const rule of rules) {
+    if (!rule || typeof rule !== 'object') continue;
+    const grade = String(rule.grade || '').trim();
+    if (!grade) continue;
+    const streams = Array.isArray(rule.streams) ? rule.streams : [];
+    if (streams.length === 0 || streams.includes('*')) {
+      push(grade, '');
+    } else {
+      streams.forEach((s: any) => push(grade, String(s || '')));
+    }
+  }
+  if (pairs.length > 0) return pairs;
+
+  // Legacy fallback: flat assignedClasses / homeroom fields.
+  const classes = Array.isArray(staffRecord.assignedClasses) ? staffRecord.assignedClasses : [];
+  classes.forEach((c: any) => {
+    const parsed = parseBoundClass(String(c || ''));
+    if (parsed.grade) push(parsed.grade, parsed.stream);
+  });
+  if (staffRecord.homeroomGrade) push(String(staffRecord.homeroomGrade), String(staffRecord.homeroomStream || ''));
+  return pairs;
+}
+
+/**
  * Parses a class string like "Grade 8 Jupiter", "Grade 8 (Jupiter)", or "Grade 8"
  * into a normalized { grade, stream } object.
  * - Case-insensitive
@@ -103,7 +145,16 @@ export function getTeacherBoundClass(user: any, staffRecord: any): string | null
     user?.homeroomGrade && user?.homeroomStream ? `${user.homeroomGrade} ${user.homeroomStream}` : null,
     staffRecord?.homeroomGrade && staffRecord?.homeroomStream ? `${staffRecord.homeroomGrade} ${staffRecord.homeroomStream}` : null,
     Array.isArray(user?.assignedClasses) && user.assignedClasses.length > 0 ? user.assignedClasses[0] : null,
-    Array.isArray(staffRecord?.assignedClasses) && staffRecord.assignedClasses.length > 0 ? staffRecord.assignedClasses[0] : null
+    Array.isArray(staffRecord?.assignedClasses) && staffRecord.assignedClasses.length > 0 ? staffRecord.assignedClasses[0] : null,
+    // Independent allocation rules: first concrete grade+stream pair.
+    (() => {
+      const pair = getStaffAllocationPairs(staffRecord).find((p) => p.stream);
+      return pair ? `${pair.grade} ${pair.stream}` : null;
+    })(),
+    (() => {
+      const pair = getStaffAllocationPairs(user).find((p) => p.stream);
+      return pair ? `${pair.grade} ${pair.stream}` : null;
+    })()
   ].filter(Boolean) as string[];
 
   // Ignore generic placeholders

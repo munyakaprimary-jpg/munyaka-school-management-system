@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { downloadDatabaseBackup } from '@/utils/storage';
+import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 
 export interface Campus {
   id: string;
@@ -144,8 +145,11 @@ let storeState: SchoolStore = {
     window.dispatchEvent(new CustomEvent('munyaka:data-changed'));
   },
   setStaff: (staff: any[]) => {
-    localStorage.setItem('munyaka_staff', JSON.stringify(staff));
-    storeState.staff = staff;
+    // Independent allocation rules are the source of truth; persist the
+    // derived flat fields alongside so every consumer stays consistent.
+    const normalized = Array.isArray(staff) ? staff.map((s: any) => withDerivedAllocations(s)) : staff;
+    localStorage.setItem('munyaka_staff', JSON.stringify(normalized));
+    storeState.staff = normalized;
     listeners.forEach(l => l());
     window.dispatchEvent(new CustomEvent('munyaka:data-changed'));
   },
@@ -208,7 +212,8 @@ let storeState: SchoolStore = {
   refreshStore: () => {
     try {
       storeState.learners = JSON.parse(localStorage.getItem('munyaka_students') || '[]');
-      storeState.staff = JSON.parse(localStorage.getItem('munyaka_staff') || '[]');
+      const rawStaff = JSON.parse(localStorage.getItem('munyaka_staff') || '[]');
+      storeState.staff = Array.isArray(rawStaff) ? rawStaff.map((s: any) => withDerivedAllocations(s)) : rawStaff;
       storeState.fees = JSON.parse(localStorage.getItem('munyaka_fees') || '{}');
       storeState.attendance = JSON.parse(localStorage.getItem('munyaka_attendance') || '{}');
       storeState.exams = JSON.parse(localStorage.getItem('all_set_exams') || '[]');

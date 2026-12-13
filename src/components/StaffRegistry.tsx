@@ -42,6 +42,7 @@ import { MOCK_STAFF } from '../lib/mock-data';
 import { addPendingSyncItem } from '@/utils/storage';
 import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { useGradesAndStreams } from '../hooks/useGradesStreams';
+import { readGradesAndStreams, getStreamsForGrade as getStreamsForGradeService } from '@/services/gradesStreamsConfig';
 import { mapRoleLabelToRbacKey } from '../constants/roles';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -301,7 +302,16 @@ export default function StaffRegistry() {
                 grade: defaultGrade,
                 stream: defaultStream
               }));
-  
+
+          // Independent allocation rules are the source of truth: when the
+          // record carries rules, every flat field is derived from them so
+          // cards/badges/filters never show stale coupled values.
+          const storedRules = normalizeAllocationRules(staff.allocationRules);
+          const ruleDerived = storedRules.length > 0
+            ? deriveLegacyAllocationFields(storedRules, (grade: string) =>
+                getStreamsForGradeService(grade, readGradesAndStreams()))
+            : null;
+
           return {
             id,
             canonicalId,
@@ -316,19 +326,19 @@ export default function StaffRegistry() {
             nationalId: staff.nationalId || (cat === 'Bursar' || cat === 'Store Master' ? '31452981' : undefined),
             email: staff.email || `${(staff.name || 'staff').toLowerCase().replace(/\s+/g, '.')}@munyaka.sc.ke`,
             phone: staff.phone || '+254 712 345 678',
-            subjects: cleanSubjects,
-            assignedClasses: cleanClasses,
-            assignedGrades: cleanClasses,
-            assignedStreams: cleanStreams,
-            streams: cleanStreams,
-            learningAreas: cleanSubjects,
-            teachingSubjects: cleanSubjects,
-            subjectAssignments: cleanAllocations,
-            allocationRules: normalizeAllocationRules(staff.allocationRules),
+            subjects: ruleDerived ? ruleDerived.subjects : cleanSubjects,
+            assignedClasses: ruleDerived ? ruleDerived.assignedClasses : cleanClasses,
+            assignedGrades: ruleDerived ? ruleDerived.assignedGrades : cleanClasses,
+            assignedStreams: ruleDerived ? ruleDerived.assignedStreams : cleanStreams,
+            streams: ruleDerived ? ruleDerived.streams : cleanStreams,
+            learningAreas: ruleDerived ? ruleDerived.learningAreas : cleanSubjects,
+            teachingSubjects: ruleDerived ? ruleDerived.teachingSubjects : cleanSubjects,
+            subjectAssignments: ruleDerived ? ruleDerived.subjectAssignments : cleanAllocations,
+            allocationRules: ruleDerived ? ruleDerived.allocationRules : storedRules,
             accessCode: resolveStaffAccessCode(staff) || `MUN-${Math.floor(1000 + Math.random() * 9000)}`,
             homeroomGrade: staff.homeroomGrade || defaultGrade,
             homeroomStream: staff.homeroomStream && staff.homeroomStream !== 'Mercury' ? staff.homeroomStream : defaultStream,
-            allocations: cleanAllocations,
+            allocations: ruleDerived ? ruleDerived.allocations : cleanAllocations,
             status: staff.status || 'Active',
             createdAt: staff.createdAt || new Date().toISOString(),
             loginEnabled: staff.loginEnabled !== false // default true
