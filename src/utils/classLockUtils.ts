@@ -13,7 +13,7 @@
  * "No Class Assigned / UNBOUND".
  */
 
-import { normalizeAllocationRules, expandRuleStreams, isAllStreamsRule } from '@/utils/staffAllocationRules';
+import { normalizeAllocationRules, expandRuleStreams } from '@/utils/staffAllocationRules';
 import { normalizeKey } from '@/utils/caseNormalize';
 
 export interface ParsedClass {

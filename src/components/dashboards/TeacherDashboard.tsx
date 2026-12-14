@@ -29,7 +29,7 @@ import TeacherExportModule from '@/components/teacher/TeacherExportModule';
 import TeacherSyncQrGenerator from '@/components/teacher/TeacherSyncQrGenerator';
 import { getFormattedRoleLabel } from '@/utils/staffRoleUtils';
 import { getCanonicalStaffId } from '@/utils/staffCanonicalUtils';
-import { matchesBoundClass, getTeacherBoundClass, getStaffAllocationPairs, getStaffAllocationClassOptions, getStaffAllocatedSubjects, formatClassLabel, isAllocatedClass } from '@/utils/classLockUtils';
+import { matchesBoundClass, getStaffAllocationPairs, getStaffAllocationClassOptions, getStaffAllocatedSubjects, formatClassLabel } from '@/utils/classLockUtils';
 import { db } from '@/config/firebase';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
 import { useTeacherPortalLockState } from '@/hooks/useTeacherPortalLockState';
@@ -1045,7 +1045,6 @@ export default function TeacherDashboard() {
   const fullClassTitle = activeAssignedClass ? activeAssignedClass : 'No Class Assigned';
   // Teachers with allocations may switch between their OWN classes;
   // the lock only blocks classes outside their allocations.
-  const canSwitchAllocatedClass = allocatedClassOptions.length > 1;
   const hasAllocatedClasses = allocatedClassOptions.length > 0;
 
   // Automatically lock class and persist to localStorage & staff record when chosen or assigned
@@ -1090,13 +1089,16 @@ export default function TeacherDashboard() {
       if (v && !list.some((x) => x.toLowerCase() === v.toLowerCase())) list.push(v);
     };
     allocatedClassOptions.forEach(pushOpt);
-    if (Array.isArray(assignedClassesRaw) && assignedClassesRaw.length > 0) {
-      assignedClassesRaw.forEach((c: string) => pushOpt(c));
-    }
     if (matchedStaffRecord?.homeroomGrade && matchedStaffRecord?.homeroomStream) {
       pushOpt(`${matchedStaffRecord.homeroomGrade} ${matchedStaffRecord.homeroomStream}`);
     }
     if (defaultAssignedClass) pushOpt(defaultAssignedClass);
+    // Legacy assignedClasses are only consulted when no allocation-derived
+    // options exist (they are often grade-only labels like "Grade 6" once
+    // rules are derived, which would clutter the concrete class list).
+    if (list.length === 0 && Array.isArray(assignedClassesRaw)) {
+      assignedClassesRaw.forEach((c: string) => pushOpt(c));
+    }
     // If no assigned allocations found, fallback to all dynamic options
     return list.length > 0 ? list : allDynamicClassOptions;
   }, [allocatedClassOptions, assignedClassesRaw, matchedStaffRecord, defaultAssignedClass, allDynamicClassOptions]);
@@ -1336,6 +1338,7 @@ export default function TeacherDashboard() {
                   handleClassSelectionLock(val);
                 }}
                 disabled={isClassLocked && allowedClassOptions.length <= 1}
+                data-testid="teacher-class-lock-select"
               >
                 <SelectTrigger className="bg-slate-950 border-slate-700 text-white font-bold rounded-xl h-10">
                   <SelectValue placeholder="-- Select Your Class & Stream --" />
