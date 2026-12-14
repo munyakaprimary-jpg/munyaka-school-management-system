@@ -23,15 +23,16 @@
  *
  * Geometry notes (viewBox 0 0 240 240, centre 120,120):
  *   - Outer gold trim ring r=117, royal-blue band r=114 → r=84, inner gold
- *     trim ring r=84. The blue band is 30 units wide so the curved text
- *     (font-size 15.5) sits comfortably inside it.
- *   - Top text baseline radius 99 (glyphs rise inward to ~84.5, just inside
- *     the inner gold trim). Bottom text baseline radius 99 drawn on a
- *     counter-clockwise arc so the glyphs stay upright (glyphs rise inward
- *     to ~84.5 as well).
- *   - The shield (r≈80 inner field) and the motto ribbon sit inside the
- *     inner gold ring; the ribbon crosses the shield's lower border and
- *     ELDORET curves beneath it on the blue band.
+ *     trim ring r=84, crisp white inner disc r=81. The blue band is 30 units
+ *     wide so the curved text sits comfortably inside it.
+ *   - Top text: wide arc (baseline r=100, ±88°) drawn left→right over the
+ *     top (sweep-flag 1) with an adaptive font size so the full school name
+ *     fits without clipping; glyphs rise outward to r≈109.
+ *   - Bottom text: arc (baseline r=100, ±55°) drawn left→right under the
+ *     bottom (sweep-flag 1, clockwise) so ELDORET reads upright — glyph tops
+ *     point toward the centre, never inverted.
+ *   - The shield sits on the white disc; the motto ribbon crosses the
+ *     shield's lower border well above ELDORET, clear of the blue band.
  */
 
 export const CREST_VIEWBOX = '0 0 240 240';
@@ -48,7 +49,6 @@ export const CREST_COLORS = {
   shieldGreen: '#1E5B2A',
   shieldGreenDeep: '#15532A',
   white: '#FFFFFF',
-  cream: '#FFF7E0',
   red: '#EF4444',
 } as const;
 
@@ -132,15 +132,26 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
   const cy = 120;
 
   // ── Arc paths for the curved ring lettering ──────────────────────────────
-  // Top arc: left → right over the top (clockwise, sweep-flag 1).
-  const topStart = polar(cx, cy, 99, -72);
-  const topEnd = polar(cx, cy, 99, 72);
-  const topArc = `M ${round2(topStart[0])} ${round2(topStart[1])} A 99 99 0 0 1 ${round2(topEnd[0])} ${round2(topEnd[1])}`;
-  // Bottom arc: right → left under the bottom (counter-clockwise, sweep-flag
-  // 0) so the glyphs remain upright and read left-to-right.
-  const bottomStart = polar(cx, cy, 99, 52);
-  const bottomEnd = polar(cx, cy, 99, -52);
-  const bottomArc = `M ${round2(bottomStart[0])} ${round2(bottomStart[1])} A 99 99 0 0 0 ${round2(bottomEnd[0])} ${round2(bottomEnd[1])}`;
+  // Both arcs are drawn left → right (clockwise, sweep-flag 1):
+  //   • Top arc passes over the top of the ring — glyphs rise outward.
+  //   • Bottom arc passes under the bottom of the ring — glyph tops point
+  //     toward the centre, so ELDORET reads upright (never inverted).
+  // The top arc spans ±88° (generous start/end margin) and the font size is
+  // adapted to the name length so the full text fits without clipping.
+  const topStart = polar(cx, cy, 100, -88);
+  const topEnd = polar(cx, cy, 100, 88);
+  const topArc = `M ${round2(topStart[0])} ${round2(topStart[1])} A 100 100 0 0 1 ${round2(topEnd[0])} ${round2(topEnd[1])}`;
+  const bottomStart = polar(cx, cy, 100, -55);
+  const bottomEnd = polar(cx, cy, 100, 55);
+  const bottomArc = `M ${round2(bottomStart[0])} ${round2(bottomStart[1])} A 100 100 0 0 1 ${round2(bottomEnd[0])} ${round2(bottomEnd[1])}`;
+
+  // Adaptive top font size: the full school name must fit the ±88° arc
+  // (arc length ≈ 307 units). Estimate ~0.72em average glyph advance plus
+  // letter-spacing, then shrink if needed (floor 10.5 keeps it legible).
+  const topFontSize = Math.max(
+    10.5,
+    Math.min(15.5, 307 / Math.max(1, schoolName.length * 0.8)),
+  );
 
   // Side stars sit on the horizontal diameter of the blue band (r = 99).
   const leftStar = starPoints(21, 120, 7.5, 3.1);
@@ -177,10 +188,10 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     `<circle cx="120" cy="120" r="114" fill="${C.royalBlue}"/>` +
     `<circle cx="120" cy="120" r="114" fill="none" stroke="${C.goldBright}" stroke-width="1.6"/>` +
     `<circle cx="120" cy="120" r="84" fill="${C.gold}"/>` +
-    `<circle cx="120" cy="120" r="81" fill="${C.cream}"/>` +
+    `<circle cx="120" cy="120" r="81" fill="${C.white}"/>` +
 
     // ── Curved ring lettering ──
-    `<text font-family="Georgia, 'Times New Roman', serif" font-size="15.5" font-weight="bold" fill="${C.white}" letter-spacing="1.5">` +
+    `<text font-family="Georgia, 'Times New Roman', serif" font-size="${round2(topFontSize)}" font-weight="bold" fill="${C.white}" letter-spacing="1.2">` +
     `<textPath href="#${id}-top-arc" startOffset="50%" text-anchor="middle">${escapeXml(schoolName)}</textPath>` +
     `</text>` +
     `<text font-family="Georgia, 'Times New Roman', serif" font-size="16" font-weight="bold" fill="${C.white}" letter-spacing="4">` +
@@ -212,10 +223,12 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     `<circle cx="120" cy="116" r="4" fill="#F59E0B" stroke="${C.goldDeep}" stroke-width="1"/>` +
 
     // ── Navy-and-gold motto ribbon across the shield's lower border ──
-    `<path d="M52 158 Q120 148 188 158 L188 180 Q120 170 52 180 Z" fill="${C.royalBlue}" stroke="${C.gold}" stroke-width="2.4"/>` +
-    `<path d="M52 158 L36 158 L42 169 L52 172 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="1.6"/>` +
-    `<path d="M188 158 L204 158 L198 169 L188 172 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="1.6"/>` +
-    `<text x="120" y="174" text-anchor="middle" fill="${C.goldBright}" font-size="11.5" font-family="Georgia, serif" font-weight="bold" letter-spacing="1">${escapeXml(motto)}</text>` +
+    // Raised so it sits neatly on the lower shield, well above ELDORET and
+    // clear of the blue band; the motto text is vertically centred in it.
+    `<path d="M56 146 Q120 137 184 146 L184 166 Q120 157 56 166 Z" fill="${C.royalBlue}" stroke="${C.gold}" stroke-width="2.4"/>` +
+    `<path d="M56 146 L40 146 L46 156 L56 159 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="1.6"/>` +
+    `<path d="M184 146 L200 146 L194 156 L184 159 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="1.6"/>` +
+    `<text x="120" y="160" text-anchor="middle" dominant-baseline="central" fill="${C.goldBright}" font-size="11.5" font-family="Georgia, serif" font-weight="bold" letter-spacing="1">${escapeXml(motto)}</text>` +
 
     `</svg>`
   );
