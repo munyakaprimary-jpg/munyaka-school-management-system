@@ -1060,6 +1060,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
               <SchoolShieldClock
                 className="w-11 h-11 shrink-0 drop-shadow-md"
                 logoUrl={liveBranding.logoUrl}
+                motto={liveBranding.motto}
                 schoolName={liveBranding.schoolName}
                 label={`${liveBranding.schoolName} Crest`}
               />
@@ -1074,6 +1075,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
               <SchoolShieldClock
                 className="w-11 h-11 shrink-0 drop-shadow-md"
                 logoUrl={liveBranding.logoUrl}
+                motto={liveBranding.motto}
                 schoolName={liveBranding.schoolName}
                 label={`${liveBranding.schoolName} Crest`}
               />

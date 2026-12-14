@@ -8,10 +8,12 @@
  *     the ring: "MUNYAKA PRIMARY & JUNIOR SCHOOL", flanked by two small gold
  *     five-pointed stars on the left and right sides.
  *   - Inner green shield (#1E5B2A) with a gold star at the top, the live
- *     analogue clock hands, and gold side markers (torches). The lower
- *     shield is left completely unobstructed — no ribbon crosses it.
+ *     analogue clock hands, and gold side markers (torches).
+ *   - Navy-and-gold motto ribbon ("KNOWLEDGE IS POWER") across the lower
+ *     inner border of the shield.
  *   - Curved white bold uppercase <textPath> lettering along the bottom arc
- *     of the ring: "P.O. BOX 5239-30100, ELDORET".
+ *     of the ring, directly beneath the motto ribbon:
+ *     "P.O. BOX 5239-30100, ELDORET".
  *
  * The same builder feeds the React component (SchoolShieldClock), the
  * certificate HTML template, the shared print headers, and the jsPDF
@@ -32,13 +34,14 @@
  *     ELDORET" reads upright left-to-right — glyph tops point toward the
  *     centre, never inverted, and the arc is fully separated from the top
  *     arc (no collision at the top of the ring).
- *   - The shield sits on the white disc with its lower portion fully clear,
- *     well above the bottom arc and clear of the blue band.
+ *   - The shield sits on the white disc; the motto ribbon crosses the
+ *     shield's lower border well above the bottom arc, clear of the blue band.
  */
 
 export const CREST_VIEWBOX = '0 0 240 240';
 export const CREST_DEFAULT_SCHOOL_NAME = 'MUNYAKA PRIMARY & JUNIOR SCHOOL';
 export const CREST_DEFAULT_LOCATION = 'P.O. BOX 5239-30100, ELDORET';
+export const CREST_DEFAULT_MOTTO = 'KNOWLEDGE IS POWER';
 
 export const CREST_COLORS = {
   royalBlue: '#1B3687',
@@ -59,6 +62,8 @@ export interface SchoolCrestSvgOptions {
   schoolName?: string;
   /** Location curved along the bottom arc (uppercased automatically). */
   location?: string;
+  /** Motto shown on the ribbon (uppercased automatically). */
+  motto?: string;
   /** Clock hand angles in degrees (0 = pointing up). Omit for a static crest. */
   hourDeg?: number;
   minuteDeg?: number;
@@ -118,6 +123,7 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
   const id = sanitizeIdPrefix(options.idPrefix);
   const schoolName = cleanText(options.schoolName, CREST_DEFAULT_SCHOOL_NAME);
   const location = cleanText(options.location, CREST_DEFAULT_LOCATION);
+  const motto = cleanText(options.motto, CREST_DEFAULT_MOTTO);
 
   const hourDeg = options.hourDeg ?? 305;
   const minuteDeg = options.minuteDeg ?? 60;
@@ -136,7 +142,7 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
   //   • Bottom arc passes under the bottom of the ring (180°±70°), drawn
   //     right → left (counter-clockwise, sweep-flag 0) — glyph tops point
   //     toward the centre, so the text reads upright left-to-right (never
-  //     inverted) and never collides with the top arc.
+  //     inverted) and never collides with the top arc or the motto ribbon.
   // Font sizes are adapted to each text's length so both fit without clipping.
   const topStart = polar(cx, cy, 100, -88);
   const topEnd = polar(cx, cy, 100, 88);
@@ -228,6 +234,14 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     `<line x1="120" y1="116" x2="120" y2="80" stroke="#FCD34D" stroke-width="3" stroke-linecap="round" transform="rotate(${round2(minuteDeg)} 120 116)"/>` +
     secondHand +
     `<circle cx="120" cy="116" r="4" fill="#F59E0B" stroke="${C.goldDeep}" stroke-width="1"/>` +
+
+    // ── Navy-and-gold motto ribbon across the shield's lower border ──
+    // Raised so it sits neatly on the lower shield, well above the bottom
+    // arc text and clear of the blue band; motto text is vertically centred.
+    `<path d="M56 146 Q120 137 184 146 L184 166 Q120 157 56 166 Z" fill="${C.royalBlue}" stroke="${C.gold}" stroke-width="2.4"/>` +
+    `<path d="M56 146 L40 146 L46 156 L56 159 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="1.6"/>` +
+    `<path d="M184 146 L200 146 L194 156 L184 159 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="1.6"/>` +
+    `<text x="120" y="160" text-anchor="middle" dominant-baseline="central" fill="${C.goldBright}" font-size="11.5" font-family="Georgia, serif" font-weight="bold" letter-spacing="1">${escapeXml(motto)}</text>` +
 
     `</svg>`
   );

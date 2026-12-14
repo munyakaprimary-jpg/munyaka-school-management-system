@@ -6,6 +6,8 @@ interface SchoolShieldClockProps {
   className?: string;
   /** Custom uploaded school logo/crest. When valid and loadable, it replaces the default vector crest. */
   logoUrl?: string;
+  /** Motto shown on the crest ribbon (default crest only). */
+  motto?: string;
   /** School name curved along the top arc of the blue ring. */
   schoolName?: string;
   /** Location curved along the bottom arc of the blue ring. */
@@ -17,6 +19,7 @@ interface SchoolShieldClockProps {
 export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
   className = "w-48 h-48",
   logoUrl,
+  motto,
   schoolName,
   location,
   label,
@@ -76,13 +79,14 @@ export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
 
   // Circular emblem (see schoolCrestSvg): widened royal-blue ring with gold
   // trim, curved "MUNYAKA PRIMARY & JUNIOR SCHOOL" lettering flanked by gold
-  // stars, green shield with gold star + live clock + gold side markers, and
-  // curved "P.O. BOX 5239-30100, ELDORET" along the bottom arc. The SVG is
+  // stars, green shield with gold star + live clock + gold side markers,
+  // navy-and-gold motto ribbon, and curved "P.O. BOX 5239-30100, ELDORET" beneath it. The SVG is
   // built by the shared builder so screen and print crests always match.
   const crestSvg = buildSchoolCrestSvg({
     idPrefix: `crest-${reactId}`,
     schoolName,
     location,
+    motto,
     hourDeg,
     minuteDeg,
     secondDeg,

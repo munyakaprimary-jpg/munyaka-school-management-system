@@ -792,6 +792,7 @@ const Login: React.FC = () => {
                               <SchoolShieldClock
                                 className="w-24 h-24 md:w-32 md:h-32 drop-shadow-2xl"
                                 logoUrl={liveBranding.logoUrl}
+                                motto={liveBranding.motto}
                                 schoolName={liveBranding.schoolName}
                                 label={`${liveBranding.schoolName} Crest`}
                               />
