@@ -15,6 +15,7 @@
  */
 
 import { dedupeCaseInsensitive, normalizeKey } from '@/utils/caseNormalize';
+import { extractSubjectLabels, isObjectObjectString } from '@/utils/subjectLabels';
 
 export interface StaffAllocationRule {
   id: string;
@@ -47,18 +48,26 @@ export function isAllStreamsRule(rule: StaffAllocationRule): boolean {
   return Array.isArray(rule?.streams) && rule.streams.includes(ALL_STREAMS);
 }
 
-/** Clean a raw streams/subjects array: strings only, trimmed, case-insensitively deduped. */
+/**
+ * Clean a raw streams/subjects array: strings only, trimmed,
+ * case-insensitively deduped. Object entries contribute their text label
+ * (`name`/`title`/`subject`/`learningArea`/`stream`/`grade`) — never a
+ * `String(object)` coercion, which is what produced `"[object Object]"`
+ * pills in the Assigned Homeroom Lock card. Literal `"[object Object]"`
+ * residue from previously stored data is discarded.
+ */
 function cleanStringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const out: string[] = [];
   for (const item of value) {
     if (typeof item === 'string') {
       const v = item.trim();
-      if (v) out.push(v);
+      if (v && !isObjectObjectString(v)) out.push(v);
     } else if (item && typeof item === 'object') {
       const rec = item as Record<string, any>;
-      const v = String(rec.name || rec.title || rec.subject || rec.learningArea || rec.stream || rec.grade || '').trim();
-      if (v) out.push(v);
+      const rawLabel = rec.name || rec.title || rec.subject || rec.learningArea || rec.stream || rec.grade || '';
+      const v = (typeof rawLabel === 'string' || typeof rawLabel === 'number' ? String(rawLabel) : '').trim();
+      if (v && !isObjectObjectString(v)) out.push(v);
     }
   }
   return dedupeCaseInsensitive(out);
@@ -72,7 +81,7 @@ export function normalizeAllocationRule(raw: any): StaffAllocationRule | null {
   let streams = cleanStringList(raw.streams || raw.assignedStreams || (raw.stream ? [raw.stream] : []));
   // 'Mercury' is a legacy placeholder stream that must never surface.
   streams = streams.filter((s) => normalizeKey(s) !== 'mercury');
-  const subjects = cleanStringList(raw.subjects || raw.learningAreas || raw.teachingSubjects || (raw.subject ? [raw.subject] : []));
+  const subjects = extractSubjectLabels(raw.subjects || raw.learningAreas || raw.teachingSubjects || (raw.subject ? [raw.subject] : []));
   return {
     id: String(raw.id || createAllocationRuleId()),
     grade,
@@ -250,7 +259,7 @@ export function rulesFromLegacyStaff(staff: any): StaffAllocationRule[] {
 
   const grades = cleanStringList(staff.assignedClasses || staff.assignedGrades || staff.classes || (staff.assignedGrade ? [staff.assignedGrade] : staff.homeroomGrade ? [staff.homeroomGrade] : []));
   const streams = cleanStringList(staff.assignedStreams || staff.streams || (staff.assignedStream ? [staff.assignedStream] : staff.homeroomStream ? [staff.homeroomStream] : [])).filter((s) => normalizeKey(s) !== 'mercury');
-  const subjects = cleanStringList(staff.teachingSubjects || staff.subjects || staff.learningAreas || staff.assignedSubjects);
+  const subjects = extractSubjectLabels(staff.teachingSubjects || staff.subjects || staff.learningAreas || staff.assignedSubjects);
 
   const rawAllocations: any[] = Array.isArray(staff.subjectAssignments)
     ? staff.subjectAssignments
@@ -301,7 +310,21 @@ export function withDerivedAllocations<T extends Record<string, any>>(
   if (!staff || typeof staff !== 'object') return staff;
   const rules = rulesFromLegacyStaff(staff);
   if (rules.length === 0) {
-    return { ...staff, allocationRules: [] };
+    // No structured rules: still normalize the flat subject fields so any
+    // stored object-shaped entries or "[object Object]" residue are
+    // cleaned before they reach cards, pills, or the next save/sync.
+    const cleanSubjects = extractSubjectLabels(
+      staff.subjects || staff.learningAreas || staff.teachingSubjects || staff.assignedSubjects,
+    );
+    const hadSubjectFields =
+      'subjects' in staff || 'learningAreas' in staff || 'teachingSubjects' in staff || 'assignedSubjects' in staff;
+    return {
+      ...staff,
+      allocationRules: [],
+      ...(hadSubjectFields
+        ? { subjects: cleanSubjects, learningAreas: cleanSubjects, teachingSubjects: cleanSubjects }
+        : {}),
+    };
   }
   const derived = deriveLegacyAllocationFields(rules, getStreamsForGrade);
   return {

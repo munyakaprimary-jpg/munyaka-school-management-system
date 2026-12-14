@@ -19,6 +19,7 @@ import { getStaffMaster, initializeStaffMaster } from '@/services/staffMasterSer
 import { resolveStaffAccessCode, matchesStaffAccessCode } from '@/utils/staffCanonicalUtils';
 import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 import { getStaffAllocationClassOptions } from '@/utils/classLockUtils';
+import { extractSubjectLabels } from '@/utils/subjectLabels';
 import { mapRoleLabelToRbacKey, getExactStaffRoleTitle } from '@/constants/roles';
 import { startHeartbeatService, stopHeartbeatService } from '@/services/deviceHeartbeat';
 import { auth } from '@/config/firebase';
@@ -340,9 +341,11 @@ const allocationSessionFields = (staffRecord: any): Partial<User> => {
     assignedClasses: classOptions,
     assignedGrades: derived.assignedGrades || [],
     assignedStreams: derived.assignedStreams || [],
-    subjects: derived.subjects || [],
-    learningAreas: derived.learningAreas || [],
-    teachingSubjects: derived.teachingSubjects || [],
+    // Clean text labels only — never object-shaped entries or stored
+    // "[object Object]" residue (see extractSubjectLabels).
+    subjects: extractSubjectLabels(derived.subjects),
+    learningAreas: extractSubjectLabels(derived.learningAreas),
+    teachingSubjects: extractSubjectLabels(derived.teachingSubjects),
     homeroomGrade: String(staffRecord.homeroomGrade || derived.homeroomGrade || ''),
     homeroomStream: String(staffRecord.homeroomStream || derived.homeroomStream || ''),
     lockedClass: String(staffRecord.lockedClass || ''),

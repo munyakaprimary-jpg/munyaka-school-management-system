@@ -3,7 +3,7 @@ import { STORAGE_KEYS } from '@/constants/storageKeys';
 import { generateLearnerId, formatLearnerDoc, deduplicateLearnersById as dedupeLearnersById } from '@/services/learnerService';
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
 import { deleteEntity } from '@/services/cascadeDelete';
-import { normalizeStaffCredential, normalizeStaffList, resolveStaffAccessCode } from '@/utils/staffCanonicalUtils';
+import { normalizeStaffCredential, normalizeStaffList, normalizeStaffSubjectLabels, resolveStaffAccessCode } from '@/utils/staffCanonicalUtils';
 import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 import { stampStaffDirty } from '@/services/incrementalSyncEngine';
 
@@ -80,7 +80,7 @@ export const CentralDataService = {
 
     // Stamp updatedAt + mark dirty so the next Staff Directory sync
     // pushes ONLY this new record (incremental sync).
-    const newRecord = stampStaffDirty(normalizeStaffCredential({
+    const newRecord = stampStaffDirty(normalizeStaffSubjectLabels(normalizeStaffCredential({
       ...record,
       id,
       name,
@@ -90,7 +90,7 @@ export const CentralDataService = {
       staffId,
       accessCode,
       joined,
-    }));
+    })));
 
     staff.push(newRecord);
     CentralDataService.saveStaff(staff);
@@ -103,7 +103,7 @@ export const CentralDataService = {
     if (index !== -1) {
       // Normalize the merged record: accessCode only, stale password stripped.
       // Preserve the existing credential if the update carries none.
-      const merged = normalizeStaffCredential({ ...staff[index], ...updates });
+      const merged = normalizeStaffSubjectLabels(normalizeStaffCredential({ ...staff[index], ...updates }));
       if (!resolveStaffAccessCode(merged)) {
         const existingCode = resolveStaffAccessCode(staff[index]);
         if (existingCode) merged.accessCode = existingCode;

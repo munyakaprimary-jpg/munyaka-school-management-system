@@ -9,6 +9,7 @@
  */
 
 import { deriveLegacyAllocationFields, normalizeAllocationRules } from '@/utils/staffAllocationRules';
+import { extractSubjectLabels } from '@/utils/subjectLabels';
 
 /**
  * Generates a deterministic canonical document ID for a staff record in Firestore.
@@ -121,10 +122,36 @@ export function normalizeStaffCredential<T extends Record<string, any>>(staff: T
   return clean as T;
 }
 
+/**
+ * Normalize a staff record's subject fields to clean text labels.
+ * `subjects` / `learningAreas` / `teachingSubjects` / `assignedSubjects`
+ * may arrive as strings, `{ name }`-style objects, or polluted with the
+ * literal `"[object Object]"` from an earlier `String(object)` coercion;
+ * `extractSubjectLabels` reduces all of them to a deduplicated `string[]`.
+ * Fields that are absent stay absent; a field that was present but cleans
+ * down to nothing is written back as an empty array so the residue is
+ * removed from storage on the next save/sync.
+ */
+export function normalizeStaffSubjectLabels<T extends Record<string, any>>(staff: T): T {
+  if (!staff || typeof staff !== 'object') return staff;
+  const clean: Record<string, any> = { ...(staff as Record<string, any>) };
+  const subjectFields = ['subjects', 'learningAreas', 'teachingSubjects', 'assignedSubjects'] as const;
+  for (const field of subjectFields) {
+    if (field in clean && clean[field] !== undefined) {
+      clean[field] = extractSubjectLabels(clean[field]);
+    }
+  }
+  if ('subject' in clean && clean.subject !== undefined) {
+    const labels = extractSubjectLabels(clean.subject);
+    clean.subject = labels[0] || '';
+  }
+  return clean as T;
+}
+
 /** Normalize a list of staff records (load / save / backup-import boundary). */
 export function normalizeStaffList<T extends Record<string, any>>(list: T[]): T[] {
   if (!Array.isArray(list)) return list;
-  return list.map((s) => (s && typeof s === 'object' ? normalizeStaffCredential(s) : s));
+  return list.map((s) => (s && typeof s === 'object' ? normalizeStaffSubjectLabels(normalizeStaffCredential(s)) : s));
 }
 
 /**
@@ -187,9 +214,9 @@ export function toFlatStaffSchema(staff: any): Record<string, any> {
     assignedGrades: hasRules ? derived.assignedGrades : (Array.isArray(staff.assignedGrades) ? staff.assignedGrades : (Array.isArray(staff.assignedClasses) ? staff.assignedClasses : (staff.assignedGrade ? [staff.assignedGrade] : []))),
     assignedStreams: hasRules ? derived.assignedStreams : (Array.isArray(staff.assignedStreams) ? staff.assignedStreams : (staff.assignedStream ? [staff.assignedStream] : [])),
     streams: hasRules ? derived.streams : (Array.isArray(staff.streams) ? staff.streams : (Array.isArray(staff.assignedStreams) ? staff.assignedStreams : [])),
-    subjects: hasRules ? derived.subjects : (Array.isArray(staff.subjects) ? staff.subjects : []),
-    learningAreas: hasRules ? derived.learningAreas : (Array.isArray(staff.learningAreas) ? staff.learningAreas : (Array.isArray(staff.subjects) ? staff.subjects : [])),
-    teachingSubjects: hasRules ? derived.teachingSubjects : (Array.isArray(staff.teachingSubjects) ? staff.teachingSubjects : (Array.isArray(staff.subjects) ? staff.subjects : [])),
+    subjects: hasRules ? derived.subjects : extractSubjectLabels(staff.subjects),
+    learningAreas: hasRules ? derived.learningAreas : (extractSubjectLabels(staff.learningAreas).length > 0 ? extractSubjectLabels(staff.learningAreas) : extractSubjectLabels(staff.subjects)),
+    teachingSubjects: hasRules ? derived.teachingSubjects : (extractSubjectLabels(staff.teachingSubjects).length > 0 ? extractSubjectLabels(staff.teachingSubjects) : extractSubjectLabels(staff.subjects)),
 
     // Homeroom data
     homeroomGrade: staff.homeroomGrade || staff.assignedGrade || '',

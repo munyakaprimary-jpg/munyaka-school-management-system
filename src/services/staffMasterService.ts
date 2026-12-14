@@ -1,8 +1,9 @@
 import { CentralDataService } from './centralDataService';
 import { db } from '@/config/firebase';
 import { collection, getDocs } from 'firebase/firestore';
-import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords, normalizeStaffCredential, resolveStaffAccessCode, matchesStaffAccessCode } from '@/utils/staffCanonicalUtils';
+import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords, normalizeStaffCredential, normalizeStaffSubjectLabels, resolveStaffAccessCode, matchesStaffAccessCode } from '@/utils/staffCanonicalUtils';
 import { withDerivedAllocations } from '@/utils/staffAllocationRules';
+import { extractSubjectLabels } from '@/utils/subjectLabels';
 
 export type MasterSystemRole =
   | 'hoi'
@@ -171,7 +172,7 @@ export const fetchStaffFromFirestore = async (): Promise<any[]> => {
       const loginEnabled = flat.loginEnabled ?? true;
       const canonicalId = flat.canonicalId || getCanonicalStaffId(d);
 
-      return normalizeStaffCredential({
+      return normalizeStaffSubjectLabels(normalizeStaffCredential({
         id: flat.id || canonicalId || docSnap.id,
         ...flat,
         role: exactRole,
@@ -179,7 +180,7 @@ export const fetchStaffFromFirestore = async (): Promise<any[]> => {
         accessCode,
         loginEnabled,
         canonicalId,
-      });
+      }));
     });
   } catch (e) {
     return [];
@@ -373,7 +374,9 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
     const accessCode = resolveStaffAccessCode(s) || s.staffId || 'MUN-1234';
     // Independent allocation rules + derived flat fields (rules win when
     // present; legacy flat fields are synthesized into rules otherwise).
-    const derivedAlloc = withDerivedAllocations(s);
+    // Subject labels are normalized first so object-shaped entries and
+    // stored "[object Object]" residue never reach the dashboard.
+    const derivedAlloc = withDerivedAllocations(normalizeStaffSubjectLabels(s));
     return {
       id: s.id || s.staffId || `staff_${s.email || s.phone || s.name || 'unknown'}`,
       name: s.name || s.full_name || 'Staff Member',
@@ -386,7 +389,7 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
       department: s.department || 'Administration',
       assignedGrade: override.assignedGrade || s.assignedGrade || s.assigned_grade || s.grade || '',
       assignedStream: override.assignedStream || s.assignedStream || s.assigned_stream || s.stream || '',
-      assignedSubjects: s.assignedSubjects || s.subjectAllocations || s.allocations || [],
+      assignedSubjects: extractSubjectLabels(s.assignedSubjects || s.subjectAllocations || s.allocations || []),
       // Independent allocation rules + derived flat fields (rules win when
       // present; legacy flat fields are synthesized into rules otherwise).
       // Spread BEFORE `allocations` so the explicit legacy fallback below

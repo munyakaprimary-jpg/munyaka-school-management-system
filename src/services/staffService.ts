@@ -1,4 +1,4 @@
-import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords, normalizeStaffCredential, normalizeStaffList } from '@/utils/staffCanonicalUtils';
+import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords, normalizeStaffCredential, normalizeStaffList, normalizeStaffSubjectLabels } from '@/utils/staffCanonicalUtils';
 import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 import { stampStaffDirty } from '@/services/incrementalSyncEngine';
 
@@ -48,7 +48,7 @@ export const saveStaffMember = (newStaff: any) => {
   // Directory sync pushes ONLY this changed record (incremental sync).
   // Previously this path never stamped dirty, so profile/accessCode
   // edits made here were invisible to the delta sync.
-  const normalizedNew = stampStaffDirty(normalizeStaffCredential(newStaff));
+  const normalizedNew = stampStaffDirty(normalizeStaffSubjectLabels(normalizeStaffCredential(newStaff)));
   const newKey = (normalizedNew.email || normalizedNew.fullName || normalizedNew.name || '').trim().toLowerCase();
   const idx = existing.findIndex((s: any) => {
     const sKey = (s.email || s.fullName || s.name || '').trim().toLowerCase();
@@ -57,7 +57,7 @@ export const saveStaffMember = (newStaff: any) => {
            (newKey && sKey === newKey);
   });
   if (idx >= 0) {
-    existing[idx] = normalizeStaffCredential({ ...existing[idx], ...normalizedNew });
+    existing[idx] = normalizeStaffSubjectLabels(normalizeStaffCredential({ ...existing[idx], ...normalizedNew }));
   } else {
     existing.push(normalizedNew);
   }

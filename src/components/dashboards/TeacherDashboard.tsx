@@ -30,6 +30,7 @@ import TeacherSyncQrGenerator from '@/components/teacher/TeacherSyncQrGenerator'
 import { getFormattedRoleLabel } from '@/utils/staffRoleUtils';
 import { getCanonicalStaffId } from '@/utils/staffCanonicalUtils';
 import { matchesBoundClass, getStaffAllocationPairs, getStaffAllocationClassOptions, getStaffAllocatedSubjects, formatClassLabel } from '@/utils/classLockUtils';
+import { extractSubjectLabels } from '@/utils/subjectLabels';
 import { db } from '@/config/firebase';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
 import { useTeacherPortalLockState } from '@/hooks/useTeacherPortalLockState';
@@ -905,15 +906,20 @@ export default function TeacherDashboard() {
     return list;
   }, [allocationPairs, gradesStreamsConfig]);
 
-  // Subjects/learning areas this teacher is allocated to teach.
+  // Subjects/learning areas this teacher is allocated to teach. Routed
+  // through extractSubjectLabels so object-shaped entries contribute their
+  // text label and any "[object Object]" residue never reaches the
+  // Assigned Homeroom Lock subtitle or the Allocated Subjects pills.
   const allocatedSubjects = React.useMemo(() => {
     const out: string[] = [];
-    const pushSub = (s: any) => {
-      const v = String(s || '').trim();
-      if (v && !out.some((x) => x.toLowerCase() === v.toLowerCase())) out.push(v);
-    };
+    const seen = new Set<string>();
     for (const src of [matchedStaffRecord, user, currentUserObj]) {
-      getStaffAllocatedSubjects(src).forEach(pushSub);
+      for (const label of extractSubjectLabels(getStaffAllocatedSubjects(src))) {
+        const key = label.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(label);
+      }
     }
     return out;
   }, [matchedStaffRecord, user, currentUserObj]);

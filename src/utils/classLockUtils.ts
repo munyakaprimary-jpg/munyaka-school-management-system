@@ -15,6 +15,7 @@
 
 import { normalizeAllocationRules, expandRuleStreams } from '@/utils/staffAllocationRules';
 import { normalizeKey } from '@/utils/caseNormalize';
+import { extractSubjectLabels } from '@/utils/subjectLabels';
 
 export interface ParsedClass {
   grade: string;
@@ -152,20 +153,31 @@ export function getStaffAllocationClassOptions(
   return options;
 }
 
-/** Subjects/learning areas a staff record is allocated to (case-insensitive dedupe). */
+/**
+ * Subjects/learning areas a staff record is allocated to (case-insensitive
+ * dedupe). Every source goes through `extractSubjectLabels`, so
+ * object-shaped entries contribute their text label and any stored
+ * `"[object Object]"` residue is dropped — this is what feeds the
+ * Assigned Homeroom Lock subtitle and Allocated Subjects pills.
+ */
 export function getStaffAllocatedSubjects(staffRecord: any): string[] {
   if (!staffRecord || typeof staffRecord !== 'object') return [];
   const out: string[] = [];
-  const push = (v: any) => {
-    const s = String(v || '').trim();
-    if (s && !out.some((x) => x.toLowerCase() === s.toLowerCase())) out.push(s);
+  const seen = new Set<string>();
+  const pushAll = (labels: string[]) => {
+    for (const label of labels) {
+      const key = label.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(label);
+    }
   };
-  normalizeAllocationRules(staffRecord.allocationRules).forEach((r) => r.subjects.forEach(push));
-  (Array.isArray(staffRecord.subjects) ? staffRecord.subjects : []).forEach(push);
-  (Array.isArray(staffRecord.learningAreas) ? staffRecord.learningAreas : []).forEach(push);
-  (Array.isArray(staffRecord.teachingSubjects) ? staffRecord.teachingSubjects : []).forEach(push);
-  (Array.isArray(staffRecord.assignedSubjects) ? staffRecord.assignedSubjects : []).forEach(push);
-  if (staffRecord.subject) push(staffRecord.subject);
+  normalizeAllocationRules(staffRecord.allocationRules).forEach((r) => pushAll(extractSubjectLabels(r.subjects)));
+  pushAll(extractSubjectLabels(staffRecord.subjects));
+  pushAll(extractSubjectLabels(staffRecord.learningAreas));
+  pushAll(extractSubjectLabels(staffRecord.teachingSubjects));
+  pushAll(extractSubjectLabels(staffRecord.assignedSubjects));
+  if (staffRecord.subject) pushAll(extractSubjectLabels(staffRecord.subject));
   return out;
 }
 
