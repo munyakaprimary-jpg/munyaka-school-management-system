@@ -1,5 +1,5 @@
 /**
- * postersStore.ts — Reactive offline-first store for Posters & Noticeboard.
+ * postersStore.ts — Reactive offline-first store for Noticeboard & Advertisement Corner.
  *
  * Posters live in the canonical reactive store under `munyaka_posters`
  * (an array of `Poster` records). Every write goes through
@@ -20,7 +20,13 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Poster, comparePostersNewestFirst, isPosterExpired } from '@/types/poster';
+import {
+  Poster,
+  POSTER_CATEGORIES,
+  comparePostersNewestFirst,
+  isAdvertisement,
+  isPosterExpired,
+} from '@/types/poster';
 import { filterTombstoned } from '@/utils/deletedTombstones';
 import { markDirty } from '@/services/incrementalSyncEngine';
 import { capitalizeWords } from '@/utils/capitalize';
@@ -99,12 +105,22 @@ export function normalizePoster(poster: Poster): Poster {
   const title = capitalizeWords(String(poster.title || '').trim()) || 'Untitled Poster';
   const caption = String(poster.caption || '').trim();
   const expiry = String(poster.expiryDate || '').trim().slice(0, 10);
+  // Canonical category (case-insensitive match against the known list).
+  const rawCategory = String(poster.category || '').trim();
+  const category =
+    (POSTER_CATEGORIES as string[]).find(
+      (c) => c.toLowerCase() === rawCategory.toLowerCase(),
+    ) || 'General';
+  const isAd = category === 'Advertisement';
+  const advertiserName = String(poster.advertiserName || '').trim();
+  const contactPhone = String(poster.contactPhone || '').trim();
+  const priceBadge = String(poster.priceBadge || '').trim();
   const out: Poster = {
     ...poster,
     id: String(poster.id || newPosterId()),
     title,
     caption: caption || undefined,
-    category: poster.category || 'General',
+    category: category as Poster['category'],
     imageUrl: String(poster.imageUrl || ''),
     imageMimeType: poster.imageMimeType || undefined,
     imageWidth: poster.imageWidth,
@@ -114,6 +130,12 @@ export function normalizePoster(poster: Poster): Poster {
     pinned: Boolean(poster.pinned),
     pinnedAt: poster.pinned ? poster.pinnedAt || now : undefined,
     expiryDate: expiry || undefined,
+    // Ad fields only ride along on Advertisement posts; switching a
+    // post back to a school notice drops them so stale contact details
+    // never linger on an official notice.
+    advertiserName: isAd ? advertiserName || undefined : undefined,
+    contactPhone: isAd ? contactPhone || undefined : undefined,
+    priceBadge: isAd ? priceBadge || undefined : undefined,
     uploadedBy: String(poster.uploadedBy || '').trim() || 'Staff Member',
     uploadedById: String(poster.uploadedById || '').trim(),
     uploadedByEmail: poster.uploadedByEmail || undefined,
@@ -165,6 +187,16 @@ export function sortPostersForBoard(posters: Poster[]): Poster[] {
 /** Posters currently visible on the board (not expired), board-sorted. */
 export function getVisiblePosters(posters: Poster[]): Poster[] {
   return sortPostersForBoard((posters || []).filter((p) => !isPosterExpired(p)));
+}
+
+/** Visible advertisements only (expired ads auto-hide), board-sorted. */
+export function getVisibleAdvertisements(posters: Poster[]): Poster[] {
+  return getVisiblePosters(posters).filter((p) => isAdvertisement(p));
+}
+
+/** Visible official school notices only (non-ad), board-sorted. */
+export function getVisibleSchoolNotices(posters: Poster[]): Poster[] {
+  return getVisiblePosters(posters).filter((p) => !isAdvertisement(p));
 }
 
 /**

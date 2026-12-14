@@ -39,7 +39,7 @@ const NAV_ITEMS: NavItem[] = [
     { icon: Award, label: 'Exam Types', path: '/exam-types', roles: ['admin', 'teacher'] },
   { icon: Key, label: 'Licenses', path: '/licenses', roles: ['admin'] },
   { icon: GraduationCap, label: 'Promote', path: '/promote', roles: ['admin'] },
-  { icon: Images, label: 'Posters', path: '/posters', roles: ['admin', 'teacher', 'staff', 'librarian'] },
+  { icon: Images, label: 'Noticeboard', path: '/posters', roles: ['admin', 'teacher', 'staff', 'librarian'] },
   { icon: BookOpen, label: 'Study', path: '/study-corner', roles: ['admin', 'teacher', 'student', 'staff', 'librarian'] },
 ];
 

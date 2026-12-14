@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Pin, Download, Maximize2, Image as Images } from 'lucide-react';
+import { Pin, Download, Maximize2, Image as Images, MessageCircle, Phone, Building2, Tag } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Poster, getPinnedPoster } from '@/types/poster';
+import { Poster, getPinnedPoster, isAdvertisement, telHref, whatsappHref } from '@/types/poster';
 import { usePosters } from '@/services/postersStore';
 import { PosterLightbox } from '@/components/posters/PosterLightbox';
 import { downloadPosterImage } from '@/utils/posterDownload';
@@ -15,8 +15,10 @@ import { capitalizeWords } from '@/utils/capitalize';
  *
  * Shows the latest Admin-pinned poster (non-expired) with a
  * click-to-enlarge full-screen lightbox and a **Download Poster**
- * button. Renders nothing when no poster is pinned, so dashboards stay
- * clean until an Admin pins one from Posters & Noticeboard.
+ * button. Pinned advertisements also show their advertiser, price
+ * badge and one-click WhatsApp / Call actions. Renders nothing when
+ * no poster is pinned, so dashboards stay clean until an Admin pins
+ * one from the Noticeboard & Advertisement Corner.
  */
 export const PinnedPosterCard: React.FC = () => {
   const navigate = useNavigate();
@@ -25,6 +27,10 @@ export const PinnedPosterCard: React.FC = () => {
 
   const pinned = useMemo(() => getPinnedPoster(posters), [posters]);
   if (!pinned) return null;
+
+  const isAd = isAdvertisement(pinned);
+  const waHref = isAd ? whatsappHref(pinned.contactPhone) : '';
+  const callHref = isAd ? telHref(pinned.contactPhone) : '';
 
   return (
     <>
@@ -42,7 +48,7 @@ export const PinnedPosterCard: React.FC = () => {
                 Pinned Poster
               </CardTitle>
               <p className="text-[11px] font-bold text-slate-400 truncate">
-                From the Posters &amp; Noticeboard
+                From the Noticeboard &amp; Advertisement Corner
               </p>
             </div>
           </div>
@@ -69,6 +75,17 @@ export const PinnedPosterCard: React.FC = () => {
             <h3 className="font-black text-slate-900 dark:text-white leading-snug">
               {capitalizeWords(pinned.title)}
             </h3>
+            {isAd && pinned.advertiserName && (
+              <p className="flex items-center gap-1.5 text-xs font-bold text-violet-600 dark:text-violet-300 mt-1">
+                <Building2 size={13} className="shrink-0" />
+                <span className="truncate">{capitalizeWords(pinned.advertiserName)}</span>
+                {pinned.priceBadge && (
+                  <span className="inline-flex items-center gap-1 bg-violet-600 text-white text-[11px] font-black px-2 py-0.5 rounded-full shrink-0">
+                    <Tag size={10} /> {pinned.priceBadge}
+                  </span>
+                )}
+              </p>
+            )}
             {pinned.caption && (
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mt-1 line-clamp-3 whitespace-pre-wrap">
                 {pinned.caption}
@@ -85,6 +102,30 @@ export const PinnedPosterCard: React.FC = () => {
                 : ''}
             </p>
           </div>
+          {isAd && pinned.contactPhone && (waHref || callHref) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {waHref && (
+                <a
+                  href={waHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="pinned-poster-whatsapp"
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition-colors"
+                >
+                  <MessageCircle size={14} /> WhatsApp {pinned.contactPhone}
+                </a>
+              )}
+              {callHref && (
+                <a
+                  href={callHref}
+                  data-testid="pinned-poster-call"
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-xs font-bold transition-colors"
+                >
+                  <Phone size={14} /> Call
+                </a>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <Button
               onClick={() => setLightboxPoster(pinned)}

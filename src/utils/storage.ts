@@ -751,7 +751,7 @@ export const BACKUP_EXTRA_KEYS: readonly string[] = [
   'store_inventory',
   'munyaka_inventory',
   // ── Communications / events / notices ──
-  'munyaka_posters', // posters (Posters & Noticeboard)
+  'munyaka_posters', // posters (Noticeboard & Advertisement Corner)
   'munyaka_notices',
   'munyaka_notices_v2',
   'munyaka_notices_board',

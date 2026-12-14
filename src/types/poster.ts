@@ -1,5 +1,5 @@
 /**
- * poster.ts — Posters & Noticeboard record shape.
+ * poster.ts — Noticeboard & Advertisement Corner record shape.
  *
  * A poster is a visual notice (image + title/caption) uploaded by an
  * Admin or a Teacher. The compressed image travels as a base64 data-URL
@@ -9,6 +9,11 @@
  * separate file-storage backend. Client-side compression
  * (`@/utils/posterCompression`) keeps each record well under Firestore's
  * 1 MB document limit.
+ *
+ * `Advertisement` posts carry optional ad-specific fields
+ * (`advertiserName`, `contactPhone`, `priceBadge`) plus an `expiryDate`
+ * after which the ad automatically leaves the board (see
+ * `isPosterExpired` / `getVisiblePosters`).
  */
 
 export type PosterCategory =
@@ -16,7 +21,8 @@ export type PosterCategory =
   | 'Event'
   | 'Academic'
   | 'Celebration'
-  | 'General';
+  | 'General'
+  | 'Advertisement';
 
 export const POSTER_CATEGORIES: PosterCategory[] = [
   'Announcement',
@@ -24,7 +30,34 @@ export const POSTER_CATEGORIES: PosterCategory[] = [
   'Academic',
   'Celebration',
   'General',
+  'Advertisement',
 ];
+
+/** Quick-filter tabs at the top of the Noticeboard & Ads page. */
+export type PosterBoardTab = 'All' | 'School Notices' | 'Advertisements';
+
+export const POSTER_BOARD_TABS: PosterBoardTab[] = [
+  'All',
+  'School Notices',
+  'Advertisements',
+];
+
+/** True when a poster is a community/school advertisement. */
+export function isAdvertisement(poster: Poster | null | undefined): boolean {
+  return String(poster?.category || '').trim().toLowerCase() === 'advertisement';
+}
+
+/** True when a poster is an official school notice (any non-ad category). */
+export function isSchoolNotice(poster: Poster | null | undefined): boolean {
+  return !isAdvertisement(poster);
+}
+
+/** Whether a poster belongs to the given quick-filter tab. */
+export function posterMatchesTab(poster: Poster, tab: PosterBoardTab): boolean {
+  if (tab === 'All') return true;
+  if (tab === 'Advertisements') return isAdvertisement(poster);
+  return isSchoolNotice(poster);
+}
 
 export interface Poster {
   /** Stable document id — also the Firestore doc id under `posters/`. */
@@ -51,6 +84,13 @@ export interface Poster {
   pinnedAt?: string;
   /** Optional expiry date (`YYYY-MM-DD`); expired posters leave the board. */
   expiryDate?: string;
+  // ── Advertisement-only fields (category === 'Advertisement') ──────────
+  /** Advertiser / business name shown on the ad card. */
+  advertiserName?: string;
+  /** Contact phone / WhatsApp number (one-click WhatsApp / Call link). */
+  contactPhone?: string;
+  /** Short price / offer badge text, e.g. `KSh 1,200` or `Special Offer`. */
+  priceBadge?: string;
   /** Full name of the staff member who uploaded the poster. */
   uploadedBy: string;
   /** Stable staff id of the uploader (ownership checks). */
@@ -62,6 +102,34 @@ export interface Poster {
   createdAt: string;
   updatedAt: string;
   [key: string]: unknown;
+}
+
+/**
+ * Normalize a Kenyan phone number for `tel:` / `wa.me` links.
+ * Strips spaces, dashes and parentheses; converts a leading `0`
+ * (local format) to the `254` country code. Returns digits only
+ * (with a leading `+` preserved for `tel:` use via `telHref`).
+ */
+export function normalizePhoneDigits(raw: string | null | undefined): string {
+  let digits = String(raw || '').replace(/[^\d+]/g, '');
+  if (digits.startsWith('+')) digits = digits.slice(1);
+  digits = digits.replace(/\D/g, '');
+  if (digits.startsWith('0') && digits.length >= 10) {
+    digits = `254${digits.slice(1)}`;
+  }
+  return digits;
+}
+
+/** `tel:+254…` href for a contact phone, or '' when unusable. */
+export function telHref(raw: string | null | undefined): string {
+  const digits = normalizePhoneDigits(raw);
+  return digits ? `tel:+${digits}` : '';
+}
+
+/** `https://wa.me/254…` href for a contact phone, or '' when unusable. */
+export function whatsappHref(raw: string | null | undefined): string {
+  const digits = normalizePhoneDigits(raw);
+  return digits ? `https://wa.me/${digits}` : '';
 }
 
 /** True when the poster has an expiry date that has already passed. */

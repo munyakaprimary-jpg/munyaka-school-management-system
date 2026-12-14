@@ -1301,7 +1301,7 @@ export default function TeacherDashboard() {
         </div>
       </div>
 
-      {/* Latest pinned poster from Posters & Noticeboard (renders only when pinned) */}
+      {/* Latest pinned poster from Noticeboard & Advertisement Corner (renders only when pinned) */}
       <PinnedPosterCard />
 
       {/* Quick Metrics & Strict Class Lock Grid */}

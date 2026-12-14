@@ -939,7 +939,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: Server, label: 'Admin Control Center', path: '/admin/control-center' },
     { icon: MessageSquare, label: 'Teacher Communication', path: '/teacher-communication' },
     { icon: Megaphone, label: 'Events & Notices', path: '/notices' },
-    { icon: Images, label: 'Posters & Noticeboard', path: '/posters' },
+    { icon: Images, label: 'Noticeboard & Advertisement Corner', path: '/posters' },
     { icon: Calendar, label: 'Timetable', path: '/timetable' },
     { icon: ClipboardCheck, label: 'Learner Attendance', path: '/attendance' },
     { icon: LogIn, label: 'Daily Check-In', path: '/staff/check-in' },
@@ -977,7 +977,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: CreditCard, label: 'Receipts & Payments', path: '/fees' },
     { icon: LogIn, label: 'Daily Check-In', path: '/staff/check-in' },
     { icon: Megaphone, label: 'Events & Notices', path: '/notices' },
-    { icon: Images, label: 'Posters & Noticeboard', path: '/posters' },
+    { icon: Images, label: 'Noticeboard & Advertisement Corner', path: '/posters' },
     { icon: Play, label: 'Media & Player', path: '/media-player' },
   ];
 
@@ -988,7 +988,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: Box, label: 'Tools & Inventory', path: '/inventory' },
     { icon: LogIn, label: 'Daily Check-In', path: '/staff/check-in' },
     { icon: Megaphone, label: 'Events & Notices', path: '/notices' },
-    { icon: Images, label: 'Posters & Noticeboard', path: '/posters' },
+    { icon: Images, label: 'Noticeboard & Advertisement Corner', path: '/posters' },
     { icon: Play, label: 'Media & Player', path: '/media-player' },
   ];
 
@@ -1005,7 +1005,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: Calendar, label: 'Timetable', path: '/timetable' },
     { icon: MessageSquare, label: 'Teacher Communication', path: '/teacher-communication' },
     { icon: Megaphone, label: 'Events & Notices', path: '/notices' },
-    { icon: Images, label: 'Posters & Noticeboard', path: '/posters' },
+    { icon: Images, label: 'Noticeboard & Advertisement Corner', path: '/posters' },
     { icon: BookOpen, label: 'Study Corner', path: '/study-corner' },
     { icon: Play, label: 'Media & Player', path: '/media-player' },
   ];

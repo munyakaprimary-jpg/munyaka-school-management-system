@@ -438,7 +438,7 @@ export default function FirestoreSyncTab() {
     },
     {
       key: 'posters',
-      label: 'Posters & Noticeboard',
+      label: 'Noticeboard & Advertisement Corner',
       collections: ['schools/munyaka-primary-js/posters'],
       localKeys: ['munyaka_posters'],
       // No dedicated sync fn — generic normalized push from localKeys

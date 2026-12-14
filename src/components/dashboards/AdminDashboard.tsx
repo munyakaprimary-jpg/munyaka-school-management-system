@@ -617,7 +617,7 @@ export const AdminDashboardComponent: React.FC = () => {
         </div>
       </div>
 
-      {/* Latest pinned poster from Posters & Noticeboard (renders only when pinned) */}
+      {/* Latest pinned poster from Noticeboard & Advertisement Corner (renders only when pinned) */}
       <PinnedPosterCard />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 w-full">

@@ -13,6 +13,11 @@ import {
   Image as ImageIcon,
   CalendarClock,
   ShieldCheck,
+  Megaphone,
+  Phone,
+  MessageCircle,
+  Tag,
+  Building2,
 } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -40,7 +45,18 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { useAuth } from '@/context/AuthContext';
-import { Poster, PosterCategory, POSTER_CATEGORIES, isPosterExpired } from '@/types/poster';
+import {
+  Poster,
+  PosterCategory,
+  PosterBoardTab,
+  POSTER_CATEGORIES,
+  POSTER_BOARD_TABS,
+  isAdvertisement,
+  isPosterExpired,
+  posterMatchesTab,
+  telHref,
+  whatsappHref,
+} from '@/types/poster';
 import {
   POSTERS_COLLECTION,
   getVisiblePosters,
@@ -138,6 +154,7 @@ const CATEGORY_STYLES: Record<PosterCategory, string> = {
   Academic: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
   Celebration: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800',
   General: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+  Advertisement: 'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/50 dark:text-violet-300 dark:border-violet-800',
 };
 
 interface PosterFormState {
@@ -146,6 +163,10 @@ interface PosterFormState {
   category: PosterCategory;
   pinned: boolean;
   expiryDate: string;
+  // Advertisement-only fields (shown when category === 'Advertisement').
+  advertiserName: string;
+  contactPhone: string;
+  priceBadge: string;
 }
 
 const EMPTY_FORM: PosterFormState = {
@@ -154,6 +175,9 @@ const EMPTY_FORM: PosterFormState = {
   category: 'Announcement',
   pinned: false,
   expiryDate: '',
+  advertiserName: '',
+  contactPhone: '',
+  priceBadge: '',
 };
 
 export default function Posters() {
@@ -163,6 +187,7 @@ export default function Posters() {
   const visiblePosters = useMemo(() => getVisiblePosters(allPosters), [allPosters]);
   const expiredCount = allPosters.length - visiblePosters.length;
 
+  const [boardTab, setBoardTab] = useState<PosterBoardTab>('All');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [search, setSearch] = useState('');
   const [lightboxPoster, setLightboxPoster] = useState<Poster | null>(null);
@@ -179,18 +204,30 @@ export default function Posters() {
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const tabCounts = useMemo(
+    () => ({
+      All: visiblePosters.length,
+      'School Notices': visiblePosters.filter((p) => !isAdvertisement(p)).length,
+      Advertisements: visiblePosters.filter((p) => isAdvertisement(p)).length,
+    }),
+    [visiblePosters],
+  );
+
   const filteredPosters = useMemo(() => {
     const q = search.trim().toLowerCase();
     return visiblePosters.filter((p) => {
+      if (!posterMatchesTab(p, boardTab)) return false;
       if (categoryFilter !== 'All' && p.category !== categoryFilter) return false;
       if (!q) return true;
       return (
         String(p.title || '').toLowerCase().includes(q) ||
         String(p.caption || '').toLowerCase().includes(q) ||
-        String(p.uploadedBy || '').toLowerCase().includes(q)
+        String(p.uploadedBy || '').toLowerCase().includes(q) ||
+        String(p.advertiserName || '').toLowerCase().includes(q) ||
+        String(p.priceBadge || '').toLowerCase().includes(q)
       );
     });
-  }, [visiblePosters, categoryFilter, search]);
+  }, [visiblePosters, boardTab, categoryFilter, search]);
 
   const openUpload = () => {
     setEditingPoster(null);
@@ -210,6 +247,9 @@ export default function Posters() {
         : 'General',
       pinned: Boolean(poster.pinned) && isAdmin,
       expiryDate: poster.expiryDate || '',
+      advertiserName: poster.advertiserName || '',
+      contactPhone: poster.contactPhone || '',
+      priceBadge: poster.priceBadge || '',
     });
     setCompressed(null);
     setExistingImageUrl(poster.imageUrl || '');
@@ -283,6 +323,14 @@ export default function Posters() {
       pinned: isAdmin ? form.pinned : Boolean(base.pinned),
       pinnedAt: isAdmin && form.pinned ? now : base.pinnedAt,
       expiryDate: form.expiryDate || undefined,
+      // Ad fields ride along only on Advertisement posts (normalizePoster
+      // also strips them for any other category).
+      advertiserName:
+        form.category === 'Advertisement' ? form.advertiserName.trim() || undefined : undefined,
+      contactPhone:
+        form.category === 'Advertisement' ? form.contactPhone.trim() || undefined : undefined,
+      priceBadge:
+        form.category === 'Advertisement' ? form.priceBadge.trim() || undefined : undefined,
       updatedAt: now,
     });
 
@@ -305,7 +353,9 @@ export default function Posters() {
     showSuccess(
       editingPoster
         ? `Poster "${poster.title}" updated.`
-        : `Poster "${poster.title}" published to the noticeboard.`,
+        : isAdvertisement(poster)
+          ? `Advertisement "${poster.title}" published to the Advertisement Corner.`
+          : `Poster "${poster.title}" published to the noticeboard.`,
     );
   };
 
@@ -364,10 +414,10 @@ export default function Posters() {
           </div>
           <div className="min-w-0">
             <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight truncate">
-              Posters &amp; Noticeboard
+              Noticeboard &amp; Advertisement Corner
             </h1>
             <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
-              Visual posters and notices from Admins and Teachers — view, enlarge and download.
+              Official school notices and community advertisements from Admins and Teachers — view, enlarge and download.
             </p>
           </div>
         </div>
@@ -380,36 +430,87 @@ export default function Posters() {
         </Button>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
-        <div className="flex flex-wrap gap-2">
-          {['All', ...POSTER_CATEGORIES].map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setCategoryFilter(cat)}
-              className={cn(
-                'px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors',
-                categoryFilter === cat
-                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-md'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300 hover:text-indigo-600',
-              )}
-            >
-              {cat}
-            </button>
-          ))}
+      {/* Quick filter tabs: All / School Notices / Advertisements */}
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
+          <div
+            className="inline-flex flex-wrap gap-1 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 w-fit max-w-full"
+            role="tablist"
+            aria-label="Noticeboard filter"
+          >
+            {POSTER_BOARD_TABS.map((tab) => {
+              const active = boardTab === tab;
+              const isAdsTab = tab === 'Advertisements';
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setBoardTab(tab);
+                    // Category chips only apply within School Notices.
+                    if (tab !== 'School Notices') setCategoryFilter('All');
+                  }}
+                  data-testid={`board-tab-${tab.toLowerCase().replace(/\s+/g, '-')}`}
+                  className={cn(
+                    'px-3.5 py-2 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-1.5',
+                    active
+                      ? isAdsTab
+                        ? 'bg-violet-600 text-white shadow-md'
+                        : 'bg-indigo-600 text-white shadow-md'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-300',
+                  )}
+                >
+                  {isAdsTab ? <Megaphone size={13} /> : <Images size={13} />}
+                  {tab}
+                  <span
+                    className={cn(
+                      'text-[10px] font-black px-1.5 py-0.5 rounded-full',
+                      active
+                        ? 'bg-white/25 text-white'
+                        : 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-300',
+                    )}
+                  >
+                    {tabCounts[tab]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search notices, ads, businesses or uploaders…"
+            className="sm:max-w-xs rounded-xl h-10 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 sm:ml-auto"
+            aria-label="Search posters"
+          />
+          <span className="text-xs font-bold text-slate-400 shrink-0">
+            {filteredPosters.length} item{filteredPosters.length === 1 ? '' : 's'}
+            {expiredCount > 0 ? ` · ${expiredCount} expired hidden` : ''}
+          </span>
         </div>
-        <Input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search posters, captions or uploaders…"
-          className="sm:max-w-xs rounded-xl h-10 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-          aria-label="Search posters"
-        />
-        <span className="text-xs font-bold text-slate-400 sm:ml-auto shrink-0">
-          {filteredPosters.length} poster{filteredPosters.length === 1 ? '' : 's'}
-          {expiredCount > 0 ? ` · ${expiredCount} expired hidden` : ''}
-        </span>
+
+        {/* Category chips (School Notices tab only) */}
+        {boardTab === 'School Notices' && (
+          <div className="flex flex-wrap gap-2">
+            {['All', ...POSTER_CATEGORIES.filter((c) => c !== 'Advertisement')].map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategoryFilter(cat)}
+                className={cn(
+                  'px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors',
+                  categoryFilter === cat
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-md'
+                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300 hover:text-indigo-600',
+                )}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Board */}
@@ -420,12 +521,18 @@ export default function Posters() {
               <ImageIcon size={30} />
             </div>
             <h2 className="text-lg font-black text-slate-900 dark:text-white">
-              {allPosters.length === 0 ? 'No posters yet' : 'No posters match your filters'}
+              {allPosters.length === 0
+                ? 'No notices or ads yet'
+                : boardTab === 'Advertisements'
+                  ? 'No advertisements yet'
+                  : 'No posters match your filters'}
             </h2>
             <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md">
               {allPosters.length === 0
-                ? 'Upload the first poster — event flyers, announcements and celebrations appear here for the whole school, even offline.'
-                : 'Try a different category or search term.'}
+                ? 'Upload the first poster — event flyers, announcements, celebrations and community advertisements appear here for the whole school, even offline.'
+                : boardTab === 'Advertisements'
+                  ? 'Publish the first advertisement with a business name, WhatsApp contact and offer badge.'
+                  : 'Try a different category or search term.'}
             </p>
             <Button
               onClick={openUpload}
@@ -440,10 +547,18 @@ export default function Posters() {
           {filteredPosters.map((poster) => {
             const expired = isPosterExpired(poster);
             const editable = canEditPoster(poster, user);
+            const isAd = isAdvertisement(poster);
+            const waHref = isAd ? whatsappHref(poster.contactPhone) : '';
+            const callHref = isAd ? telHref(poster.contactPhone) : '';
             return (
               <Card
                 key={poster.id}
-                className="rounded-3xl overflow-hidden border border-slate-200/80 dark:border-slate-800 shadow-sm hover:shadow-xl transition-all duration-300 bg-white dark:bg-slate-900 group"
+                className={cn(
+                  'rounded-3xl overflow-hidden shadow-sm hover:shadow-xl transition-all duration-300 bg-white dark:bg-slate-900 group',
+                  isAd
+                    ? 'border-2 border-violet-200 dark:border-violet-800/70'
+                    : 'border border-slate-200/80 dark:border-slate-800',
+                )}
                 data-testid={`poster-card-${poster.id}`}
               >
                 <button
@@ -463,8 +578,13 @@ export default function Posters() {
                       <Pin size={11} /> Pinned
                     </span>
                   )}
+                  {isAd && poster.priceBadge && (
+                    <span className="absolute top-3 right-3 inline-flex items-center gap-1 bg-violet-600 text-white text-[11px] font-black px-2.5 py-1 rounded-full shadow-md max-w-[70%] truncate">
+                      <Tag size={11} className="shrink-0" /> {poster.priceBadge}
+                    </span>
+                  )}
                   {expired && (
-                    <span className="absolute top-3 right-3 bg-slate-900/80 text-white text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full">
+                    <span className="absolute bottom-3 right-3 bg-slate-900/80 text-white text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full">
                       Expired
                     </span>
                   )}
@@ -486,6 +606,12 @@ export default function Posters() {
                     <h3 className="font-black text-slate-900 dark:text-white leading-snug line-clamp-2">
                       {capitalizeWords(poster.title)}
                     </h3>
+                    {isAd && poster.advertiserName && (
+                      <p className="flex items-center gap-1.5 text-xs font-bold text-violet-600 dark:text-violet-300 mt-1">
+                        <Building2 size={13} className="shrink-0" />
+                        <span className="truncate">{capitalizeWords(poster.advertiserName)}</span>
+                      </p>
+                    )}
                     {poster.caption && (
                       <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mt-1 line-clamp-3 whitespace-pre-wrap">
                         {poster.caption}
@@ -503,6 +629,32 @@ export default function Posters() {
                       {poster.imageBytes ? ` · ${formatBytes(poster.imageBytes)}` : ''}
                     </p>
                   </div>
+
+                  {/* Advertisement contact actions — one-click WhatsApp / Call */}
+                  {isAd && poster.contactPhone && (waHref || callHref) && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {waHref && (
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          data-testid={`poster-whatsapp-${poster.id}`}
+                          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition-colors"
+                        >
+                          <MessageCircle size={14} /> WhatsApp {poster.contactPhone}
+                        </a>
+                      )}
+                      {callHref && (
+                        <a
+                          href={callHref}
+                          data-testid={`poster-call-${poster.id}`}
+                          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-xs font-bold transition-colors"
+                        >
+                          <Phone size={14} /> Call
+                        </a>
+                      )}
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <Button
@@ -574,7 +726,13 @@ export default function Posters() {
       <Modal
         isOpen={formOpen}
         onClose={() => setFormOpen(false)}
-        title={editingPoster ? 'Edit Poster' : 'Upload Poster'}
+        title={
+          editingPoster
+            ? isAdvertisement(editingPoster)
+              ? 'Edit Advertisement'
+              : 'Edit Poster'
+            : 'Upload Poster or Advertisement'
+        }
         description="Images are compressed automatically (max 1080px, under ~300 KB) so they sync safely offline and to the cloud."
         maxWidth="max-w-2xl"
         footer={
@@ -588,7 +746,13 @@ export default function Posters() {
               className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold gap-2 shadow-lg shadow-indigo-100 dark:shadow-none"
               data-testid="poster-save-button"
             >
-              {isSaving ? 'Saving…' : editingPoster ? 'Save Changes' : 'Publish Poster'}
+              {isSaving
+                ? 'Saving…'
+                : editingPoster
+                  ? 'Save Changes'
+                  : form.category === 'Advertisement'
+                    ? 'Publish Advertisement'
+                    : 'Publish Poster'}
             </Button>
           </>
         }
@@ -729,7 +893,9 @@ export default function Posters() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label className="text-xs font-bold text-slate-700 dark:text-slate-300">Expiry Date (optional)</Label>
+              <Label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                {form.category === 'Advertisement' ? 'Expiry Date (optional)' : 'Expiry Date (optional)'}
+              </Label>
               <Input
                 type="date"
                 value={form.expiryDate}
@@ -737,8 +903,68 @@ export default function Posters() {
                 className="rounded-xl h-11 border-slate-200 dark:border-slate-700"
                 data-testid="poster-expiry-input"
               />
+              {form.category === 'Advertisement' && (
+                <p className="text-[11px] font-medium text-slate-400">
+                  The ad automatically hides from the board once this date passes.
+                </p>
+              )}
             </div>
           </div>
+
+          {/* Advertisement-only fields */}
+          {form.category === 'Advertisement' && (
+            <div
+              className="space-y-4 p-4 rounded-2xl border border-violet-200 dark:border-violet-800 bg-violet-50/60 dark:bg-violet-950/30"
+              data-testid="advertisement-fields"
+            >
+              <p className="flex items-center gap-2 text-sm font-black text-violet-700 dark:text-violet-300">
+                <Megaphone size={16} /> Advertisement Details
+                <span className="text-[10px] font-bold uppercase tracking-widest text-violet-400">Optional</span>
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Advertiser / Business Name
+                  </Label>
+                  <Input
+                    value={form.advertiserName}
+                    onChange={(e) => setForm((f) => ({ ...f, advertiserName: e.target.value }))}
+                    placeholder="e.g. Mama Njoroge Cyber & Printing"
+                    className="rounded-xl h-11 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    data-testid="poster-advertiser-input"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Contact Phone / WhatsApp
+                  </Label>
+                  <Input
+                    value={form.contactPhone}
+                    onChange={(e) => setForm((f) => ({ ...f, contactPhone: e.target.value }))}
+                    placeholder="e.g. 0712 345 678"
+                    inputMode="tel"
+                    className="rounded-xl h-11 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    data-testid="poster-contact-input"
+                  />
+                  <p className="text-[11px] font-medium text-slate-400">
+                    Shown on the ad card with one-click WhatsApp / Call buttons.
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Price / Offer Badge (optional)
+                </Label>
+                <Input
+                  value={form.priceBadge}
+                  onChange={(e) => setForm((f) => ({ ...f, priceBadge: e.target.value }))}
+                  placeholder="e.g. KSh 1,200 or Special Offer"
+                  className="rounded-xl h-11 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  data-testid="poster-price-input"
+                />
+              </div>
+            </div>
+          )}
 
           {isAdmin ? (
             <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/30">
@@ -775,7 +1001,9 @@ export default function Posters() {
       <AlertDialog open={!!pendingDelete} onOpenChange={() => setPendingDelete(null)}>
         <AlertDialogContent className="rounded-3xl">
           <AlertDialogHeader>
-            <AlertDialogTitle className="text-xl font-black">Delete Poster?</AlertDialogTitle>
+            <AlertDialogTitle className="text-xl font-black">
+              {pendingDelete && isAdvertisement(pendingDelete) ? 'Delete Advertisement?' : 'Delete Poster?'}
+            </AlertDialogTitle>
             <AlertDialogDescription className="text-sm text-slate-500">
               This will permanently remove “<strong>{pendingDelete?.title}</strong>” from the
               noticeboard on every device. This action cannot be undone.
