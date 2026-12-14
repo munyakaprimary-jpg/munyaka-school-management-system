@@ -58,8 +58,10 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useMobileBackButton } from '@/hooks/useMobileBackButton';
-import { isStudentRole } from '@/utils/roleGuard';
+import { isStudentRole, isStaffPortalRole } from '@/utils/roleGuard';
+import { showSuccess, showWarning, showError } from '@/utils/toast';
 import { flushOfflineQueue, getSyncState, subscribeSyncState, initializeSyncState, type SyncStatus } from '@/services/firestoreSync';
+import { flushGranularOfflineQueue, getGranularQueueLength } from '@/services/granularFirestoreSync';
 import {
   flushUniversalQueue,
   getUniversalQueueLength,
@@ -304,40 +306,45 @@ export const NotificationBell: React.FC = () => {
 // flags, de-duplicated. When nothing is pending it keeps the clean
 // `0 Items Pending` state and shows the last few recently synced items.
 export const SyncButton: React.FC = () => {
+  const { user } = useAuth();
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  // Ref mirror of `isSyncing` — the single-flight guard for manual sync.
+  // State alone can't stop a double-click (or a modal + header click)
+  // from starting two overlapping flush rounds before React re-renders.
+  const isSyncingRef = useRef(false);
   const [syncSuccess, setSyncSuccess] = useState<boolean>(false);
   const [showSyncModal, setShowSyncModal] = useState<boolean>(false);
   const [pendingItemsList, setPendingItemsList] = useState<UniversalPendingItem[]>([]);
   const [recentSyncItems, setRecentSyncItems] = useState<UniversalRecentSyncItem[]>([]);
 
-  const isAdminUser = useMemo(() => {
+  // Manual sync is available to EVERY authenticated staff/teacher role
+  // (admin, owner, teachers, bursar, librarian, ICT, support, …) — not
+  // just ADMIN. Anyone who enters marks, roll call, check-ins or early
+  // departures must be able to trigger an immediate delta sync. Only
+  // signed-out visitors and STUDENT/learner sessions are excluded.
+  const canManualSync = useMemo(() => {
     try {
+      if (user) {
+        if (isStudentRole(user)) return false;
+        if (isStaffPortalRole(user)) return true;
+        // Authenticated session whose role string isn't recognized as
+        // staff (e.g. a custom designation) — still allow: syncing is
+        // a safe, non-destructive push of the local queue.
+        return true;
+      }
+      // Fallback for sessions restored outside AuthContext state.
       const currentUserObj = JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
-      const currentRole = String(
-        currentUserObj.role || currentUserObj.systemRole || currentUserObj.accountType || localStorage.getItem('munyaka_current_auth_role') || ''
-      ).toLowerCase().trim();
-
-      const teacherRoles = ['class_teacher', 'subject_teacher', 'teacher', 'staff', 'librarian'];
-      if (teacherRoles.some(tr => currentRole.includes(tr))) {
-        return false;
-      }
-
-      const adminRoles = ['admin', 'super_admin', 'school_admin', 'administrator', 'owner', 'developer', 'superadmin'];
-      if (adminRoles.some(ar => currentRole === ar || currentRole.includes(ar))) {
-        return true;
-      }
-
-      const portalMode = localStorage.getItem('munyaka_portal_mode') || localStorage.getItem('munyaka_active_portal');
-      if (portalMode === 'admin' || portalMode === 'owner') {
-        return true;
-      }
-
-      return false;
+      const roleCandidate = {
+        role: currentUserObj.role || currentUserObj.systemRole || currentUserObj.accountType || localStorage.getItem('munyaka_current_auth_role') || '',
+      };
+      if (!roleCandidate.role) return false;
+      if (isStudentRole(roleCandidate)) return false;
+      return isStaffPortalRole(roleCandidate);
     } catch {
       return false;
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     let scheduled = false;
@@ -418,6 +425,42 @@ export const SyncButton: React.FC = () => {
           /* learner flags are best-effort */
         }
 
+        // 4. Granular offline queue (check-ins / marks / attendance
+        //    queued while offline) — so the header count and modal
+        //    reflect what a manual sync will actually push.
+        try {
+          const rawGranular = JSON.parse(localStorage.getItem('jamlyan_granular_firestore_sync_queue_v3') || '[]');
+          if (Array.isArray(rawGranular)) {
+            const latestByDoc = new Map<string, any>();
+            for (const g of rawGranular) {
+              const key = `${g.type}/${g.docKey}`;
+              const prev = latestByDoc.get(key);
+              if (!prev || (g.timestamp || 0) >= (prev.timestamp || 0)) latestByDoc.set(key, g);
+            }
+            for (const g of latestByDoc.values()) {
+              const key = `granular/${g.type}/${g.docKey}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              const label =
+                g.type === 'checkin' ? 'Staff Check-In' : g.type === 'marks' ? 'Marks' : g.type === 'attendance' ? 'Roll Call' : String(g.type || 'Record');
+              items.push({
+                id: `granular-${g.type}-${g.docKey}`,
+                moduleKey: String(g.type || 'granular'),
+                moduleLabel: label,
+                collectionPath: `schools/*/${g.type}`,
+                docId: String(g.docKey || ''),
+                title: `${label} — ${g.docKey}`,
+                operation: 'update',
+                status: 'queued',
+                attempts: Number(g.attempts || 0),
+                queuedAt: Number(g.timestamp || Date.now()),
+              });
+            }
+          }
+        } catch {
+          /* granular queue is best-effort */
+        }
+
         items.sort((a, b) => a.queuedAt - b.queuedAt);
         setPendingItemsList((prev) => {
           const same =
@@ -495,41 +538,85 @@ export const SyncButton: React.FC = () => {
   };
 
   const handleSync = async () => {
-    if (isSyncing) return;
+    // Single-flight: the ref flips synchronously, so a double-click (or
+    // header + modal clicks in the same tick) can never start a second
+    // overlapping flush round. The underlying engines are single-flight
+    // too — this guard keeps the UI state honest.
+    if (isSyncingRef.current) return;
+    isSyncingRef.current = true;
     setIsSyncing(true);
     setSyncSuccess(false);
 
+    const pendingBefore = pendingCount;
     try {
       // Flush the real universal offline queue to Firestore (all modules).
       // Overlapping background flushes coalesce onto this same round.
       const res = await flushUniversalQueue();
+      // Also flush the granular offline queue (staff check-ins, marks,
+      // roll call queued while offline) so a manual sync pushes those
+      // too — both engines are single-flight safe.
+      let granularRemaining = 0;
+      try {
+        const granularRes = await flushGranularOfflineQueue();
+        granularRemaining = granularRes.remainingCount;
+      } catch {
+        granularRemaining = getGranularQueueLength();
+      }
       localStorage.setItem('munyaka_pending_sync', JSON.stringify([]));
-      setIsSyncing(false);
       // Refresh the list from the live queue — items that failed
       // transiently stay visible as `retrying` with their last issue
       // instead of the modal claiming everything is done.
       const remaining = getUniversalPendingItems();
       setPendingItemsList(remaining);
-      setPendingCount(remaining.length);
+      setPendingCount(remaining.length + granularRemaining);
       setRecentSyncItems(getUniversalRecentSyncItems(8));
-      if (res.failedCount === 0 && remaining.length === 0) {
+
+      const totalSynced = res.successCount;
+      const totalFailed = res.failedCount;
+      const stillPending = remaining.length + granularRemaining;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        // Offline: nothing was pushed — say so plainly instead of
+        // silently closing the modal. Items stay queued locally.
+        showWarning(
+          stillPending > 0
+            ? `You're offline — ${stillPending} change${stillPending === 1 ? '' : 's'} saved on this device and will sync automatically when the connection returns.`
+            : 'You\'re offline — changes are saved on this device and will sync automatically when the connection returns.',
+        );
+      } else if (totalFailed === 0 && stillPending === 0) {
         setSyncSuccess(true);
         setShowSyncModal(false);
         setTimeout(() => setSyncSuccess(false), 3000);
+        showSuccess(
+          totalSynced > 0
+            ? `Synced ${totalSynced} change${totalSynced === 1 ? '' : 's'} to the cloud.`
+            : pendingBefore > 0
+              ? 'All changes synced to the cloud.'
+              : 'Everything is already synced.',
+        );
+      } else if (totalSynced > 0 || pendingBefore > 0) {
+        showWarning(
+          `Sync finished with ${stillPending} item${stillPending === 1 ? '' : 's'} still pending — they stay saved on this device and will retry automatically.`,
+        );
       }
     } catch (error) {
       console.error('[Layout] Universal sync flush failed:', error);
+      showError('Sync failed — your changes are saved on this device and will retry automatically.');
+    } finally {
+      isSyncingRef.current = false;
       setIsSyncing(false);
     }
   };
 
-  if (!isAdminUser) return null;
+  if (!canManualSync) return null;
 
   return (
     <>
       <button
         onClick={() => setShowSyncModal(true)}
         disabled={isSyncing}
+        data-testid="header-sync-button"
+        aria-label={`Sync pending changes (${pendingCount} pending)`}
+        title="Sync pending changes to the cloud"
         className={`flex items-center gap-2 px-4 py-2 rounded-xl text-white font-bold text-sm shadow-md transition-all cursor-pointer ${
           syncSuccess ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-teal-700 hover:bg-teal-800'
         }`}
@@ -685,7 +772,7 @@ export const SyncButton: React.FC = () => {
                 </Button>
               )}
               <Button variant="outline" onClick={() => setShowSyncModal(false)} className="rounded-xl">Cancel</Button>
-              <Button onClick={handleSync} disabled={isSyncing || (pendingItemsList.length === 0 && !isUniversalFlushInProgress())} className="rounded-xl text-white font-bold px-6 gap-2 bg-teal-700 hover:bg-teal-800">
+              <Button onClick={handleSync} disabled={isSyncing || (pendingItemsList.length === 0 && !isUniversalFlushInProgress())} data-testid="header-sync-now-button" className="rounded-xl text-white font-bold px-6 gap-2 bg-teal-700 hover:bg-teal-800">
                 {isSyncing ? <><Loader2 className="w-4 h-4 animate-spin" /><span>Synchronizing...</span></> : <><Cloud className="w-4 h-4" /><span>Synchronize Now</span></>}
               </Button>
             </div>

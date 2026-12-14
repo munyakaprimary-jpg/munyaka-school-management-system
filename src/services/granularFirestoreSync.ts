@@ -651,13 +651,32 @@ function queueOfflineOperation(item: { type: string; docKey: string; payload: an
     queue.push({ ...item, timestamp: Date.now() });
     // Coalesce: latest payload per document wins (see helper above).
     localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(coalesceGranularQueue(queue)));
+    // Same-tab localStorage writes don't fire `storage` — notify the
+    // header Sync button explicitly so its pending count rises now.
+    try {
+      window.dispatchEvent(new Event('sync-queue-updated'));
+    } catch {
+      /* ignore */
+    }
   } catch (e) {}
 }
 
-/** In-flight flush promise — overlapping callers coalesce onto one round. */
-let granularFlushInFlight: Promise<void> | null = null;
+/** Number of coalesced operations waiting in the granular offline queue
+ *  (check-ins / marks / attendance queued while offline). Used by the
+ *  header Sync button so its pending count includes granular writes. */
+export function getGranularQueueLength(): number {
+  try {
+    const raw = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
+    return coalesceGranularQueue(Array.isArray(raw) ? raw : []).length;
+  } catch {
+    return 0;
+  }
+}
 
-export async function flushGranularOfflineQueue(): Promise<void> {
+/** In-flight flush promise — overlapping callers coalesce onto one round. */
+let granularFlushInFlight: Promise<{ flushedCount: number; remainingCount: number }> | null = null;
+
+export async function flushGranularOfflineQueue(): Promise<{ flushedCount: number; remainingCount: number }> {
   // Single-flight: focus/online/visibility bursts (and a live check-in
   // write racing the flush) must never run two competing flush rounds
   // over the same persisted queue.
@@ -665,20 +684,20 @@ export async function flushGranularOfflineQueue(): Promise<void> {
   const run = flushGranularOfflineQueueOnce();
   granularFlushInFlight = run;
   try {
-    await run;
+    return await run;
   } finally {
     if (granularFlushInFlight === run) granularFlushInFlight = null;
   }
 }
 
-async function flushGranularOfflineQueueOnce(): Promise<void> {
-  if (!navigator.onLine) return;
+async function flushGranularOfflineQueueOnce(): Promise<{ flushedCount: number; remainingCount: number }> {
+  if (!navigator.onLine) return { flushedCount: 0, remainingCount: getGranularQueueLength() };
   try {
     const rawQueue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
     // Coalesce legacy backlogs (multiple snapshots per document queued
     // before coalescing existed) so only the latest payload flushes.
     const queue = coalesceGranularQueue(Array.isArray(rawQueue) ? rawQueue : []);
-    if (queue.length === 0) return;
+    if (queue.length === 0) return { flushedCount: 0, remainingCount: 0 };
 
     const schoolId = getActiveSchoolId();
     const remaining: any[] = [];
@@ -767,20 +786,29 @@ async function flushGranularOfflineQueueOnce(): Promise<void> {
     // was in flight (fresh offline check-ins) must survive — overwriting
     // with the round's `remaining` snapshot would silently drop them.
     // Fresh queue entries (ids not in the round's snapshot) win.
+    let remainingCount = remaining.length;
     try {
       const freshQueue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
       const roundIds = new Set(queue.map((q: any) => q.timestamp));
       const fresh = (Array.isArray(freshQueue) ? freshQueue : []).filter(
         (q: any) => !roundIds.has(q.timestamp),
       );
-      localStorage.setItem(
-        OFFLINE_QUEUE_KEY,
-        JSON.stringify(coalesceGranularQueue([...remaining, ...fresh])),
-      );
+      const merged = coalesceGranularQueue([...remaining, ...fresh]);
+      remainingCount = merged.length;
+      localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(merged));
     } catch {
       localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remaining));
     }
-  } catch (e) {}
+    // Notify the header Sync button (same-tab writes don't fire `storage`).
+    try {
+      window.dispatchEvent(new Event('sync-queue-updated'));
+    } catch {
+      /* ignore */
+    }
+    return { flushedCount: Math.max(0, queue.length - remainingCount), remainingCount };
+  } catch (e) {
+    return { flushedCount: 0, remainingCount: getGranularQueueLength() };
+  }
 }
 
 /**
