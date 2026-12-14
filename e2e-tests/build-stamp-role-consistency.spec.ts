@@ -1,0 +1,107 @@
+import { test, expect } from "@playwright/test";
+
+/**
+ * Build metadata & role/session consistency across environments.
+ *
+ * 1. The build stamp is injected at compile time via Vite `define`
+ *    (`__BUILD_TIME__`) and formatted in local time — it must always render
+ *    as `Build: DD Mon YYYY, hh:mm am/pm` (never a hardcoded date, never
+ *    the raw ISO string, never "dev" in a production build).
+ * 2. OWNER and ADMIN are the same administrative privilege level: signing
+ *    in via either card must resolve to the single canonical session role
+ *    `admin`, and the identity must survive a reload unchanged (no
+ *    environment-dependent flips between "School Owner / OWNER" and
+ *    "School Administrator / ADMIN").
+ */
+
+const ADMIN_PASSWORD = "munyaka2026";
+
+const dismissCoverIfPresent = async (page: import("@playwright/test").Page) => {
+  const proceed = page.getByRole("button", { name: /Proceed to Portal Sign In/i });
+  await proceed.click({ timeout: 3_000 }).catch(() => {});
+};
+
+const signInViaCard = async (
+  page: import("@playwright/test").Page,
+  card: "admin" | "owner",
+) => {
+  await page.goto("/login");
+  await page.evaluate(() => {
+    localStorage.removeItem("munyaka_session");
+    localStorage.removeItem("munyaka_current_user");
+    localStorage.removeItem("munyaka_admin_session");
+    localStorage.removeItem("isAuthenticated");
+  });
+  await page.goto("/login");
+  await dismissCoverIfPresent(page);
+
+  const label = card === "owner" ? /School Owner/i : /School Administrator/i;
+  const tab = page.getByRole("tab", { name: label });
+  await expect(tab).toBeVisible();
+  await tab.click();
+
+  const cardButton = page.getByRole("button", { name: label });
+  await cardButton.click();
+
+  await page.getByPlaceholder(/Enter your password/i).fill(ADMIN_PASSWORD);
+  await page.getByRole("button", { name: /^Sign In$/i }).click();
+  await page.waitForURL("**/dashboard", { timeout: 10_000 });
+};
+
+const readSession = async (page: import("@playwright/test").Page) =>
+  page.evaluate(() => {
+    const raw = localStorage.getItem("munyaka_session");
+    return raw ? JSON.parse(raw) : null;
+  });
+
+test("build stamp shows a clean local-time build timestamp", async ({ page }) => {
+  await page.goto("/login");
+  await dismissCoverIfPresent(page);
+
+  const stamp = page.getByTestId("app-build-version");
+  await expect(stamp).toBeVisible();
+  await expect(stamp).toContainText(/Build: \d{2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} (am|pm)/i);
+  // Never the raw ISO string or the dev fallback in a built bundle.
+  await expect(stamp).not.toContainText("T00:");
+  await expect(stamp).not.toContainText("dev");
+});
+
+test("OWNER and ADMIN sign-ins resolve to the same canonical admin role", async ({ page }) => {
+  // ── Owner card ──────────────────────────────────────────────────────────
+  await signInViaCard(page, "owner");
+  const ownerSession = await readSession(page);
+  expect(ownerSession).not.toBeNull();
+  expect(ownerSession.role).toBe("admin");
+  expect(ownerSession.name).toBe("School Owner");
+
+  // Sidebar footer shows the canonical identity.
+  await expect(page.locator("aside").getByText("School Owner", { exact: true })).toBeVisible();
+  await expect(page.locator("aside").getByText("ADMIN", { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId("app-build-version")).toContainText(/Build:/);
+
+  // Identity is stable across reload (session restore uses the same resolver).
+  await page.reload();
+  await page.waitForURL("**/dashboard", { timeout: 10_000 });
+  const ownerAfterReload = await readSession(page);
+  expect(ownerAfterReload.role).toBe("admin");
+  expect(ownerAfterReload.name).toBe("School Owner");
+
+  // ── Admin card ──────────────────────────────────────────────────────────
+  await signInViaCard(page, "admin");
+  const adminSession = await readSession(page);
+  expect(adminSession).not.toBeNull();
+  expect(adminSession.role).toBe("admin");
+  expect(adminSession.name).toBe("School Administrator");
+
+  await expect(page.locator("aside").getByText("School Administrator", { exact: true })).toBeVisible();
+  await expect(page.locator("aside").getByText("ADMIN", { exact: true }).first()).toBeVisible();
+
+  await page.reload();
+  await page.waitForURL("**/dashboard", { timeout: 10_000 });
+  const adminAfterReload = await readSession(page);
+  expect(adminAfterReload.role).toBe("admin");
+  expect(adminAfterReload.name).toBe("School Administrator");
+
+  // The canonical role is identical for both cards — OWNER ≡ ADMIN.
+  expect(ownerSession.role).toBe(adminSession.role);
+});

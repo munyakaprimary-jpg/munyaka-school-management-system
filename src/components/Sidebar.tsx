@@ -125,7 +125,11 @@ const Sidebar = ({ children }: { children: React.ReactNode }) => {
     localStorage.removeItem("munyaka_selected_target_exam");
   };
 
-  const displayName = currentStaff.name || currentStaff.fullName || user?.name || (user as any)?.username || 'Staff Member';
+  // Canonical session identity only: AuthContext resolves name/role from the
+  // synced staff record / active session (OWNER ≡ ADMIN). The legacy
+  // `munyaka_current_staff` cache is consulted ONLY when there is no auth
+  // session at all, so the sidebar can never show a divergent identity.
+  const displayName = user?.name || currentStaff.name || currentStaff.fullName || (user as any)?.username || 'Staff Member';
   const profileName = displayName;
   const profileRole = activeRole;
   const initials = displayName.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase();

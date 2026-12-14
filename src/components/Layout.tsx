@@ -1136,8 +1136,9 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
                 {String(user.name || user.email || 'A').charAt(0).toUpperCase()}
               </div>
               <div className="overflow-hidden">
+                {/* Canonical session identity (AuthContext-resolved; OWNER ≡ ADMIN) */}
                 <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{user.name || user.email || 'Administrator'}</p>
-                <p className="text-[10px] text-slate-500 uppercase tracking-wider font-bold truncate">{normalizedRole || 'admin'}</p>
+                <p className="text-[10px] text-slate-500 uppercase tracking-wider font-bold truncate">{String(user.role || normalizedRole || 'admin').toUpperCase()}</p>
               </div>
             </div>
           )}

@@ -7,11 +7,13 @@ import { cn } from '@/lib/utils';
 /**
  * Visible build stamp + hard-refresh helper.
  *
- * The build timestamp is injected at build time via the `__BUILD_TIME__`
- * define in vite.config.ts, so the badge always shows exactly which Vercel
- * deployment is loaded on the device. The button first asks the service
- * worker for an update; if no new worker appears it clears the old caches
- * and reloads cleanly so the phone picks up the latest deployment.
+ * The build timestamp is injected at compile time via the `__BUILD_TIME__`
+ * define in vite.config.ts (`new Date().toISOString()`), so the badge always
+ * shows exactly which build is loaded — Dyad preview, Vercel deployment, or
+ * APK bundle — with no manual updates and no hardcoded dates. The ISO value
+ * is formatted in the viewer's local time below. The button first asks the
+ * service worker for an update; if no new worker appears it clears the old
+ * caches and reloads cleanly so the phone picks up the latest deployment.
  */
 
 const formatBuildTime = (iso: string): string => {

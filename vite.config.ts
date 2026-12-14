@@ -4,8 +4,12 @@ import { VitePWA } from 'vite-plugin-pwa';
 import path from 'path';
 
 export default defineConfig({
-  // Build timestamp injected into the bundle so admins can verify which Vercel
-  // deployment they are running (surfaced in the app footer).
+  // Build timestamp injected at compile time so EVERY build — Dyad preview,
+  // Vercel deployment, or Capacitor/APK bundle — displays its true build
+  // time automatically (surfaced in the app footer via AppBuildStamp).
+  // Vite re-evaluates this config on every production build, so the stamp
+  // can never go stale or be hardcoded. (In `vite dev` it reflects the dev
+  // server start time, which is the honest "build" for that environment.)
   define: {
     __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
   },

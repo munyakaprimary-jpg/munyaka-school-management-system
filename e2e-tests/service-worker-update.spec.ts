@@ -7,10 +7,14 @@ test.describe("PWA Service Worker & Build Version Update Flow", () => {
     await installAdminSession(page);
     await page.goto("/");
 
-    // Verify the build version stamp is visible in the sidebar footer
+    // Verify the build version stamp is visible in the sidebar footer.
+    // The timestamp is injected at compile time (Vite `define`) and must
+    // render in clean local-time format — never a hardcoded date or raw ISO.
     const buildStamp = page.getByTestId("app-build-stamp");
     await expect(buildStamp).toBeVisible();
-    await expect(page.getByTestId("app-build-version")).toContainText(/Build:/);
+    await expect(page.getByTestId("app-build-version")).toContainText(
+      /Build: \d{2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} (am|pm)/i,
+    );
 
     // Click the "Check for App Update / Reload" button
     const checkUpdatesBtn = page.getByTestId("check-for-app-update");
@@ -25,7 +29,9 @@ test.describe("PWA Service Worker & Build Version Update Flow", () => {
   test("login footer shows build stamp and update button", async ({ page }) => {
     await page.goto("/#/login");
 
-    await expect(page.getByTestId("app-build-version")).toContainText(/Build:/);
+    await expect(page.getByTestId("app-build-version")).toContainText(
+      /Build: \d{2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} (am|pm)/i,
+    );
     await expect(
       page.getByRole("button", { name: "Check for App Update / Reload" }),
     ).toBeVisible();

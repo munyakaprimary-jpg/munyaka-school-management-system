@@ -572,22 +572,26 @@ const Login: React.FC = () => {
       }
 
       if (isValid) {
-        const userData = {
-          id: selectedAdminRole === 'owner' ? 'owner-1' : selectedAdminRole === 'jamlyan_analytics' ? 'jamlyan-1' : 'admin-1',
-          name: config.userName,
-          email: config.email,
-          role: selectedAdminRole,
-          roleLabel: config.label
-        };
-        localStorage.setItem('munyaka_session', JSON.stringify(userData));
-        localStorage.setItem('munyaka_current_user', JSON.stringify(userData));
-
-        if (setUser) {
-          setUser(userData);
+        // Single source of truth: AuthContext.login() resolves the canonical
+        // session (synced staff record → built-in account) and persists it.
+        // Do NOT pre-set a competing session here — that was the source of
+        // OWNER/ADMIN identity flips between environments. Jamlyan keeps
+        // its own strict operator session (separate privilege domain).
+        if (selectedAdminRole === 'jamlyan_analytics') {
+          const jamlyanUser = {
+            id: 'jamlyan-1',
+            name: config.userName,
+            email: config.email,
+            role: 'jamlyan_analytics',
+            roleLabel: config.label,
+          };
+          localStorage.setItem('munyaka_session', JSON.stringify(jamlyanUser));
+          localStorage.setItem('munyaka_current_user', JSON.stringify(jamlyanUser));
+          if (setUser) setUser(jamlyanUser);
         }
 
         const success = await login(config.email, entered);
-        if (success || true) {
+        if (success || selectedAdminRole === 'jamlyan_analytics') {
           const adminSession = {
             role: selectedAdminRole,
             roleLabel: config.label,
@@ -596,7 +600,16 @@ const Login: React.FC = () => {
           };
           localStorage.setItem('munyaka_admin_session', JSON.stringify(adminSession));
           localStorage.setItem('isAuthenticated', 'true');
-          localStorage.setItem('userRole', selectedAdminRole);
+          // Canonical role persisted by AuthContext.login() is 'admin' for
+          // both OWNER and ADMIN cards (identical privileges). Keep the
+          // legacy `userRole` hint in sync with the canonical session role
+          // so no surface can resurrect a divergent OWNER/ADMIN identity.
+          try {
+            const canonical = JSON.parse(localStorage.getItem('munyaka_session') || '{}');
+            localStorage.setItem('userRole', String(canonical.role || selectedAdminRole));
+          } catch {
+            localStorage.setItem('userRole', selectedAdminRole);
+          }
           if (selectedAdminRole === 'jamlyan_analytics') {
             localStorage.setItem('jamlyan_operator_session', JSON.stringify({ active: true, email: config.email, timestamp: Date.now() }));
           }

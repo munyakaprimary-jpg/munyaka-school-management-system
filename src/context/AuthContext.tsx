@@ -128,6 +128,114 @@ const DEFAULT_TEACHER = null;
 const USERS_STORAGE_KEY = 'munyaka_users';
 const STAFF_STORAGE_KEY = 'munyaka_staff';
 
+/**
+ * ── Canonical administrative session (OWNER ≡ ADMIN) ────────────────────────
+ * OWNER and ADMIN are the SAME administrative privilege level. The only
+ * difference between the two login cards is which credential was typed —
+ * never the resulting session identity. Every admin/owner sign-in, session
+ * restore, and display surface resolves through `resolveCanonicalAdminSession`
+ * so the name/role shown can never flip between environments (Dyad vs
+ * Vercel vs APK) based on localStorage record ordering.
+ *
+ * Resolution order (deterministic, environment-independent):
+ *   1. A synced `staff` record whose email/id matches the sign-in identity
+ *      (its `name` + exact role title win — the staff directory is the
+ *      single source of truth for who the person is).
+ *   2. The built-in admin accounts, matched by the EXACT email the user
+ *      signed in with (owner card → School Owner, admin card → School
+ *      Administrator) — never "first admin-like record found".
+ *   3. A deterministic fallback built from the sign-in identity itself.
+ * In all cases the session role is normalized to the single canonical
+ * administrative role `'admin'` (with `rbacRole: 'admin'`), which every
+ * route guard, permission matrix, and dashboard router already treats as
+ * full administrative access — identical for OWNER and ADMIN.
+ */
+const CANONICAL_ADMIN_ROLE = 'admin' as const;
+
+const isAdminLikeRoleString = (raw: unknown): boolean => {
+  const norm = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return (
+    norm === 'admin' ||
+    norm === 'owner' ||
+    norm === 'super_admin' ||
+    norm === 'superadmin' ||
+    norm === 'school_admin' ||
+    norm === 'administrator' ||
+    norm === 'developer' ||
+    norm === 'platform_owner'
+  );
+};
+
+const findStaffRecordForIdentity = (identity: string): any | null => {
+  try {
+    const key = String(identity || '').trim().toLowerCase();
+    if (!key) return null;
+    const staffList = getStaffMaster();
+    return (
+      staffList.find((s: any) => {
+        const sEmail = String(s.email || '').trim().toLowerCase();
+        const sId = String(s.id || '').trim().toLowerCase();
+        const sStaffId = String(s.staffId || '').trim().toLowerCase();
+        return (sEmail && sEmail === key) || (sId && sId === key) || (sStaffId && sStaffId === key);
+      }) || null
+    );
+  } catch {
+    return null;
+  }
+};
+
+interface CanonicalAdminSessionInput {
+  /** The identifier the user actually signed in with (email or alias). */
+  identity: string;
+  /** Which login card was used: 'owner' | 'admin' (jamlyan handled separately). */
+  card: 'owner' | 'admin';
+  /** Optional already-resolved user record (users store / staff record). */
+  record?: Partial<User> | null;
+}
+
+const resolveCanonicalAdminSession = ({ identity, card, record }: CanonicalAdminSessionInput): User => {
+  const cleanIdentity = String(identity || '').trim().toLowerCase();
+
+  // 1. Synced staff record wins for name/role (single source of truth).
+  const staffRecord = findStaffRecordForIdentity(cleanIdentity) || findStaffRecordForIdentity(String(record?.email || ''));
+  const staffName = String(staffRecord?.name || staffRecord?.fullName || '').trim();
+  const staffRoleRaw = String(staffRecord?.role || staffRecord?.category || staffRecord?.title || '').trim();
+
+  // 2. Built-in admin accounts matched by the exact sign-in identity.
+  const isOwnerIdentity =
+    card === 'owner' ||
+    cleanIdentity === normalizeEmail(DEFAULT_ADMIN.email) ||
+    cleanIdentity === 'owner' ||
+    cleanIdentity === 'jndiki' ||
+    cleanIdentity === 'jndiki@munyaka.sc.ke';
+  const builtin = isOwnerIdentity ? DEFAULT_ADMIN.user : DEFAULT_SYSTEM_ADMIN.user;
+
+  const name =
+    staffName ||
+    String(record?.name || '').trim() ||
+    builtin.name;
+
+  const email =
+    String(staffRecord?.email || record?.email || builtin.email || '').trim() ||
+    normalizeEmail(DEFAULT_ADMIN.email);
+
+  const rawRole = staffRoleRaw || String(record?.role || '').trim() || CANONICAL_ADMIN_ROLE;
+  const exactRole = isAdminLikeRoleString(rawRole) ? getExactStaffRoleTitle(rawRole) : rawRole;
+
+  return {
+    id: String(staffRecord?.id || record?.id || builtin.id),
+    name,
+    email,
+    phone: String(staffRecord?.phone || record?.phone || builtin.phone || '+254 700 000 000'),
+    // Single canonical administrative role — OWNER and ADMIN identical.
+    role: CANONICAL_ADMIN_ROLE,
+    rbacRole: CANONICAL_ADMIN_ROLE,
+    title: exactRole || CANONICAL_ADMIN_ROLE,
+    avatar: String(record?.avatar || builtin.avatar || name.split(' ').map((n) => n[0] || '').join('').substring(0, 2).toUpperCase()),
+    ...(staffRecord ? allocationSessionFields(staffRecord) : {}),
+  } as User;
+};
+
 const mapSystemRoleToUserRole = (systemRole: string): UserRole => {
   const norm = String(systemRole || '').trim().toLowerCase();
   switch (norm) {
@@ -363,6 +471,24 @@ const allocationSessionFields = (staffRecord: any): Partial<User> => {
 const syncSessionRoleWithStaffDirectory = (sessionUser: Partial<User> | null): Partial<User> | null => {
   if (!sessionUser) return sessionUser;
   try {
+    // Administrative sessions (OWNER/ADMIN) resolve through the canonical
+    // resolver so a restored session can never flip identity between
+    // environments. The card is inferred from the stored role/email.
+    const sessionRole = String(sessionUser.role || '');
+    const sessionEmail = String(sessionUser.email || '').trim().toLowerCase();
+    const isAdminSession =
+      isAdminLikeRoleString(sessionRole) ||
+      sessionEmail === normalizeEmail(DEFAULT_ADMIN.email) ||
+      sessionEmail === normalizeEmail(DEFAULT_SYSTEM_ADMIN.email);
+    if (isAdminSession) {
+      const card: 'owner' | 'admin' =
+        sessionRole.trim().toLowerCase() === 'owner' ||
+        sessionEmail === normalizeEmail(DEFAULT_ADMIN.email)
+          ? 'owner'
+          : 'admin';
+      return resolveCanonicalAdminSession({ identity: sessionEmail, card, record: sessionUser });
+    }
+
     const staffList = getStaffMaster();
     const emailKey = String(sessionUser.email || '').trim().toLowerCase();
     const idKey = String(sessionUser.id || '').trim().toLowerCase();
@@ -466,48 +592,46 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         (!customFlag && (cleanPass === DEFAULT_ADMIN_PASSWORD || cleanPass === 'munyaka2026' || cleanPass === 'munyaka' || cleanPass === 'admin2026' || cleanPass === 'ownerpass2026'));
 
       if (isValidAdminPass) {
+        // Deterministic canonical resolution: the users-store record for the
+        // EXACT sign-in identity (never "first admin-like record found",
+        // whose order differs per environment), then the canonical resolver
+        // (synced staff record → built-in account → deterministic fallback).
+        // OWNER and ADMIN both land on the single canonical 'admin' role.
         let users: Record<string, StoredUser> = {};
         try {
           const usersJson = localStorage.getItem(USERS_STORAGE_KEY);
           users = usersJson ? JSON.parse(usersJson) : {};
         } catch {}
 
-        let adminUser = Object.values(users).find(u =>
-          String(u.role || '').toLowerCase() === 'admin' ||
-          String(u.email || '').toLowerCase().includes('munyakaprimary') ||
-          String(u.email || '').toLowerCase().includes('sysadmin') ||
-          String(u.email || '').toLowerCase().includes('jamesndiki')
-        );
-        
-        if (!adminUser) {
-          adminUser = {
-            id: 'usr-admin-owner',
-            name: cleanInput.includes('sysadmin') ? 'School Administrator' : 'School Owner',
-            email: activeAdminEmail,
-            phone: '+254 700 000 000',
-            role: 'admin',
-            isActive: true,
-            emailConfirmed: true,
-            password: activeAdminPin
-          };
-          users[normalizeEmail(adminUser.email)] = adminUser;
-          localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
-        }
+        const identityEmail =
+          cleanInput.includes('@') ? cleanInput : normalizeEmail(activeAdminEmail);
+        const exactRecord =
+          users[cleanInput] ||
+          users[identityEmail] ||
+          Object.values(users).find(
+            (u) => String(u.email || '').trim().toLowerCase() === identityEmail,
+          ) ||
+          null;
 
-        const userData = {
-          id: adminUser.id,
-          name: adminUser.name || 'School Administrator',
-          email: adminUser.email || activeAdminEmail,
-          phone: adminUser.phone || '+254 700 000 000',
-          role: adminUser.role || 'admin',
-          avatar: adminUser.avatar || 'SA'
-        };
+        const card: 'owner' | 'admin' =
+          cleanInput === 'owner' ||
+          cleanInput === 'jndiki' ||
+          cleanInput === 'jndiki@munyaka.sc.ke' ||
+          identityEmail === normalizeEmail(DEFAULT_ADMIN.email)
+            ? 'owner'
+            : 'admin';
+
+        const userData = resolveCanonicalAdminSession({
+          identity: cleanInput.includes('@') ? cleanInput : identityEmail,
+          card,
+          record: exactRecord,
+        });
 
         localStorage.setItem('munyaka_auth_user', JSON.stringify(userData));
         localStorage.setItem('munyaka_session', JSON.stringify(userData));
         localStorage.setItem('munyaka_current_user', JSON.stringify(userData));
         persistCurrentAuthRole(userData.role);
-        setUser(userData as unknown as User);
+        setUser(userData);
         try { ensureUniversalSyncStarted(); } catch {}
         showSuccess(`Welcome back, ${userData.name}!`);
         return true;
@@ -625,16 +749,17 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
             return false;
           }
 
-          const userData = {
-            id: foundUser.id,
-            name: foundUser.name,
-            email: foundUser.email,
-            phone: foundUser.phone,
-            role: foundUser.role,
-            avatar: foundUser.avatar
-          };
+          // Canonical admin session (OWNER ≡ ADMIN) — same resolver as the
+          // primary admin login path so identity never depends on which
+          // fallback branch happened to match.
+          const userData = resolveCanonicalAdminSession({
+            identity: String(foundUser.email || inputEmail),
+            card: normalizedRole === 'owner' ? 'owner' : 'admin',
+            record: foundUser,
+          });
 
           localStorage.setItem('munyaka_session', JSON.stringify(userData));
+          localStorage.setItem('munyaka_current_user', JSON.stringify(userData));
           persistCurrentAuthRole(userData.role);
           setUser(userData);
           try { ensureUniversalSyncStarted(); } catch {}
@@ -750,9 +875,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
     let foundUser = users[normalizedEmail];
     if (!foundUser && isOwnerOrAdmin) {
+      // Deterministic: the record for the session's exact email only —
+      // never an arbitrary first admin-like record (order varies by device).
       const adminKey = Object.keys(users).find(k => {
         const u = users[k];
-        return String(u.role || '').toLowerCase() === 'admin' || String(u.email || '').toLowerCase().includes('munyakaprimary');
+        return String(u.email || '').trim().toLowerCase() === normalizedEmail;
       });
       if (adminKey) {
         foundUser = users[adminKey];
@@ -760,11 +887,16 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }
 
     if (!foundUser && isOwnerOrAdmin) {
+      const canonical = resolveCanonicalAdminSession({
+        identity: user.email || DEFAULT_ADMIN.email,
+        card: normalizedUserRole === 'owner' ? 'owner' : 'admin',
+        record: user,
+      });
       foundUser = {
-        id: 'usr-admin-owner',
-        name: user.name || 'School Owner',
-        email: user.email || 'jamesndiki@gmail.com',
-        phone: user.phone || '+254 700 000 000',
+        id: canonical.id,
+        name: canonical.name,
+        email: canonical.email,
+        phone: canonical.phone,
         role: 'admin',
         isActive: true,
         emailConfirmed: true,
