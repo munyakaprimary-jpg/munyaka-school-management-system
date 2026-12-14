@@ -90,7 +90,19 @@ import {
   filterTombstoned,
   isRecordTombstoned,
   tombstonedIdsFor,
+  readDeletedTombstones,
+  mergeRemoteTombstones,
+  DELETED_TOMBSTONES_KEY,
 } from '@/utils/deletedTombstones';
+import {
+  fingerprintPayload,
+  recordSyncedHashes,
+} from '@/services/incrementalSyncEngine';
+import {
+  normalizeStaffCredential,
+  normalizeStaffSubjectLabels,
+} from '@/utils/staffCanonicalUtils';
+import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -529,6 +541,28 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     events: ['munyaka:data-changed', 'storage'],
   },
   {
+    // Unified Staff Attendance Register records (`munyaka_staff_attendance`
+    // + per-person `munyaka_staff_attendance_<userId>` keys). Pulled from
+    // the canonical `staff_attendance` collection so a fresh APK install
+    // hydrates the register instead of starting empty. The granular
+    // `checkins` collection remains the live check-in transport; this
+    // module owns the register-shaped records.
+    key: 'staffAttendance',
+    label: 'Staff Attendance',
+    collection: 'staff_attendance',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_staff_attendance',
+      'munyaka_teacher_attendance',
+      'munyaka_teacher_checkins',
+      'munyaka_staff_checkins',
+      'munyaka_checkins',
+    ],
+    shape: 'array',
+    aliases: ['munyaka_staff_attendance'],
+    events: ['munyaka:data-changed', 'munyaka_staff_attendance_updated', 'staff-attendance-changed', 'storage'],
+  },
+  {
     key: 'attendance',
     label: 'Attendance',
     collection: 'attendance_records',
@@ -585,6 +619,28 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     events: ['munyaka:data-changed', 'storage'],
   },
   {
+    // Fee transactions ledger (`munyaka_transactions` + payment keys).
+    // Pulled from the canonical `transactions` collection so a fresh
+    // install hydrates the fee ledger. The `fees` module above keeps
+    // owning the `fees` collection; both read the same local keys, and
+    // the merge is by canonical id with `updatedAt` arbitration.
+    key: 'transactions',
+    label: 'Transactions',
+    collection: 'transactions',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_transactions',
+      'munyaka_fee_payments_db',
+      'munyaka_payments',
+      'munyaka_fee_transactions',
+      'fee_records',
+      'payments',
+      'munyaka_payment_records',
+    ],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
     // `munyaka_fee_structures_db` is a genuine object map:
     // `${year}_${term}_${gradeId}` -> amount. Synced to the same
     // fee_structures collection as scalar-valued documents.
@@ -603,6 +659,73 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     schoolScoped: true,
     localKeys: ['school-timetable-data', 'munyaka_timetable', 'munyaka_timetable_allocations'],
     shape: 'object',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    // Assessment scores master object (`munyaka_assessment_scores`).
+    // Pulled from the canonical `assessment_scores` collection (the
+    // Settings → Cloud DB manual-sync target) so a fresh install
+    // hydrates marks instead of starting empty. Object-shaped: each
+    // top-level entry becomes one document, exactly like `marks`.
+    key: 'assessmentScores',
+    label: 'Assessment Scores',
+    collection: 'assessment_scores',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_assessment_scores',
+      'munyaka_marks_records',
+      'assessment_marks_data',
+      'assessment_marks',
+      'marks',
+      'munyaka_marks',
+      'marked_student_submissions',
+      'student_submissions',
+      'munyaka_assessments',
+      'munyaka_completed_assessments',
+    ],
+    shape: 'object',
+    events: ['munyaka:data-changed', 'munyaka_learners_updated', 'storage'],
+  },
+  {
+    // Marked assessment results (`munyaka_assessment_results`) — the
+    // per-learner graded outcomes written by the Teacher Grading
+    // Dashboard / Grading Review. Array-shaped, pulled from the
+    // canonical `assessment_results` collection.
+    key: 'assessmentResults',
+    label: 'Assessment Results',
+    collection: 'assessment_results',
+    schoolScoped: true,
+    localKeys: ['munyaka_assessment_results'],
+    shape: 'array',
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    // Canonical `library` collection (Settings → Cloud DB manual-sync
+    // target). Pulled alongside `library_records` above so a fresh
+    // install hydrates the library from whichever collection the
+    // manual sync populated; both merge into the same local keys by
+    // canonical id with `updatedAt` arbitration.
+    key: 'libraryCanonical',
+    label: 'Library (Canonical)',
+    collection: 'library',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_library_inventory',
+      'munyaka_library_books',
+      'munyaka_library_circulation',
+      'munyaka_library_loans',
+      'munyaka_library_allocations',
+      'munyaka_book_allocations',
+      'munyaka_library_eresources',
+      'munyaka_study_materials',
+      'school_library_inventory_v1',
+      'school_library_logs_v1',
+      'textbook_inventory',
+      'library_inventory',
+      'library_books',
+    ],
+    shape: 'array',
+    aliases: ['munyaka_library_inventory', 'munyaka_library_books', 'munyaka_library_allocations', 'munyaka_library_eresources'],
     events: ['munyaka:data-changed', 'storage'],
   },
   {
@@ -627,6 +750,35 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     ],
     shape: 'array',
     aliases: ['munyaka_library_inventory', 'munyaka_library_books', 'munyaka_library_allocations', 'munyaka_library_eresources'],
+    events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    // ICT assets (`munyaka_ict_assets`) — pulled from the canonical
+    // `ict_assets` collection (the Settings → Cloud DB manual-sync
+    // target) so a fresh install hydrates the ICT inventory. The
+    // `ictLab` module below keeps owning `ict_lab_records`; both read
+    // the same local keys and merge by canonical id.
+    key: 'ictAssets',
+    label: 'ICT Assets',
+    collection: 'ict_assets',
+    schoolScoped: true,
+    localKeys: [
+      'munyaka_ict_assets',
+      'munyaka_ict_logs',
+      'munyaka_ict_lab',
+      'ict_hardware_inventory',
+      'munyaka_lab_accessories',
+      'ict_accessories',
+      'munyaka_ict_maintenance',
+      'ict_maintenance_logs',
+      'munyaka_station_allocations',
+      'ict_student_stations',
+      'munyaka_lab_reservations',
+      'munyaka_system_devices',
+      'munyaka_system_users',
+    ],
+    shape: 'array',
+    aliases: ['munyaka_ict_assets'],
     events: ['munyaka:data-changed', 'storage'],
   },
   {
@@ -870,6 +1022,24 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     localKeys: ['munyaka_subscriptions', 'munyaka_billing_settings'],
     shape: 'object',
     events: ['munyaka:data-changed', 'storage'],
+  },
+  {
+    // Unified deletion tombstone registry — synced as ONE document
+    // (`deletedTombstones/general`) carrying the whole
+    // `{ collection: { canonicalId: deletedAtISO } }` map, exactly like
+    // `settings/general`. Pulled FIRST on every pull so a fresh install
+    // learns every deletion before any record merge runs (a deleted
+    // record can then never be resurrected by a stale cloud copy).
+    // The local key is device-local for the storage interceptor (see
+    // EXCLUDED_KEYS) — this module is pull/push driven explicitly by
+    // `pullFromFirestore` / `pushTombstoneRegistry`.
+    key: 'deletedTombstones',
+    label: 'Deleted Tombstones',
+    collection: 'deletedTombstones',
+    schoolScoped: true,
+    localKeys: [DELETED_TOMBSTONES_KEY],
+    shape: 'object',
+    events: ['munyaka:tombstones-updated', 'munyaka:data-changed', 'storage'],
   },
   {
     key: 'loginQuote',
@@ -1938,6 +2108,13 @@ export async function flushUniversalQueue(): Promise<{ successCount: number; fai
 async function flushUniversalQueueOnce(): Promise<{ successCount: number; failedCount: number }> {
   if (!syncActivated) return { successCount: 0, failedCount: 0 };
   if (flushing) return { successCount: 0, failedCount: 0 };
+  // ANTI-WIPE GATE: the first flush of a session must wait for the
+  // initial Firestore pull to settle, so an empty/outdated local store
+  // (fresh APK install, cleared storage, post-update relaunch) hydrates
+  // from the cloud BEFORE any local-to-cloud push can run. Bounded by
+  // INITIAL_PULL_GATE_TIMEOUT_MS inside awaitInitialPull.
+  await awaitInitialPull();
+  if (flushing) return { successCount: 0, failedCount: 0 };
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     try {
       setSyncState({ state: 'offline', errorMessage: null });
@@ -2591,6 +2768,9 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
       }
 
       let mergedList = Array.from(merged.values());
+      // Non-destructive schema normalization on hydrate: staff accessCode
+      // unification + allocationRules derivation, term repair, etc.
+      mergedList = normalizePulledList(mod, mergedList);
       // Grades/streams modules: non-destructively merge duplicate grade
       // cards (same name, different ids — e.g. created on two devices
       // before duplicate blocking existed) by unioning their streams.
@@ -2602,7 +2782,7 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
       // synthetic `staff@munyaka.sc.ke` placeholder must NEVER be merged
       // back in from a remote snapshot — the cloud copy is deleted by the
       // purge, but a stale snapshot can still carry it.
-      if (mod.key === 'staff' || mod.key === 'users') {
+      if (mod.key === 'staff' || mod.key === 'users' || mod.key === 'staffAttendance') {
         mergedList = filterDeletedStaff(mergedList);
       }
       // Unified tombstones: a record deleted via `deleteEntity` (any
@@ -2673,6 +2853,25 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
           }
         }
         rememberHash(docEntry.id, docEntry.data);
+      }
+    } else if (mod.key === 'deletedTombstones') {
+      // ── Tombstone registry pull: UNION-merge the single `general`
+      // document into the local registry (deletions only ever ADD).
+      // The registry is persisted under DELETED_TOMBSTONES_KEY by
+      // mergeRemoteTombstones itself; this branch only records the
+      // remote-echo hash so the document is never re-applied as a
+      // "new" change. (pullFromFirestore also pulls the registry
+      // explicitly BEFORE any record merge — this branch covers the
+      // live-listener / REST-poll path.)
+      const generalEntry = docs.find((d) => d.id === TOMBSTONES_GENERAL_DOC_ID);
+      if (generalEntry) {
+        const payload = generalEntry.data;
+        const remoteRegistry =
+          isPlainObject((payload as any)?.registry) ? (payload as any).registry : payload;
+        if (remoteRegistry && typeof remoteRegistry === 'object') {
+          mergeRemoteTombstones(remoteRegistry);
+        }
+        rememberHash(TOMBSTONES_GENERAL_DOC_ID, generalEntry.data);
       }
     } else if (mod.key === 'settings') {
       // ── Settings pull: the single `general` document is authoritative ──
@@ -2829,6 +3028,112 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
   fireModuleEvents(mod);
 }
 
+// ─── Pull normalization (non-destructive schema repair on hydrate) ──────────
+
+/**
+ * Non-destructive schema normalization applied to every record merged
+ * from Firestore during a pull, so a fresh install / APK update hydrates
+ * into the exact shapes the app's readers expect:
+ *  • staff/users — `accessCode` unification (legacy password fields are
+ *    migrated into the single canonical credential and stripped) +
+ *    `allocationRules` derivation from legacy flat fields + subject
+ *    label cleanup;
+ *  • settings-shaped records — `normalizeTermValue` repair of any
+ *    repeatedly JSON/backslash-escaped term label;
+ *  • every record — term-ish fields (`term`, `currentTerm`,
+ *    `activeTerm`) repaired the same way.
+ * Never throws and never drops a record: on any surprise the original
+ * record is returned unchanged.
+ */
+function normalizePulledRecord(mod: SyncModule, record: any): any {
+  if (!isPlainObject(record)) return record;
+  try {
+    let out: Record<string, any> = record;
+    if (mod.key === 'staff' || mod.key === 'users') {
+      out = normalizeStaffSubjectLabels(normalizeStaffCredential(out));
+      out = withDerivedAllocations(out);
+    }
+    for (const termField of ['term', 'currentTerm', 'activeTerm']) {
+      if (typeof out[termField] === 'string') {
+        const cleaned = normalizeTermValue(out[termField]);
+        if (cleaned !== '') out = { ...out, [termField]: cleaned };
+      }
+    }
+    if (isPlainObject(out.academic) && typeof out.academic.activeTerm === 'string') {
+      const cleanedAcademic = normalizeTermValue(out.academic.activeTerm);
+      if (cleanedAcademic !== '') {
+        out = { ...out, academic: { ...out.academic, activeTerm: cleanedAcademic } };
+      }
+    }
+    return out;
+  } catch {
+    return record;
+  }
+}
+
+/** Apply `normalizePulledRecord` to every record of a merged list. */
+function normalizePulledList(mod: SyncModule, list: any[]): any[] {
+  if (!Array.isArray(list) || list.length === 0) return list;
+  return list.map((rec) => normalizePulledRecord(mod, rec));
+}
+
+// ─── Tombstone registry sync (deletedTombstones/general) ────────────────────
+
+const TOMBSTONES_GENERAL_DOC_ID = 'general';
+
+/**
+ * Pull the unified tombstone registry from Firestore
+ * (`schools/{schoolId}/deletedTombstones/general`) and UNION-merge it
+ * into the local registry. Runs FIRST in every pull so deletions made
+ * on any device are known locally before any record merge — a deleted
+ * record can then never be resurrected by a stale cloud copy on a
+ * fresh install. Returns true when the local registry changed.
+ */
+async function pullTombstoneRegistry(): Promise<boolean> {
+  const schoolId = getActiveSchoolId();
+  const collectionPath = `schools/${schoolId}/deletedTombstones`;
+  let docs = await sdkListCollection(collectionPath);
+  if (docs === null) docs = await restListCollection(collectionPath);
+  if (!docs || docs.length === 0) return false;
+  const general = docs.find((d) => d.id === TOMBSTONES_GENERAL_DOC_ID);
+  const payload = general?.data;
+  if (!payload || typeof payload !== 'object') return false;
+  // The registry map may sit at the document root or under a `registry`
+  // field (defensive against both write shapes).
+  const remoteRegistry =
+    isPlainObject((payload as any).registry) ? (payload as any).registry : payload;
+  try {
+    return mergeRemoteTombstones(remoteRegistry);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Push the local tombstone registry to Firestore as the single
+ * `deletedTombstones/general` document (merge:true). Best-effort and
+ * never throws — failures are logged once via the sync error reporter.
+ * Called after a pull that learned new tombstones (so other devices
+ * converge) and after local deletions via `deleteEntity` (through the
+ * `munyaka:tombstones-updated` listener installed at activation).
+ */
+async function pushTombstoneRegistry(): Promise<void> {
+  try {
+    const registry = readDeletedTombstones();
+    if (Object.keys(registry).length === 0) return;
+    const schoolId = getActiveSchoolId();
+    const collectionPath = `schools/${schoolId}/deletedTombstones`;
+    const ref = doc(db, 'schools', schoolId, 'deletedTombstones', TOMBSTONES_GENERAL_DOC_ID);
+    const clean = sanitizeDocument(
+      { ...registry, id: TOMBSTONES_GENERAL_DOC_ID },
+      `${collectionPath}/${TOMBSTONES_GENERAL_DOC_ID}`,
+    );
+    await setDocWithRestFallback(ref, { ...clean, updatedAt: serverTimestamp() }, collectionPath, TOMBSTONES_GENERAL_DOC_ID);
+  } catch (err) {
+    reportSyncError('Push deletedTombstones/general', err);
+  }
+}
+
 // ─── Listeners ──────────────────────────────────────────────────────────────
 
 const unsubscribers: Array<() => void> = [];
@@ -2870,6 +3175,10 @@ export function startUniversalSyncListeners(): void {
   if (listenersAttached || typeof window === 'undefined') return;
   listenersAttached = true;
   for (const mod of UNIVERSAL_SYNC_MODULES) {
+    // The tombstone registry is a single document pulled explicitly at
+    // the head of every pull (see pullTombstoneRegistry) — a collection
+    // listener would only re-merge the same document.
+    if (mod.key === 'deletedTombstones') continue;
     attachModuleListener(mod);
   }
 }
@@ -3071,6 +3380,197 @@ let restPullInFlight = false;
 let lastRestPullAt = 0;
 let restPollTimer: ReturnType<typeof setInterval> | null = null;
 
+/** In-flight `pullFromFirestore` promise — overlapping callers coalesce. */
+let pullInFlight: Promise<void> | null = null;
+/** Resolves once the FIRST pull of this session has settled (gate). */
+let initialPullPromise: Promise<void> | null = null;
+let initialPullResolve: (() => void) | null = null;
+/** True once the first pull has settled (successfully or not). */
+let initialPullSettled = false;
+/** Bounded wait for the initial pull before a flush may proceed anyway. */
+const INITIAL_PULL_GATE_TIMEOUT_MS = 60000;
+/** Bounded wait for Firebase anonymous auth before the mount pull. */
+const AUTH_WAIT_TIMEOUT_MS = 8000;
+/** Max collections read concurrently during a pull. */
+const PULL_CONCURRENCY = 6;
+
+/**
+ * Wait (bounded) for the anonymous Firebase session the app establishes
+ * on startup (`src/config/firebase.ts`) so the mount-time pull reads
+ * with `request.auth != null` instead of racing the sign-in. Resolves
+ * immediately when a user is already present or after the timeout —
+ * the pull itself is best-effort either way.
+ */
+async function waitForFirebaseAuth(timeoutMs: number): Promise<void> {
+  try {
+    const { auth } = await import('@/config/firebase');
+    if (auth.currentUser) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, timeoutMs);
+      const unsub = auth.onAuthStateChanged((u: any) => {
+        if (u) {
+          clearTimeout(timer);
+          try { unsub(); } catch { /* ignore */ }
+          resolve();
+        }
+      });
+    });
+  } catch {
+    /* auth wait is best-effort — the pull proceeds regardless */
+  }
+}
+
+/**
+ * Stamp `lastSyncedHashes` (incremental engine) for every record a pull
+ * just hydrated, so the delta engines treat the pulled local state as
+ * already-synced and never re-push it. Keys mirror the manual-sync
+ * convention `<collection>/<canonicalId>`; the fingerprint excludes
+ * volatile bookkeeping fields exactly like the push path.
+ */
+function recordPulledHashes(mod: SyncModule, docs: Array<{ id: string; data: Record<string, any> }>): void {
+  try {
+    const entries: Record<string, string> = {};
+    for (const { id: docId, data } of docs) {
+      const recordId = recordIdOf(data) || docId;
+      const { hash } = fingerprintPayload({ ...data, id: recordId });
+      entries[`${mod.collection}/${recordId}`] = hash;
+      if (recordId !== docId) entries[`${mod.collection}/${docId}`] = hash;
+    }
+    if (Object.keys(entries).length > 0) recordSyncedHashes(entries);
+  } catch {
+    /* hashes are an optimisation only */
+  }
+}
+
+/**
+ * pullFromFirestore — the safe startup / login / reconnect / manual
+ * cloud pull across ALL shared collections.
+ *
+ * Order of operations (the anti-wipe contract):
+ *  1. Tombstone registry FIRST (`deletedTombstones/general`, union
+ *     merge) so deletions from any device are known before any record
+ *     merge runs.
+ *  2. Every module collection is read (SDK server-fresh first, REST
+ *     fallback per collection) and merged through the SAME
+ *     `mergeRemoteSnapshot` path as the live listeners: canonical-id
+ *     merge preferring newer `updatedAt`, queued local mutations win,
+ *     tombstoned records stripped, non-destructive normalization
+ *     applied, and an empty remote snapshot NEVER wipes non-empty
+ *     local data (so an empty local store hydrates from Firestore
+ *     while a non-empty cloud copy is never wiped by an empty local
+ *     store).
+ *  3. Pulled records are fingerprinted into `lastSyncedHashes` while
+ *     `applyingRemote` is true, so hydrated state does not echo back
+ *     as a push storm.
+ *
+ * Single-flight: overlapping callers (mount + login + focus bursts)
+ * coalesce onto one in-flight pull. The FIRST pull of a session also
+ * releases the flush gate (`awaitInitialPull`) so no local-to-cloud
+ * push can run before the initial hydration settles.
+ *
+ * Never throws. No-op while offline. When `options.preLogin` is true
+ * the pull runs before authentication (fresh-install staff login):
+ * only the `staff` collection is read and merged — enough for
+ * `verifyStaffLogin` to authenticate against the cloud directory —
+ * and the full pull still runs after login via
+ * `ensureUniversalSyncStarted`.
+ */
+export async function pullFromFirestore(options?: { force?: boolean; preLogin?: boolean }): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (pullInFlight) return pullInFlight;
+
+  const run = (async () => {
+    let tombstonesChanged = false;
+    try {
+      // 1. Tombstones first (union merge).
+      try {
+        tombstonesChanged = await pullTombstoneRegistry();
+      } catch {
+        /* tombstone pull is best-effort — local registry still applies */
+      }
+
+      // 2. Every shared collection (or just `staff` pre-login).
+      const modules = options?.preLogin
+        ? UNIVERSAL_SYNC_MODULES.filter((m) => m.key === 'staff')
+        : UNIVERSAL_SYNC_MODULES.filter((m) => m.key !== 'deletedTombstones');
+
+      let nextIndex = 0;
+      const worker = async () => {
+        while (nextIndex < modules.length) {
+          const mod = modules[nextIndex++];
+          const collectionPath = collectionPathFor(mod);
+          let docs = await sdkListCollection(collectionPath);
+          if (docs === null) docs = await restListCollection(collectionPath);
+          // Failed read (null) → skip this collection entirely; local
+          // data is untouched. An EMPTY successful read is handed to
+          // mergeRemoteSnapshot, whose anti-wipe guard blocks it
+          // whenever local data exists.
+          if (docs === null) continue;
+          try {
+            mergeRemoteSnapshot(mod, docs);
+            // Record pulled hashes under the remote-suppression flag so
+            // hydrated records are treated as already-synced.
+            withRemoteSuppressed(() => recordPulledHashes(mod, docs));
+          } catch (err) {
+            reportSyncError(`Pull ${mod.key}`, err);
+          }
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(PULL_CONCURRENCY, Math.max(1, modules.length)) }, () => worker()),
+      );
+
+      // 3. Converge tombstones: if this pull learned deletions from
+      // another device, push the union back so every device converges.
+      if (tombstonesChanged) {
+        void pushTombstoneRegistry();
+        try {
+          window.dispatchEvent(new Event('munyaka:tombstones-updated'));
+          window.dispatchEvent(new Event('munyaka:data-changed'));
+        } catch {
+          /* ignore */
+        }
+      }
+    } catch {
+      /* pull is best-effort — the next trigger retries */
+    } finally {
+      if (pullInFlight === run) pullInFlight = null;
+      if (!initialPullSettled) {
+        initialPullSettled = true;
+        try { initialPullResolve?.(); } catch { /* ignore */ }
+      }
+    }
+  })();
+
+  pullInFlight = run;
+  if (!initialPullPromise) {
+    initialPullPromise = run.then(() => undefined);
+  }
+  return run;
+}
+
+/**
+ * Gate for the local-to-cloud push path: resolves once the first pull
+ * of this session has settled, or after a bounded timeout so a stalled
+ * network can never wedge sync forever. `flushUniversalQueue` awaits
+ * this before its first round — guaranteeing the startup/login pull
+ * (which hydrates an empty local store from Firestore) always runs
+ * BEFORE any local-to-cloud push.
+ */
+export async function awaitInitialPull(): Promise<void> {
+  if (initialPullSettled) return;
+  if (!initialPullPromise) return;
+  try {
+    await Promise.race([
+      initialPullPromise,
+      new Promise<void>((resolve) => setTimeout(resolve, INITIAL_PULL_GATE_TIMEOUT_MS)),
+    ]);
+  } catch {
+    /* gate is best-effort */
+  }
+}
+
 /**
  * Pull every shared collection from Firestore and merge newer cloud
  * records into localStorage (refreshing React state via the module
@@ -3089,25 +3589,11 @@ export async function pullCloudUpdatesViaRest(options?: { force?: boolean }): Pr
   restPullInFlight = true;
   lastRestPullAt = now;
   try {
-    for (const mod of UNIVERSAL_SYNC_MODULES) {
-      if (!syncActivated) break;
-      if (typeof navigator !== 'undefined' && !navigator.onLine) break;
-      const collectionPath = collectionPathFor(mod);
-      let docs = await sdkListCollection(collectionPath);
-      if (docs === null) {
-        docs = await restListCollection(collectionPath);
-      }
-      // Failed read (null) → skip this collection entirely; local data
-      // is untouched. An EMPTY successful read is handed to
-      // mergeRemoteSnapshot, whose anti-wipe guard blocks it whenever
-      // local data exists.
-      if (docs === null) continue;
-      try {
-        mergeRemoteSnapshot(mod, docs);
-      } catch (err) {
-        reportSyncError(`REST pull ${mod.key}`, err);
-      }
-    }
+    // Delegate to the canonical pull engine (tombstones-first, bounded
+    // concurrency, hash recording) so every trigger — startup, login,
+    // focus, online, the 20s poll, manual Sync — converges through the
+    // exact same anti-wipe merge path.
+    await pullFromFirestore({ force: options?.force });
   } catch {
     /* pull is best-effort — the next poll retries */
   } finally {
@@ -3138,9 +3624,10 @@ function stopRestPoll(): void {
 function installReconnectHandlers(): void {
   const flushAndPull = () => {
     if (!navigator.onLine) return;
-    // Push anything queued locally first, then pull newer cloud records
-    // so this device converges in both directions on every focus.
-    void flushUniversalQueue().then(() => pullCloudUpdatesViaRest());
+    // Pull FIRST (anti-wipe: hydrate newer cloud records before any
+    // local-to-cloud push), then flush anything still queued locally
+    // so this device converges in both directions on every reconnect.
+    void pullFromFirestore().then(() => flushUniversalQueue());
   };
   window.addEventListener('online', flushAndPull);
   window.addEventListener('focus', flushAndPull);
@@ -3179,6 +3666,22 @@ export function startUniversalSync(): void {
   } catch {
     /* ignore */
   }
+  // STARTUP CLOUD PULL (post-update / fresh-install hydration): pull
+  // every collection from Firestore BEFORE any local-to-cloud push can
+  // run. The flush gate (`awaitInitialPull`) holds the first push until
+  // this settles, so an empty local store hydrates from the cloud
+  // instead of wiping it. Runs pre-authentication (the app's anonymous
+  // Firebase session satisfies the rules); the post-login pull in
+  // `ensureUniversalSyncStarted` re-runs the full pull immediately
+  // after staff/admin login.
+  void (async () => {
+    try {
+      await waitForFirebaseAuth(AUTH_WAIT_TIMEOUT_MS);
+      await pullFromFirestore({ force: true });
+    } catch {
+      /* startup pull is best-effort — login/reconnect pulls retry */
+    }
+  })();
 }
 
 /**
@@ -3186,6 +3689,27 @@ export function startUniversalSync(): void {
  * restored session). Attaches live listeners, marks sync active, and
  * flushes anything queued while signed out. Idempotent.
  */
+let tombstonePushListenerInstalled = false;
+
+/**
+ * Push the tombstone registry whenever a local deletion records new
+ * tombstones (`munyaka:tombstones-updated`, fired by `deleteEntity`),
+ * so deletions propagate to every device's next pull. Debounced and
+ * best-effort; installed once at activation.
+ */
+function installTombstonePushListener(): void {
+  if (tombstonePushListenerInstalled || typeof window === 'undefined') return;
+  tombstonePushListenerInstalled = true;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  window.addEventListener('munyaka:tombstones-updated', () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      void pushTombstoneRegistry();
+    }, 800);
+  });
+}
+
 export function ensureUniversalSyncStarted(): void {
   if (typeof window === 'undefined') return;
   installStorageInterceptor();
@@ -3194,14 +3718,17 @@ export function ensureUniversalSyncStarted(): void {
   // queue items superseded by the single `settings/general` document.
   purgeLegacySettingsQueueItems();
   startUniversalSyncListeners();
+  installTombstonePushListener();
   if (!syncActivated) {
     syncActivated = true;
-    // Flush anything queued from a previous session / while signed out.
-    scheduleFlush(600);
-    // Immediate cloud pull on startup/login so entries made on the live
-    // browser/Vercel app appear here without any manual sync run, then
-    // keep polling every 20 seconds (SDK-stall-proof).
-    void pullCloudUpdatesViaRest({ force: true });
+    // POST-LOGIN CLOUD PULL: hydrate from Firestore immediately after
+    // staff/admin login (and on restored sessions), BEFORE the queued
+    // local writes flush — the flush gate holds pushes until this
+    // settles. Then keep polling every 20 seconds (SDK-stall-proof).
+    void pullFromFirestore({ force: true }).then(() => {
+      // Flush anything queued from a previous session / while signed out.
+      scheduleFlush(600);
+    });
     startRestPoll();
   }
 }
@@ -3217,8 +3744,14 @@ export function deactivateUniversalSync(): void {
   stopRestPoll();
 }
 
-/** Manual "Sync now" used by the top-bar Sync button. */
+/**
+ * Manual "Sync now" used by the top-bar Sync button: pull FIRST
+ * (hydrate newer cloud records, tombstones-first), then push the
+ * local delta queue — so a manual sync converges in both directions
+ * and can never wipe cloud data with a stale local store.
+ */
 export async function syncNowUniversal(): Promise<{ successCount: number; failedCount: number }> {
+  await pullFromFirestore({ force: true });
   return flushUniversalQueue();
 }
 

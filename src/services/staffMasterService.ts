@@ -159,7 +159,20 @@ const migrateLegacyStaffCredential = (record: any): any => {
 
 export const fetchStaffFromFirestore = async (): Promise<any[]> => {
   try {
-    const snapshot = await getDocs(collection(db, 'staff'));
+    // Canonical school-scoped collection first (the universal sync
+    // engine's `staff` module); fall back to the legacy top-level
+    // `staff` collection for documents written before school scoping.
+    let snapshot: any = null;
+    try {
+      const { getActiveSchoolId } = await import('@/services/granularFirestoreSync');
+      snapshot = await getDocs(collection(db, 'schools', getActiveSchoolId(), 'staff'));
+      if (!snapshot || snapshot.empty) {
+        const legacy = await getDocs(collection(db, 'staff'));
+        if (legacy && !legacy.empty) snapshot = legacy;
+      }
+    } catch {
+      snapshot = await getDocs(collection(db, 'staff'));
+    }
     return snapshot.docs.map(docSnap => {
       const d = docSnap.data() || {};
       // Use flat schema - all core fields at root level
@@ -193,6 +206,19 @@ export const verifyStaffLogin = async (identifier: string, accessCode: string): 
 
   if (!id) return { success: false, error: 'Please enter your staff ID, phone, or email.' };
   if (!pass) return { success: false, error: 'Please enter your access code.' };
+
+  // FRESH-INSTALL HYDRATION: on a device with empty local storage (new
+  // APK install / cleared storage / post-update relaunch) the local
+  // staff directory is empty, so pull the cloud `staff` collection into
+  // localStorage FIRST (tombstones-first, anti-wipe merge) — otherwise
+  // a legitimate teacher could never log in on a fresh device. The
+  // full post-login pull still runs via ensureUniversalSyncStarted.
+  try {
+    const { pullFromFirestore } = await import('@/services/universalFirestoreSync');
+    await pullFromFirestore({ preLogin: true });
+  } catch {
+    /* pre-login pull is best-effort — the reads below still run */
+  }
 
   // Read from all unified staff storage sources
   const firestoreStaff = await fetchStaffFromFirestore();

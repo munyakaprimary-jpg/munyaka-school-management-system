@@ -47,6 +47,40 @@ import {
 /** localStorage key holding the unified tombstone registry. */
 export const DELETED_TOMBSTONES_KEY = 'munyaka_deleted_tombstones_v1';
 
+/**
+ * Merge a remote tombstone registry (pulled from Firestore
+ * `schools/{schoolId}/deletedTombstones/general`) into the local one.
+ * UNION semantics: a deletion recorded on ANY device must propagate to
+ * every device, so entries are only ever ADDED — never removed — and
+ * the earliest `deletedAt` per id wins. Returns true when the local
+ * registry changed (caller persists + fires reactive events).
+ */
+export function mergeRemoteTombstones(remote: unknown): boolean {
+  if (!remote || typeof remote !== 'object' || Array.isArray(remote)) return false;
+  const registry = readDeletedTombstones();
+  let changed = false;
+  for (const [collection, map] of Object.entries(remote as Record<string, unknown>)) {
+    if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
+    const bucket = registry[collection] || (registry[collection] = {});
+    for (const [rawId, at] of Object.entries(map as Record<string, unknown>)) {
+      const cid = canonicalIdOf(rawId);
+      if (!cid) continue;
+      const atStr = typeof at === 'string' && at ? at : new Date().toISOString();
+      const existing = bucket[cid];
+      if (!existing) {
+        bucket[cid] = atStr;
+        changed = true;
+      } else if (atStr < existing) {
+        bucket[cid] = atStr;
+        changed = true;
+      }
+    }
+    if (Object.keys(bucket).length === 0) delete registry[collection];
+  }
+  if (changed) writeDeletedTombstones(registry);
+  return changed;
+}
+
 /** Legacy learner deleted-ids key (read for compatibility). */
 export const LEGACY_DELETED_LEARNER_IDS_KEY = 'deleted_learner_ids';
 

@@ -163,6 +163,24 @@ export function recordSyncedHash(key: string, hash: string): void {
   }
 }
 
+/**
+ * Record many confirmed-synced fingerprints in ONE persisted write.
+ * Used by the Firestore pull path, which stamps the hash of every
+ * pulled record so the delta engines treat the hydrated local state as
+ * already-synced (no re-push storm after a fresh install / APK update).
+ */
+export function recordSyncedHashes(entries: Record<string, string>): void {
+  const hashes = readLastSyncedHashes();
+  let changed = false;
+  for (const [key, hash] of Object.entries(entries)) {
+    if (key && hash && hashes[key] !== hash) {
+      hashes[key] = hash;
+      changed = true;
+    }
+  }
+  if (changed) writeLastSyncedHashes(hashes);
+}
+
 /** Drop the fingerprint for `key` (record deleted from the cloud). */
 export function forgetSyncedHash(key: string): void {
   const hashes = readLastSyncedHashes();

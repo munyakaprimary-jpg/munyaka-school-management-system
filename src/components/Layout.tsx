@@ -64,6 +64,7 @@ import { flushOfflineQueue, getSyncState, subscribeSyncState, initializeSyncStat
 import { flushGranularOfflineQueue, getGranularQueueLength } from '@/services/granularFirestoreSync';
 import {
   flushUniversalQueue,
+  pullFromFirestore,
   getUniversalQueueLength,
   getUniversalPendingItems,
   getUniversalRecentSyncItems,
@@ -581,6 +582,15 @@ export const SyncButton: React.FC = () => {
 
     const pendingBefore = pendingCount;
     try {
+      // PULL FIRST, then push: hydrate newer cloud records (tombstones-
+      // first, anti-wipe merge) before flushing the local delta queue,
+      // so a manual Sync converges in both directions and a stale local
+      // store can never wipe cloud data. Overlapping pulls coalesce.
+      try {
+        await pullFromFirestore({ force: true });
+      } catch {
+        /* pull is best-effort — the push below still runs */
+      }
       // Flush the real universal offline queue to Firestore (all modules).
       // Overlapping background flushes coalesce onto this same round.
       const res = await flushUniversalQueue();

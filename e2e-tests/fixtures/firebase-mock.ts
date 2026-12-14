@@ -340,6 +340,13 @@ export async function installFirebaseMocks(page: Page) {
             return Promise.resolve(snapshotFor(queryOrColl.path));
           }
 
+          // Server-fresh read used by the universal sync pull engine.
+          // Mirrors getDocs against the same in-memory store so tests
+          // exercise the real pull path (SDK first, REST fallback).
+          export function getDocsFromServer(queryOrColl) {
+            return Promise.resolve(snapshotFor(queryOrColl.path));
+          }
+
           export function writeBatch(db) {
             const ops = [];
             return {
