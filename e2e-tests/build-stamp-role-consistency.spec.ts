@@ -68,14 +68,17 @@ test("build stamp shows a clean local-time build timestamp", async ({ page }) =>
 
 test("OWNER and ADMIN sign-ins resolve to the same canonical admin role", async ({ page }) => {
   // ── Owner card ──────────────────────────────────────────────────────────
+  // The legacy "School Owner" placeholder must normalize to the single
+  // canonical admin identity — identical to the Admin card, in every
+  // environment (Dyad / Vercel / APK).
   await signInViaCard(page, "owner");
   const ownerSession = await readSession(page);
   expect(ownerSession).not.toBeNull();
   expect(ownerSession.role).toBe("admin");
-  expect(ownerSession.name).toBe("School Owner");
+  expect(ownerSession.name).toBe("School Administrator");
 
   // Sidebar footer shows the canonical identity.
-  await expect(page.locator("aside").getByText("School Owner", { exact: true })).toBeVisible();
+  await expect(page.locator("aside").getByText("School Administrator", { exact: true })).toBeVisible();
   await expect(page.locator("aside").getByText("ADMIN", { exact: true }).first()).toBeVisible();
   await expect(page.getByTestId("app-build-version")).toContainText(/Build:/);
 
@@ -84,7 +87,7 @@ test("OWNER and ADMIN sign-ins resolve to the same canonical admin role", async 
   await page.waitForURL("**/dashboard", { timeout: 10_000 });
   const ownerAfterReload = await readSession(page);
   expect(ownerAfterReload.role).toBe("admin");
-  expect(ownerAfterReload.name).toBe("School Owner");
+  expect(ownerAfterReload.name).toBe("School Administrator");
 
   // ── Admin card ──────────────────────────────────────────────────────────
   await signInViaCard(page, "admin");
@@ -102,6 +105,38 @@ test("OWNER and ADMIN sign-ins resolve to the same canonical admin role", async 
   expect(adminAfterReload.role).toBe("admin");
   expect(adminAfterReload.name).toBe("School Administrator");
 
-  // The canonical role is identical for both cards — OWNER ≡ ADMIN.
+  // The canonical role AND name are identical for both cards — OWNER ≡ ADMIN.
   expect(ownerSession.role).toBe(adminSession.role);
+  expect(ownerSession.name).toBe(adminSession.name);
+});
+
+test("legacy persisted 'School Owner' session self-heals to School Administrator on load", async ({ page }) => {
+  // Simulate a browser that still holds a pre-fix persisted session.
+  await page.goto("/login");
+  await page.evaluate(() => {
+    const legacy = {
+      id: "admin-001",
+      name: "School Owner",
+      email: "jamesndiki@gmail.com",
+      phone: "+254 700 000 000",
+      role: "admin",
+      avatar: "OW",
+    };
+    localStorage.setItem("munyaka_session", JSON.stringify(legacy));
+    localStorage.setItem("munyaka_current_user", JSON.stringify(legacy));
+    localStorage.setItem("munyaka_auth_user", JSON.stringify(legacy));
+  });
+
+  await page.goto("/dashboard");
+  await page.waitForURL("**/dashboard", { timeout: 10_000 });
+
+  // Hydration rewrites storage with the canonical identity…
+  const healed = await readSession(page);
+  expect(healed).not.toBeNull();
+  expect(healed.name).toBe("School Administrator");
+  expect(healed.role).toBe("admin");
+
+  // …and the sidebar badge renders the canonical name, never the placeholder.
+  await expect(page.locator("aside").getByText("School Administrator", { exact: true })).toBeVisible();
+  await expect(page.locator("aside").getByText("School Owner", { exact: true })).toHaveCount(0);
 });

@@ -129,7 +129,21 @@ const Sidebar = ({ children }: { children: React.ReactNode }) => {
   // synced staff record / active session (OWNER ≡ ADMIN). The legacy
   // `munyaka_current_staff` cache is consulted ONLY when there is no auth
   // session at all, so the sidebar can never show a divergent identity.
-  const displayName = user?.name || currentStaff.name || currentStaff.fullName || (user as any)?.username || 'Staff Member';
+  const rawDisplayName = user?.name || currentStaff.name || currentStaff.fullName || (user as any)?.username || 'Staff Member';
+  // Final safety net: the legacy "School Owner" placeholder (seeded by older
+  // builds into persisted sessions) must never render for an admin session.
+  // A genuine staff-record name still wins via AuthContext resolution; here
+  // we only rewrite the placeholder/missing case to the canonical name.
+  const isAdminSessionForName =
+    String(user?.role || '').trim().toLowerCase() === 'admin' ||
+    String(user?.role || '').trim().toLowerCase() === 'owner' ||
+    String(activeRole || '').trim().toLowerCase() === 'admin' ||
+    String(activeRole || '').trim().toLowerCase() === 'owner';
+  const normalizedName = String(rawDisplayName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const displayName =
+    isAdminSessionForName && (normalizedName === '' || normalizedName === 'school owner')
+      ? 'School Administrator'
+      : rawDisplayName;
   const profileName = displayName;
   const profileRole = activeRole;
   const initials = displayName.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase();

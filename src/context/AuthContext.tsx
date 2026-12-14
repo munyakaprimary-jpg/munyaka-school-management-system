@@ -102,11 +102,15 @@ const DEFAULT_ADMIN = {
   password: 'munyaka2026',
   user: {
     id: 'admin-001',
-    name: 'School Owner',
+    // Canonical display name — OWNER and ADMIN are the same privilege level
+    // and must show the identical identity in every environment. (Legacy
+    // builds seeded this record as "School Owner"; that placeholder is
+    // normalized away on load — see normalizeCanonicalAdminName.)
+    name: 'School Administrator',
     email: 'jamesndiki@gmail.com',
     phone: '+254 700 000 000',
-    role: 'owner' as UserRole,
-    avatar: 'OW'
+    role: 'admin' as UserRole,
+    avatar: 'SA'
   }
 };
 
@@ -142,15 +146,47 @@ const STAFF_STORAGE_KEY = 'munyaka_staff';
  *      (its `name` + exact role title win — the staff directory is the
  *      single source of truth for who the person is).
  *   2. The built-in admin accounts, matched by the EXACT email the user
- *      signed in with (owner card → School Owner, admin card → School
- *      Administrator) — never "first admin-like record found".
+ *      signed in with — never "first admin-like record found".
  *   3. A deterministic fallback built from the sign-in identity itself.
  * In all cases the session role is normalized to the single canonical
  * administrative role `'admin'` (with `rbacRole: 'admin'`), which every
  * route guard, permission matrix, and dashboard router already treats as
  * full administrative access — identical for OWNER and ADMIN.
+ *
+ * Display name: the legacy placeholder `"School Owner"` (seeded by older
+ * builds into the default admin record and persisted sessions) is NEVER a
+ * real person's name. Unless a matched staff record supplies a genuine
+ * full name, it — and any missing name — normalizes to the single canonical
+ * `"School Administrator"` so Dyad, Vercel, and APK always show the exact
+ * same sidebar identity.
  */
 const CANONICAL_ADMIN_ROLE = 'admin' as const;
+
+/** Single canonical display name for every administrative session. */
+const CANONICAL_ADMIN_NAME = 'School Administrator';
+
+/**
+ * True when a stored name is the legacy `"School Owner"` placeholder (or
+ * empty) rather than a real person's name. Case-insensitive; also catches
+ * minor whitespace variants seeded by older builds.
+ */
+const isLegacyOwnerPlaceholderName = (raw: unknown): boolean => {
+  const norm = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return norm === '' || norm === 'school owner';
+};
+
+/**
+ * Normalize an administrative display name: a genuine staff-record name
+ * always wins; the legacy "School Owner" placeholder (or a missing name)
+ * becomes the canonical "School Administrator".
+ */
+const normalizeCanonicalAdminName = (candidate: string, staffName?: string): string => {
+  const cleanStaff = String(staffName || '').trim();
+  if (cleanStaff && !isLegacyOwnerPlaceholderName(cleanStaff)) return cleanStaff;
+  const cleanCandidate = String(candidate || '').trim();
+  if (cleanCandidate && !isLegacyOwnerPlaceholderName(cleanCandidate)) return cleanCandidate;
+  return CANONICAL_ADMIN_NAME;
+};
 
 const isAdminLikeRoleString = (raw: unknown): boolean => {
   const norm = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -210,10 +246,10 @@ const resolveCanonicalAdminSession = ({ identity, card, record }: CanonicalAdmin
     cleanIdentity === 'jndiki@munyaka.sc.ke';
   const builtin = isOwnerIdentity ? DEFAULT_ADMIN.user : DEFAULT_SYSTEM_ADMIN.user;
 
-  const name =
-    staffName ||
-    String(record?.name || '').trim() ||
-    builtin.name;
+  // Staff-record name wins when genuine; a legacy "School Owner" placeholder
+  // from the seed record / persisted session (or a missing name) normalizes
+  // to the canonical "School Administrator" — identical in every environment.
+  const name = normalizeCanonicalAdminName(String(record?.name || ''), staffName);
 
   const email =
     String(staffRecord?.email || record?.email || builtin.email || '').trim() ||
@@ -231,7 +267,11 @@ const resolveCanonicalAdminSession = ({ identity, card, record }: CanonicalAdmin
     role: CANONICAL_ADMIN_ROLE,
     rbacRole: CANONICAL_ADMIN_ROLE,
     title: exactRole || CANONICAL_ADMIN_ROLE,
-    avatar: String(record?.avatar || builtin.avatar || name.split(' ').map((n) => n[0] || '').join('').substring(0, 2).toUpperCase()),
+    // Recompute initials from the normalized name so a legacy "OW" avatar
+    // can never contradict the canonical "School Administrator" identity.
+    avatar: name === CANONICAL_ADMIN_NAME
+      ? 'SA'
+      : String(record?.avatar || builtin.avatar || name.split(' ').map((n) => n[0] || '').join('').substring(0, 2).toUpperCase()),
     ...(staffRecord ? allocationSessionFields(staffRecord) : {}),
   } as User;
 };
@@ -541,6 +581,21 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           if (!cancelled) setUser(synced as User);
           localStorage.setItem('munyaka_session', JSON.stringify(synced));
           localStorage.setItem('munyaka_current_user', JSON.stringify(synced));
+          // Self-heal legacy persisted copies: older builds stored the
+          // "School Owner" placeholder (and an 'OW' avatar) in the auth
+          // user record too — rewrite it with the canonical identity so no
+          // surface can resurrect the divergent name after this load.
+          try {
+            const authUserRaw = localStorage.getItem('munyaka_auth_user');
+            if (authUserRaw) {
+              const authUser = JSON.parse(authUserRaw);
+              const authEmail = String(authUser?.email || '').trim().toLowerCase();
+              const syncedEmail = String((synced as any)?.email || '').trim().toLowerCase();
+              if (authUser && typeof authUser === 'object' && (!authEmail || !syncedEmail || authEmail === syncedEmail)) {
+                localStorage.setItem('munyaka_auth_user', JSON.stringify(synced));
+              }
+            }
+          } catch {}
           persistCurrentAuthRole((synced.role as string) || parsed.role);
           // Restored session = authenticated → activate background sync.
           try { ensureUniversalSyncStarted(); } catch {}
