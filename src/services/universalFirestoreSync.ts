@@ -3089,23 +3089,26 @@ const TOMBSTONES_GENERAL_DOC_ID = 'general';
  * record can then never be resurrected by a stale cloud copy on a
  * fresh install. Returns true when the local registry changed.
  */
-async function pullTombstoneRegistry(): Promise<boolean> {
+async function pullTombstoneRegistry(): Promise<{ changed: boolean; ok: boolean }> {
   const schoolId = getActiveSchoolId();
   const collectionPath = `schools/${schoolId}/deletedTombstones`;
   let docs = await sdkListCollection(collectionPath);
   if (docs === null) docs = await restListCollection(collectionPath);
-  if (!docs || docs.length === 0) return false;
+  // `ok` distinguishes a successful (possibly empty) read from a failed
+  // one, so the manual-pull outcome can report "unreachable" honestly.
+  if (!docs) return { changed: false, ok: false };
+  if (docs.length === 0) return { changed: false, ok: true };
   const general = docs.find((d) => d.id === TOMBSTONES_GENERAL_DOC_ID);
   const payload = general?.data;
-  if (!payload || typeof payload !== 'object') return false;
+  if (!payload || typeof payload !== 'object') return { changed: false, ok: true };
   // The registry map may sit at the document root or under a `registry`
   // field (defensive against both write shapes).
   const remoteRegistry =
     isPlainObject((payload as any).registry) ? (payload as any).registry : payload;
   try {
-    return mergeRemoteTombstones(remoteRegistry);
+    return { changed: mergeRemoteTombstones(remoteRegistry), ok: true };
   } catch {
-    return false;
+    return { changed: false, ok: true };
   }
 }
 
@@ -3381,7 +3384,7 @@ let lastRestPullAt = 0;
 let restPollTimer: ReturnType<typeof setInterval> | null = null;
 
 /** In-flight `pullFromFirestore` promise — overlapping callers coalesce. */
-let pullInFlight: Promise<void> | null = null;
+let pullInFlight: Promise<PullFromFirestoreResult> | null = null;
 /** Resolves once the FIRST pull of this session has settled (gate). */
 let initialPullPromise: Promise<void> | null = null;
 let initialPullResolve: (() => void) | null = null;
@@ -3475,17 +3478,45 @@ function recordPulledHashes(mod: SyncModule, docs: Array<{ id: string; data: Rec
  * and the full pull still runs after login via
  * `ensureUniversalSyncStarted`.
  */
-export async function pullFromFirestore(options?: { force?: boolean; preLogin?: boolean }): Promise<void> {
-  if (typeof window === 'undefined') return;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+/**
+ * Outcome of a `pullFromFirestore` run, surfaced to manual-pull UI so
+ * the header can distinguish a real cloud refresh from an offline or
+ * unreachable device. `pulled` means at least one collection read
+ * succeeded (per-collection failures are counted, never fatal);
+ * `unreachable` means every read failed; `offline` means the browser
+ * reported no network before the pull even started.
+ */
+export interface PullFromFirestoreResult {
+  status: 'pulled' | 'offline' | 'unreachable';
+  collectionsRead: number;
+  collectionsFailed: number;
+  recordsRead: number;
+  tombstonesChanged: boolean;
+}
+
+export async function pullFromFirestore(options?: { force?: boolean; preLogin?: boolean }): Promise<PullFromFirestoreResult> {
+  if (typeof window === 'undefined') {
+    return { status: 'offline', collectionsRead: 0, collectionsFailed: 0, recordsRead: 0, tombstonesChanged: false };
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { status: 'offline', collectionsRead: 0, collectionsFailed: 0, recordsRead: 0, tombstonesChanged: false };
+  }
   if (pullInFlight) return pullInFlight;
 
-  const run = (async () => {
+  const run = (async (): Promise<PullFromFirestoreResult> => {
     let tombstonesChanged = false;
+    let collectionsRead = 0;
+    let collectionsFailed = 0;
+    let recordsRead = 0;
     try {
       // 1. Tombstones first (union merge).
       try {
-        tombstonesChanged = await pullTombstoneRegistry();
+        const tombstoneResult = await pullTombstoneRegistry();
+        tombstonesChanged = tombstoneResult.changed;
+        // A failed tombstone read is folded into the outcome below:
+        // when every collection read also fails the pull reports
+        // `unreachable`; a successful record read still counts.
+        void tombstoneResult.ok;
       } catch {
         /* tombstone pull is best-effort — local registry still applies */
       }
@@ -3506,7 +3537,12 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
           // data is untouched. An EMPTY successful read is handed to
           // mergeRemoteSnapshot, whose anti-wipe guard blocks it
           // whenever local data exists.
-          if (docs === null) continue;
+          if (docs === null) {
+            collectionsFailed += 1;
+            continue;
+          }
+          collectionsRead += 1;
+          recordsRead += docs.length;
           try {
             mergeRemoteSnapshot(mod, docs);
             // Record pulled hashes under the remote-suppression flag so
@@ -3541,6 +3577,12 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
         try { initialPullResolve?.(); } catch { /* ignore */ }
       }
     }
+    // Manual-pull outcome: `pulled` when at least one collection read
+    // succeeded (partial failures are counted, never fatal); otherwise
+    // the cloud was unreachable this round and local data is untouched.
+    const status: PullFromFirestoreResult['status'] =
+      collectionsRead > 0 ? 'pulled' : 'unreachable';
+    return { status, collectionsRead, collectionsFailed, recordsRead, tombstonesChanged };
   })();
 
   pullInFlight = run;

@@ -48,6 +48,7 @@ import {
   Gamepad2,
   Server,
   Cloud,
+  DownloadCloud,
   CheckCircle2,
   Wifi,
   ShieldCheck,
@@ -310,6 +311,8 @@ export const SyncButton: React.FC = () => {
   const { user } = useAuth();
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [isPulling, setIsPulling] = useState<boolean>(false);
+  const [pullSuccess, setPullSuccess] = useState<boolean>(false);
   // Ref mirror of `isSyncing` — the single-flight guard for manual sync.
   // State alone can't stop a double-click (or a modal + header click)
   // from starting two overlapping flush rounds before React re-renders.
@@ -570,6 +573,42 @@ export const SyncButton: React.FC = () => {
     });
   };
 
+  // Manual Pull — cloud → device ONLY (never pushes). Runs the same
+  // single-flight `pullFromFirestore` engine as startup/login/reconnect:
+  // tombstones first, then every shared collection merged by canonical
+  // ID with `updatedAt` precedence while queued local edits stay intact,
+  // normalization applied, and pulled hashes recorded under
+  // `applyingRemote` so nothing bounces back as a push. Shares the
+  // `isSyncingRef` mutex with Sync so Pull and Sync can never overlap.
+  const handlePull = async () => {
+    if (isSyncingRef.current) return;
+    isSyncingRef.current = true;
+    setIsPulling(true);
+    setPullSuccess(false);
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        showWarning('You\'re offline — cannot pull from the cloud right now. Your local changes are safe on this device.');
+        return;
+      }
+      const result = await pullFromFirestore({ force: true });
+      if (result.status === 'offline') {
+        showWarning('You\'re offline — cannot pull from the cloud right now. Your local changes are safe on this device.');
+      } else if (result.status === 'unreachable') {
+        showError('Could not reach the cloud — pull failed. Your local data is unchanged; try again when the connection is back.');
+      } else {
+        setPullSuccess(true);
+        setTimeout(() => setPullSuccess(false), 3000);
+        showSuccess('Pulled latest school data from cloud');
+      }
+    } catch (error) {
+      console.error('[Layout] Manual pull failed:', error);
+      showError('Pull failed — your local data is unchanged. Please try again.');
+    } finally {
+      isSyncingRef.current = false;
+      setIsPulling(false);
+    }
+  };
+
   const handleSync = async () => {
     // Single-flight: the ref flips synchronously, so a double-click (or
     // header + modal clicks in the same tick) can never start a second
@@ -653,33 +692,62 @@ export const SyncButton: React.FC = () => {
 
   return (
     <>
-      <button
-        onClick={() => setShowSyncModal(true)}
-        disabled={isSyncing}
-        data-testid="header-sync-button"
-        aria-label={`Sync pending changes (${pendingCount} pending)`}
-        title="Sync pending changes to the cloud"
-        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-white font-bold text-sm shadow-md transition-all cursor-pointer ${
-          syncSuccess ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-teal-700 hover:bg-teal-800'
-        }`}
-      >
-        {isSyncing ? (
-          <>
-            <Loader2 className="w-4 h-4 animate-spin text-teal-200"/>
-            <span>Syncing...</span>
-          </>
-        ) : syncSuccess ? (
-          <>
-            <CheckCircle2 className="w-4 h-4 text-white"/>
-            <span>Synced (0)</span>
-          </>
-        ) : (
-          <>
-            <Cloud className="w-4 h-4 text-teal-200"/>
-            <span>Sync ({pendingCount})</span>
-          </>
-        )}
-      </button>
+      <div className="flex items-center gap-2 shrink-0">
+        <button
+          onClick={handlePull}
+          disabled={isPulling || isSyncing}
+          data-testid="header-pull-button"
+          aria-label="Pull latest data from the cloud"
+          title="Pull latest school data from the cloud (does not push local changes)"
+          className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-white font-bold text-sm shadow-md transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+            pullSuccess ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-indigo-600 hover:bg-indigo-700'
+          }`}
+        >
+          {isPulling ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin text-indigo-200"/>
+              <span>Pulling...</span>
+            </>
+          ) : pullSuccess ? (
+            <>
+              <CheckCircle2 className="w-4 h-4 text-white"/>
+              <span>Pulled</span>
+            </>
+          ) : (
+            <>
+              <DownloadCloud className="w-4 h-4 text-indigo-200"/>
+              <span>Pull</span>
+            </>
+          )}
+        </button>
+        <button
+          onClick={() => setShowSyncModal(true)}
+          disabled={isSyncing || isPulling}
+          data-testid="header-sync-button"
+          aria-label={`Sync pending changes (${pendingCount} pending)`}
+          title="Sync pending changes to the cloud"
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-white font-bold text-sm shadow-md transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+            syncSuccess ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-teal-700 hover:bg-teal-800'
+          }`}
+        >
+          {isSyncing ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin text-teal-200"/>
+              <span>Syncing...</span>
+            </>
+          ) : syncSuccess ? (
+            <>
+              <CheckCircle2 className="w-4 h-4 text-white"/>
+              <span>Synced (0)</span>
+            </>
+          ) : (
+            <>
+              <Cloud className="w-4 h-4 text-teal-200"/>
+              <span>Sync ({pendingCount})</span>
+            </>
+          )}
+        </button>
+      </div>
 
       {showSyncModal && createPortal(
         <div className="fixed inset-0 z-50 flex items-center justify-center px-4 pt-12 pb-6 bg-black/40 backdrop-blur-sm overflow-y-auto animate-fadeIn">
