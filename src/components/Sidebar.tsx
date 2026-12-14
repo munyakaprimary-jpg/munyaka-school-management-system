@@ -33,7 +33,8 @@ import {
   Lock,
   FlaskConical,
   GraduationCap,
-  MessageSquare
+  MessageSquare,
+  Image as Images
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -143,6 +144,7 @@ const Sidebar = ({ children }: { children: React.ReactNode }) => {
     { name: 'Sync & Export Package', href: '/teacher-export', icon: FileText, allowedRoles: ['all'] },
     { name: 'Timetable', href: '/timetable', icon: Clock, allowedRoles: ['all'] },
     { name: 'Report Cards', href: '/reports', icon: FileText, allowedRoles: ['all'] },
+    { name: 'Posters & Noticeboard', href: '/posters', icon: Images, allowedRoles: ['all'] },
     { name: 'Study Corner', href: '/study-corner', icon: BookOpen, allowedRoles: ['all'] },
   ] : [
     { name: 'Home / Dashboard', href: '/', icon: LayoutDashboard, allowedRoles: ['all'] },
@@ -162,6 +164,7 @@ const Sidebar = ({ children }: { children: React.ReactNode }) => {
     { name: 'Enter Marks', href: '/assessments', icon: FileSpreadsheet, allowedRoles: ['all'] },
     { name: 'Results Analysis', href: '/analysis', icon: BarChart3, allowedRoles: ['all'] },
     { name: 'Report Cards', href: '/reports', icon: FileText, allowedRoles: ['all'] },
+    { name: 'Posters & Noticeboard', href: '/posters', icon: Images, allowedRoles: ['all'] },
     { name: 'Digital Hub', href: '/digital-hub', icon: Laptop, allowedRoles: ['all'] },
     { name: 'Science Lab Workstation', href: '/science-lab', icon: FlaskConical, allowedRoles: ['all'] },
     { name: 'ICT Lab & Devices', href: '/ict-lab', icon: Monitor, allowedRoles: ['all'] },

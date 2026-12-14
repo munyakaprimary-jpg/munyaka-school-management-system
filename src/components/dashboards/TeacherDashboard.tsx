@@ -39,6 +39,7 @@ import { sanitizeDocument } from '@/utils/firestoreSanitize';
 import { markStaffDirty } from '@/services/incrementalSyncEngine';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { useLiveRecords, useTombstoneVersion } from '@/services/cascadeDelete';
+import { PinnedPosterCard } from '@/components/posters/PinnedPosterCard';
 
 export default function TeacherDashboard() {
   const isLocked = useTeacherPortalLockState();
@@ -1299,6 +1300,9 @@ export default function TeacherDashboard() {
           </Button>
         </div>
       </div>
+
+      {/* Latest pinned poster from Posters & Noticeboard (renders only when pinned) */}
+      <PinnedPosterCard />
 
       {/* Quick Metrics & Strict Class Lock Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

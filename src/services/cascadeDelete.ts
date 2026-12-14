@@ -126,6 +126,7 @@ const COLLECTION_LOCAL_KEYS: Record<string, string[]> = {
   transferred_learners: ['munyaka_transferred_archive', 'munyaka_transferred_learners'],
   communications: ['munyaka_communications', 'communications', 'announcements', 'broadcasts'],
   events_notices: ['munyaka_events_v2', 'munyaka_events', 'munyaka_notices', 'munyaka_notices_v2', 'munyaka_notices_board'],
+  posters: ['munyaka_posters'],
   games_hub: ['munyaka_games_v1', 'munyaka:games:meta'],
   canteen_records: ['munyaka_canteen', 'canteen_records', 'munyaka_cafeteria', 'cafeteria_records'],
   visitors: ['munyaka_visitors', 'visitor_logs', 'security_visitor_logs'],
@@ -150,6 +151,7 @@ const COLLECTION_IDB_STORE: Record<string, string> = {
   library_records: 'library_books',
   ict_lab_records: 'ict_assets',
   events_notices: 'notices',
+  posters: 'notices',
   communications: 'messages',
   games_hub: 'portfolio_artifacts',
   learner_promotions: 'promotions',
@@ -190,6 +192,7 @@ const COLLECTION_EVENTS: Record<string, string[]> = {
   exam_creator_records: ['assessments_updated'],
   marks: ['submissions_updated', 'assessments_updated'],
   transferred_learners: ['archive_updated'],
+  posters: ['munyaka:posters-updated'],
 };
 
 /** Sync outboxes that must never re-create a deleted record. */

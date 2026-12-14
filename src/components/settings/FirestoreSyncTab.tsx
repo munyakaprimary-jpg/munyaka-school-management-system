@@ -437,6 +437,15 @@ export default function FirestoreSyncTab() {
       sync: async () => (await handleSyncEventsNotices()) || 0,
     },
     {
+      key: 'posters',
+      label: 'Posters & Noticeboard',
+      collections: ['schools/munyaka-primary-js/posters'],
+      localKeys: ['munyaka_posters'],
+      // No dedicated sync fn — generic normalized push from localKeys
+      // (delta-only via lastSyncedHashes, firestoreSanitize, even-segment
+      // school-scoped path schools/{schoolId}/posters/{posterId}).
+    },
+    {
       key: 'timetable',
       label: 'Timetable',
       collections: ['timetables'],

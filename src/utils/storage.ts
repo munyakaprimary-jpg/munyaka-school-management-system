@@ -31,6 +31,7 @@ export const STORAGE_KEYS = {
   ASSESSMENT_SCORES: 'munyaka_assessment_scores',
   LIBRARY_BOOKS: 'munyaka_library_books',
   ICT_ASSETS: 'munyaka_ict_assets',
+  POSTERS: 'munyaka_posters',
   HYDRATION_DONE: 'munyaka_hydration_done',
   SCHEMA_VERSION: 'munyaka_schema_version',
 } as const;
@@ -750,6 +751,7 @@ export const BACKUP_EXTRA_KEYS: readonly string[] = [
   'store_inventory',
   'munyaka_inventory',
   // ── Communications / events / notices ──
+  'munyaka_posters', // posters (Posters & Noticeboard)
   'munyaka_notices',
   'munyaka_notices_v2',
   'munyaka_notices_board',
@@ -886,6 +888,7 @@ const BACKUP_PROTECTED_KEYS: ReadonlySet<string> = new Set([
   'munyaka_library_books',
   'munyaka_ict_assets',
   'munyaka_subscriptions',
+  'munyaka_posters',
 ]);
 
 export interface BackupManifest {
@@ -1106,6 +1109,7 @@ const BACKUP_CANONICAL_COLLECTIONS: Record<string, string> = {
   munyaka_notices: 'events_notices',
   munyaka_notices_v2: 'events_notices',
   munyaka_notices_board: 'events_notices',
+  munyaka_posters: 'posters',
   munyaka_games_v1: 'games',
   'munyaka:games:meta': 'games',
   munyaka_canteen: 'canteen',
@@ -1837,6 +1841,7 @@ export function parseAndImportBackup(jsonStr: string): BackupImportResult {
     libraryBooks: 'munyaka_library_books',
     ictAssets: 'munyaka_ict_assets',
     notices: 'munyaka_notices',
+    posters: 'munyaka_posters',
     userSettings: 'munyaka_system_settings_v3',
     subscriptions: 'munyaka_subscriptions',
     billingSettings: 'munyaka_billing_settings',

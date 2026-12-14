@@ -36,6 +36,7 @@ import StaffRegistry from "./components/StaffRegistry";
 import StaffStorageScanner from "./components/StaffStorageScanner";
 import Timetable from "./pages/Timetable";
 import NoticeAndEvents from "./pages/NoticeAndEvents";
+import Posters from "./pages/Posters";
 import AdminProfile from "./pages/AdminProfile";
 import { ExportSuccessShareModal } from "@/components/teacher/ExportSuccessShareModal";
 
@@ -596,6 +597,8 @@ const App = () => {
                       <Route path="/communication" element={<ProtectedRoute><AppUnlock><Layout><SchoolAnnouncements /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/teacher-communication" element={<ProtectedRoute allowedRoles={['teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher', 'admin', 'owner', 'developer']}><AppUnlock><Layout><TeacherCommunication /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/notices" element={<ProtectedRoute><AppUnlock><Layout><NoticeAndEvents defaultTab="announcements" /></Layout></AppUnlock></ProtectedRoute>} />
+                      <Route path="/posters" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher', 'staff', 'bursar', 'librarian', 'ict_teacher', 'support_staff']}><AppUnlock><Layout><Posters /></Layout></AppUnlock></ProtectedRoute>} />
+                      <Route path="/noticeboard" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher', 'staff', 'bursar', 'librarian', 'ict_teacher', 'support_staff']}><AppUnlock><Layout><Posters /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/timetable" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><Timetable /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/registration" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer']}><AppUnlock><Layout><Registration /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/attendance" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><Attendance /></Layout></AppUnlock></ProtectedRoute>} />

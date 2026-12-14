@@ -979,6 +979,22 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     events: ['munyaka:data-changed', 'storage'],
   },
   {
+    // Posters & Noticeboard — visual notices uploaded by Admins and
+    // Teachers. Images are canvas-compressed client-side (max 1080px,
+    // WebP/JPEG q0.78, well under 300 KB) so each `posters/{posterId}`
+    // document stays far below Firestore's 1 MB limit. Delta sync via
+    // `lastSyncedHashes`, tombstone deletes via `deleteEntity`, and the
+    // manual Sync/Pull paths all flow through this module registration.
+    key: 'posters',
+    label: 'Posters & Noticeboard',
+    collection: 'posters',
+    schoolScoped: true,
+    localKeys: ['munyaka_posters'],
+    shape: 'array',
+    aliases: ['munyaka_posters'],
+    events: ['munyaka:posters-updated', 'munyaka:data-changed', 'storage'],
+  },
+  {
     key: 'gamesHub',
     label: 'Games Hub',
     collection: 'games_hub',

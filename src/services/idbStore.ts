@@ -199,6 +199,14 @@ export const IDB_SCHEMA: IdbDialect = {
         { name: 'status', keyPath: 'status' },
       ],
     },
+    posters: {
+      keyPath: 'id',
+      indexes: [
+        { name: 'category', keyPath: 'category' },
+        { name: 'uploadedById', keyPath: 'uploadedById' },
+        { name: 'pinned', keyPath: 'pinned' },
+      ],
+    },
     messages: {
       keyPath: 'id',
       indexes: [

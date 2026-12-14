@@ -17,6 +17,7 @@ import { showSuccess, showError } from '@/utils/toast';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import { ImportTeacherPackageModal } from '../admin/ImportTeacherPackageModal';
 import { useLiveRecords, useTombstoneVersion } from '@/services/cascadeDelete';
+import { PinnedPosterCard } from '@/components/posters/PinnedPosterCard';
 
 const SCHOOL_CENTRE_CODE = '26534178';
 
@@ -615,6 +616,9 @@ export const AdminDashboardComponent: React.FC = () => {
           </Badge>
         </div>
       </div>
+
+      {/* Latest pinned poster from Posters & Noticeboard (renders only when pinned) */}
+      <PinnedPosterCard />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 w-full">
         {/* Total Learners Card */}

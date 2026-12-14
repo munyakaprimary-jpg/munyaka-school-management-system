@@ -1,7 +1,8 @@
 export const STORAGE_KEYS = {
   LEARNERS: 'munyaka_learners_directory',
   STAFF: 'munyaka_staff_registry',
-  MARKS: 'munyaka_marks'
+  MARKS: 'munyaka_marks',
+  POSTERS: 'munyaka_posters'
 };
 
 export const clearLegacyLearnerStorage = () => {
