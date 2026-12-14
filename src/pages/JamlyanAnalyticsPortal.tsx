@@ -29,6 +29,7 @@ import { useSessionHeartbeat } from '@/utils/sessionHeartbeat';
 import { ConnectedActiveUsersMonitor } from '@/components/ConnectedActiveUsersMonitor';
 import { setTeacherAppLock, getTeacherAppLock } from '@/utils/teacherAppLock';
 import { getAppAccessLocksSync, saveAppAccessLocks, subscribeAppAccessLocks, AppAccessLocksPayload } from '@/services/appAccessLocksService';
+import { clearSessionKeys } from '@/utils/sessionExpiry';
 
 export default function JamlyanAnalyticsPortal() {
   useSessionHeartbeat();
@@ -219,13 +220,10 @@ export default function JamlyanAnalyticsPortal() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('jamlyan_operator_session');
-    localStorage.removeItem('munyaka_user');
-    localStorage.removeItem('munyaka_session');
-    localStorage.removeItem('munyaka_current_user');
-    localStorage.removeItem('munyaka_admin_session');
-    localStorage.removeItem('isAuthenticated');
-    localStorage.removeItem('userRole');
+    // Clear the complete session so Back / reopening a link cannot
+    // re-enter this portal without logging in again. Offline school
+    // data collections are never touched.
+    clearSessionKeys();
     sessionStorage.clear();
     showSuccess('Logged out of Jamlyan Analytics operator session.');
     // Land on the Cover screen after sign-out (Login shows the cover first).

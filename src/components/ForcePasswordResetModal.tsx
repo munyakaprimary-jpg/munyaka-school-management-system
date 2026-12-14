@@ -3,6 +3,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Lock, KeyRound, CheckCircle2, AlertCircle, ShieldCheck } from 'lucide-react';
+import { stampSession } from '@/utils/sessionExpiry';
 
 export const ForcePasswordResetModal: React.FC = () => {
   const auth = useAuth() as any;
@@ -40,7 +41,7 @@ export const ForcePasswordResetModal: React.FC = () => {
         // 1. Persist authenticated session and active role
         localStorage.setItem('isAuthenticated', 'true');
         localStorage.setItem('userRole', 'admin');
-        localStorage.setItem('munyaka_session', JSON.stringify({ email: user?.email || 'admin@school.com', role: 'admin' }));
+        localStorage.setItem('munyaka_session', JSON.stringify(stampSession({ email: user?.email || 'admin@school.com', role: 'admin' })));
         localStorage.setItem('munyaka_admin_session', 'true');
 
         // 2. Update React auth context state

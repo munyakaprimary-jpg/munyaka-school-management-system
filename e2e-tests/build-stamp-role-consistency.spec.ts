@@ -114,6 +114,7 @@ test("legacy persisted 'School Owner' session self-heals to School Administrator
   // Simulate a browser that still holds a pre-fix persisted session.
   await page.goto("/login");
   await page.evaluate(() => {
+    const now = Date.now();
     const legacy = {
       id: "admin-001",
       name: "School Owner",
@@ -121,6 +122,12 @@ test("legacy persisted 'School Owner' session self-heals to School Administrator
       phone: "+254 700 000 000",
       role: "admin",
       avatar: "OW",
+      // Valid (non-expired) timing metadata — the strict auth gate
+      // expires metadata-less legacy sessions, so this fixture carries
+      // fresh stamps to exercise the name self-heal path.
+      issuedAt: now,
+      lastActiveAt: now,
+      expiresAt: now + 15 * 60 * 1000,
     };
     localStorage.setItem("munyaka_session", JSON.stringify(legacy));
     localStorage.setItem("munyaka_current_user", JSON.stringify(legacy));

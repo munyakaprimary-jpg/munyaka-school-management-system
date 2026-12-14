@@ -148,6 +148,7 @@ import {
 import type { LoginFailure, LoginSuccess } from '@/services/mobileAuthService';
 import ForgotPasswordModal from '@/components/ForgotPasswordModal';
 import CoverPage from './CoverPage';
+import { stampSession, readValidStoredSession } from '@/utils/sessionExpiry';
 import { LiveDigitalClock } from '@/components/LiveDigitalClock';
 
 /** True when a custom admin password has been saved to localStorage. */
@@ -467,10 +468,11 @@ const Login: React.FC = () => {
           admissionNo: matchedStudent.admissionNo || matchedStudent.admissionNumber || matchedStudent.admNo || cleanInput,
           fullName: matchedStudent.fullName || matchedStudent.name || matchedStudent.studentName || 'Student',
         };
-        localStorage.setItem('munyaka_current_student_session', JSON.stringify(normalizedStudent));
+        const stampedStudent = stampSession(normalizedStudent as Record<string, unknown>);
+        localStorage.setItem('munyaka_current_student_session', JSON.stringify(stampedStudent));
         localStorage.setItem('munyaka_student_logged_in', 'true');
-        localStorage.setItem('munyaka_portal_user', JSON.stringify(normalizedStudent));
-        localStorage.setItem('active_learner', JSON.stringify(normalizedStudent));
+        localStorage.setItem('munyaka_portal_user', JSON.stringify(stampedStudent));
+        localStorage.setItem('active_learner', JSON.stringify(stampedStudent));
         window.dispatchEvent(new Event('storage'));
 
         setUser({
@@ -492,8 +494,13 @@ const Login: React.FC = () => {
 
   // ── Redirect already-authenticated users straight to the dashboard (Once only) ─────────
       useEffect(() => {
-        const isAuth = localStorage.getItem('isAuthenticated') === 'true';
-        const session = localStorage.getItem('munyaka_session');
+        // Strict gate: only an active, non-expired session may skip the
+        // login screen. The legacy `isAuthenticated` flag alone never
+        // grants access, and a stale/expired session is cleared here so
+        // opening the app via a link lands on the login screen.
+        const validSession = readValidStoredSession();
+        const isAuth = Boolean(validSession);
+        const session = validSession ? JSON.stringify(validSession) : null;
         const blocked = (location.state as any)?.blocked;
   
         // If we just came from a blocked-student redirect, sign out and show message
@@ -578,16 +585,16 @@ const Login: React.FC = () => {
         // OWNER/ADMIN identity flips between environments. Jamlyan keeps
         // its own strict operator session (separate privilege domain).
         if (selectedAdminRole === 'jamlyan_analytics') {
-          const jamlyanUser = {
+          const jamlyanUser = stampSession({
             id: 'jamlyan-1',
             name: config.userName,
             email: config.email,
             role: 'jamlyan_analytics',
             roleLabel: config.label,
-          };
+          });
           localStorage.setItem('munyaka_session', JSON.stringify(jamlyanUser));
           localStorage.setItem('munyaka_current_user', JSON.stringify(jamlyanUser));
-          if (setUser) setUser(jamlyanUser);
+          if (setUser) setUser(jamlyanUser as any);
         }
 
         const success = await login(config.email, entered);
@@ -695,10 +702,11 @@ const Login: React.FC = () => {
           .toUpperCase(),
       };
 
-      localStorage.setItem('munyaka_session', JSON.stringify(userData));
-      localStorage.setItem('munyaka_current_user', JSON.stringify(userData));
+      const stampedUserData = stampSession(userData as Record<string, unknown>);
+      localStorage.setItem('munyaka_session', JSON.stringify(stampedUserData));
+      localStorage.setItem('munyaka_current_user', JSON.stringify(stampedUserData));
       localStorage.setItem('isAuthenticated', 'true');
-      if (setUser) setUser(userData);
+      if (setUser) setUser(stampedUserData as any);
 
       try {
         localStorage.setItem('user_role', userData.role);

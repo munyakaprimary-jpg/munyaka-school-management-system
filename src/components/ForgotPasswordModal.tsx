@@ -11,6 +11,7 @@ import { useAuth } from '@/context/AuthContext';
 import { saveAdminPassword } from '@/services/adminCredentials';
 import { getStaffMaster } from '@/services/staffMasterService';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
+import { stampSession } from '@/utils/sessionExpiry';
 
 interface ForgotPasswordModalProps {
   open: boolean;
@@ -153,7 +154,7 @@ const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({ open, onClose
       // 4. Persist authenticated session and active role
       localStorage.setItem('isAuthenticated', 'true');
       localStorage.setItem('userRole', 'admin');
-      localStorage.setItem('munyaka_session', JSON.stringify({ email: 'jamesndiki@gmail.com', role: 'admin' }));
+      localStorage.setItem('munyaka_session', JSON.stringify(stampSession({ email: 'jamesndiki@gmail.com', role: 'admin' })));
       localStorage.setItem('munyaka_admin_session', 'true');
 
       // 5. Update React auth context state

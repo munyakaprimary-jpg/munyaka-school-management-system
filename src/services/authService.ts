@@ -6,6 +6,7 @@
 import { getStaffMaster } from './staffMasterService';
 import { getPermissionsMatrix, roleHas, resolveRole } from '@/rbac/permissionMatrix';
 import { resolveStaffAccessCode, matchesStaffAccessCode } from '@/utils/staffCanonicalUtils';
+import { stampSession, isSessionValid, clearSessionKeys } from '@/utils/sessionExpiry';
 
 export interface SessionUser {
   id: string;
@@ -73,10 +74,11 @@ export async function authenticateStaff(identifier: string, credentials: string)
       permissions: rolePerms
     };
 
-    localStorage.setItem('munyaka_current_user', JSON.stringify(sessionUser));
-    localStorage.setItem('munyaka_session', JSON.stringify(sessionUser));
+    const stampedSessionUser = stampSession(sessionUser as unknown as Record<string, unknown>) as unknown as SessionUser;
+    localStorage.setItem('munyaka_current_user', JSON.stringify(stampedSessionUser));
+    localStorage.setItem('munyaka_session', JSON.stringify(stampedSessionUser));
 
-    return { success: true, user: sessionUser };
+    return { success: true, user: stampedSessionUser };
   } catch (err: any) {
     return { success: false, error: err.message || 'Authentication failed' };
   }
@@ -86,13 +88,16 @@ export function getCurrentSessionUser(): SessionUser | null {
   try {
     const raw = localStorage.getItem('munyaka_current_user') || localStorage.getItem('munyaka_session');
     if (!raw) return null;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    // Expired/idle sessions are not a current session — the caller must
+    // require a fresh access-code login.
+    if (!isSessionValid(parsed)) return null;
+    return parsed;
   } catch {
     return null;
   }
 }
 
 export function clearCurrentSession(): void {
-  localStorage.removeItem('munyaka_current_user');
-  localStorage.removeItem('munyaka_session');
+  clearSessionKeys();
 }

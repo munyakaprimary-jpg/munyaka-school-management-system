@@ -3,15 +3,15 @@
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { showWarning } from "@/utils/toast";
+import {
+  readIdleTimeoutMinutes,
+  isSessionValid,
+  touchSessionActivity,
+  expireSession,
+} from "@/utils/sessionExpiry";
 
 /** localStorage key holding the configured idle timeout (minutes). */
 export const IDLE_AUTO_LOGOUT_KEY = "munyaka_idle_auto_logout_minutes";
-
-/** System-settings blob key (Settings page persists the full settings here). */
-const SYSTEM_SETTINGS_KEY = "munyaka_system_settings";
-
-/** Default idle timeout when nothing has been configured yet. */
-const DEFAULT_IDLE_MINUTES = 15;
 
 const ACTIVITY_EVENTS: (keyof DocumentEventMap)[] = [
   "pointerdown",
@@ -35,47 +35,20 @@ const ACTIVITY_EVENTS: (keyof DocumentEventMap)[] = [
 const readIsAuthenticated = (): boolean => {
   if (typeof window === "undefined") return false;
   try {
-    return !!window.localStorage.getItem("munyaka_session");
+    const raw = window.localStorage.getItem("munyaka_session");
+    if (!raw) return false;
+    // A stored session only counts while it is active and non-expired.
+    return isSessionValid(JSON.parse(raw));
   } catch {
     return false;
   }
 };
 
 /**
- * Resolve the configured idle timeout in minutes.
- *
- * Preference order:
- *  1. The dedicated `munyaka_idle_auto_logout_minutes` key written by
- *     "Save All Changes" in System Settings.
- *  2. `idleAutoLogoutMinutes` inside the `munyaka_system_settings` blob.
- *  3. The sensible default (15 minutes).
- *
- * Returns 0 when idle auto-logout is Disabled / Off.
+ * The idle-timeout resolver now lives in `utils/sessionExpiry`
+ * (`readIdleTimeoutMinutes`) so the strict auth gate and this tracker
+ * always agree on the configured threshold.
  */
-const readIdleTimeoutMinutes = (): number => {
-  if (typeof window === "undefined") return DEFAULT_IDLE_MINUTES;
-  try {
-    const direct = window.localStorage.getItem(IDLE_AUTO_LOGOUT_KEY);
-    if (direct !== null && direct !== undefined && direct !== '') {
-      const parsed = parseInt(direct, 10);
-      if (!Number.isNaN(parsed)) return parsed;
-    }
-
-    for (const storageKey of [SYSTEM_SETTINGS_KEY, 'munyaka_system_settings', 'school_profile']) {
-      const blob = window.localStorage.getItem(storageKey);
-      if (blob) {
-        const parsed = JSON.parse(blob);
-        const value = parsed?.idleAutoLogoutMinutes;
-        if (typeof value === "number" && !Number.isNaN(value)) {
-          return value;
-        }
-      }
-    }
-  } catch {
-    /* storage may be unavailable — fall through to the default */
-  }
-  return DEFAULT_IDLE_MINUTES;
-};
 
 /**
  * useInactivityTimeout
@@ -112,13 +85,10 @@ export const useInactivityTimeout = (): void => {
       if (!readIsAuthenticated()) return;
 
       const minutes = readIdleTimeoutMinutes();
-      try {
-        window.localStorage.removeItem("munyaka_session");
-        window.localStorage.removeItem("munyaka_auth_user");
-        window.localStorage.removeItem("munyaka_current_user");
-      } catch {
-        /* storage may be unavailable in private mode — best effort */
-      }
+      // Clear every session key (never offline school data) and notify
+      // AuthContext via the session-expired event so React auth state
+      // resets immediately — no protected route can keep rendering.
+      expireSession();
       showWarning(
         `You have been logged out due to ${minutes} minute${minutes === 1 ? "" : "s"} of inactivity.`
       );
@@ -133,6 +103,10 @@ export const useInactivityTimeout = (): void => {
         clearTimer();
         return;
       }
+
+      // Record activity on the persisted session (throttled) so the
+      // idle window survives reloads and app restarts.
+      touchSessionActivity();
 
       const minutes = readIdleTimeoutMinutes();
       // Disabled / Off — no countdown.

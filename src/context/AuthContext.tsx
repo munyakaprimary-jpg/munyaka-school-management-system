@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { showSuccess, showError } from '@/utils/toast';
 import { notifyDataChanged } from '@/utils/storage';
 import { INITIAL_PRE_REGISTERED_STAFF } from '@/lib/mock-staff-access';
@@ -24,6 +24,15 @@ import { mapRoleLabelToRbacKey, getExactStaffRoleTitle } from '@/constants/roles
 import { auth } from '@/config/firebase';
 import { signOut } from 'firebase/auth';
 import { ensureUniversalSyncStarted, deactivateUniversalSync } from '@/services/universalFirestoreSync';
+import {
+  stampSession,
+  isSessionValid,
+  readValidStoredSession,
+  clearSessionKeys,
+  expireSession,
+  SESSION_EXPIRED_EVENT,
+  type SessionTiming,
+} from '@/utils/sessionExpiry';
 
 export type UserRole = 'admin' | 'teacher' | 'accountant' | 'staff' | 'librarian' | 'storekeeper' | 'lab_assistant' | 'ict_technician' | 'student' | 'non_teaching' | 'support' | 'driver' | 'owner' | 'parent' | 'support_staff' | 'jamlyan_analytics';
 
@@ -59,6 +68,10 @@ interface User {
   homeroomGrade?: string;
   homeroomStream?: string;
   lockedClass?: string;
+  /** Session timing metadata (see utils/sessionExpiry) — stamped at login. */
+  issuedAt?: number;
+  lastActiveAt?: number;
+  expiresAt?: number | null;
 }
 
 interface StoredUser extends User {
@@ -558,8 +571,51 @@ const syncSessionRoleWithStaffDirectory = (sessionUser: Partial<User> | null): P
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const userRef = useRef<User | null>(null);
+  userRef.current = user;
 
   useInactivityTimeout();
+
+  /**
+   * Drop the in-memory session when the persisted session has expired
+   * (idle timeout elapsed while the app was closed/hidden, or the
+   * inactivity tracker fired). Only session keys are cleared — offline
+   * school data is never touched.
+   */
+  const expireCurrentSession = useCallback(() => {
+    clearSessionKeys();
+    persistCurrentAuthRole(null);
+    setUser(null);
+    try { deactivateUniversalSync(); } catch {}
+  }, []);
+
+  // Listen for session expiry raised anywhere in the app (inactivity
+  // timeout, visibility re-checks, other tabs) and reset auth state so
+  // no protected route can keep rendering the previous screen.
+  useEffect(() => {
+    const onExpired = () => expireCurrentSession();
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, [expireCurrentSession]);
+
+  // Re-validate on every return to the app (tab visible / window focus):
+  // a session that went idle past the timeout while the app was away
+  // must not resurrect the previously visited page.
+  useEffect(() => {
+    const revalidate = () => {
+      if (!userRef.current) return;
+      if (!readValidStoredSession()) expireCurrentSession();
+    };
+    const onVisibility = () => {
+      if (!document.hidden) revalidate();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', revalidate);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', revalidate);
+    };
+  }, [expireCurrentSession]);
 
   useEffect(() => {
     let cancelled = false;
@@ -572,12 +628,25 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     } catch {}
 
     try {
-      const savedUser = localStorage.getItem('munyaka_session');
+      // Strict auth gate on every load / link visit: only an active,
+      // non-expired session (valid issuedAt / lastActiveAt / expiresAt)
+      // may restore. Missing, malformed, legacy (no timing metadata), or
+      // expired sessions are cleared and the app lands on the login
+      // screen — never directly on a previously visited protected page.
+      const savedUser = readValidStoredSession();
       if (savedUser) {
-        const parsed = JSON.parse(savedUser) as Partial<User> | null;
+        const parsed = savedUser as Partial<User> | null;
         if (parsed && typeof parsed === 'object' && parsed.role) {
           if ((parsed.role as string) === 'super_admin') parsed.role = 'admin' as UserRole;
-          const synced = syncSessionRoleWithStaffDirectory(parsed);
+          const syncedRaw = syncSessionRoleWithStaffDirectory(parsed);
+          // Preserve the original timing metadata across the role sync so
+          // a restore can never extend (or resurrect) an expired session.
+          const synced = {
+            ...(syncedRaw as User),
+            issuedAt: (parsed as any).issuedAt,
+            lastActiveAt: (parsed as any).lastActiveAt,
+            expiresAt: (parsed as any).expiresAt,
+          } as User;
           if (!cancelled) setUser(synced as User);
           localStorage.setItem('munyaka_session', JSON.stringify(synced));
           localStorage.setItem('munyaka_current_user', JSON.stringify(synced));
@@ -676,11 +745,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
             ? 'owner'
             : 'admin';
 
-        const userData = resolveCanonicalAdminSession({
+        const userData = stampSession(resolveCanonicalAdminSession({
           identity: cleanInput.includes('@') ? cleanInput : identityEmail,
           card,
           record: exactRecord,
-        });
+        }) as unknown as Record<string, unknown>) as unknown as User;
 
         localStorage.setItem('munyaka_auth_user', JSON.stringify(userData));
         localStorage.setItem('munyaka_session', JSON.stringify(userData));
@@ -766,9 +835,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         ...allocationSessionFields(matchedStaff),
       };
 
-      setUser(loggedUser);
-      localStorage.setItem('munyaka_session', JSON.stringify(loggedUser));
-      localStorage.setItem('munyaka_current_user', JSON.stringify(loggedUser));
+      const stampedLoggedUser = stampSession(loggedUser as unknown as Record<string, unknown>) as unknown as User;
+      setUser(stampedLoggedUser);
+      localStorage.setItem('munyaka_session', JSON.stringify(stampedLoggedUser));
+      localStorage.setItem('munyaka_current_user', JSON.stringify(stampedLoggedUser));
       persistCurrentAuthRole(loggedUser.role);
       try { ensureUniversalSyncStarted(); } catch {}
       showSuccess(`Welcome back, ${loggedUser.name}!`);
@@ -807,11 +877,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           // Canonical admin session (OWNER ≡ ADMIN) — same resolver as the
           // primary admin login path so identity never depends on which
           // fallback branch happened to match.
-          const userData = resolveCanonicalAdminSession({
+          const userData = stampSession(resolveCanonicalAdminSession({
             identity: String(foundUser.email || inputEmail),
             card: normalizedRole === 'owner' ? 'owner' : 'admin',
             record: foundUser,
-          });
+          }) as unknown as Record<string, unknown>) as unknown as User;
 
           localStorage.setItem('munyaka_session', JSON.stringify(userData));
           localStorage.setItem('munyaka_current_user', JSON.stringify(userData));
@@ -840,14 +910,14 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           return false;
         }
 
-        const userData = {
+        const userData = stampSession({
           id: foundUser.id,
           name: foundUser.name,
           email: foundUser.email,
           phone: foundUser.phone,
           role: foundUser.role,
           avatar: foundUser.avatar
-        };
+        }) as User;
 
         localStorage.setItem('munyaka_session', JSON.stringify(userData));
         persistCurrentAuthRole(userData.role);
@@ -901,7 +971,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   const updateProfile = (data: Partial<User>) => {
     if (!user) return;
-    const updatedUser = { ...user, ...data };
+    const updatedUser = { ...user, ...data } as User;
     setUser(updatedUser);
     localStorage.setItem('munyaka_session', JSON.stringify(updatedUser));
 
@@ -1009,7 +1079,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       localStorage.setItem('munyaka_sysadmin_pass', newPass);
     }
 
-    localStorage.removeItem('munyaka_session');
+    clearSessionKeys();
     persistCurrentAuthRole(null);
     setUser(null);
     try { deactivateUniversalSync(); } catch {}
@@ -1032,17 +1102,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       const preservedTeacherAppLock = localStorage.getItem('munyaka_teacher_app_locked');
       const preservedBypass = localStorage.getItem('munyaka_lock_bypass');
   
-      localStorage.removeItem('munyaka_session');
-      localStorage.removeItem('munyaka_auth_user');
-      localStorage.removeItem('munyaka_current_user');
-      localStorage.removeItem('munyaka_current_staff');
-      localStorage.removeItem('munyaka_admin_session');
-      localStorage.removeItem('saved_password');
-      localStorage.removeItem('munyaka_saved_password');
-      localStorage.removeItem('munyaka_remembered_user');
-      localStorage.removeItem('munyaka_rbac_permissions');
-      localStorage.removeItem('munyaka_staff_class_overrides');
-      localStorage.removeItem('isAuthenticated');
+      // Clear the complete session (all session/auth keys) so pressing
+      // Back or reopening a link can never re-enter the previous screen
+      // without logging in again. Offline school data is untouched.
+      clearSessionKeys();
   
       // Restore preserved lock state across logout
       if (preservedLock !== null) localStorage.setItem('munyaka_teacher_apps_lock_persistent', preservedLock);
@@ -1065,7 +1128,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const switchRole = (role: UserRole) => {
     if (!user) return;
 
-    const updatedUser = { ...user, role };
+    const updatedUser = { ...user, role } as User;
     setUser(updatedUser);
     localStorage.setItem('munyaka_session', JSON.stringify(updatedUser));
     persistCurrentAuthRole(role);
@@ -1074,13 +1137,20 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   const setUserValue = (newUser: User | null) => {
     if (newUser) {
-      localStorage.setItem('munyaka_session', JSON.stringify(newUser));
-      persistCurrentAuthRole(newUser.role);
+      // Stamp timing metadata on externally-set sessions (Login page
+      // staff/student/Jamlyan flows) so they expire like every other
+      // session. An already-stamped valid session keeps its timing.
+      const stamped = isSessionValid(newUser as unknown as Record<string, unknown>)
+        ? newUser
+        : (stampSession(newUser as unknown as Record<string, unknown>) as unknown as User);
+      localStorage.setItem('munyaka_session', JSON.stringify(stamped));
+      persistCurrentAuthRole(stamped.role);
+      setUser(stamped);
     } else {
-      localStorage.removeItem('munyaka_session');
+      clearSessionKeys();
       persistCurrentAuthRole(null);
+      setUser(null);
     }
-    setUser(newUser);
   };
 
   return (

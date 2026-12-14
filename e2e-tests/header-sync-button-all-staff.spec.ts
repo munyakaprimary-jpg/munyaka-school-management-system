@@ -17,10 +17,12 @@ const TEACHER_SESSION = {
 
 const installTeacherSession = async (page: import("@playwright/test").Page) => {
   await page.addInitScript((session) => {
-    localStorage.setItem("munyaka_current_auth_role", JSON.stringify(session.role));
-    localStorage.setItem("munyaka_session", JSON.stringify(session));
-    localStorage.setItem("munyaka_auth_state", JSON.stringify({ isAuthenticated: true, user: session }));
-    localStorage.setItem("munyaka_current_user", JSON.stringify(session));
+    const now = Date.now();
+    const stamped = { ...session, issuedAt: now, lastActiveAt: now, expiresAt: now + 15 * 60 * 1000 };
+    localStorage.setItem("munyaka_current_auth_role", JSON.stringify(stamped.role));
+    localStorage.setItem("munyaka_session", JSON.stringify(stamped));
+    localStorage.setItem("munyaka_auth_state", JSON.stringify({ isAuthenticated: true, user: stamped }));
+    localStorage.setItem("munyaka_current_user", JSON.stringify(stamped));
     // One granular check-in queued while offline — the header count and
     // the modal must include it.
     localStorage.setItem(

@@ -57,7 +57,9 @@ const STAFF_RECORD = {
 
 const installSession = async (page: import("@playwright/test").Page) => {
   await page.addInitScript((args) => {
-    const { session, staffRecord } = args as any;
+    const { session: rawSession, staffRecord } = args as any;
+    const now = Date.now();
+    const session = { ...rawSession, issuedAt: now, lastActiveAt: now, expiresAt: now + 15 * 60 * 1000 };
     localStorage.setItem("munyaka_current_auth_role", JSON.stringify(session.role));
     localStorage.setItem("munyaka_session", JSON.stringify(session));
     localStorage.setItem("munyaka_auth_state", JSON.stringify({ isAuthenticated: true, user: session }));

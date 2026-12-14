@@ -1,6 +1,7 @@
 import React, { useEffect } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
+import { isSessionValid, readValidStoredSession } from "@/utils/sessionExpiry";
 import { roleHasModulePermission } from "@/rbac/permissionMatrixHelper";
 import { getRoleLandingPage } from "@/rbac/landingPageMapping";
 import { showWarning } from "@/utils/toast";
@@ -71,7 +72,17 @@ const ProtectedRoute = ({
     );
   }
 
-  const isAuth = isAuthenticated || localStorage.getItem('isAuthenticated') === 'true';
+  // Strict auth gate: a protected route renders ONLY with an active,
+  // non-expired session. The legacy `isAuthenticated` localStorage flag
+  // alone never grants access, and an expired/idle session (checked
+  // against issuedAt / lastActiveAt / expiresAt) is cleared so opening
+  // or reopening the app via a link lands on the login screen instead
+  // of a previously visited page.
+  const storedSession = readValidStoredSession();
+  const isAuth =
+    Boolean(isAuthenticated && user) &&
+    isSessionValid(user as unknown as Record<string, unknown>) &&
+    Boolean(storedSession);
 
   if (!isAuth || !user) {
     // Unauthenticated users land on the Cover screen (Login renders the cover
