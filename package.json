@@ -5,21 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:lan": "vite --host 0.0.0.0",
-    "preview:lan": "vite preview --host 0.0.0.0 --port 4173",
     "build": "tsc && vite build",
     "build:dev": "vite build --mode development",
     "build:cap": "rm -rf android/app/src/main/assets/public && vite build && npx cap copy android && npx cap sync android",
     "lint": "eslint .",
     "preview": "vite preview",
-    "server": "node server/index.js",
-    "server:dev": "node --watch server/index.js",
-    "reset-server": "tsx server/reset-server.ts",
-    "prestart": "tsx server/reset-server.ts",
-    "lan-server": "node server/index.js",
-    "lan-server:dev": "node --watch server/index.js",
-    "export-seed": "node server/exportSeed.js",
-    "setup-lan": "cd server && npm install",
     "test": "playwright test --config playwright-dyad.config.ts"
   },
   "dependencies": {

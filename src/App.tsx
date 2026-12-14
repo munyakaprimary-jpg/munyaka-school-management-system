@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
 import { STORAGE_KEYS, clearLegacyLearnerStorage } from "@/constants/storageKeys";
-import { collection, getDocs, deleteDoc, doc } from 'firebase/firestore';
-import { db } from '@/config/firebase';
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/toaster";
 import { useSessionPresence } from "@/hooks/useSessionPresence";
@@ -129,7 +127,6 @@ import MobileSettings from "./pages/MobileSettings";
 import AdminHarmonizationHub from "./components/admin/AdminHarmonizationHub";
 import TeacherExportView from "./pages/TeacherExportView";
 import LibrarianPortalView from "./pages/LibrarianPortalView";
-import ICTTechnicalPortalView from "./pages/ICTTechnicalPortalView";
 import BursarPortalView from "./pages/BursarPortalView";
 import HeadteacherPortalView from "./pages/HeadteacherPortalView";
 import SupportStaffPortalView from "./pages/SupportStaffPortalView";
@@ -589,12 +586,12 @@ const App = () => {
                       <Route path="/learning-areas" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><LearningAreas /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/exam-types" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><ExamTypes /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/teacher/exam-types" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><ExamTypes /></Layout></AppUnlock></ProtectedRoute>} />
-                      <Route path="/staff" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'head_teacher']}><AppUnlock><Layout><div className="p-12 text-center font-bold text-slate-500">Staff Management Disabled</div></Layout></AppUnlock></ProtectedRoute>} />
+                      <Route path="/staff" element={<Navigate to="/staff-registry" replace />} />
                       <Route path="/staff/attendance" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><StaffAttendancePage /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/staff/check-in" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'dhoi', 'class_teacher', 'subject_teacher', 'ict_teacher', 'lab_teacher', 'library_teacher', 'tools_inventory_teacher', 'support_staff', 'staff', 'teacher', 'head_teacher', 'bursar', 'secretary', 'store_manager', 'ict']}><AppUnlock><Layout><StaffCheckInSelector /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/staff-checkin" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'dhoi', 'class_teacher', 'subject_teacher', 'ict_teacher', 'lab_teacher', 'library_teacher', 'tools_inventory_teacher', 'support_staff', 'staff', 'teacher', 'head_teacher', 'bursar', 'secretary', 'store_manager', 'ict']}><AppUnlock><Layout><StaffCheckIn /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/staff/attendance-monitor" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><AttendanceMonitor /></Layout></AppUnlock></ProtectedRoute>} />
-                      <Route path="/staff/:id" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer']}><AppUnlock><Layout><div className="p-12 text-center font-bold text-slate-500">Staff Profile Disabled</div></Layout></AppUnlock></ProtectedRoute>} />
+                      <Route path="/staff/:id" element={<Navigate to="/staff-registry" replace />} />
                       <Route path="/communication" element={<ProtectedRoute><AppUnlock><Layout><SchoolAnnouncements /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/teacher-communication" element={<ProtectedRoute allowedRoles={['teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher', 'admin', 'owner', 'developer']}><AppUnlock><Layout><TeacherCommunication /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/notices" element={<ProtectedRoute><AppUnlock><Layout><NoticeAndEvents defaultTab="announcements" /></Layout></AppUnlock></ProtectedRoute>} />
@@ -618,7 +615,6 @@ const App = () => {
                                             <Route path="/security/portal" element={<ProtectedRoute allowedRoles={['security', 'guard', 'admin', 'owner', 'developer']}><AppUnlock><Layout><SecurityPortalView /></Layout></AppUnlock></ProtectedRoute>} />
                                             <Route path="/question-creator" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><QuestionCreator /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/student-assessment" element={<ProtectedRoute><AppUnlock><Layout><LearnerAssessment /></Layout></AppUnlock></ProtectedRoute>} />
-                      <Route path="/student-dashboard" element={<ProtectedRoute><AppUnlock><Layout><StudentDashboard /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/grading" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><GradingReview /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/assessments/import" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><AssessmentImport /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/assessments/student" element={<LearnerAssessmentPage />} />
@@ -646,7 +642,6 @@ const App = () => {
                       <Route path="/system-management" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'head_teacher']}><AppUnlock><Layout><SystemAndAccountManagement /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/owner/subscriptions" element={<ProtectedRoute allowedRoles={['owner', 'admin', 'developer']}><AppUnlock><Layout><PaymentManagement /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/dev/subscriptions" element={<ProtectedRoute allowedRoles={['owner', 'admin', 'developer']}><AppUnlock><Layout><PaymentManagement /></Layout></AppUnlock></ProtectedRoute>} />
-                      <Route path="/payment-management" element={<ProtectedRoute allowedRoles={['owner', 'admin', 'developer']}><AppUnlock><Layout><PaymentManagement /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/dev/tenants" element={<ProtectedRoute allowedRoles={['owner', 'admin', 'developer']}><AppUnlock><Layout><OwnersDashboard /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/digital-skills" element={<ProtectedRoute><AppUnlock><Layout><DigitalSkillsAssessment /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/practical-competencies" element={<ProtectedRoute><AppUnlock><Layout><PracticalCompetencies /></Layout></AppUnlock></ProtectedRoute>} />
@@ -662,7 +657,7 @@ const App = () => {
                       <Route path="/teacher-lan-config" element={<Navigate to="/teacher/export" replace />} />
                       <Route path="/server" element={<Navigate to="/settings" replace />} />
                       <Route path="/media-player" element={<ProtectedRoute><AppUnlock><Layout><MediaPlayerPage /></Layout></AppUnlock></ProtectedRoute>} />
-                      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="*" element={<NotFound />} />
                     </Routes>
                     <MiniPlayer />
                   </MediaPlayerProvider>
