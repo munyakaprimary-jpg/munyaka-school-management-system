@@ -77,6 +77,7 @@ import {
 } from '@/services/universalFirestoreSync';
 import { getPendingSyncItems } from '@/utils/storage';
 import AppBuildStamp from '@/components/AppBuildStamp';
+import SyncStatusBanner from '@/components/SyncStatusBanner';
 
 // ── Sync Status Badge Component ───────────────────────────────────────────────
 export const SyncStatusBadge: React.FC = () => {
@@ -1029,7 +1030,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     : teacherMenuItems;
 
   return (
-    <div className={cn("flex min-h-screen w-full max-w-full overflow-x-hidden bg-slate-50 dark:bg-slate-950", isDarkMode ? "dark" : "")}>
+    <div className={cn("flex min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-slate-950", isDarkMode ? "dark" : "")}>
       {isOpen && (
         <div
           className="fixed inset-0 z-[9998] bg-slate-900/50 backdrop-blur-sm lg:hidden transition-opacity duration-300"
@@ -1159,9 +1160,13 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
       <div className={cn(
         "flex-1 min-w-0 max-w-full overflow-x-hidden flex flex-col min-h-screen transition-all duration-300 w-full",
         isCollapsed ? "lg:ml-20" : "lg:ml-72 md:ml-64"
-      )}>
+      )} style={{ overflowX: 'clip' }}>
+        {/* Sticky header stack: top navbar + persistent sync status banner
+            directly beneath it. The wrapper owns the stickiness so the
+            banner stays visible on every screen/route for every role. */}
+        <div className="sticky top-0 z-30 w-full max-w-full min-w-0">
         {/* Top Navbar */}
-        <header className="sticky top-0 z-30 w-full max-w-full bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3 min-h-[64px]">
+        <header className="w-full max-w-full bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3 min-h-[64px]">
           <div className="flex items-center gap-3 shrink-0">
             <button
               onClick={() => setIsOpen(true)}
@@ -1198,8 +1203,12 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
           </div>
         </header>
 
+        {/* Persistent, non-blocking sync status banner (all roles/routes) */}
+        <SyncStatusBanner />
+        </div>
+
         {/* Page Body */}
-        <main className="flex-1 min-w-0 w-full max-w-full pb-16 lg:pb-6 overflow-x-hidden" ref={scrollContainerRef}>
+        <main className="flex-1 min-w-0 w-full max-w-full pb-16 lg:pb-6 overflow-x-clip" ref={scrollContainerRef}>
           {children}
         </main>
       </div>

@@ -1240,6 +1240,62 @@ export function getUniversalQueueLength(): number {
   return readQueue().length;
 }
 
+// ─── Live sync activity status (status banner) ──────────────────────────────
+// Lightweight phase/progress emitter so the persistent header banner can
+// show "Pulling … (Learners 3/16)" / "Syncing …" in real time. Purely
+// observational: it never influences the single-flight mutexes, the
+// anti-wipe pull gate, or queue flushing.
+
+export const UNIVERSAL_SYNC_STATUS_EVENT = 'jamlyan:universal-sync-status';
+
+export interface UniversalSyncStatus {
+  phase: 'idle' | 'pulling' | 'syncing';
+  /** Label of the collection currently being pulled (pull phase only). */
+  currentCollection?: string;
+  collectionsDone?: number;
+  collectionsTotal?: number;
+  recordsRead?: number;
+}
+
+let universalSyncStatus: UniversalSyncStatus = { phase: 'idle' };
+
+export function getUniversalSyncStatus(): UniversalSyncStatus {
+  return { ...universalSyncStatus };
+}
+
+export function subscribeUniversalSyncStatus(
+  listener: (status: UniversalSyncStatus) => void,
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = (event: Event) => {
+    try {
+      listener((event as CustomEvent<UniversalSyncStatus>).detail || { ...universalSyncStatus });
+    } catch {
+      /* ignore listener errors */
+    }
+  };
+  window.addEventListener(UNIVERSAL_SYNC_STATUS_EVENT, handler as EventListener);
+  try {
+    listener({ ...universalSyncStatus });
+  } catch {
+    /* ignore listener errors */
+  }
+  return () => {
+    window.removeEventListener(UNIVERSAL_SYNC_STATUS_EVENT, handler as EventListener);
+  };
+}
+
+function emitUniversalSyncStatus(partial: Partial<UniversalSyncStatus>): void {
+  universalSyncStatus = { ...universalSyncStatus, ...partial };
+  try {
+    window.dispatchEvent(
+      new CustomEvent(UNIVERSAL_SYNC_STATUS_EVENT, { detail: { ...universalSyncStatus } }),
+    );
+  } catch {
+    /* no-op (SSR / pre-mount) */
+  }
+}
+
 // ─── Pending-items snapshot (Sync modal) ────────────────────────────────────
 // The Sync modal must show WHAT is pending — module/collection, record
 // title/ID or setting key (e.g. `settings/logoUrl`), operation, and the
@@ -2134,6 +2190,7 @@ async function flushUniversalQueueOnce(): Promise<{ successCount: number; failed
   } catch {
     /* ignore */
   }
+  emitUniversalSyncStatus({ phase: 'syncing' });
   let successCount = 0;
   let failedCount = 0;
   const remaining: QueuedMutation[] = [];
@@ -2296,6 +2353,7 @@ async function flushUniversalQueueOnce(): Promise<{ successCount: number; failed
   ];
   writeQueue(mergedRemaining);
   flushing = false;
+  emitUniversalSyncStatus({ phase: 'idle' });
   // ONE consolidated summary toast per flush round (rate-limited) —
   // never one toast per failed record.
   reportSyncSummary(failures);
@@ -3508,6 +3566,15 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
     let collectionsRead = 0;
     let collectionsFailed = 0;
     let recordsRead = 0;
+    emitUniversalSyncStatus({
+      phase: 'pulling',
+      currentCollection: 'Deleted Tombstones',
+      collectionsDone: 0,
+      collectionsTotal: options?.preLogin
+        ? 1
+        : UNIVERSAL_SYNC_MODULES.filter((m) => m.key !== 'deletedTombstones').length,
+      recordsRead: 0,
+    });
     try {
       // 1. Tombstones first (union merge).
       try {
@@ -3530,6 +3597,13 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
       const worker = async () => {
         while (nextIndex < modules.length) {
           const mod = modules[nextIndex++];
+          emitUniversalSyncStatus({
+            phase: 'pulling',
+            currentCollection: mod.label,
+            collectionsDone: collectionsRead + collectionsFailed,
+            collectionsTotal: modules.length,
+            recordsRead,
+          });
           const collectionPath = collectionPathFor(mod);
           let docs = await sdkListCollection(collectionPath);
           if (docs === null) docs = await restListCollection(collectionPath);
@@ -3571,6 +3645,9 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
     } catch {
       /* pull is best-effort — the next trigger retries */
     } finally {
+      // Return to idle unless a flush round is actively pushing — the
+      // banner then keeps showing "Syncing…" instead of flickering.
+      emitUniversalSyncStatus({ phase: flushing ? 'syncing' : 'idle' });
       if (pullInFlight === run) pullInFlight = null;
       if (!initialPullSettled) {
         initialPullSettled = true;
