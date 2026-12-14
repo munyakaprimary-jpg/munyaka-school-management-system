@@ -31,6 +31,7 @@ import {
 import { subscribeSharedExamTypes } from "@/services/sharedFirestoreListeners";
 import { deleteEntity, useLiveRecords } from "@/services/cascadeDelete";
 import { normalizeTermValue } from "@/utils/schoolSettings";
+import { isFullAdmin } from "@/utils/roleGuard";
 
 interface ExamType {
   id: string;
@@ -49,7 +50,7 @@ const YEAR_OPTIONS = Array.from({ length: 5 }, (_, i) => CURRENT_YEAR - 2 + i);
 const ExamTypes = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const isAdmin = user?.role === "admin";
+  const isAdmin = isFullAdmin(user);
 
   const [examTypesRaw, setExamTypes] = useState<ExamType[]>([]);
   // Reactive tombstone binding: deleted exam types disappear instantly.

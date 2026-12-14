@@ -4,7 +4,7 @@ import { useAuth } from "@/context/AuthContext";
 import { roleHasModulePermission } from "@/rbac/permissionMatrixHelper";
 import { getRoleLandingPage } from "@/rbac/landingPageMapping";
 import { showWarning } from "@/utils/toast";
-import { isStudentRole, STUDENT_ALLOWED_PATHS } from "@/utils/roleGuard";
+import { isStudentRole, STUDENT_ALLOWED_PATHS, isFullAdmin } from "@/utils/roleGuard";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -88,10 +88,12 @@ const ProtectedRoute = ({
     return <Navigate to="/jamlyan-analytics" replace />;
   }
 
-  // Strict check: subject teachers, class teachers, and teachers must never be treated as admin
+  // Strict check: subject teachers, class teachers, and teachers must never be treated as admin.
+  // OWNER and ADMIN are one unified full-admin class (isFullAdmin) — both
+  // pass every admin gate below, including routes listing only one of them.
   const isTeacherRole = rawRole.includes('teacher') || rawRole === 'staff' || rawRole === 'subject_teacher' || rawRole === 'class_teacher' || rawRole === 'senior_teacher';
   const isOwnerOrSuper = !isTeacherRole && (upperRole === 'OWNER' || upperRole === 'SUPER_ADMIN' || upperRole === 'SUPER' || upperRole === 'SUPERADMIN' || upperRole === 'SCHOOL_ADMIN');
-  const isAdmin = !isTeacherRole && (upperRole === 'ADMIN' || upperRole === 'HOI' || upperRole === 'DHOI' || upperRole === 'ADMINISTRATOR' || upperRole === 'SCHOOL_ADMIN' || upperRole === 'OWNER' || upperRole === 'SUPER_ADMIN');
+  const isAdmin = !isTeacherRole && isFullAdmin(user);
   const isStudentUser = isStudentRole(user);
   const isStudentSafePath = STUDENT_ALLOWED_PATHS.some(
     (p) => location.pathname === p || location.pathname.startsWith(p + '/')
@@ -157,7 +159,7 @@ const ProtectedRoute = ({
       const ar = r.toLowerCase().trim();
       if (ar === rawRole) return true;
       if (isJamlyanAnalyticsUser && (ar === 'jamlyan_analytics' || ar === 'platform_owner' || ar === 'owner')) return true;
-      if (ar === 'owner' && isOwnerOrSuper) return true;
+      if (ar === 'owner' && (isOwnerOrSuper || isAdmin)) return true;
       if (ar === 'admin' && (isAdmin || isOwnerOrSuper)) return true;
       if (ar === 'teacher' && (rawRole.includes('teacher') || isAdmin || isOwnerOrSuper)) return true;
       if (rawRole.includes('ict') && (ar.includes('ict') || ar.includes('teacher'))) return true;

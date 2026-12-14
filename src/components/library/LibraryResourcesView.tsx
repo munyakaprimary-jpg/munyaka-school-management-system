@@ -30,16 +30,21 @@ import { IssueBookModal } from '@/components/library/IssueBookModal';
 import { ProcessReturnModal } from '@/components/library/ProcessReturnModal';
 import AddMaterialModal from '@/components/AddMaterialModal';
 import { DocumentPreviewModal } from '@/components/DocumentPreviewModal';
+import { isFullAdmin } from '@/utils/roleGuard';
 
-const FULL_ACCESS_ROLES = ['library_teacher', 'librarian', 'admin', 'dhoi', 'super_admin'];
+const FULL_ACCESS_ROLES = ['library_teacher', 'librarian', 'admin', 'owner', 'dhoi', 'super_admin'];
 const VIEW_ONLY_ROLES = ['class_teacher', 'subject_teacher', 'senior_teacher', 'head_teacher'];
 
 const hasFullAccess = (role?: string) => {
+  // OWNER and ADMIN share full privileges (unified full-admin check).
+  if (isFullAdmin(role)) return true;
   const norm = String(role || '').toLowerCase().trim();
   return FULL_ACCESS_ROLES.includes(norm) || norm.includes('admin') || norm.includes('librar');
 };
 
 const isViewOnly = (role?: string) => {
+  // Full admins (owner/admin/…) are never view-only in the library.
+  if (isFullAdmin(role)) return false;
   const norm = String(role || '').toLowerCase().trim();
   return VIEW_ONLY_ROLES.includes(norm) || norm.includes('teacher');
 };
@@ -52,7 +57,7 @@ const formatRole = (role?: string) => {
   if (norm === 'senior_teacher') return 'Senior Teacher';
   if (norm === 'head_teacher') return 'Head Teacher';
   if (norm === 'dhoi') return 'Deputy Head of Institution';
-  if (norm === 'admin') return 'System Administrator';
+  if (norm === 'admin' || norm === 'owner') return 'System Administrator';
   return 'Staff Member';
 };
 

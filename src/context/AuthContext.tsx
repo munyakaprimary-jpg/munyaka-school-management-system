@@ -21,6 +21,7 @@ import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 import { getStaffAllocationClassOptions } from '@/utils/classLockUtils';
 import { extractSubjectLabels } from '@/utils/subjectLabels';
 import { mapRoleLabelToRbacKey, getExactStaffRoleTitle } from '@/constants/roles';
+import { isFullAdmin, resolveSessionIdentityFromStaff } from '@/utils/roleGuard';
 import { startHeartbeatService, stopHeartbeatService } from '@/services/deviceHeartbeat';
 import { auth } from '@/config/firebase';
 import { signOut } from 'firebase/auth';
@@ -28,7 +29,9 @@ import { ensureUniversalSyncStarted, deactivateUniversalSync } from '@/services/
 
 export type UserRole = 'admin' | 'teacher' | 'accountant' | 'staff' | 'librarian' | 'storekeeper' | 'lab_assistant' | 'ict_technician' | 'student' | 'non_teaching' | 'support' | 'driver' | 'owner' | 'parent' | 'support_staff' | 'jamlyan_analytics';
 
-export const OWNER_LEVEL_ROLE: UserRole = 'librarian';
+// OWNER and ADMIN are one unified full-admin privilege class. The owner
+// level role is 'owner' (never a teaching/support role).
+export const OWNER_LEVEL_ROLE: UserRole = 'owner';
 
 interface User {
   id: string;
@@ -365,21 +368,21 @@ const syncSessionRoleWithStaffDirectory = (sessionUser: Partial<User> | null): P
   if (!sessionUser) return sessionUser;
   try {
     const staffList = getStaffMaster();
-    const emailKey = String(sessionUser.email || '').trim().toLowerCase();
-    const idKey = String(sessionUser.id || '').trim().toLowerCase();
-    const nameKey = String(sessionUser.name || '').trim().toUpperCase();
-    const matched = staffList.find(s => {
-      const sEmail = String(s.email || '').trim().toLowerCase();
-      const sId = String(s.id || s.staffId || '').trim().toLowerCase();
-      const sName = String((s as any).name || '').trim().toUpperCase();
-      return (emailKey && sEmail === emailKey) || (idKey && sId === idKey) || (nameKey && sName === nameKey);
-    });
+    // Dynamic identity resolution: the synced staff record matched by
+    // email / id / staffId / accessCode / name is the single source of
+    // truth for BOTH name and role, so the same access code shows the
+    // same identity on Dyad, Vercel and the APK — never a hardcoded
+    // 'School Owner' / 'School Administrator' fallback.
+    const resolved = resolveSessionIdentityFromStaff(sessionUser, staffList);
+    const matched = resolved?.staff;
     if (matched) {
-      const rawRole = String((matched as any).role || (matched as any).category || (matched as any).title || (matched as any).designation || '').trim();
+      const rawRole = String(resolved?.role || '').trim();
       const exactRole = rawRole ? getExactStaffRoleTitle(rawRole) : String(sessionUser.role || '');
       const rbacKey = exactRole ? mapRoleLabelToRbacKey(exactRole) : sessionUser.rbacRole;
+      const resolvedName = String(resolved?.name || '').trim();
       return {
         ...sessionUser,
+        ...(resolvedName ? { name: resolvedName } : {}),
         ...(exactRole ? { role: exactRole, rbacRole: rbacKey, title: exactRole } : {}),
         // Always refresh allocations from the live staff record so a
         // restored session reflects the latest admin assignments.
@@ -418,7 +421,38 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           localStorage.setItem('munyaka_current_user', JSON.stringify(synced));
           persistCurrentAuthRole((synced.role as string) || parsed.role);
           // Restored session = authenticated → activate background sync.
-          try { ensureUniversalSyncStarted(); } catch {}
+          // The startup pull hydrates the canonical staff + settings/general
+          // records FIRST; once it settles, re-resolve the session identity
+          // from the freshly synced staff store so a name/role corrected on
+          // another device (Dyad ↔ Vercel ↔ APK) shows up here too.
+          try {
+            ensureUniversalSyncStarted();
+            void (async () => {
+              try {
+                const { pullFromFirestore } = await import('@/services/universalFirestoreSync');
+                await pullFromFirestore({ force: true });
+              } catch {}
+              if (cancelled) return;
+              try {
+                const fresh = localStorage.getItem('munyaka_session');
+                if (!fresh) return;
+                const freshParsed = JSON.parse(fresh) as Partial<User> | null;
+                if (!freshParsed || typeof freshParsed !== 'object') return;
+                const reSynced = syncSessionRoleWithStaffDirectory(freshParsed);
+                if (!reSynced) return;
+                const changed =
+                  reSynced.name !== freshParsed.name ||
+                  reSynced.role !== freshParsed.role ||
+                  reSynced.rbacRole !== freshParsed.rbacRole;
+                if (changed) {
+                  setUser(reSynced as User);
+                  localStorage.setItem('munyaka_session', JSON.stringify(reSynced));
+                  localStorage.setItem('munyaka_current_user', JSON.stringify(reSynced));
+                  persistCurrentAuthRole((reSynced.role as string) || freshParsed.role);
+                }
+              } catch {}
+            })();
+          } catch {}
         } else {
           if (!cancelled) setUser(null);
           persistCurrentAuthRole(null);
@@ -474,19 +508,31 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         } catch {}
 
         let adminUser = Object.values(users).find(u =>
-          String(u.role || '').toLowerCase() === 'admin' ||
+          isFullAdmin(u) ||
           String(u.email || '').toLowerCase().includes('munyakaprimary') ||
           String(u.email || '').toLowerCase().includes('sysadmin') ||
           String(u.email || '').toLowerCase().includes('jamesndiki')
         );
-        
+
+        // Resolve identity dynamically from the synced staff store first:
+        // the staff record behind this access code owns the name/role, so
+        // Dyad, Vercel and the APK all show the same person. The users
+        // store is only a fallback when no staff record exists yet.
+        const staffIdentity = resolveSessionIdentityFromStaff(
+          { email: activeAdminEmail, name: adminUser?.name || '' },
+          getStaffMaster(),
+        );
+        const staffRecord: any = staffIdentity?.staff;
+        const staffRoleRaw = String(staffIdentity?.role || '').trim();
+        const staffExactRole = staffRoleRaw ? getExactStaffRoleTitle(staffRoleRaw) : '';
+
         if (!adminUser) {
           adminUser = {
-            id: 'usr-admin-owner',
-            name: cleanInput.includes('sysadmin') ? 'School Administrator' : 'School Owner',
+            id: staffRecord?.id || 'usr-admin-owner',
+            name: staffIdentity?.name || cleanInput.includes('sysadmin') ? (staffIdentity?.name || 'School Administrator') : (staffIdentity?.name || 'School Owner'),
             email: activeAdminEmail,
-            phone: '+254 700 000 000',
-            role: 'admin',
+            phone: staffRecord?.phone || '+254 700 000 000',
+            role: staffExactRole || 'admin',
             isActive: true,
             emailConfirmed: true,
             password: activeAdminPin
@@ -496,12 +542,15 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         }
 
         const userData = {
-          id: adminUser.id,
-          name: adminUser.name || 'School Administrator',
-          email: adminUser.email || activeAdminEmail,
-          phone: adminUser.phone || '+254 700 000 000',
-          role: adminUser.role || 'admin',
-          avatar: adminUser.avatar || 'SA'
+          id: staffRecord?.id || adminUser.id,
+          name: staffIdentity?.name || adminUser.name || 'School Administrator',
+          email: staffRecord?.email || adminUser.email || activeAdminEmail,
+          phone: staffRecord?.phone || adminUser.phone || '+254 700 000 000',
+          role: staffExactRole || adminUser.role || 'admin',
+          rbacRole: staffExactRole ? mapRoleLabelToRbacKey(staffExactRole) : undefined,
+          title: staffExactRole || undefined,
+          avatar: adminUser.avatar || String(staffIdentity?.name || adminUser.name || 'SA').split(' ').map(n => n[0] || '').join('').substring(0, 2).toUpperCase() || 'SA',
+          ...(staffRecord ? allocationSessionFields(staffRecord) : {}),
         };
 
         localStorage.setItem('munyaka_auth_user', JSON.stringify(userData));
@@ -617,7 +666,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       const rolePin = rolePinKey ? String(localStorage.getItem(rolePinKey) || '').trim() : '';
       const matchesRolePin = rolePin.length > 0 && cleanPass === rolePin;
 
-      const isAdminUser = normalizedRole === 'admin' || normalizedRole === 'owner';
+      const isAdminUser = isFullAdmin(foundUser);
       if (isAdminUser) {
         const activeAdminPin = getActiveAdminPassword();
         if (matchesRolePin || cleanPass === activeAdminPin || cleanPass === DEFAULT_ADMIN_PASSWORD) {
@@ -630,23 +679,32 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
             return false;
           }
 
+          // Resolve name/role dynamically from the synced staff store so
+          // the same access code shows the same identity everywhere.
+          const staffIdentity = resolveSessionIdentityFromStaff(foundUser, getStaffMaster());
+          const staffRoleRaw = String(staffIdentity?.role || '').trim();
+          const staffExactRole = staffRoleRaw ? getExactStaffRoleTitle(staffRoleRaw) : '';
           const userData = {
-            id: foundUser.id,
-            name: foundUser.name,
-            email: foundUser.email,
-            phone: foundUser.phone,
-            role: foundUser.role,
-            avatar: foundUser.avatar
+            id: staffIdentity?.staff?.id || foundUser.id,
+            name: staffIdentity?.name || foundUser.name,
+            email: staffIdentity?.staff?.email || foundUser.email,
+            phone: staffIdentity?.staff?.phone || foundUser.phone,
+            role: staffExactRole || foundUser.role,
+            rbacRole: staffExactRole ? mapRoleLabelToRbacKey(staffExactRole) : undefined,
+            title: staffExactRole || undefined,
+            avatar: foundUser.avatar,
+            ...(staffIdentity?.staff ? allocationSessionFields(staffIdentity.staff) : {}),
           };
-
+  
           localStorage.setItem('munyaka_session', JSON.stringify(userData));
+          localStorage.setItem('munyaka_current_user', JSON.stringify(userData));
           persistCurrentAuthRole(userData.role);
           setUser(userData);
           try { ensureUniversalSyncStarted(); } catch {}
           return true;
         }
       }
-
+  
       // Staff ledger entries authenticate against their accessCode mirror
       // (same value as staff.accessCode); admin/owner entries keep password.
       const isPasswordValid =
@@ -665,16 +723,23 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           return false;
         }
 
+        const staffIdentity = resolveSessionIdentityFromStaff(foundUser, getStaffMaster());
+        const staffRoleRaw = String(staffIdentity?.role || '').trim();
+        const staffExactRole = staffRoleRaw ? getExactStaffRoleTitle(staffRoleRaw) : '';
         const userData = {
-          id: foundUser.id,
-          name: foundUser.name,
-          email: foundUser.email,
-          phone: foundUser.phone,
-          role: foundUser.role,
-          avatar: foundUser.avatar
+          id: staffIdentity?.staff?.id || foundUser.id,
+          name: staffIdentity?.name || foundUser.name,
+          email: staffIdentity?.staff?.email || foundUser.email,
+          phone: staffIdentity?.staff?.phone || foundUser.phone,
+          role: staffExactRole || foundUser.role,
+          rbacRole: staffExactRole ? mapRoleLabelToRbacKey(staffExactRole) : undefined,
+          title: staffExactRole || undefined,
+          avatar: foundUser.avatar,
+          ...(staffIdentity?.staff ? allocationSessionFields(staffIdentity.staff) : {}),
         };
 
         localStorage.setItem('munyaka_session', JSON.stringify(userData));
+        localStorage.setItem('munyaka_current_user', JSON.stringify(userData));
         persistCurrentAuthRole(userData.role);
         setUser(userData);
         try { ensureUniversalSyncStarted(); } catch {}
@@ -745,7 +810,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
     const normalizedEmail = normalizeEmail(user.email);
     const normalizedUserRole = String(user.role || '').toLowerCase();
-    const isOwnerOrAdmin = normalizedUserRole === 'admin' || normalizedUserRole === 'owner' || normalizedEmail === normalizeEmail(DEFAULT_ADMIN.email);
+    const isOwnerOrAdmin = isFullAdmin(user) || normalizedEmail === normalizeEmail(DEFAULT_ADMIN.email);
 
     let users: Record<string, StoredUser> = {};
     try {
@@ -757,7 +822,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     if (!foundUser && isOwnerOrAdmin) {
       const adminKey = Object.keys(users).find(k => {
         const u = users[k];
-        return String(u.role || '').toLowerCase() === 'admin' || String(u.email || '').toLowerCase().includes('munyakaprimary');
+        return isFullAdmin(u) || String(u.email || '').toLowerCase().includes('munyakaprimary');
       });
       if (adminKey) {
         foundUser = users[adminKey];
@@ -815,6 +880,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     } else {
       localStorage.setItem('admin_pin', newPass);
     }
+    // OWNER and ADMIN share one credential: keep both pins in sync so a
+    // password change under either tab unlocks both portals.
+    localStorage.setItem('owner_pin', newPass);
+    localStorage.setItem('admin_pin', newPass);
 
     users[normalizeEmail(foundUser.email)] = foundUser;
     localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));

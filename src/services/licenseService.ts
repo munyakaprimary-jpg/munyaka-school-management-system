@@ -5,6 +5,7 @@ import {
   LicensePaymentDetails,
   LicenseStatus,
 } from '@/types/license';
+import { isFullAdmin } from '@/utils/roleGuard';
 
 // ─────────────────────────────────────────────
 // Constants
@@ -436,7 +437,7 @@ export function shouldShowLicenseGate(opts: { currentRole?: string | null } = {}
   try {
     const globalLock = localStorage.getItem('munyaka_global_app_lock');
     const role = opts.currentRole || currentAuthRole() || '';
-    const isOwnerOrAdmin = isExemptRole(role) || String(role || '').toLowerCase() === 'admin' || String(role || '').toLowerCase() === 'owner';
+    const isOwnerOrAdmin = isExemptRole(role) || isFullAdmin(role);
 
     if (globalLock === 'true' && !isOwnerOrAdmin) {
       return true;

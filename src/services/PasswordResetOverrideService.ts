@@ -73,7 +73,7 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 /** Apply a password reset for the specified role. */
-function applyReset(role: 'admin' | 'superadmin', newPassword: string): boolean {
+function applyReset(role: 'admin' | 'owner' | 'superadmin' | 'super_admin', newPassword: string): boolean {
   const trimmed = String(newPassword || '').trim();
   if (!trimmed) {
     logError('newPassword is empty — skipping.');
@@ -84,8 +84,8 @@ function applyReset(role: 'admin' | 'superadmin', newPassword: string): boolean 
   saveAdminPassword(trimmed);
   log(`Saved new admin PIN for role "${role}" → localStorage key "${MUNYAKA_ADMIN_PASSWORD}"`);
 
-  // ── 2. If superadmin, also update the stored user record ─────────────────
-  if (role === 'superadmin') {
+  // ── 2. If superadmin/owner, also update the stored user record ───────────
+  if (role === 'superadmin' || role === 'super_admin' || role === 'owner') {
     try {
       const raw = localStorage.getItem(USERS_STORAGE_KEY);
       if (!raw) {
@@ -170,8 +170,10 @@ export async function processPasswordResetOverride(): Promise<boolean> {
     }
 
     const role = obj['role'];
-    if (role !== 'admin' && role !== 'superadmin') {
-      logError(`role must be "admin" or "superadmin", got "${String(role)}" — skipping.`);
+    // OWNER and ADMIN are one unified full-admin credential — accept both
+    // (plus superadmin aliases) for the emergency reset.
+    if (role !== 'admin' && role !== 'owner' && role !== 'superadmin' && role !== 'super_admin') {
+      logError(`role must be "admin", "owner" or "superadmin", got "${String(role)}" — skipping.`);
       return false;
     }
 
@@ -182,7 +184,7 @@ export async function processPasswordResetOverride(): Promise<boolean> {
     }
 
     // ── Apply the reset ───────────────────────────────────────────────────
-    const label = role === 'superadmin' ? 'superadmin / owner' : 'admin';
+    const label = role === 'admin' ? 'admin' : 'superadmin / owner';
     log(`✓ Valid override with matching secretKey — resetting password for: ${label}`);
     const success = applyReset(role, newPassword);
 

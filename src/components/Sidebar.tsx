@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { getExactStaffRoleTitle } from '@/constants/roles';
-import { isStudentRole } from '@/utils/roleGuard';
+import { isStudentRole, isFullAdmin, resolveSessionIdentityFromStaff } from '@/utils/roleGuard';
+import { getStaffMaster } from '@/services/staffMasterService';
 import {
   LayoutDashboard,
   Users,
@@ -109,7 +110,9 @@ const Sidebar = ({ children }: { children: React.ReactNode }) => {
   };
 
   const activeRole = getActiveUserRole();
-  const isStaffOnly = true;
+  // Unified full-admin class: OWNER and ADMIN both see the full admin menu.
+  const isFullAdminUser = isFullAdmin(user);
+  const isStaffOnly = !isFullAdminUser;
   const isStudentUser = isStudentRole(activeRole);
 
   const studentMenuItems: NavItem[] = [
@@ -125,9 +128,25 @@ const Sidebar = ({ children }: { children: React.ReactNode }) => {
     localStorage.removeItem("munyaka_selected_target_exam");
   };
 
-  const displayName = currentStaff.name || currentStaff.fullName || user?.name || (user as any)?.username || 'Staff Member';
+  // Dynamic identity: resolve name/role from the synced staff store so the
+  // same access code shows the same person on Dyad, Vercel and the APK.
+  const resolvedIdentity = user
+    ? resolveSessionIdentityFromStaff(
+        { ...user, name: currentStaff.name || currentStaff.fullName || user.name },
+        getStaffMaster(),
+      )
+    : null;
+  const displayName =
+    resolvedIdentity?.name ||
+    currentStaff.name ||
+    currentStaff.fullName ||
+    user?.name ||
+    (user as any)?.username ||
+    'Staff Member';
   const profileName = displayName;
-  const profileRole = activeRole;
+  const profileRole = resolvedIdentity?.role
+    ? getExactStaffRoleTitle(resolvedIdentity.role)
+    : activeRole;
   const initials = displayName.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase();
 
   const navigationItems: NavItem[] = isStudentUser ? studentMenuItems : isStaffOnly ? [

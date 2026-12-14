@@ -33,6 +33,7 @@ import {
   AssessmentType,
 } from "@/data/cbcStudyContent";
 import { useAuth } from "@/context/AuthContext";
+import { isFullAdmin } from "@/utils/roleGuard";
 import {
   fileToAttachment,
   formatBytes,
@@ -159,7 +160,7 @@ interface AddMaterialModalProps {
 export default function AddMaterialModal({ onClose, onSave, preSelectedStrand }: AddMaterialModalProps) {
   const { user } = useAuth();
   const isAdminOrTeacher =
-    user?.role === "admin" || user?.role === "teacher";
+    isFullAdmin(user) || user?.role === "teacher";
 
   const [form, setForm] = useState<NewMaterialForm>({
     title: "",

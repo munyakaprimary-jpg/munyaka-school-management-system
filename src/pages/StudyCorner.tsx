@@ -38,6 +38,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { isFullAdmin } from "@/utils/roleGuard";
 import AddMaterialModal, { loadCustomMaterials } from "@/components/AddMaterialModal";
 import { getAllStudyMaterialsIdb } from "@/services/studyMaterialsIdb";
 import {
@@ -842,7 +843,7 @@ function FilterPills({
 export default function StudyCorner() {
   const { user } = useAuth();
   const isAdminOrTeacher =
-    user?.role === "admin" ||
+    isFullAdmin(user) ||
     user?.role === "teacher";
 
   const [selectedGrade, setSelectedGrade] = useState<number | null>(null);

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { getRoleLandingPage } from '@/rbac/landingPageMapping';
-import { isStudentRole } from '@/utils/roleGuard';
+import { isStudentRole, resolveSessionIdentityFromStaff } from '@/utils/roleGuard';
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -137,7 +137,7 @@ import { getStaffMaster } from '@/services/staffMasterService';
 import { getApiBaseUrl } from '@/lib/apiBase';
 import { PreRegisteredStaff, SYSTEM_ROLE_LABELS } from '@/types/staff-access';
 import { verifyStaffLogin, setActiveStaffSession } from '@/services/staffMasterService';
-import { mapRoleLabelToRbacKey } from '@/constants/roles';
+import { mapRoleLabelToRbacKey, getExactStaffRoleTitle } from '@/constants/roles';
 import {
   MUNYAKA_ADMIN_PASSWORD,
   DEFAULT_ADMIN_PASSWORD,
@@ -573,12 +573,43 @@ const Login: React.FC = () => {
       }
 
       if (isValid) {
+        // OWNER and ADMIN are one unified full-admin identity: both tabs
+        // resolve to the SAME session (same id, name and role) taken from
+        // the synced staff record behind this access code — never the
+        // tab-specific hardcoded 'School Owner' / 'School Administrator'.
+        // Jamlyan Analytics keeps its own operator identity.
+        const isJamlyanTab = selectedAdminRole === 'jamlyan_analytics';
+        const staffIdentity = isJamlyanTab
+          ? null
+          : resolveSessionIdentityFromStaff(
+              { email: config.email, name: config.userName },
+              getStaffMaster(),
+            );
+        const staffRecord: any = staffIdentity?.staff;
+        const staffRoleRaw = String(staffIdentity?.role || '').trim();
+        const staffExactRole = staffRoleRaw ? getExactStaffRoleTitle(staffRoleRaw) : '';
+        const resolvedName = staffIdentity?.name || config.userName;
+        const resolvedRole = isJamlyanTab
+          ? selectedAdminRole
+          : staffExactRole || (selectedAdminRole === 'owner' ? 'owner' : 'admin');
         const userData = {
-          id: selectedAdminRole === 'owner' ? 'owner-1' : selectedAdminRole === 'jamlyan_analytics' ? 'jamlyan-1' : 'admin-1',
-          name: config.userName,
-          email: config.email,
-          role: selectedAdminRole,
-          roleLabel: config.label
+          id: isJamlyanTab
+            ? 'jamlyan-1'
+            : staffRecord?.id || (selectedAdminRole === 'owner' ? 'owner-1' : 'admin-1'),
+          name: resolvedName,
+          email: staffRecord?.email || config.email,
+          phone: staffRecord?.phone || '',
+          role: resolvedRole,
+          rbacRole: staffExactRole ? mapRoleLabelToRbacKey(staffExactRole) : undefined,
+          title: staffExactRole || config.label,
+          roleLabel: config.label,
+          staff_id: staffRecord?.staffId || staffRecord?.staff_id || '',
+          avatar: String(resolvedName || 'SA')
+            .split(' ')
+            .map((n: string) => n[0] || '')
+            .join('')
+            .substring(0, 2)
+            .toUpperCase(),
         };
         localStorage.setItem('munyaka_session', JSON.stringify(userData));
         localStorage.setItem('munyaka_current_user', JSON.stringify(userData));
@@ -601,7 +632,7 @@ const Login: React.FC = () => {
           if (selectedAdminRole === 'jamlyan_analytics') {
             localStorage.setItem('jamlyan_operator_session', JSON.stringify({ active: true, email: config.email, timestamp: Date.now() }));
           }
-          showSuccess(`Welcome, ${config.userName}!`);
+          showSuccess(`Welcome, ${resolvedName}!`);
           setIsAdminVerifying(false);
           let redirectTarget = config.redirectPath || '/dashboard';
           if ((selectedAdminRole as string) === 'bursar') redirectTarget = '/fees';

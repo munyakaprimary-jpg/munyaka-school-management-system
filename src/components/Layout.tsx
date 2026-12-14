@@ -60,7 +60,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useMobileBackButton } from '@/hooks/useMobileBackButton';
-import { isStudentRole, isStaffPortalRole } from '@/utils/roleGuard';
+import { isStudentRole, isStaffPortalRole, isFullAdmin } from '@/utils/roleGuard';
 import { showSuccess, showWarning, showError } from '@/utils/toast';
 import { flushOfflineQueue, getSyncState, subscribeSyncState, initializeSyncState, type SyncStatus } from '@/services/firestoreSync';
 import { flushGranularOfflineQueue, getGranularQueueLength } from '@/services/granularFirestoreSync';
@@ -914,7 +914,9 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   const normalizedRole = String((user as any)?.systemRole || user?.role || (user as any)?.category || localStorage.getItem('munyaka_current_auth_role') || '').trim().toLowerCase().replace(/\s+/g, '_');
   
   const isOwnerOrDev = ['owner', 'developer', 'super_admin'].includes(normalizedRole);
-  const isAdminRole = ['admin', 'school_admin', 'administrator', 'hoi'].includes(normalizedRole) || isOwnerOrDev;
+  // Unified full-admin class: OWNER and ADMIN (plus aliases) get the full
+  // admin sidebar — Admin Control Center, Settings, Sync/Pull, posters…
+  const isAdminRole = isFullAdmin(user) || ['admin', 'school_admin', 'administrator', 'hoi'].includes(normalizedRole) || isOwnerOrDev;
   const isBursarRole = normalizedRole === 'bursar' || normalizedRole === 'accountant' || normalizedRole === 'finance';
   const isLibrarianRole = normalizedRole === 'librarian' || normalizedRole === 'library_teacher';
   const isTeacherRole = normalizedRole.includes('teacher') || normalizedRole === 'staff' || normalizedRole === 'subject_teacher' || normalizedRole === 'class_teacher' || normalizedRole === 'senior_teacher';

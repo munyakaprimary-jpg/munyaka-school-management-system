@@ -80,6 +80,7 @@ import { PosterLightbox } from '@/components/posters/PosterLightbox';
 import { showSuccess, showError } from '@/utils/toast';
 import { capitalizeWords } from '@/utils/capitalize';
 import { cn } from '@/lib/utils';
+import { isFullAdmin as isUnifiedFullAdmin } from '@/utils/roleGuard';
 
 // ─── Permission helpers ─────────────────────────────────────────────────────
 // Admins (ADMIN / owner / HOI / DHOI / super_admin / school_admin) may pin
@@ -105,9 +106,11 @@ function roleTokensOf(user: any): string[] {
 }
 
 function isAdminUser(user: any): boolean {
+  // Unified full-admin check (owner + admin + aliases). A teacher
+  // designation must never be treated as Admin even if a stale admin
+  // flag rides along on the session (mirrors Layout/ProtectedRoute).
+  if (isUnifiedFullAdmin(user)) return true;
   const tokens = roleTokensOf(user);
-  // A teacher designation must never be treated as Admin even if a stale
-  // admin flag rides along on the session (mirrors Layout/ProtectedRoute).
   const looksTeacher = tokens.some((t) => t.includes('teacher'));
   if (looksTeacher) return false;
   return tokens.some((t) => ADMIN_ROLE_TOKENS.includes(t) || t.includes('admin') || t === 'owner');

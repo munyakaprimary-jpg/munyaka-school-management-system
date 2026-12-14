@@ -13,7 +13,9 @@
  * =============================================================================
  */
 import { useAuth } from '@/context/AuthContext';
-const isAdmin = (role?: string) => role?.toLowerCase() === 'admin' || role?.toLowerCase() === 'super_admin';
+import { isFullAdmin } from '@/utils/roleGuard';
+// Unified full-admin check: OWNER and ADMIN share full privileges.
+const isAdmin = (role?: string) => isFullAdmin(role);
 const roleHas = (role: string, perm: string) => true;
 const canAccessPath = (role: string, path: string) => true;
 const permissionsForRole = (role: string) => [];

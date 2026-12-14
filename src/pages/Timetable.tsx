@@ -16,6 +16,7 @@ import { getTeacherBoundClass, parseBoundClass, getStaffAllocationPairs } from '
 import { PrintPreviewModal } from '@/components/common/PrintPreviewModal';
 import { deleteEntity } from '@/services/cascadeDelete';
 import { normalizeTermValue } from '@/utils/schoolSettings';
+import { isFullAdmin } from '@/utils/roleGuard';
 import html2pdf from 'html2pdf.js';
 
 interface Allocation {
@@ -82,7 +83,7 @@ export default function Timetable() {
   }, [staffMembers]);
 
   const role = String(currentUser?.role || currentUser?.systemRole || currentUser?.accountType || localStorage.getItem('munyaka_current_auth_role') || 'admin').toLowerCase();
-  const isAdmin = role === 'admin' || role === 'headteacher' || role === 'principal' || role === 'super_admin' || role.includes('admin');
+  const isAdmin = isFullAdmin(currentUser) || isFullAdmin(role);
 
   // Find matching staff record for teacher scoping
   const matchedStaffRecord = useMemo(() => {

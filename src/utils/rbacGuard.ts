@@ -6,6 +6,7 @@
 import { getPermissionsMatrix, resolveRole, roleHas as matrixRoleHas } from '@/rbac/permissionMatrix';
 import { getExactStaffRoleTitle } from '@/constants/roles';
 import { getCurrentSessionUser, SessionUser } from '@/services/authService';
+import { isFullAdmin } from '@/utils/roleGuard';
 
 export interface RBACCheckOptions {
   user?: SessionUser | null;
@@ -44,8 +45,8 @@ export function evaluatePermission(permissionKey: string, user?: SessionUser | n
   const role = String(currentUser.role || '').toUpperCase();
   const title = String(currentUser.title || '').toLowerCase();
 
-  // Admin or Owner roles have full access
-  if (role === 'ADMIN' || role === 'OWNER' || role === 'HOI' || role === 'SUPER_ADMIN' || role === 'SYSADMIN') {
+  // Admin or Owner roles have full access (unified full-admin class)
+  if (isFullAdmin(currentUser) || role === 'SYSADMIN') {
     return true;
   }
 
