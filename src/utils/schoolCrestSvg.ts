@@ -14,11 +14,13 @@
  *     analogue clock hands, and gold side markers (torches).
  *   - Curved white bold uppercase <textPath> lettering along the bottom arc
  *     of the ring: "P.O. BOX 5239-30100, ELDORET".
- *   - Symmetric curved gold laurel branches (#D4AF37 / #EAB308) sweeping
- *     from the lower-left and lower-right of the ring down into the ribbon
- *     ends, so crest and ribbon read as one unified emblem. The branches
- *     stay outside the ring's gold trim and never cover the bottom-arc
- *     postal address.
+ *   - Symmetric curved gold wheat/laurel branches (#D4AF37 / #EAB308 with
+ *     amber depth) sweeping from the lower-left and lower-right of the ring
+ *     down into the ribbon ends, so crest and ribbon read as one unified
+ *     emblem. Each branch carries fuller, plumper overlapping grain kernels
+ *     and laurel leaves in paired clusters along a stronger stem, tapering
+ *     smoothly toward the upper tip. The branches stay outside the ring's
+ *     gold trim and never cover the bottom-arc postal address.
  *   - Royal-blue motto ribbon ("KNOWLEDGE IS POWER", #1B3687 with #D4AF37
  *     trim) drawn as ONE cohesive scroll: a single body with soft fold
  *     shading where it bends back at the sides and clean notched
@@ -45,11 +47,13 @@
  *     ELDORET" reads upright left-to-right — glyph tops point toward the
  *     centre, never inverted, and the arc is fully separated from the top
  *     arc (no collision at the top of the ring).
- *   - Laurel branches: stems start on the ring's lower sides at ±128°
- *     (r=119, just outside the gold trim) and sweep down/outward to the
- *     ribbon ends at (34,262) / (206,262), tucking BEHIND the ribbon tails.
- *     Leaves sit outside the ring (r≥121) so they never cover the
- *     bottom-arc postal lettering.
+ *   - Wheat/laurel branches: stems start on the ring's lower sides at
+ *     ±128° (r=119, just outside the gold trim) and sweep down/outward to
+ *     the ribbon ends at (34,262) / (206,262), tucking BEHIND the ribbon
+ *     tails. Paired plump kernels/leaves (length 11–19, width 4.6–6.4)
+ *     overlap along the stem and taper toward the upper tip; every leaf
+ *     base sits at r≥121 from the ring centre so they never cover the
+ *     bottom-arc postal lettering, and all tips stay inside the viewBox.
  *   - The shield sits on the white disc. The motto scroll hangs below the
  *     ring: its top edge (y=240) overlaps the ring's bottom gold border
  *     (y=237) by 3 units so there is no gap, the body spans y=240–268, and
@@ -219,16 +223,28 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     ? `<line x1="120" y1="116" x2="120" y2="76" stroke="${C.red}" stroke-width="1.6" stroke-linecap="round" transform="rotate(${round2(secondDeg)} 120 116)"/>`
     : '';
 
-  // ── Curved gold laurel branches (crest → ribbon connectors) ─────────────
+  // ── Curved gold wheat/laurel branches (crest → ribbon connectors) ───────
   // One branch is built for the LEFT side and mirrored for the right with
   // `translate(240 0) scale(-1 1)`, so the pair is perfectly symmetric.
   // The stem starts on the ring's lower-left at −128° (r=119, just outside
   // the gold trim ring) and sweeps down/outward to the ribbon end at
   // (34,262), where it tucks BEHIND the ribbon tail (the ribbon is drawn
-  // after the branches). Leaves are placed along the stem at r≥121 from
-  // the ring centre, so they frame the ring without ever covering the
-  // bottom-arc "P.O. BOX 5239-30100, ELDORET" lettering (baseline r=100).
-  const laurelLeaf = (cxLeaf: number, cyLeaf: number, angleDeg: number, len: number, wid: number): string => {
+  // after the branches). Along the stem, fuller plumper grain kernels /
+  // laurel leaves are arranged in overlapping PAIRS (one sweeping outward,
+  // one sweeping inward/upward) plus a terminal tip kernel, tapering
+  // smoothly from lush at the ribbon end to smaller at the upper tip so
+  // the clusters read clearly at full size and in small UI sizes. Every
+  // leaf base sits at r≥121 from the ring centre, so the clusters frame
+  // the ring without ever covering the bottom-arc "P.O. BOX 5239-30100,
+  // ELDORET" lettering (baseline r=100), and all tips stay in the viewBox.
+  const laurelLeaf = (
+    cxLeaf: number,
+    cyLeaf: number,
+    angleDeg: number,
+    len: number,
+    wid: number,
+    fill: string,
+  ): string => {
     const rad = (angleDeg * Math.PI) / 180;
     const ux = Math.cos(rad);
     const uy = Math.sin(rad);
@@ -236,35 +252,57 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     const py = ux;
     const tipX = cxLeaf + ux * len;
     const tipY = cyLeaf + uy * len;
-    const c1x = cxLeaf + ux * len * 0.35 + px * wid;
-    const c1y = cyLeaf + uy * len * 0.35 + py * wid;
-    const c2x = cxLeaf + ux * len * 0.7 + px * wid * 0.55;
-    const c2y = cyLeaf + uy * len * 0.7 + py * wid * 0.55;
-    const c3x = cxLeaf + ux * len * 0.7 - px * wid * 0.55;
-    const c3y = cyLeaf + uy * len * 0.7 - py * wid * 0.55;
-    const c4x = cxLeaf + ux * len * 0.35 - px * wid;
-    const c4y = cyLeaf + uy * len * 0.35 - py * wid;
+    const c1x = cxLeaf + ux * len * 0.32 + px * wid;
+    const c1y = cyLeaf + uy * len * 0.32 + py * wid;
+    const c2x = cxLeaf + ux * len * 0.68 + px * wid * 0.6;
+    const c2y = cyLeaf + uy * len * 0.68 + py * wid * 0.6;
+    const c3x = cxLeaf + ux * len * 0.68 - px * wid * 0.6;
+    const c3y = cyLeaf + uy * len * 0.68 - py * wid * 0.6;
+    const c4x = cxLeaf + ux * len * 0.32 - px * wid;
+    const c4y = cyLeaf + uy * len * 0.32 - py * wid;
+    // Centre vein gives each plump kernel/leaf its grain depth.
+    const veinX = cxLeaf + ux * len * 0.82;
+    const veinY = cyLeaf + uy * len * 0.82;
     return (
       `<path d="M ${round2(cxLeaf)} ${round2(cyLeaf)} ` +
       `C ${round2(c1x)} ${round2(c1y)}, ${round2(c2x)} ${round2(c2y)}, ${round2(tipX)} ${round2(tipY)} ` +
       `C ${round2(c3x)} ${round2(c3y)}, ${round2(c4x)} ${round2(c4y)}, ${round2(cxLeaf)} ${round2(cyLeaf)} Z" ` +
-      `fill="${C.goldBright}" stroke="${C.goldDeep}" stroke-width="0.7"/>`
+      `fill="${fill}" stroke="${C.goldDeep}" stroke-width="0.8" stroke-linejoin="round"/>` +
+      `<path d="M ${round2(cxLeaf)} ${round2(cyLeaf)} L ${round2(veinX)} ${round2(veinY)}" ` +
+      `stroke="${C.goldDeep}" stroke-width="0.7" stroke-linecap="round" opacity="0.55"/>`
     );
   };
 
   const laurelStem = `M 26.7 193.2 C 14 214, 16 238, 34 262`;
-  const laurelLeaves = [
-    laurelLeaf(24.5, 200, -128, 13, 3.4),
-    laurelLeaf(19.5, 214, -108, 14, 3.6),
-    laurelLeaf(18.5, 229, -88, 14, 3.6),
-    laurelLeaf(21.5, 243, -66, 13, 3.4),
-    laurelLeaf(27, 254, -42, 11, 3),
+  // Paired clusters along the stem, lushest at the ribbon end (bottom) and
+  // tapering toward the upper tip (top). Outward leaves sweep away from
+  // the ring; inward leaves sweep up along the stem — together they form
+  // the full wheat-ear / laurel look instead of a thin twig.
+  const laurelClusters = [
+    // Terminal tip kernel at the upper end of the stem.
+    laurelLeaf(26.7, 193.2, -128, 11, 4.6, C.goldBright),
+    // Node 1 (upper): small pair.
+    laurelLeaf(24.5, 200, -150, 12, 4.8, C.gold),
+    laurelLeaf(24.5, 200, -96, 12, 4.8, C.goldBright),
+    // Node 2: growing pair.
+    laurelLeaf(19.5, 214, -132, 15, 5.6, C.goldBright),
+    laurelLeaf(19.5, 214, -78, 15, 5.6, C.gold),
+    // Node 3 (middle): fullest pair.
+    laurelLeaf(18.5, 229, -114, 17, 6.2, C.gold),
+    laurelLeaf(18.5, 229, -62, 17, 6.2, C.goldBright),
+    // Node 4: full pair sweeping toward the ribbon.
+    laurelLeaf(21.5, 243, -96, 18, 6.4, C.goldBright),
+    laurelLeaf(21.5, 243, -44, 18, 6.4, C.gold),
+    // Node 5 (lower, lushest): largest pair feeding into the ribbon end.
+    laurelLeaf(27, 254, -78, 19, 6.4, C.gold),
+    laurelLeaf(27, 254, -24, 19, 6.4, C.goldBright),
   ].join('');
   const laurelBranch =
     `<g data-laurel-branch="left">` +
-    `<path d="${laurelStem}" fill="none" stroke="${C.gold}" stroke-width="3" stroke-linecap="round"/>` +
-    `<path d="${laurelStem}" fill="none" stroke="${C.goldBright}" stroke-width="1.4" stroke-linecap="round"/>` +
-    laurelLeaves +
+    `<path d="${laurelStem}" fill="none" stroke="${C.goldDeep}" stroke-width="4.6" stroke-linecap="round"/>` +
+    `<path d="${laurelStem}" fill="none" stroke="${C.gold}" stroke-width="3.4" stroke-linecap="round"/>` +
+    `<path d="${laurelStem}" fill="none" stroke="${C.goldBright}" stroke-width="1.6" stroke-linecap="round"/>` +
+    laurelClusters +
     `</g>`;
   const laurelBranches =
     laurelBranch +
@@ -335,10 +373,11 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     secondHand +
     `<circle cx="120" cy="116" r="4" fill="#F59E0B" stroke="${C.goldDeep}" stroke-width="1"/>` +
 
-    // ── Curved gold laurel branches: ring → ribbon connectors ──
+    // ── Curved gold wheat/laurel branches: ring → ribbon connectors ──
     // Drawn BEFORE the ribbon so the branch tips tuck behind the ribbon
-    // ends, reading as one unified emblem. They stay outside the ring's
-    // gold trim and never cover the bottom-arc postal address.
+    // ends, reading as one unified emblem. The fuller paired grain/laurel
+    // clusters stay outside the ring's gold trim and never cover the
+    // bottom-arc postal address.
     laurelBranches +
 
     // ── Cohesive heraldic motto scroll BELOW the circular ring ──
