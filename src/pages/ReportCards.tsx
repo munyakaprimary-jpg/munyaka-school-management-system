@@ -3,8 +3,7 @@ import { getStudents } from '@/services/persistentStore';
 import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
 import { Search, UserCheck, Eye, Download, MessageSquare, Calendar, Layers } from 'lucide-react';
 import { showSuccess, showError } from '@/utils/toast';
-import { db } from "@/config/firebase";
-import { collection, query, orderBy, onSnapshot } from "firebase/firestore";
+import { subscribeSharedExamTypes } from "@/services/sharedFirestoreListeners";
 import { readGradesAndStreams, getStreamsForGrade } from "@/services/gradesStreamsConfig";
 import { isAllKey, keysEqual, dedupeCaseInsensitive } from "@/utils/caseNormalize";
 
@@ -503,16 +502,14 @@ export default function ReportCards() {
     return EXAM_TYPES;
   });
 
-  // Subscribe to Firestore exam_types and localStorage updates
+  // Subscribe to the shared exam_types hub and localStorage updates
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
     try {
-      const q = query(collection(db, "exam_types"), orderBy("createdAt", "desc"));
-      unsubscribe = onSnapshot(q, (snapshot) => {
+      unsubscribe = subscribeSharedExamTypes((docs) => {
         const fetched: string[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data();
-          const title = data.title || data.name || data.code || docSnap.id;
+        docs.forEach((data) => {
+          const title = data.title || data.name || data.code || data.id;
           if (title && !fetched.includes(title)) {
             fetched.push(title);
           }
@@ -523,7 +520,7 @@ export default function ReportCards() {
             localStorage.setItem("munyaka_exam_types", JSON.stringify(fetched.map(t => ({ title: t, name: t }))));
           } catch {}
         }
-      }, () => {});
+      });
     } catch {}
 
     const handleStorage = () => {

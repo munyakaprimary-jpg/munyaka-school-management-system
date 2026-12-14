@@ -540,17 +540,45 @@ export async function saveStaffCheckIn({
  * local mirror already holds them. Genuine remote check-ins are
  * mirrored into `munyaka_checkin_<docId>` keys and their fingerprints
  * recorded so their own echoes are skipped next time.
+ *
+ * SINGLE-FLIGHT HUB: Attendance Monitor and Staff Attendance Register
+ * both subscribe to the whole `checkins` collection. Each direct
+ * `onSnapshot` re-read (and re-billed) every check-in document, so
+ * this is now ONE reference-counted underlying listener fanning out
+ * to every subscriber (date filtering stays per-subscriber). The
+ * tombstone + remote-echo guards and the local mirror run once per
+ * snapshot in the hub instead of once per page.
  */
-export function subscribeStaffCheckIns(
-  onUpdate: (checkins: Array<{ date: string; staffId: string; staffName: string; checkInTime: string; checkOutTime?: string; departureTime?: string; updatedAt: string; isEarlyDeparture?: boolean; departureStatus?: string; earlyDepartureReason?: string; earlyDepartureTime?: string; status?: string }>) => void,
-  date?: string
-): () => void {
-  const schoolId = getActiveSchoolId();
+type StaffCheckInItem = {
+  date: string;
+  staffId: string;
+  staffName: string;
+  checkInTime: string;
+  checkOutTime?: string;
+  departureTime?: string;
+  updatedAt: string;
+  isEarlyDeparture?: boolean;
+  departureStatus?: string;
+  earlyDepartureReason?: string;
+  earlyDepartureTime?: string;
+  status?: string;
+};
 
+interface CheckInsSubscriber {
+  onUpdate: (checkins: StaffCheckInItem[]) => void;
+  date?: string;
+}
+
+const checkInsSubscribers = new Set<CheckInsSubscriber>();
+let checkInsUnsubscribe: (() => void) | null = null;
+let checkInsLastItems: StaffCheckInItem[] | null = null;
+
+function attachCheckInsListener(schoolId: string): void {
+  if (checkInsUnsubscribe) return;
   try {
     const colRef = collection(db, 'schools', schoolId, 'checkins');
-    const unsubscribe = onSnapshot(colRef, (snap) => {
-      const items: any[] = [];
+    checkInsUnsubscribe = onSnapshot(colRef, (snap) => {
+      const items: StaffCheckInItem[] = [];
       snap.forEach(d => {
         const data = d.data();
         // Tombstone guard: a purged staff member's check-in must never
@@ -576,22 +604,20 @@ export function subscribeStaffCheckIns(
         const isEcho =
           d.metadata?.hasPendingWrites === true ||
           !shouldApplyRemoteCheckIn(schoolId, d.id, data);
-        if (!date || data.date === date) {
-          items.push({
-            date: data.date,
-            staffId: data.staffId,
-            staffName: data.staffName,
-            checkInTime: data.checkInTime,
-            checkOutTime: data.checkOutTime,
-            departureTime: data.departureTime,
-            updatedAt: data.updatedAt,
-            isEarlyDeparture: data.isEarlyDeparture === true,
-            departureStatus: data.departureStatus,
-            earlyDepartureReason: data.earlyDepartureReason,
-            earlyDepartureTime: data.earlyDepartureTime,
-            status: data.status,
-          });
-        }
+        items.push({
+          date: data.date,
+          staffId: data.staffId,
+          staffName: data.staffName,
+          checkInTime: data.checkInTime,
+          checkOutTime: data.checkOutTime,
+          departureTime: data.departureTime,
+          updatedAt: data.updatedAt,
+          isEarlyDeparture: data.isEarlyDeparture === true,
+          departureStatus: data.departureStatus,
+          earlyDepartureReason: data.earlyDepartureReason,
+          earlyDepartureTime: data.earlyDepartureTime,
+          status: data.status,
+        });
         // Mirror genuine remote check-ins into the local granular store
         // (the same `munyaka_checkin_<date>_<slug>` keys the unified
         // snapshot scans) so the Register/Monitor see them even when
@@ -630,13 +656,49 @@ export function subscribeStaffCheckIns(
           }
         }
       });
-      onUpdate(items);
+      checkInsLastItems = items;
+      for (const sub of Array.from(checkInsSubscribers)) {
+        try {
+          sub.onUpdate(sub.date ? items.filter((i) => i.date === sub.date) : items);
+        } catch {
+          /* one bad subscriber must not starve the others */
+        }
+      }
     }, () => {});
-
-    return () => unsubscribe();
   } catch (e) {
-    return () => {};
+    checkInsUnsubscribe = null;
   }
+}
+
+export function subscribeStaffCheckIns(
+  onUpdate: (checkins: StaffCheckInItem[]) => void,
+  date?: string
+): () => void {
+  const schoolId = getActiveSchoolId();
+  const subscriber: CheckInsSubscriber = { onUpdate, date };
+  checkInsSubscribers.add(subscriber);
+  attachCheckInsListener(schoolId);
+  // Replay the cached snapshot so a late-mounted page renders instantly
+  // without waiting for (or re-reading) the next server delivery.
+  if (checkInsLastItems) {
+    try {
+      onUpdate(date ? checkInsLastItems.filter((i) => i.date === date) : checkInsLastItems);
+    } catch {
+      /* ignore */
+    }
+  }
+  return () => {
+    checkInsSubscribers.delete(subscriber);
+    if (checkInsSubscribers.size === 0 && checkInsUnsubscribe) {
+      try {
+        checkInsUnsubscribe();
+      } catch {
+        /* ignore */
+      }
+      checkInsUnsubscribe = null;
+      checkInsLastItems = null;
+    }
+  };
 }
 
 /*──────────────────────────────────────────────────────────────────────────────────────────────────────────────

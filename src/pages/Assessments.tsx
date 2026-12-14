@@ -11,8 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { FileDown, FileText, Save, Loader2, Search, CheckCircle2, ClipboardCheck, ArrowLeft } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { DEFAULT_EXAM_TYPES } from "@/lib/assessment-constants";
-import { db } from "@/config/firebase";
-import { collection, query, orderBy, onSnapshot } from "firebase/firestore";
+import { subscribeSharedExamTypes } from "@/services/sharedFirestoreListeners";
 import { useFileDownload, MUNYAKA_HEADERS } from "@/utils/fileDownloader";
 import { saveTeacherInputResult } from "@/utils/assessmentResults";
 import { cn } from "@/lib/utils";
@@ -167,32 +166,19 @@ const Assessments = () => {
       return cleaned.toLowerCase().includes('term') ? cleaned : `Term ${cleaned}`;
     };
   
-    // Subscribe to exam_types Firestore collection using onSnapshot and sync active exam type selection from Exam Types menu
+    // Subscribe to the shared exam_types hub (ONE underlying listener
+    // for every page — see sharedFirestoreListeners) and sync active
+    // exam type selection from Exam Types menu.
     useEffect(() => {
       let unsubscribe: (() => void) | undefined;
       try {
-        const q = query(collection(db, "exam_types"), orderBy("createdAt", "desc"));
-        unsubscribe = onSnapshot(q, (snapshot) => {
-          const firestoreExamTypes: any[] = [];
-          snapshot.forEach((docSnap) => {
-            const data = docSnap.data();
-            firestoreExamTypes.push({
-              id: docSnap.id,
-              code: data.code || data.title || docSnap.id,
-              name: data.title || data.name || data.code || docSnap.id,
-              term: data.term,
-              academicYear: data.academicYear,
-              maxMarks: data.maxMarks,
-              status: data.status || "Active"
-            });
-          });
-  
+        unsubscribe = subscribeSharedExamTypes((firestoreExamTypes) => {
           if (firestoreExamTypes.length > 0) {
             // Filter for active or all
             const activeList = firestoreExamTypes.filter(et => !et.status || et.status === "Active" || et.status === "Published");
             const finalList = activeList.length > 0 ? activeList : firestoreExamTypes;
             setExamTypesList(finalList);
-  
+
             // Update localStorage cache as well
             try {
               localStorage.setItem("munyaka_exam_types", JSON.stringify(finalList));

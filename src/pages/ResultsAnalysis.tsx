@@ -37,8 +37,7 @@ import { GRADES_DATA, GradeInfo as Grade } from '@/lib/mock-data';
 import { showSuccess, showError } from '@/utils/toast';
 import { cn } from "@/lib/utils";
 import { useFileDownload } from '@/utils/fileDownloader';
-import { db } from '@/config/firebase';
-import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
+import { subscribeSharedExamTypes } from '@/services/sharedFirestoreListeners';
 import { subscribeGranularMarks } from '@/services/granularFirestoreSync';
 import { marksKey } from '@/utils/firestoreKeys';
 
@@ -211,18 +210,16 @@ const ResultsAnalysis = () => {
   const [examTypesList, setExamTypesList] = useState<any[]>([]);
   const [loadingExamTypes, setLoadingExamTypes] = useState<boolean>(true);
 
-  // Firestore live listener for exam_types collection
+  // Shared Firestore live listener for exam_types (one underlying
+  // listener for every page — see sharedFirestoreListeners).
   useEffect(() => {
     setLoadingExamTypes(true);
-    const q = query(collection(db, "exam_types"), orderBy("createdAt", "desc"));
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const types: any[] = snapshot.docs.map((doc) => {
-          const data = doc.data();
+    const unsubscribe = subscribeSharedExamTypes(
+      (docs) => {
+        const types: any[] = docs.map((data) => {
           const title = data.name || data.examName || data.title || data.code || "Exam";
           return {
-            id: doc.id,
+            id: data.id,
             title,
             name: title,
             term: data.term || "Term 1",

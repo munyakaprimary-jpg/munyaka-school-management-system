@@ -592,7 +592,7 @@ export const SyncButton: React.FC = () => {
         showWarning('You\'re offline — cannot pull from the cloud right now. Your local changes are safe on this device.');
         return;
       }
-      const result = await pullFromFirestore({ force: true });
+      const result = await pullFromFirestore({ force: true, manual: true });
       if (result.status === 'offline') {
         showWarning('You\'re offline — cannot pull from the cloud right now. Your local changes are safe on this device.');
       } else if (result.status === 'unreachable') {
@@ -628,7 +628,7 @@ export const SyncButton: React.FC = () => {
       // so a manual Sync converges in both directions and a stale local
       // store can never wipe cloud data. Overlapping pulls coalesce.
       try {
-        await pullFromFirestore({ force: true });
+        await pullFromFirestore({ force: true, manual: true });
       } catch {
         /* pull is best-effort — the push below still runs */
       }

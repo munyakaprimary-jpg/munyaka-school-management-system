@@ -23,14 +23,12 @@ import { useNavigate } from "react-router-dom";
 import { db } from "@/config/firebase";
 import {
   collection,
-  onSnapshot,
-  query,
-  orderBy,
   addDoc,
   doc,
   serverTimestamp,
   setDoc,
 } from "firebase/firestore";
+import { subscribeSharedExamTypes } from "@/services/sharedFirestoreListeners";
 import { deleteEntity, useLiveRecords } from "@/services/cascadeDelete";
 import { normalizeTermValue } from "@/utils/schoolSettings";
 
@@ -80,28 +78,23 @@ const ExamTypes = () => {
   const [academicYear, setAcademicYear] = useState(CURRENT_YEAR);
   const [status, setStatus] = useState<"Active" | "Closed">("Active");
 
-  // Firestore live listener
+  // Shared Firestore live listener (one underlying listener for every
+  // page — see sharedFirestoreListeners).
   useEffect(() => {
     setLoading(true);
     setError(null);
 
-    const q = query(collection(db, "exam_types"), orderBy("createdAt", "desc"));
-
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const types: ExamType[] = snapshot.docs.map((doc) => {
-          const data = doc.data();
-          return {
-            id: doc.id,
-            title: data.title || data.name || "",
-            term: normalizeTermValue(data.term) || data.term || "Term 1",
-            academicYear: data.academicYear || data.year || CURRENT_YEAR,
-            status: data.status || "Active",
-            createdAt: data.createdAt,
-            updatedAt: data.updatedAt,
-          };
-        });
+    const unsubscribe = subscribeSharedExamTypes(
+      (docs) => {
+        const types: ExamType[] = docs.map((data) => ({
+          id: data.id,
+          title: data.title || data.name || "",
+          term: normalizeTermValue(data.term) || data.term || "Term 1",
+          academicYear: data.academicYear || data.year || CURRENT_YEAR,
+          status: (data.status as "Active" | "Closed") || "Active",
+          createdAt: data.createdAt,
+          updatedAt: data.updatedAt,
+        }));
         setExamTypes(types);
         setLoading(false);
       },

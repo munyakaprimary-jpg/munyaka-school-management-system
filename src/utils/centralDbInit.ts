@@ -3,14 +3,27 @@ import { db } from '@/config/firebase';
 
 /**
  * Ensures LocalStorage has default state initialized on first boot and hydrates from Firestore root collections if empty.
+ *
+ * READ BUDGET: the universal sync engine's session-once startup pull
+ * already hydrates learners/staff (school-scoped paths, tombstone-
+ * first) on every boot, so this legacy root-collection hydration is
+ * now a no-op fallback kept only for its synchronous local seeding.
+ * Running both re-read the same collections twice per boot.
  */
 export const initializeCentralStorage = () => {
   initializeCentralDb();
-  hydrateFromFirestoreIfEmpty();
+  // Intentionally NOT calling hydrateFromFirestoreIfEmpty() — the
+  // universal sync startup pull owns Firestore hydration (once per
+  // session, tombstone-first, anti-wipe merge).
 };
+
+let legacyHydrationDone = false;
 
 export const hydrateFromFirestoreIfEmpty = async () => {
   if (typeof window === 'undefined') return;
+  // Session-once guard: at most one legacy hydration per app session.
+  if (legacyHydrationDone) return;
+  legacyHydrationDone = true;
   try {
     const learnersRaw = localStorage.getItem('munyaka_learners');
     const staffRaw = localStorage.getItem('munyaka_staff');

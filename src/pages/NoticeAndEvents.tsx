@@ -54,8 +54,7 @@ import { notifyDataChanged } from '@/utils/storage';
 import { format, isToday, isSameDay, addDays } from 'date-fns';
 import { Notice, SchoolEvent } from '@/types/notice';
 import { useAuth } from '@/context/AuthContext';
-import { db } from '@/config/firebase';
-import { collection, onSnapshot, query, orderBy } from 'firebase/firestore';
+import { subscribeSharedEventsNotices } from '@/services/sharedFirestoreListeners';
 
 // Generate mock blob URLs at module load time so seed attachments are genuinely downloadable
 const createMockPdfBlob = (filename: string, content: string) => {
@@ -149,15 +148,11 @@ export default function NoticeAndEvents({ defaultTab = 'announcements' }: { defa
     return [];
   });
 
-  // Firestore live subscription for events_notices collection
+  // Shared Firestore live subscription for events_notices (one
+  // underlying listener — see sharedFirestoreListeners).
   useEffect(() => {
     try {
-      const q = query(collection(db, 'events_notices'));
-      const unsubscribe = onSnapshot(q, (snapshot) => {
-        const firestoreDocs = snapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        })) as any[];
+      const unsubscribe = subscribeSharedEventsNotices((firestoreDocs) => {
         
         if (firestoreDocs.length > 0) {
           // Separate into notices and events or map accordingly
@@ -183,8 +178,6 @@ export default function NoticeAndEvents({ defaultTab = 'announcements' }: { defa
             });
           }
         }
-      }, (err) => {
-        console.warn('Firestore events_notices live subscription notice:', err);
       });
 
       return () => unsubscribe();

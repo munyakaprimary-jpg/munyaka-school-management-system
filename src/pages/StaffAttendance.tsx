@@ -180,7 +180,7 @@ const StaffAttendancePage = () => {
           await flushUniversalQueue();
         } catch {}
         try {
-          await pullCloudUpdatesViaRest({ force: true });
+          await pullCloudUpdatesViaRest({ force: true, manual: true });
         } catch {}
         setDataVersion((v) => v + 1);
         setSyncState('live');

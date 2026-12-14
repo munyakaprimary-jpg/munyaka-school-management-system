@@ -201,7 +201,7 @@ const SystemAndAccountManagement = () => {
       if (online && isUniversalSyncActivated() && !isUniversalFlushInProgress()) {
         try {
           await flushUniversalQueue();
-          await pullCloudUpdatesViaRest({ force: true });
+          await pullCloudUpdatesViaRest({ force: true, manual: true });
         } catch {
           /* sync check is best-effort — counts still refresh from local */
         }

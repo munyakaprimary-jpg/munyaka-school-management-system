@@ -28,9 +28,12 @@
  *    listens to (`munyaka:data-changed`, `storage`, `archive_updated`, …).
  *    Because the SDK stream can stall silently in Electron (Dyad), a
  *    REST cloud pull (`pullCloudUpdatesViaRest`) ALSO runs on startup /
- *    login, on window focus / tab-visible / `online`, and every 20
- *    seconds while online — feeding the same merge path, so entries
- *    made on the live browser/Vercel app appear here automatically.
+ *    login, on window focus / tab-visible / `online` (debounced), and
+ *    as a slow background safety poll while online — feeding the same
+ *    merge path, so entries made on the live browser/Vercel app appear
+ *    here automatically. Automatic hydration runs at most ONCE per app
+ *    session (`hasPulledSessionRef`); later automatic triggers are
+ *    throttled, while manual Pull / Sync always bypass the throttle.
  *
  * 3. ERROR SURFACING: Every outgoing payload is deep-sanitized
  *    (`@/utils/firestoreSanitize`) before queueing AND again immediately
@@ -257,18 +260,37 @@ function purgeLegacySettingsQueueItems(): void {
  * WebChannel/long-polling stream can stall silently in Electron (Dyad)
  * and behind some proxies — `onSnapshot` then never fires again and the
  * app never sees entries made on the live browser/Vercel app. A
- * lightweight REST `GET` of every shared collection every 20 seconds
+ * lightweight REST `GET` of every shared collection on a slow cadence
  * (plus on startup, login, window focus and the `online` event) keeps
  * Dyad and every browser current even when the SDK stream is dead.
  * The poll is a no-op while offline or signed out, and merges through
  * the exact same `mergeRemoteSnapshot` path as the live listeners, so
  * all anti-wipe guards and `updatedAt` arbitration apply identically.
+ *
+ * READ BUDGET (Spark free tier = 50K reads/day): a full pull reads
+ * every document in every shared collection (~1–3K reads for a typical
+ * school). The previous 20s poll therefore burned ~2–4K reads/minute
+ * per open device — 96K+ reads/day with only a handful of devices.
+ * The poll is now a 5-minute safety net (live `onSnapshot` listeners
+ * remain the primary realtime path), automatic pulls are throttled to
+ * at most one per `AUTO_PULL_MIN_GAP_MS`, and the automatic initial
+ * hydration runs at most once per app session. Manual Pull / Sync
+ * (`manual: true`) always bypass the throttle.
  */
-const REST_POLL_INTERVAL_MS = 20000;
+const REST_POLL_INTERVAL_MS = 5 * 60 * 1000;
 /** Per-collection REST read budget — a stalled read must never block the poll loop. */
 const REST_PULL_TIMEOUT_MS = 8000;
 /** Minimum gap between full REST pulls (focus/online bursts coalesce). */
 const REST_PULL_MIN_GAP_MS = 5000;
+/**
+ * Minimum gap between AUTOMATIC (non-manual) full pulls. Flaky
+ * Wi-Fi/mobile data fires `online`/`focus`/`visibilitychange` in
+ * bursts; without this gap each burst re-read every collection.
+ * Manual Pull / Sync pass `manual: true` and bypass it.
+ */
+const AUTO_PULL_MIN_GAP_MS = 60000;
+/** Debounce for reconnect handlers so a burst collapses to one pull. */
+const RECONNECT_DEBOUNCE_MS = 3000;
 
 /** Keys that must never be synced (auth/session/device-local state). */
 const EXCLUDED_KEYS = new Set<string>([
@@ -3328,8 +3350,8 @@ function installStorageInterceptor(): void {
 // listeners, so `updatedAt` arbitration, pending-mutation protection
 // and every anti-wipe guard apply identically. It runs:
 //   • on activation (app startup with a restored session / login),
-//   • every 20 seconds while online and signed in,
-//   • on window focus / tab visible / `online` (coalesced, min gap 5s).
+//   • every 5 minutes while online and signed in (safety poll),
+//   • on window focus / tab visible / `online` (debounced + throttled).
 // An empty or failed collection read NEVER wipes local data —
 // `mergeRemoteSnapshot` blocks empty remote snapshots when local data
 // exists, and failed reads are simply skipped.
@@ -3457,6 +3479,24 @@ let restPullInFlight = false;
 let lastRestPullAt = 0;
 let restPollTimer: ReturnType<typeof setInterval> | null = null;
 
+/**
+ * Session-once hydration guard (module-level `hasPulledSessionRef`
+ * analogue): the automatic initial Firestore hydration runs at most
+ * ONCE per app session. `startUniversalSync()` (boot, pre-auth) and
+ * `ensureUniversalSyncStarted()` (post-login) both request it, and
+ * AuthContext calls the latter from several login paths — without this
+ * flag each call re-read every collection. Manual Pull / Sync pass
+ * `manual: true` and are never blocked by it. Reset on logout
+ * (`deactivateUniversalSync`) so the next login hydrates again.
+ */
+let hasPulledSessionRef = false;
+/** Epoch ms of the last completed automatic full pull (throttle). */
+let lastAutoPullAt = 0;
+/** Epoch ms of the last completed pre-login staff pull (throttle). */
+let lastPreLoginPullAt = 0;
+/** Pre-login staff pulls are throttled too (repeated login attempts). */
+const PRELOGIN_PULL_MIN_GAP_MS = 30000;
+
 /** In-flight `pullFromFirestore` promise — overlapping callers coalesce. */
 let pullInFlight: Promise<PullFromFirestoreResult> | null = null;
 /** Resolves once the FIRST pull of this session has settled (gate). */
@@ -3561,14 +3601,22 @@ function recordPulledHashes(mod: SyncModule, docs: Array<{ id: string; data: Rec
  * reported no network before the pull even started.
  */
 export interface PullFromFirestoreResult {
-  status: 'pulled' | 'offline' | 'unreachable';
+  status: 'pulled' | 'offline' | 'unreachable' | 'skipped';
   collectionsRead: number;
   collectionsFailed: number;
   recordsRead: number;
   tombstonesChanged: boolean;
 }
 
-export async function pullFromFirestore(options?: { force?: boolean; preLogin?: boolean }): Promise<PullFromFirestoreResult> {
+const SKIPPED_PULL_RESULT: PullFromFirestoreResult = {
+  status: 'skipped',
+  collectionsRead: 0,
+  collectionsFailed: 0,
+  recordsRead: 0,
+  tombstonesChanged: false,
+};
+
+export async function pullFromFirestore(options?: { force?: boolean; preLogin?: boolean; manual?: boolean }): Promise<PullFromFirestoreResult> {
   if (typeof window === 'undefined') {
     return { status: 'offline', collectionsRead: 0, collectionsFailed: 0, recordsRead: 0, tombstonesChanged: false };
   }
@@ -3576,6 +3624,26 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
     return { status: 'offline', collectionsRead: 0, collectionsFailed: 0, recordsRead: 0, tombstonesChanged: false };
   }
   if (pullInFlight) return pullInFlight;
+
+  // ── Read-budget guards (automatic pulls only) ──────────────────────────
+  // Manual Pull / Sync (`manual: true`) always run — the user explicitly
+  // asked for a fresh cloud read. Automatic triggers (startup, login,
+  // focus, online, visibility, background poll) are throttled so flaky
+  // networks and repeated mounts can never re-read every collection in
+  // a burst. The pre-login staff pull has its own shorter throttle.
+  const isManual = options?.manual === true;
+  if (!isManual && options?.preLogin) {
+    const now = Date.now();
+    if (lastPreLoginPullAt > 0 && now - lastPreLoginPullAt < PRELOGIN_PULL_MIN_GAP_MS) {
+      return SKIPPED_PULL_RESULT;
+    }
+    lastPreLoginPullAt = now;
+  } else if (!isManual) {
+    const now = Date.now();
+    if (lastAutoPullAt > 0 && now - lastAutoPullAt < AUTO_PULL_MIN_GAP_MS) {
+      return SKIPPED_PULL_RESULT;
+    }
+  }
 
   const run = (async (): Promise<PullFromFirestoreResult> => {
     let tombstonesChanged = false;
@@ -3665,6 +3733,10 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
       // banner then keeps showing "Syncing…" instead of flickering.
       emitUniversalSyncStatus({ phase: flushing ? 'syncing' : 'idle' });
       if (pullInFlight === run) pullInFlight = null;
+      // Stamp the automatic-pull throttle clock (manual pulls also
+      // refresh it — a manual pull just read everything, so an
+      // automatic trigger seconds later would only re-read it).
+      lastAutoPullAt = Date.now();
       if (!initialPullSettled) {
         initialPullSettled = true;
         try { initialPullResolve?.(); } catch { /* ignore */ }
@@ -3713,22 +3785,26 @@ export async function awaitInitialPull(): Promise<void> {
  * when the SDK stream stalls. No-op while offline or signed out.
  * Never throws.
  */
-export async function pullCloudUpdatesViaRest(options?: { force?: boolean }): Promise<void> {
+export async function pullCloudUpdatesViaRest(options?: { force?: boolean; manual?: boolean }): Promise<void> {
   if (typeof window === 'undefined') return;
   if (!syncActivated) return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   if (restPullInFlight) return;
   const now = Date.now();
-  if (!options?.force && lastRestPullAt > 0 && now - lastRestPullAt < REST_PULL_MIN_GAP_MS) return;
+  // Manual refreshes (page Refresh buttons) bypass the gap; automatic
+  // triggers coalesce. `force` alone no longer bypasses — it used to
+  // let every focus/online burst and the 20s poll re-read everything.
+  if (!options?.manual && lastRestPullAt > 0 && now - lastRestPullAt < REST_PULL_MIN_GAP_MS) return;
 
   restPullInFlight = true;
   lastRestPullAt = now;
   try {
     // Delegate to the canonical pull engine (tombstones-first, bounded
     // concurrency, hash recording) so every trigger — startup, login,
-    // focus, online, the 20s poll, manual Sync — converges through the
-    // exact same anti-wipe merge path.
-    await pullFromFirestore({ force: options?.force });
+    // focus, online, the background poll, manual Sync — converges
+    // through the exact same anti-wipe merge path. The engine applies
+    // the automatic-pull throttle unless this is a manual refresh.
+    await pullFromFirestore({ force: options?.force, manual: options?.manual });
   } catch {
     /* pull is best-effort — the next poll retries */
   } finally {
@@ -3736,12 +3812,12 @@ export async function pullCloudUpdatesViaRest(options?: { force?: boolean }): Pr
   }
 }
 
-/** Start the 20-second background REST poll (idempotent). */
+/** Start the slow background REST safety poll (idempotent). */
 function startRestPoll(): void {
   if (restPollTimer) return;
   restPollTimer = setInterval(() => {
     if (syncActivated && navigator.onLine) {
-      void pullCloudUpdatesViaRest({ force: true });
+      void pullCloudUpdatesViaRest();
     }
   }, REST_POLL_INTERVAL_MS);
 }
@@ -3756,13 +3832,31 @@ function stopRestPoll(): void {
 
 // ─── Reconnect / focus flushing + pulling ───────────────────────────────────
 
+let reconnectHandlersInstalled = false;
+let reconnectDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
 function installReconnectHandlers(): void {
+  // Idempotent: `startUniversalSync()` (boot) and
+  // `ensureUniversalSyncStarted()` (every login path) both call this —
+  // without the guard each call stacked another set of online/focus/
+  // visibility listeners, multiplying full pulls on every reconnect.
+  if (reconnectHandlersInstalled || typeof window === 'undefined') return;
+  reconnectHandlersInstalled = true;
   const flushAndPull = () => {
     if (!navigator.onLine) return;
-    // Pull FIRST (anti-wipe: hydrate newer cloud records before any
-    // local-to-cloud push), then flush anything still queued locally
-    // so this device converges in both directions on every reconnect.
-    void pullFromFirestore().then(() => flushUniversalQueue());
+    // Debounce bursts (flaky Wi-Fi/mobile fires online+focus+visible
+    // together, repeatedly): collapse to ONE pull+flush a few seconds
+    // after the last trigger. The pull engine's automatic throttle is
+    // the second line of defence.
+    if (reconnectDebounceTimer) clearTimeout(reconnectDebounceTimer);
+    reconnectDebounceTimer = setTimeout(() => {
+      reconnectDebounceTimer = null;
+      if (!navigator.onLine) return;
+      // Pull FIRST (anti-wipe: hydrate newer cloud records before any
+      // local-to-cloud push), then flush anything still queued locally
+      // so this device converges in both directions on every reconnect.
+      void pullFromFirestore().then(() => flushUniversalQueue());
+    }, RECONNECT_DEBOUNCE_MS);
   };
   window.addEventListener('online', flushAndPull);
   window.addEventListener('focus', flushAndPull);
@@ -3806,13 +3900,15 @@ export function startUniversalSync(): void {
   // run. The flush gate (`awaitInitialPull`) holds the first push until
   // this settles, so an empty local store hydrates from the cloud
   // instead of wiping it. Runs pre-authentication (the app's anonymous
-  // Firebase session satisfies the rules); the post-login pull in
-  // `ensureUniversalSyncStarted` re-runs the full pull immediately
-  // after staff/admin login.
+  // Firebase session satisfies the rules). Session-once: if the
+  // post-login activation already hydrated this session, this boot
+  // pull is skipped (and vice versa) — see `hasPulledSessionRef`.
+  if (hasPulledSessionRef) return;
+  hasPulledSessionRef = true;
   void (async () => {
     try {
       await waitForFirebaseAuth(AUTH_WAIT_TIMEOUT_MS);
-      await pullFromFirestore({ force: true });
+      await pullFromFirestore();
     } catch {
       /* startup pull is best-effort — login/reconnect pulls retry */
     }
@@ -3859,11 +3955,20 @@ export function ensureUniversalSyncStarted(): void {
     // POST-LOGIN CLOUD PULL: hydrate from Firestore immediately after
     // staff/admin login (and on restored sessions), BEFORE the queued
     // local writes flush — the flush gate holds pushes until this
-    // settles. Then keep polling every 20 seconds (SDK-stall-proof).
-    void pullFromFirestore({ force: true }).then(() => {
-      // Flush anything queued from a previous session / while signed out.
+    // settles. Session-once: the boot pull in `startUniversalSync`
+    // usually already hydrated this session, so this is skipped then
+    // (the automatic throttle in `pullFromFirestore` is the second
+    // guard). Then keep the slow background safety poll running.
+    if (!hasPulledSessionRef) {
+      hasPulledSessionRef = true;
+      void pullFromFirestore().then(() => {
+        // Flush anything queued from a previous session / while signed out.
+        scheduleFlush(600);
+      });
+    } else {
+      // Already hydrated this session — just flush the backlog.
       scheduleFlush(600);
-    });
+    }
     startRestPoll();
   }
 }
@@ -3877,6 +3982,11 @@ export function deactivateUniversalSync(): void {
   syncActivated = false;
   stopUniversalSyncListeners();
   stopRestPoll();
+  // Next login is a new session: allow one fresh automatic hydration
+  // (and clear the throttle clocks so it is not skipped as a burst).
+  hasPulledSessionRef = false;
+  lastAutoPullAt = 0;
+  lastPreLoginPullAt = 0;
 }
 
 /**
@@ -3886,7 +3996,7 @@ export function deactivateUniversalSync(): void {
  * and can never wipe cloud data with a stale local store.
  */
 export async function syncNowUniversal(): Promise<{ successCount: number; failedCount: number }> {
-  await pullFromFirestore({ force: true });
+  await pullFromFirestore({ manual: true });
   return flushUniversalQueue();
 }
 

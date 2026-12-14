@@ -460,7 +460,7 @@ export default function AttendanceMonitor() {
           await flushUniversalQueue();
         } catch {}
         try {
-          await pullCloudUpdatesViaRest({ force: true });
+          await pullCloudUpdatesViaRest({ force: true, manual: true });
         } catch {}
         // Cloud pull may have written new records — rebuild once more.
         setDataVersion((v) => v + 1);

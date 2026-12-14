@@ -240,7 +240,7 @@ const SyncStatusBanner: React.FC = () => {
       // Pull first (tombstones-first, anti-wipe merge), then push the
       // local delta queue — same convergence path as the header Sync.
       try {
-        await pullFromFirestore({ force: true });
+        await pullFromFirestore({ force: true, manual: true });
       } catch {
         /* pull is best-effort — the push below still runs */
       }

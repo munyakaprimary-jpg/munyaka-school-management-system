@@ -3,8 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { BarChart3, Download, Filter, TrendingUp, Users, BookOpen, Award, FileText } from "lucide-react";
 import { showSuccess, showError } from "@/utils/toast";
-import { db } from "@/config/firebase";
-import { collection, query, orderBy, onSnapshot } from "firebase/firestore";
+import { subscribeSharedExamTypes } from "@/services/sharedFirestoreListeners";
 import { normalizeTermValue } from "@/utils/schoolSettings";
 
 interface ExamType {
@@ -28,25 +27,20 @@ const ResultAnalysis: React.FC = () => {
   const subjects = ["Mathematics", "English", "Kiswahili", "Science", "Social Studies"];
   const grades = ["Grade 1", "Grade 2", "Grade 3", "Grade 4", "Grade 5", "Grade 6"];
 
-  // Firestore live listener for exam_types collection
+  // Shared Firestore live listener for exam_types (one underlying
+  // listener for every page — see sharedFirestoreListeners).
   useEffect(() => {
     setLoadingExamTypes(true);
 
-    const q = query(collection(db, "exam_types"), orderBy("createdAt", "desc"));
-
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const types: ExamType[] = snapshot.docs.map((doc) => {
-          const data = doc.data();
-          return {
-            id: doc.id,
-            title: data.title || data.name || "",
-            term: normalizeTermValue(data.term) || data.term || "Term 1",
-            academicYear: data.academicYear || data.year || new Date().getFullYear(),
-            status: data.status || "Active",
-          };
-        });
+    const unsubscribe = subscribeSharedExamTypes(
+      (docs) => {
+        const types: ExamType[] = docs.map((data) => ({
+          id: data.id,
+          title: data.title || data.name || "",
+          term: normalizeTermValue(data.term) || data.term || "Term 1",
+          academicYear: data.academicYear || data.year || new Date().getFullYear(),
+          status: (data.status as "Active" | "Closed") || "Active",
+        }));
         setExamTypesList(types);
         setLoadingExamTypes(false);
 
