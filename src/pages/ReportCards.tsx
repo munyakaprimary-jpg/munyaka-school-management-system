@@ -6,6 +6,7 @@ import { showSuccess, showError } from '@/utils/toast';
 import { subscribeSharedExamTypes } from "@/services/sharedFirestoreListeners";
 import { readGradesAndStreams, getStreamsForGrade } from "@/services/gradesStreamsConfig";
 import { isAllKey, keysEqual, dedupeCaseInsensitive } from "@/utils/caseNormalize";
+import { renderSchoolCrestHtml } from "@/utils/schoolHeader";
 
 const FALLBACK_GRADES = ['PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3', 'Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8'];
 const ACADEMIC_YEARS = ['2026', '2025', '2024'];
@@ -766,10 +767,15 @@ export default function ReportCards() {
       <div class="report-page" style="page-break-after: always; min-height: 95vh; display: flex; flex-direction: column; justify-content: space-between; padding-bottom: 30px;">
         <div>
           <div class="header" style="text-align: center; border-bottom: 3px solid #111; padding-bottom: 15px; margin-bottom: 25px;">
-            <div style="font-size: 22px; font-weight: bold; text-transform: uppercase; margin-bottom: 4px;">Munyaka Primary and Junior School</div>
-            <div style="font-size: 13px; margin-bottom: 2px;">P.O. BOX 5239-30100, ELDORET</div>
-            <div style="font-size: 13px; font-style: italic; margin-bottom: 10px;">MOTTO: Knowledge is Power</div>
-            <div style="font-size: 14px; font-weight: bold; text-transform: uppercase; background: #e2e8f0; padding: 6px; margin-top: 10px;">Competency Based Curriculum ${examType} — ${term}, ${academicYear}</div>
+            <div style="display: flex; align-items: center; justify-content: center; gap: 16px;">
+              ${renderSchoolCrestHtml(`report-crest-${student.admissionNumber || student.id || 'learner'}`, 92)}
+              <div style="text-align: left;">
+                <div style="font-size: 22px; font-weight: bold; text-transform: uppercase; margin-bottom: 4px;">Munyaka Primary and Junior School</div>
+                <div style="font-size: 13px; margin-bottom: 2px;">P.O. BOX 5239-30100, ELDORET</div>
+                <div style="font-size: 13px; font-style: italic;">MOTTO: Knowledge is Power</div>
+              </div>
+            </div>
+            <div style="font-size: 14px; font-weight: bold; text-transform: uppercase; background: #e2e8f0; padding: 6px; margin-top: 12px;">Competency Based Curriculum ${examType} — ${term}, ${academicYear}</div>
           </div>
 
           <table style="width: 100%; border-collapse: collapse; margin-bottom: 25px;">

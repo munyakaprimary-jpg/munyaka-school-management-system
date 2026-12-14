@@ -24,7 +24,6 @@ import {
   Wallet,
   FileText,
   Settings,
-  School,
   Menu,
   Search,
   Bell,
@@ -79,6 +78,8 @@ import {
 import { getPendingSyncItems } from '@/utils/storage';
 import AppBuildStamp from '@/components/AppBuildStamp';
 import SyncStatusBanner from '@/components/SyncStatusBanner';
+import { SchoolShieldClock } from '@/components/SchoolShieldClock';
+import { useLiveSchoolSettings } from '@/utils/schoolSettings';
 
 // ── Sync Status Badge Component ───────────────────────────────────────────────
 export const SyncStatusBadge: React.FC = () => {
@@ -905,6 +906,9 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   
   const { user, logout } = useAuth();
+  // Live branding for the sidebar crest (custom logo from Settings when
+  // valid, otherwise the built-in circular emblem).
+  const liveBranding = useLiveSchoolSettings();
   const licenseInfo = useUnifiedLicense();
   const location = useLocation();
   const navigate = useNavigate();
@@ -1052,19 +1056,29 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
         {/* Sidebar Header */}
         <div className="p-4 flex items-center justify-between border-b border-slate-100 dark:border-slate-800 shrink-0 min-h-[64px]">
           {!isCollapsed && (
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-indigo-600 rounded-2xl shadow-lg shadow-indigo-200 flex items-center justify-center shrink-0">
-                <School className="text-white" size={22} />
-              </div>
-              <div className="overflow-hidden">
+            <div className="flex items-center gap-3 min-w-0">
+              <SchoolShieldClock
+                className="w-11 h-11 shrink-0 drop-shadow-md"
+                logoUrl={liveBranding.logoUrl}
+                motto={liveBranding.motto}
+                schoolName={liveBranding.schoolName}
+                label={`${liveBranding.schoolName} Crest`}
+              />
+              <div className="overflow-hidden min-w-0">
                 <h1 className="font-black text-sm tracking-tight text-slate-900 dark:text-white truncate">MUNYAKA</h1>
                 <p className="text-[9px] font-bold text-indigo-500 uppercase tracking-widest truncate">Primary & JS</p>
               </div>
             </div>
           )}
           {isCollapsed && (
-            <div className="w-10 h-10 bg-indigo-600 rounded-2xl shadow-lg shadow-indigo-200 flex items-center justify-center mx-auto">
-              <School className="text-white" size={22} />
+            <div className="flex items-center justify-center mx-auto">
+              <SchoolShieldClock
+                className="w-11 h-11 shrink-0 drop-shadow-md"
+                logoUrl={liveBranding.logoUrl}
+                motto={liveBranding.motto}
+                schoolName={liveBranding.schoolName}
+                label={`${liveBranding.schoolName} Crest`}
+              />
             </div>
           )}
           

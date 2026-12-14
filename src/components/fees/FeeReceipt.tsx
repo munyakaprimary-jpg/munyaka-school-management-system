@@ -6,7 +6,6 @@ import { Transaction } from '@/types/fees';
 import {
   Printer,
   Download,
-  School,
   CheckCircle2,
   Smartphone,
   Landmark,
@@ -15,6 +14,7 @@ import {
 } from 'lucide-react';
 import { showSuccess } from '@/utils/toast';
 import { cn } from '@/lib/utils';
+import { SchoolShieldClock } from '@/components/SchoolShieldClock';
 
 interface FeeReceiptProps {
   student: {
@@ -217,9 +217,7 @@ const FeeReceipt = ({ student, transaction, year, term, onDownload }: FeeReceipt
       >
         {/* Header */}
         <div className="flex items-center gap-4 px-8 py-6 border-b-2 border-slate-100">
-          <div className="w-14 h-14 bg-indigo-600 rounded-2xl flex items-center justify-center text-white flex-shrink-0">
-            <School size={28} />
-          </div>
+          <SchoolShieldClock className="w-14 h-14 shrink-0 drop-shadow-md" />
           <div>
             <h3 className="text-xl font-black text-slate-900 leading-none">MUNYAKA PRIMARY & JUNIOR</h3>
             <p className="text-[10px] font-black text-indigo-500 uppercase tracking-widest mt-1">

@@ -24,6 +24,8 @@
 
 import { jsPDF } from 'jspdf';
 import { capitalizeSentences, capitalizeWords } from '@/utils/capitalize';
+import { renderSchoolCrestHtml } from '@/utils/schoolHeader';
+import { schoolCrestPngDataUrl } from '@/utils/schoolCrestSvg';
 
 // ──────────────────────────────────────────────────────────────────────────
 // Data shape
@@ -293,11 +295,14 @@ export function buildOfficialCertificateBodyHtml(data: OfficialCertificateData):
     `<div style="border:4px double #0f172a;padding:26px 30px 40px 30px;background:#ffffff;` +
     `color:#1e293b;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;overflow:visible;">` +
 
-    // ── School header ──
-    `<div style="text-align:center;">` +
+    // ── School header (circular crest + name/address) ──
+    `<div style="display:flex;align-items:center;justify-content:center;gap:16px;">` +
+    renderSchoolCrestHtml('certificate-crest', 96) +
+    `<div style="text-align:left;">` +
     `<div style="font-size:22px;font-weight:800;letter-spacing:1px;color:#0f172a;text-transform:uppercase;">${escapeHtml(schoolName)}</div>` +
     `<div style="font-size:13px;margin-top:6px;color:#334155;font-weight:500;">${escapeHtml(postalAddress)} &nbsp;|&nbsp; Phone:${escapeHtml(phone)}</div>` +
     `<div style="font-size:12px;margin-top:2px;color:#475569;">Email: ${escapeHtml(email)}</div>` +
+    `</div>` +
     `</div>` +
     `<hr style="border:none;border-top:2px solid #0f172a;margin:14px 0 18px 0;" />` +
 
@@ -471,7 +476,24 @@ export function buildOfficialCertificateJsPdf(data: OfficialCertificateData): js
   doc.setLineWidth(0.35);
   doc.rect(10.5, 10.5, pageWidth - 21, pageHeight - 21, 'S');
 
-  // ── 1. School header ────────────────────────────────────────────────────
+  // ── 1. School header (circular crest + name/address) ────────────────────
+  // The crest is embedded as a high-resolution SVG data URL so the PDF
+  // fallback matches the HTML certificate exactly. Guarded: if the image
+  // cannot be embedded for any reason, the text header still renders.
+  const crestSizeMm = 26;
+  try {
+    doc.addImage(
+      schoolCrestPngDataUrl({ idPrefix: 'certificate-pdf-crest', size: 480 }),
+      'SVG',
+      pageWidth / 2 - crestSizeMm / 2,
+      y - 4,
+      crestSizeMm,
+      crestSizeMm,
+    );
+    y += crestSizeMm + 2;
+  } catch {
+    /* crest is decorative — never block the certificate on it */
+  }
   centered(schoolName.toUpperCase(), 16, 'bold', NAVY);
   y += 7;
   centered(`${postalAddress} | Phone:${phone}`, 9.5, 'normal', LABEL_GREY);

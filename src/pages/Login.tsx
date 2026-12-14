@@ -10,7 +10,6 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Loader2,
-  Shield,
   Key,
   Eye,
   EyeOff,
@@ -150,6 +149,8 @@ import ForgotPasswordModal from '@/components/ForgotPasswordModal';
 import CoverPage from './CoverPage';
 import { stampSession, readValidStoredSession } from '@/utils/sessionExpiry';
 import { LiveDigitalClock } from '@/components/LiveDigitalClock';
+import { SchoolShieldClock } from '@/components/SchoolShieldClock';
+import { useLiveSchoolSettings } from '@/utils/schoolSettings';
 
 /** True when a custom admin password has been saved to localStorage. */
 const hasCustomAdminPassword = (): boolean => {
@@ -378,6 +379,9 @@ const Login: React.FC = () => {
   // so a quote updated in Settings on another device appears here before
   // login. localStorage remains the instant offline fallback.
   usePublicBrandingHydration();
+  // Live institutional branding for the sign-in header crest (custom logo
+  // from Settings when valid, otherwise the built-in circular emblem).
+  const liveBranding = useLiveSchoolSettings();
   const liveQuote = useLiveQuoteSettingsFromCloud();
   // Defensive guard at the render boundary: if the live quote somehow
   // carries a postal address or a bare year (legacy contaminated
@@ -784,9 +788,14 @@ const Login: React.FC = () => {
                               />
                               <span>Back to Cover</span>
                             </button>
-                            <div className="inline-flex items-center justify-center w-16 h-16 md:w-20 md:h-20 bg-gradient-to-br from-indigo-600 to-purple-600 rounded-3xl shadow-2xl shadow-indigo-500/30 mb-2">
-                              <Shield size={32} className="text-white md:hidden" />
-                              <Shield size={40} className="text-white hidden md:inline" />
+                            <div className="flex items-center justify-center mb-2">
+                              <SchoolShieldClock
+                                className="w-24 h-24 md:w-32 md:h-32 drop-shadow-2xl"
+                                logoUrl={liveBranding.logoUrl}
+                                motto={liveBranding.motto}
+                                schoolName={liveBranding.schoolName}
+                                label={`${liveBranding.schoolName} Crest`}
+                              />
                             </div>
                             <h1 className="text-2xl md:text-3xl font-black text-white tracking-tight">
                               Munyaka School Management

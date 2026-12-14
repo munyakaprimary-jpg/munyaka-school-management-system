@@ -93,13 +93,14 @@ const CoverPage: React.FC<CoverPageProps> = ({ onEnter }) => {
             {/* ── School Crest ────────────────────────────────────────── */}
             <div className="flex flex-col items-center gap-5">
               {/* Glow behind crest */}
-              <div className="absolute w-48 h-48 rounded-full bg-amber-400/20 blur-3xl pointer-events-none" />
+              <div className="absolute w-52 h-52 rounded-full bg-amber-400/20 blur-3xl pointer-events-none" />
 
               <div className="relative">
                 <SchoolShieldClock
-                  className="w-40 h-44 md:w-52 md:h-56 drop-shadow-2xl"
+                  className="w-44 h-44 md:w-56 md:h-56 drop-shadow-2xl"
                   logoUrl={logoUrl}
                   motto={motto}
+                  schoolName={schoolName}
                   label={`${schoolName} Crest`}
                 />
               </div>

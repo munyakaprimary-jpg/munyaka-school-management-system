@@ -1,8 +1,24 @@
+import { buildSchoolCrestSvg } from "@/utils/schoolCrestSvg";
+
 export const SCHOOL_HEADER_LINES = [
   "MUNYAKA PRIMARY AND JUNIOR SCHOOL",
   "P.O BOX 5239-30100 ELDORET",
   "MOTTO: KNOWLEDGE IS POWER"
 ];
+
+/**
+ * Inline circular school crest SVG for print headers (report cards,
+ * certificates, fee documents). Built by the shared crest builder so the
+ * printed emblem matches the on-screen one exactly. `idPrefix` must be
+ * unique per document instance so textPath arcs never collide.
+ */
+export function renderSchoolCrestHtml(idPrefix: string, sizePx = 84): string {
+  const svg = buildSchoolCrestSvg({
+    idPrefix,
+    svgAttrs: `width="${sizePx}" height="${sizePx}" style="display:block;"`,
+  });
+  return `<div style="width:${sizePx}px;height:${sizePx}px;flex-shrink:0;">${svg}</div>`;
+}
 
 /**
  * Excel-safe cell formatting wrapper for numeric IDs, phone numbers, and assessment numbers
@@ -37,10 +53,13 @@ export function getSchoolHeaderCsv(reportTitle?: string, reportDate?: string): s
 
 export function renderSchoolHeaderHtml(): string {
   return `
-    <div class="munyaka-institutional-header" style="text-align: center; margin-bottom: 20px; font-family: system-ui, -apple-system, sans-serif;">
-      <h2 class="school-name" style="font-size: 16px; font-weight: 900; letter-spacing: 1px; margin: 0 0 4px 0; color: #0f172a; text-transform: uppercase;">MUNYAKA PRIMARY AND JUNIOR SCHOOL</h2>
-      <p class="school-address" style="font-size: 12px; font-weight: 700; margin: 0 0 2px 0; color: #475569;">P.O BOX 5239-30100 ELDORET</p>
-      <p class="school-motto" style="font-size: 11px; font-weight: 800; margin: 0; color: #0d9488; text-transform: uppercase;">MOTTO: KNOWLEDGE IS POWER</p>
+    <div class="munyaka-institutional-header" style="display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 20px; font-family: system-ui, -apple-system, sans-serif;">
+      ${renderSchoolCrestHtml("school-header-crest", 72)}
+      <div style="text-align: left;">
+        <h2 class="school-name" style="font-size: 16px; font-weight: 900; letter-spacing: 1px; margin: 0 0 4px 0; color: #0f172a; text-transform: uppercase;">MUNYAKA PRIMARY AND JUNIOR SCHOOL</h2>
+        <p class="school-address" style="font-size: 12px; font-weight: 700; margin: 0 0 2px 0; color: #475569;">P.O BOX 5239-30100 ELDORET</p>
+        <p class="school-motto" style="font-size: 11px; font-weight: 800; margin: 0; color: #0d9488; text-transform: uppercase;">MOTTO: KNOWLEDGE IS POWER</p>
+      </div>
     </div>
   `;
 }

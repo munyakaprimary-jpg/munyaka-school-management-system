@@ -2,8 +2,8 @@
 
 import React from 'react';
 import { Badge } from "@/components/ui/badge";
-import { School } from 'lucide-react';
 import { Transaction } from '@/types/fees';
+import { SchoolShieldClock } from '@/components/SchoolShieldClock';
 
 interface FeeStatementProps {
   student: any;
@@ -17,9 +17,7 @@ const FeeStatement = ({ student, transactions, year, term, gradeName }: FeeState
   <div id="statement-preview-content" className="space-y-8 p-4 bg-white border border-slate-100 rounded-3xl">
     <div className="flex justify-between items-start border-b pb-8">
       <div className="flex gap-4">
-        <div className="w-16 h-16 bg-indigo-600 rounded-2xl flex items-center justify-center text-white">
-          <School size={32} />
-        </div>
+        <SchoolShieldClock className="w-16 h-16 shrink-0 drop-shadow-md" />
         <div>
           <h3 className="text-xl font-black text-slate-900 leading-none">MUNYAKA PRIMARY</h3>
           <p className="text-[10px] font-black text-indigo-500 uppercase tracking-widest mt-1">Academic Progress & Ledger</p>
