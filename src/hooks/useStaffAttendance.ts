@@ -9,6 +9,7 @@ import { lsSet, lsRead, addPendingSyncItem } from '@/utils/storage';
 import { getStaffMaster, initializeStaffMaster } from '@/services/staffMasterService';
 import { eatTodayKey, eatDateKey, formatTimeDisplay } from '@/utils/dateKeys';
 import { saveStaffCheckIn } from '@/services/granularFirestoreSync';
+import { checkInKey as buildCheckInKey } from '@/utils/firestoreKeys';
 
 const PERSONAL_STORAGE_PREFIX = 'munyaka_staff_attendance_';
 const MASTER_REGISTER_PREFIX = 'munyaka_master_staff_register_';
@@ -208,12 +209,10 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
     // Register and the Attendance Monitor — sees this check-in
     // immediately, and remote devices receive it via onSnapshot.
     try {
-      const slug = String(user.name || user.id || 'staff')
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '');
-      const checkInKey = `munyaka_checkin_${date.replace(/-/g, '')}_${slug}`;
+      // Single slug rule (firestoreKeys.normalizeStaffSlug via
+      // checkInKey) — the local mirror key and the Firestore doc id
+      // are derived from the same helper so they can never diverge.
+      const checkInKey = `munyaka_checkin_${buildCheckInKey(date, user.name || user.id || 'staff')}`;
       const existingCheckIn = lsRead<Record<string, any>>(checkInKey, {});
       const mergedCheckIn = {
         ...existingCheckIn,
@@ -357,12 +356,9 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
     // 4. Granular check-in mirror + Firestore checkins document — the
     //    live source both the Register and Monitor subscribe to.
     try {
-      const slug = String(user.name || user.id || 'staff')
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '');
-      const checkInKey = `munyaka_checkin_${date.replace(/-/g, '')}_${slug}`;
+      // Single slug rule (firestoreKeys.normalizeStaffSlug via
+      // checkInKey) — same derivation as the clock-in/out mirror above.
+      const checkInKey = `munyaka_checkin_${buildCheckInKey(date, user.name || user.id || 'staff')}`;
       const existingCheckIn = lsRead<Record<string, any>>(checkInKey, {});
       const mergedCheckIn = {
         ...existingCheckIn,
@@ -412,7 +408,7 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
   ) => {
     const currentTimeStr = formatTimeDisplay(new Date().toISOString());
     const currentMaster = { ...masterRegister };
-    
+
     if (currentMaster[staffId]) {
       if (session === 'morning') {
         currentMaster[staffId].morning = { status, time: currentTimeStr };
@@ -421,6 +417,62 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
       }
       setMasterRegister(currentMaster);
       lsSet(masterKey, currentMaster);
+
+      // Mirror the admin mark into the granular check-in store +
+      // Firestore (same path as a self check-in) so the mark reaches
+      // every device instead of living only in this device's master
+      // register. Local-first: the master register write above already
+      // fed the unified snapshot; the granular write is best-effort
+      // with offline-queue retry inside saveStaffCheckIn.
+      try {
+        const record = currentMaster[staffId];
+        const staffName = record.staffName || record.name || staffId;
+        const checkInKey = `munyaka_checkin_${buildCheckInKey(todayStr, staffName)}`;
+        const existingCheckIn = lsRead<Record<string, any>>(checkInKey, {});
+        const isEarly = status === 'early_departure';
+        const mergedCheckIn = {
+          ...existingCheckIn,
+          date: todayStr,
+          staffId,
+          staffName,
+          checkInTime:
+            session === 'morning' ? currentTimeStr : existingCheckIn.checkInTime || '',
+          checkOutTime:
+            session === 'afternoon' ? currentTimeStr : existingCheckIn.checkOutTime || '',
+          ...(isEarly
+            ? {
+                departureTime: currentTimeStr,
+                isEarlyDeparture: true,
+                departureStatus: 'early_departure',
+                earlyDepartureTime: currentTimeStr,
+              }
+            : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        lsSet(checkInKey, mergedCheckIn);
+        saveStaffCheckIn({
+          date: todayStr,
+          staffId,
+          staffName,
+          checkInTime: mergedCheckIn.checkInTime,
+          checkOutTime: mergedCheckIn.checkOutTime || undefined,
+          status,
+          ...(isEarly
+            ? {
+                departureTime: currentTimeStr,
+                isEarlyDeparture: true,
+                departureStatus: 'early_departure',
+                earlyDepartureTime: currentTimeStr,
+              }
+            : {}),
+        }).catch(() => {
+          // Offline: local mirror + granular queue retry later.
+        });
+      } catch {
+        // Mirror is best-effort — master register above already fed
+        // the unified snapshot on this device.
+      }
+
       showSuccess(`Updated attendance for ${currentMaster[staffId].staffName}`);
       fetchMasterData(); // Trigger trend refresh
     }

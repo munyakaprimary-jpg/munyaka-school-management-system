@@ -1,3 +1,5 @@
+import { stampStaffDirty } from '@/services/incrementalSyncEngine';
+
 export const STORAGE_KEYS = {
   LEARNERS: 'munyaka_learners_v2',
   STAFF: 'munyaka_staff_v2',
@@ -145,8 +147,13 @@ export const getStoredStaff = (): any[] => {
 
 export const saveStaffMember = (staffData: any) => {
   const existing = getStoredStaff();
-  const filtered = existing.filter((s: any) => s.id !== staffData.id && s.email !== staffData.email && s.tscNo !== staffData.tscNo);
-  const updated = [staffData, ...filtered];
+  // Stamp updatedAt + mark the canonical id dirty so the next Staff
+  // Directory sync pushes ONLY this changed record (incremental sync).
+  // Previously this path never stamped dirty, so profile/accessCode
+  // edits made here were invisible to the delta sync.
+  const stamped = stampStaffDirty(staffData);
+  const filtered = existing.filter((s: any) => s.id !== stamped.id && s.email !== stamped.email && s.tscNo !== stamped.tscNo);
+  const updated = [stamped, ...filtered];
 
   localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(updated));
 

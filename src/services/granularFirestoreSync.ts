@@ -25,6 +25,14 @@ import {
 } from '@/utils/firestoreKeys';
 import { sanitizeDocument, findInvalidField } from '@/utils/firestoreSanitize';
 import { isTombstoned, isRecordTombstoned } from '@/utils/deletedTombstones';
+import {
+  fingerprintCheckIn,
+  isCheckInUnchanged,
+  recordCheckInSynced,
+  forgetCheckInSynced,
+  runCheckInWrite,
+  shouldApplyRemoteCheckIn,
+} from '@/services/incrementalSyncEngine';
 
 /**
  * Firestore codes that will never succeed on retry with the same payload.
@@ -55,6 +63,29 @@ function isGranularNonTransient(err: any): boolean {
 
 /** Max attempts for a queued granular operation before it is dropped. */
 const GRANULAR_MAX_ATTEMPTS = 3;
+
+/**
+ * Coalesce queued operations for the SAME document: only the latest
+ * payload per (type, docKey) is worth pushing — earlier snapshots of
+ * the same check-in/attendance/marks doc are superseded. Keeps the
+ * offline queue small and prevents a stale payload from overwriting a
+ * newer one when the queue finally flushes.
+ *
+ * NOTE: coalescing is by (type, docKey) only — attempts/backoff state
+ * on superseded entries is discarded with them, which is correct: the
+ * surviving latest payload carries its own fresh attempt count.
+ */
+function coalesceGranularQueue(queue: any[]): any[] {
+  const latestByKey = new Map<string, any>();
+  for (const item of queue) {
+    const key = `${item.type}/${item.docKey}`;
+    const prev = latestByKey.get(key);
+    if (!prev || (item.timestamp || 0) >= (prev.timestamp || 0)) {
+      latestByKey.set(key, item);
+    }
+  }
+  return Array.from(latestByKey.values());
+}
 
 // Enable offline persistence for Firestore if supported
 try {
@@ -378,6 +409,17 @@ export function subscribeGranularMarks(
 /**
  * Save staff check-in to a granular Firestore subcollection path:
  * schools/munyaka-primary-js/checkins/{date}_{staffSlug}
+ *
+ * Guarantees (mirroring the universal/incremental engines):
+ *  • local-first — callers write the local mirror BEFORE calling this;
+ *    this function only pushes to Firestore (or queues offline).
+ *  • deterministic doc id via `checkInKey(date, staffName)` + merge:true
+ *    — re-writes converge on ONE document, never duplicates.
+ *  • delta dedup — unchanged payloads (fingerprint match in
+ *    `lastSyncedHashes`) skip the write entirely.
+ *  • single-flight mutex — concurrent writes are serialized.
+ *  • tombstone guard — purged staff check-ins are never pushed.
+ *  • deep-sanitized payload; even-segment path (4 segments).
  */
 export async function saveStaffCheckIn({
   date,
@@ -390,6 +432,7 @@ export async function saveStaffCheckIn({
   departureStatus,
   earlyDepartureReason,
   earlyDepartureTime,
+  status,
 }: {
   date: string;
   staffId: string;
@@ -403,10 +446,20 @@ export async function saveStaffCheckIn({
   departureStatus?: string;
   earlyDepartureReason?: string;
   earlyDepartureTime?: string;
+  /**
+   * Explicit session status for admin marks ('present' | 'departed' |
+   * 'absent' | 'early_departure'). Persisted on the document so the
+   * unified snapshot's flat-record evidence can classify admin marks
+   * (especially 'absent', which carries no times) on every device —
+   * previously admin marks only existed in the local master register.
+   */
+  status?: string;
 }): Promise<void> {
   // Tombstone guard: a purged staff member's check-in must never be
   // pushed back to Firestore (a stale session could otherwise resurrect
   // them in the Staff Attendance Register / Attendance Monitor).
+  // Also covers the canonical id form (staff_tsc_… / staff_email_…)
+  // under which the staff record itself is tombstoned.
   if (
     isTombstoned('staff', staffId) ||
     isTombstoned('staff', staffName) ||
@@ -425,6 +478,9 @@ export async function saveStaffCheckIn({
       staffName,
       checkInTime,
       checkOutTime: checkOutTime || '',
+      // Explicit session status (admin marks). 'absent' is persisted
+      // even with empty times so the snapshot can classify it remotely.
+      ...(status ? { status } : {}),
       ...(departureTime ? { departureTime } : {}),
       ...(isEarlyDeparture
         ? {
@@ -440,22 +496,53 @@ export async function saveStaffCheckIn({
     `schools/${schoolId}/checkins/${docKey}`,
   );
 
-  try {
-    if (!navigator.onLine) throw new Error('Offline');
-    const ref = doc(db, 'schools', schoolId, 'checkins', docKey);
-    await setDoc(ref, payload, { merge: true });
-  } catch (e) {
-    queueOfflineOperation({ type: 'checkin', docKey, payload });
-    throw e;
+  // Delta dedup: fingerprint the sanitized payload (volatile fields
+  // excluded) and skip the write entirely when this exact check-in was
+  // already confirmed synced — re-taps and morning+afternoon bursts no
+  // longer re-push identical documents. The fingerprint is recorded
+  // ONLY after the Firestore write confirms, so a failed write stays
+  // retryable via the offline queue below.
+  // NOTE: `updatedAt` is stamped fresh above but excluded from the
+  // fingerprint, so an unchanged check-in re-saved later still dedups.
+  const { hash } = fingerprintCheckIn(payload);
+  if (isCheckInUnchanged(schoolId, docKey, hash)) {
+    return;
   }
+
+  // Single-flight mutex: serialize check-in writes so concurrent
+  // clock-in/out calls (and the offline-queue flush) can never race
+  // each other or interleave partial documents. The mutex chain lives
+  // in incrementalSyncEngine (runCheckInWrite) and is shared with the
+  // offline-queue flush below.
+  await runCheckInWrite(async () => {
+    // Re-check inside the mutex: a queued write ahead of us may have
+    // just synced this exact payload.
+    if (isCheckInUnchanged(schoolId, docKey, hash)) return;
+    try {
+      if (!navigator.onLine) throw new Error('Offline');
+      const ref = doc(db, 'schools', schoolId, 'checkins', docKey);
+      await setDoc(ref, payload, { merge: true });
+      recordCheckInSynced(schoolId, docKey, hash);
+    } catch (e) {
+      queueOfflineOperation({ type: 'checkin', docKey, payload });
+      throw e;
+    }
+  });
 }
 
 /**
  * Subscribe to all staff check-ins (optionally filtered by date).
  * Returns all check-in items from the granular subcollection.
+ *
+ * Remote-echo guard: documents whose fingerprint matches the last
+ * confirmed-synced hash (our own writes echoing back, including
+ * `hasPendingWrites` snapshots) are NOT re-mirrored locally — the
+ * local mirror already holds them. Genuine remote check-ins are
+ * mirrored into `munyaka_checkin_<docId>` keys and their fingerprints
+ * recorded so their own echoes are skipped next time.
  */
 export function subscribeStaffCheckIns(
-  onUpdate: (checkins: Array<{ date: string; staffId: string; staffName: string; checkInTime: string; checkOutTime?: string; departureTime?: string; updatedAt: string; isEarlyDeparture?: boolean; departureStatus?: string; earlyDepartureReason?: string; earlyDepartureTime?: string }>) => void,
+  onUpdate: (checkins: Array<{ date: string; staffId: string; staffName: string; checkInTime: string; checkOutTime?: string; departureTime?: string; updatedAt: string; isEarlyDeparture?: boolean; departureStatus?: string; earlyDepartureReason?: string; earlyDepartureTime?: string; status?: string }>) => void,
   date?: string
 ): () => void {
   const schoolId = getActiveSchoolId();
@@ -468,6 +555,8 @@ export function subscribeStaffCheckIns(
         const data = d.data();
         // Tombstone guard: a purged staff member's check-in must never
         // reappear in the Register/Monitor from a stale snapshot.
+        // Also covers the canonical id form (staff_tsc_… / staff_email_…)
+        // under which the staff record itself is tombstoned.
         if (
           isTombstoned('staff', data.staffId) ||
           isTombstoned('staff', data.staffName) ||
@@ -475,6 +564,18 @@ export function subscribeStaffCheckIns(
         ) {
           return;
         }
+        // Remote-echo guard (isApplyingRemoteRef analogue): a document
+        // whose fingerprint matches the last confirmed-synced hash for
+        // its key is the echo of OUR OWN write coming back through
+        // onSnapshot — skip re-applying it locally (the local mirror
+        // already holds it). Genuine remote changes (other devices)
+        // fingerprint differently and are applied + mirrored below.
+        // `hasPendingWrites` marks snapshots that include our own
+        // not-yet-server-confirmed writes — those are echoes by
+        // definition, so the guard applies even before the hash lands.
+        const isEcho =
+          d.metadata?.hasPendingWrites === true ||
+          !shouldApplyRemoteCheckIn(schoolId, d.id, data);
         if (!date || data.date === date) {
           items.push({
             date: data.date,
@@ -488,7 +589,45 @@ export function subscribeStaffCheckIns(
             departureStatus: data.departureStatus,
             earlyDepartureReason: data.earlyDepartureReason,
             earlyDepartureTime: data.earlyDepartureTime,
+            status: data.status,
           });
+        }
+        // Mirror genuine remote check-ins into the local granular store
+        // (the same `munyaka_checkin_<date>_<slug>` keys the unified
+        // snapshot scans) so the Register/Monitor see them even when
+        // the live subscription is not mounted on this screen. Echoes
+        // are skipped — the local mirror already holds our write.
+        // Written with raw localStorage.setItem (NOT lsSet) so the
+        // mirror never re-triggers the universal-sync interceptor or
+        // a data-changed storm; the snapshot rebuild is driven by the
+        // onUpdate callback above.
+        // NOTE: the mirror key is `munyaka_checkin_<docId>` where docId
+        // is `{YYYYMMDD}_{slug}` — exactly the key shape the snapshot
+        // builder's prefix scan + extractDateKey expect.
+        if (!isEcho) {
+          try {
+            const mirrorKey = `munyaka_checkin_${d.id}`;
+            const serialized = JSON.stringify(data);
+            if (localStorage.getItem(mirrorKey) !== serialized) {
+              localStorage.setItem(mirrorKey, serialized);
+            }
+            // Remember this fingerprint so the NEXT echo of this same
+            // remote document is recognized and skipped.
+            const { hash } = fingerprintCheckIn(data);
+            recordCheckInSynced(schoolId, d.id, hash);
+          } catch {
+            /* mirror is best-effort — onUpdate above still delivers it */
+          }
+        } else if (d.metadata?.hasPendingWrites !== true) {
+          // Server-confirmed echo of our own write: the hash was
+          // recorded at write time, but re-recording here also covers
+          // writes confirmed through the offline-queue flush path.
+          try {
+            const { hash } = fingerprintCheckIn(data);
+            recordCheckInSynced(schoolId, d.id, hash);
+          } catch {
+            /* hashes are an optimisation only */
+          }
         }
       });
       onUpdate(items);
@@ -510,14 +649,35 @@ function queueOfflineOperation(item: { type: string; docKey: string; payload: an
   try {
     const queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
     queue.push({ ...item, timestamp: Date.now() });
-    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+    // Coalesce: latest payload per document wins (see helper above).
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(coalesceGranularQueue(queue)));
   } catch (e) {}
 }
 
+/** In-flight flush promise — overlapping callers coalesce onto one round. */
+let granularFlushInFlight: Promise<void> | null = null;
+
 export async function flushGranularOfflineQueue(): Promise<void> {
+  // Single-flight: focus/online/visibility bursts (and a live check-in
+  // write racing the flush) must never run two competing flush rounds
+  // over the same persisted queue.
+  if (granularFlushInFlight) return granularFlushInFlight;
+  const run = flushGranularOfflineQueueOnce();
+  granularFlushInFlight = run;
+  try {
+    await run;
+  } finally {
+    if (granularFlushInFlight === run) granularFlushInFlight = null;
+  }
+}
+
+async function flushGranularOfflineQueueOnce(): Promise<void> {
   if (!navigator.onLine) return;
   try {
-    const queue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
+    const rawQueue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
+    // Coalesce legacy backlogs (multiple snapshots per document queued
+    // before coalescing existed) so only the latest payload flushes.
+    const queue = coalesceGranularQueue(Array.isArray(rawQueue) ? rawQueue : []);
     if (queue.length === 0) return;
 
     const schoolId = getActiveSchoolId();
@@ -537,6 +697,9 @@ export async function flushGranularOfflineQueue(): Promise<void> {
             isTombstoned('staff', payloadObj.staffName) ||
             isRecordTombstoned('staff', payloadObj)
           ) {
+            // Drop the fingerprint too — a purged staff member's
+            // check-in must never be re-pushed by a later write.
+            forgetCheckInSynced(schoolId, item.docKey);
             continue;
           }
         } else if (item.type === 'marks' && payloadObj.scores && typeof payloadObj.scores === 'object') {
@@ -565,7 +728,24 @@ export async function flushGranularOfflineQueue(): Promise<void> {
           item.payload || {},
           `schools/${schoolId}/${item.type}/${item.docKey}`,
         );
-        await setDoc(ref, cleanPayload, { merge: true });
+        // Delta dedup for check-ins: a queued payload identical to the
+        // last confirmed-synced fingerprint (e.g. the live write landed
+        // after queueing) is dropped instead of re-pushed.
+        if (item.type === 'checkin') {
+          const { hash } = fingerprintCheckIn(cleanPayload);
+          if (isCheckInUnchanged(schoolId, item.docKey, hash)) {
+            continue;
+          }
+          await runCheckInWrite(async () => {
+            // Re-check inside the mutex: a live write ahead of us in
+            // the chain may have just synced this exact payload.
+            if (isCheckInUnchanged(schoolId, item.docKey, hash)) return;
+            await setDoc(ref, cleanPayload, { merge: true });
+            recordCheckInSynced(schoolId, item.docKey, hash);
+          });
+        } else {
+          await setDoc(ref, cleanPayload, { merge: true });
+        }
       } catch (e: any) {
         const attempts = (item.attempts || 0) + 1;
         if (isGranularNonTransient(e) || attempts >= GRANULAR_MAX_ATTEMPTS) {
@@ -583,8 +763,53 @@ export async function flushGranularOfflineQueue(): Promise<void> {
       }
     }
 
-    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remaining));
+    // Merge instead of overwrite: operations queued WHILE this round
+    // was in flight (fresh offline check-ins) must survive — overwriting
+    // with the round's `remaining` snapshot would silently drop them.
+    // Fresh queue entries (ids not in the round's snapshot) win.
+    try {
+      const freshQueue = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
+      const roundIds = new Set(queue.map((q: any) => q.timestamp));
+      const fresh = (Array.isArray(freshQueue) ? freshQueue : []).filter(
+        (q: any) => !roundIds.has(q.timestamp),
+      );
+      localStorage.setItem(
+        OFFLINE_QUEUE_KEY,
+        JSON.stringify(coalesceGranularQueue([...remaining, ...fresh])),
+      );
+    } catch {
+      localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(remaining));
+    }
   } catch (e) {}
+}
+
+/**
+ * Wire the granular offline queue to connectivity changes. Previously
+ * `flushGranularOfflineQueue` had NO caller anywhere — offline
+ * check-ins queued forever and only the local mirror kept them visible
+ * on the originating device. Flushes now run on `online`, window
+ * `focus`, and tab-visible (coalesced by the single-flight guard in
+ * `flushGranularOfflineQueue`), plus once immediately for any backlog
+ * persisted from a previous session. Idempotent.
+ *
+ * Installed once from `src/main.tsx` at boot (same lifecycle as the
+ * universal sync interceptor).
+ */
+let granularReconnectInstalled = false;
+
+export function installGranularReconnectFlush(): void {
+  if (granularReconnectInstalled || typeof window === 'undefined') return;
+  granularReconnectInstalled = true;
+  const flush = () => {
+    void flushGranularOfflineQueue();
+  };
+  window.addEventListener('online', flush);
+  window.addEventListener('focus', flush);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') flush();
+  });
+  // Backlog from a previous session (queued while offline, app closed).
+  flush();
 }
 
 /*──────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -596,3 +821,6 @@ export {
   parseMarksKey,
   parseCheckInKey,
 };
+
+/** Re-exported so callers can drop a check-in fingerprint after a delete. */
+export { forgetCheckInSynced };

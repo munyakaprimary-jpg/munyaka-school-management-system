@@ -54,10 +54,23 @@ export function normalizeTerm(term: string): string {
     .replace(/^-|-$/g, '');
 }
 
-// Normalize staff name/slug for check-in IDs
+// Normalize staff name/slug for check-in IDs.
+// SINGLE slug rule for the whole app: lowercase, every run of
+// non-alphanumeric characters collapses to one '-', leading/trailing
+// dashes trimmed. The localStorage mirror key
+// (`munyaka_checkin_<date>_<slug>`), the Firestore doc id
+// (`schools/{schoolId}/checkins/{date}_{slug}`) and the snapshot
+// builder's key scan all derive from this one function — previously
+// the check-in hook inlined a stricter variant while this helper only
+// replaced whitespace, so names with punctuation (e.g. "O'Brien",
+// "Mary-Anne W.") produced DIFFERENT local vs Firestore keys and the
+// same person could land in two documents.
 export function normalizeStaffSlug(staffIdOrName: string): string {
   const s = String(staffIdOrName || '').trim();
-  return s.toLowerCase().replace(/\s+/g, '-');
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 }
 
 // Create attendance document key: {date}_{gradeSlug}_{streamSlug}

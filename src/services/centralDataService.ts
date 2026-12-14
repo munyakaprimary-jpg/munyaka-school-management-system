@@ -5,6 +5,7 @@ import { mergeStoredLearners } from '@/utils/learnerStorageMerge';
 import { deleteEntity } from '@/services/cascadeDelete';
 import { normalizeStaffCredential, normalizeStaffList, resolveStaffAccessCode } from '@/utils/staffCanonicalUtils';
 import { withDerivedAllocations } from '@/utils/staffAllocationRules';
+import { stampStaffDirty } from '@/services/incrementalSyncEngine';
 
 export { STORAGE_KEYS };
 
@@ -77,7 +78,9 @@ export const CentralDataService = {
     const role = record.role || 'Subject Teacher';
     const status = record.status || 'Pre-Registered';
 
-    const newRecord = normalizeStaffCredential({
+    // Stamp updatedAt + mark dirty so the next Staff Directory sync
+    // pushes ONLY this new record (incremental sync).
+    const newRecord = stampStaffDirty(normalizeStaffCredential({
       ...record,
       id,
       name,
@@ -87,7 +90,7 @@ export const CentralDataService = {
       staffId,
       accessCode,
       joined,
-    });
+    }));
 
     staff.push(newRecord);
     CentralDataService.saveStaff(staff);
@@ -105,7 +108,9 @@ export const CentralDataService = {
         const existingCode = resolveStaffAccessCode(staff[index]);
         if (existingCode) merged.accessCode = existingCode;
       }
-      staff[index] = merged;
+      // Stamp updatedAt + mark dirty so the next Staff Directory sync
+      // pushes ONLY this changed record (incremental sync).
+      staff[index] = stampStaffDirty(merged);
       CentralDataService.saveStaff(staff);
     }
   },

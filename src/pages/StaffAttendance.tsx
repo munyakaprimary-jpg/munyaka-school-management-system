@@ -23,7 +23,8 @@ import {
   formatDisplayDate,
   formatTimeDisplay,
 } from '@/utils/dateKeys';
-import { subscribeStaffCheckIns } from '@/services/granularFirestoreSync';
+import { subscribeStaffCheckIns, saveStaffCheckIn } from '@/services/granularFirestoreSync';
+import { checkInKey as buildCheckInKey } from '@/utils/firestoreKeys';
 import { pullCloudUpdatesViaRest, flushUniversalQueue } from '@/services/universalFirestoreSync';
 import { lsSet } from '@/utils/storage';
 import { isWithinGeofence } from '@/lib/geofence';
@@ -305,6 +306,51 @@ const StaffAttendancePage = () => {
       // lsSet persists AND dispatches `munyaka:data-changed`, which this
       // page and the Attendance Monitor both listen to (500ms debounce).
       lsSet(masterKey, register);
+
+      // Mirror the admin mark into the granular check-in store +
+      // Firestore (schools/{schoolId}/checkins/{date}_{slug}) so the
+      // mark reaches every device — previously this wrote ONLY the
+      // local master register and never left this device. Local-first:
+      // the register write above already updated both views here; the
+      // granular write is best-effort with offline-queue retry inside
+      // saveStaffCheckIn (hash-deduped + single-flight serialized).
+      try {
+        const resolvedName = existing.staffName || staffName;
+        const checkInKey = `munyaka_checkin_${buildCheckInKey(dateKey, resolvedName)}`;
+        let existingCheckIn: Record<string, any> = {};
+        try {
+          const raw = localStorage.getItem(checkInKey);
+          existingCheckIn = raw ? JSON.parse(raw) : {};
+        } catch {
+          existingCheckIn = {};
+        }
+        const mergedCheckIn = {
+          ...existingCheckIn,
+          date: dateKey,
+          staffId,
+          staffName: resolvedName,
+          checkInTime:
+            session === 'morning' ? time : existingCheckIn.checkInTime || '',
+          checkOutTime:
+            session === 'afternoon' ? time : existingCheckIn.checkOutTime || '',
+          updatedAt: new Date().toISOString(),
+        };
+        lsSet(checkInKey, mergedCheckIn);
+        saveStaffCheckIn({
+          date: dateKey,
+          staffId,
+          staffName: resolvedName,
+          checkInTime: mergedCheckIn.checkInTime,
+          checkOutTime: mergedCheckIn.checkOutTime || undefined,
+          status,
+        }).catch(() => {
+          // Offline: local mirror + granular queue retry later.
+        });
+      } catch {
+        // Mirror is best-effort — master register above already fed
+        // the unified snapshot on this device.
+      }
+
       showSuccess(`Marked ${staffName} ${status} for ${dateKey}`);
     },
     [activeQueryDate, location],

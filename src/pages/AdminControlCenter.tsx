@@ -48,6 +48,7 @@ import { showSuccess, showError } from '@/utils/toast';
 import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { getStaffMaster } from '@/services/staffMasterService';
 import { normalizeStaffList, resolveStaffAccessCode } from '@/utils/staffCanonicalUtils';
+import { stampStaffDirty } from '@/services/incrementalSyncEngine';
 import { allocationRuleLabels, normalizeAllocationRules } from '@/utils/staffAllocationRules';
 import { purgeStaffMember } from '@/services/staffPurgeService';
 import { filterDeletedStaff } from '@/utils/staffTombstones';
@@ -505,7 +506,11 @@ export const AdminControlCenter: React.FC = () => {
 
   const persistStaffList = (updatedList: any[]) => {
     // Normalize on save: never persist a stale separate `password` field.
-    const normalized = normalizeStaffList(updatedList);
+    // Stamp updatedAt + mark each record dirty so the next Staff
+    // Directory sync pushes ONLY the changed records (incremental
+    // sync) — access-code resets, email edits and login toggles made
+    // here previously never reached the delta sync at all.
+    const normalized = normalizeStaffList(updatedList).map((s: any) => stampStaffDirty(s));
     setStaff(normalized);
     localStorage.setItem('munyaka_staff', JSON.stringify(normalized));
     localStorage.setItem('munyaka_staff_db', JSON.stringify(normalized));

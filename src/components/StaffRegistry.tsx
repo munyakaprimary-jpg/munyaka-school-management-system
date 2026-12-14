@@ -62,6 +62,7 @@ import {
 } from '@/utils/staffAllocationRules';
 import { AllocationRulesEditor } from '@/components/staff/AllocationRulesEditor';
 import { db } from '@/config/firebase';
+import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { doc, setDoc } from 'firebase/firestore';
 import { getLearningAreas } from '@/utils/storage';
 import { normalizeKey, dedupeCaseInsensitive } from '@/utils/caseNormalize';
@@ -701,17 +702,22 @@ export default function StaffRegistry() {
 
     saveStaffToStorage(updatedList);
 
-    // Sync to Firestore staff collection (accessCode is the ONLY credential)
+    // Sync to Firestore staff collection (accessCode is the ONLY credential).
+    // Canonical tenant path schools/{schoolId}/staff/{canonicalId} — the
+    // SAME path the universal + incremental sync engines read/write, so
+    // this immediate write and the delta sync converge on ONE document
+    // per staff member instead of split-brain top-level `staff/{id}` docs.
     try {
-      const staffDocId = String(stampedRecord.id || '');
+      const staffDocId = getCanonicalStaffId(stampedRecord as any);
       if (staffDocId && db) {
-        await setDoc(doc(db, 'staff', staffDocId), sanitizeDocument({
+        const schoolId = getActiveSchoolId();
+        await setDoc(doc(db, 'schools', schoolId, 'staff', staffDocId), sanitizeDocument({
           ...normalizeStaffCredential(stampedRecord as any),
           homeroomGrade: category === 'Class Teacher' ? homeroomGrade : '',
           homeroomStream: category === 'Class Teacher' ? homeroomStream : '',
           isClassLocked: category === 'Class Teacher' ? isClassLocked : false,
           updatedAt: new Date().toISOString()
-        }, `staff/${staffDocId}`), { merge: true });
+        }, `schools/${schoolId}/staff/${staffDocId}`), { merge: true });
       }
     } catch (e) {
       console.warn('Failed to sync staff class lock to Firestore:', e);
@@ -889,10 +895,17 @@ export default function StaffRegistry() {
 
     try {
       const canonicalId = getCanonicalStaffId(updatedData) || updatedData.id;
-      await setDoc(doc(db, 'staff', canonicalId), sanitizeDocument(updatedData, `staff/${canonicalId}`), { merge: true });
+      const schoolId = getActiveSchoolId();
+      await setDoc(doc(db, 'schools', schoolId, 'staff', canonicalId), sanitizeDocument(updatedData, `schools/${schoolId}/staff/${canonicalId}`), { merge: true });
     } catch {}
 
-    setStaffList(prev => prev.map(s => (getCanonicalStaffId(s) === staffId || s.id === staffId ? updatedData : s)));
+    // Persist locally too (previously this only updated React state —
+    // a reload resurrected the removed subject from localStorage).
+    setStaffList(prev => {
+      const next = prev.map(s => (getCanonicalStaffId(s) === staffId || s.id === staffId ? updatedData : s));
+      saveStaffToStorage(next);
+      return next;
+    });
   };
   const categoryIsTeaching = (cat: string) => {
     return cat !== 'Bursar' && cat !== 'Store Master';

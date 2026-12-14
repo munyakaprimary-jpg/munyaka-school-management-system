@@ -301,6 +301,91 @@ export function pendingStaffTombstones(): StaffTombstone[] {
 /** Re-exported for callers that need the tombstone check without importing twice. */
 export { isTombstonedStaff };
 
+// ─── Granular check-in helpers ──────────────────────────────────────────────
+// The granular check-in path (schools/{schoolId}/checkins/{date}_{slug})
+// previously bypassed this engine entirely: every clock-in/out re-wrote
+// the Firestore document even when nothing had changed, concurrent
+// writes raced each other, and the onSnapshot echo of our own write
+// re-entered local state unchecked. These helpers give check-ins the
+// same guarantees the module syncs already had — content fingerprint
+// dedup (`lastSyncedHashes`), a single-flight write mutex, and a
+// remote-echo guard — keyed by the full Firestore document path so the
+// hash store stays unambiguous across collections.
+
+/** Canonical hash/dirty key for a granular check-in document. */
+export function checkInSyncKey(schoolId: string, docKey: string): string {
+  return `checkins/${schoolId}/${docKey}`;
+}
+
+/**
+ * Fingerprint a granular check-in payload for delta dedup. Reuses
+ * `fingerprintPayload` (deep-sanitize + volatile-field exclusion), so
+ * `updatedAt` churn alone never makes an unchanged check-in look
+ * modified. Returns the sanitized payload to write AND its hash.
+ */
+export function fingerprintCheckIn(payload: Record<string, any>): {
+  clean: Record<string, any>;
+  hash: string;
+} {
+  return fingerprintPayload(payload || {});
+}
+
+/** True when this exact check-in payload was already confirmed synced. */
+export function isCheckInUnchanged(schoolId: string, docKey: string, hash: string): boolean {
+  return isUnchanged(checkInSyncKey(schoolId, docKey), hash);
+}
+
+/** Record a check-in payload's fingerprint after its write is confirmed. */
+export function recordCheckInSynced(schoolId: string, docKey: string, hash: string): void {
+  recordSyncedHash(checkInSyncKey(schoolId, docKey), hash);
+}
+
+/** Drop a check-in document's fingerprint (document deleted remotely). */
+export function forgetCheckInSynced(schoolId: string, docKey: string): void {
+  forgetSyncedHash(checkInSyncKey(schoolId, docKey));
+}
+
+/**
+ * Single-flight write mutex for granular check-ins. Concurrent
+ * clock-in/out calls (double-taps, morning+afternoon bursts, offline
+ * queue flush racing a live write) are serialized through one promise
+ * chain instead of racing `setDoc` calls against each other. Each
+ * caller still receives its own result/rejection; a failed write never
+ * poisons the chain for the next caller.
+ */
+let checkInWriteChain: Promise<unknown> = Promise.resolve();
+
+export function runCheckInWrite<T>(task: () => Promise<T>): Promise<T> {
+  const run = checkInWriteChain.then(task, task);
+  // Keep the chain alive regardless of this write's outcome.
+  checkInWriteChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+/**
+ * Remote-echo guard for granular check-ins. `subscribeStaffCheckIns`
+ * mirrors every remote document into the local check-in store; without
+ * this guard our OWN just-written document echoes back through
+ * onSnapshot and is re-applied as if it were new remote evidence
+ * (re-triggering snapshot rebuilds and, on other devices, looking like
+ * a fresh edit). The guard is the check-in analogue of the universal
+ * engine's `applyingRemote` flag + hash store: a remote document whose
+ * fingerprint matches the last confirmed-synced hash for its key is
+ * our own echo and must be skipped. Returns true when the document is
+ * a genuine remote change that should be applied locally.
+ */
+export function shouldApplyRemoteCheckIn(
+  schoolId: string,
+  docKey: string,
+  payload: Record<string, any>,
+): boolean {
+  const { hash } = fingerprintCheckIn(payload || {});
+  return !isCheckInUnchanged(schoolId, docKey, hash);
+}
+
 // ─── Sync summary ───────────────────────────────────────────────────────────
 
 export interface ModuleSyncSummary {

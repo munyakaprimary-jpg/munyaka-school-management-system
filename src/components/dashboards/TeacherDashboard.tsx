@@ -36,6 +36,7 @@ import { useTeacherPortalLockState } from '@/hooks/useTeacherPortalLockState';
 import TeacherPortalLockedScreen from '@/components/teacher/TeacherPortalLockedScreen';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
 import { markStaffDirty } from '@/services/incrementalSyncEngine';
+import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { useLiveRecords, useTombstoneVersion } from '@/services/cascadeDelete';
 
 export default function TeacherDashboard() {
@@ -874,9 +875,10 @@ export default function TeacherDashboard() {
   React.useEffect(() => {
     const fetchFirestoreStaffLock = async () => {
       try {
-        const staffDocId = String(matchedStaffRecord?.id || currentUserObj.id || user?.id || '');
+        const staffDocId = getCanonicalStaffId(matchedStaffRecord || currentUserObj || user || {});
         if (staffDocId && db) {
-          const docRef = doc(db, 'staff', staffDocId);
+          const schoolId = getActiveSchoolId();
+          const docRef = doc(db, 'schools', schoolId, 'staff', staffDocId);
           const docSnap = await getDoc(docRef);
           if (docSnap.exists()) {
             const data = docSnap.data();
@@ -925,16 +927,20 @@ export default function TeacherDashboard() {
     try {
       localStorage.setItem(lockStorageKey, val);
     } catch {}
-    // Persist to staff record & Firestore
+    // Persist to staff record & Firestore — canonical tenant path
+    // schools/{schoolId}/staff/{canonicalId} (same path the sync
+    // engines use) so the class lock converges on ONE document per
+    // staff member instead of a split-brain top-level `staff/{id}` doc.
     try {
-      const staffDocId = String(matchedStaffRecord?.id || matchedStaffRecord?.staffId || currentUserObj.id || user?.id || '');
+      const staffDocId = getCanonicalStaffId(matchedStaffRecord || currentUserObj || user || {});
       if (staffDocId) {
-        await setDoc(doc(db, 'staff', staffDocId), sanitizeDocument({
+        const schoolId = getActiveSchoolId();
+        await setDoc(doc(db, 'schools', schoolId, 'staff', staffDocId), sanitizeDocument({
           assignedClass: val,
           lockedClass: val,
           isClassLocked: true,
           updatedAt: new Date().toISOString()
-        }, `staff/${staffDocId}`), { merge: true });
+        }, `schools/${schoolId}/staff/${staffDocId}`), { merge: true });
         // Mark dirty so the next Staff Directory sync re-pushes this
         // record with the new class lock (incremental sync).
         markStaffDirty(matchedStaffRecord || currentUserObj || user);

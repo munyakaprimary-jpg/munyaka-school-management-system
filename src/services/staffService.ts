@@ -1,5 +1,6 @@
 import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords, normalizeStaffCredential, normalizeStaffList } from '@/utils/staffCanonicalUtils';
 import { withDerivedAllocations } from '@/utils/staffAllocationRules';
+import { stampStaffDirty } from '@/services/incrementalSyncEngine';
 
 export const deduplicateStaff = (list: any[]) => {
   const seen = new Set();
@@ -43,7 +44,11 @@ export const getStoredStaff = () => {
 
 export const saveStaffMember = (newStaff: any) => {
   const existing = getStoredStaff();
-  const normalizedNew = normalizeStaffCredential(newStaff);
+  // Stamp updatedAt + mark the canonical id dirty so the next Staff
+  // Directory sync pushes ONLY this changed record (incremental sync).
+  // Previously this path never stamped dirty, so profile/accessCode
+  // edits made here were invisible to the delta sync.
+  const normalizedNew = stampStaffDirty(normalizeStaffCredential(newStaff));
   const newKey = (normalizedNew.email || normalizedNew.fullName || normalizedNew.name || '').trim().toLowerCase();
   const idx = existing.findIndex((s: any) => {
     const sKey = (s.email || s.fullName || s.name || '').trim().toLowerCase();

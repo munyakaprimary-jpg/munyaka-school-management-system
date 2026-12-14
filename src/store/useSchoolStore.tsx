@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { downloadDatabaseBackup } from '@/utils/storage';
 import { withDerivedAllocations } from '@/utils/staffAllocationRules';
+import { stampStaffDirty } from '@/services/incrementalSyncEngine';
 
 export interface Campus {
   id: string;
@@ -147,7 +148,11 @@ let storeState: SchoolStore = {
   setStaff: (staff: any[]) => {
     // Independent allocation rules are the source of truth; persist the
     // derived flat fields alongside so every consumer stays consistent.
-    const normalized = Array.isArray(staff) ? staff.map((s: any) => withDerivedAllocations(s)) : staff;
+    // Stamp updatedAt + mark each record dirty so the next Staff
+    // Directory sync pushes ONLY the changed records (incremental
+    // sync) — profile/accessCode edits made through the store
+    // previously never reached the delta sync.
+    const normalized = Array.isArray(staff) ? staff.map((s: any) => stampStaffDirty(withDerivedAllocations(s))) : staff;
     localStorage.setItem('munyaka_staff', JSON.stringify(normalized));
     storeState.staff = normalized;
     listeners.forEach(l => l());
