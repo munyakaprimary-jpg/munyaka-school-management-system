@@ -601,7 +601,7 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     label: 'Timetable',
     collection: 'timetables',
     schoolScoped: true,
-    localKeys: ['school-timetable-data', 'munyaka_timetable'],
+    localKeys: ['school-timetable-data', 'munyaka_timetable', 'munyaka_timetable_allocations'],
     shape: 'object',
     events: ['munyaka:data-changed', 'storage'],
   },
@@ -615,6 +615,10 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
       'munyaka_library_books',
       'munyaka_library_circulation',
       'munyaka_library_loans',
+      'munyaka_library_allocations',
+      'munyaka_book_allocations',
+      'munyaka_library_eresources',
+      'munyaka_study_materials',
       'school_library_inventory_v1',
       'school_library_logs_v1',
       'textbook_inventory',
@@ -622,6 +626,7 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
       'library_books',
     ],
     shape: 'array',
+    aliases: ['munyaka_library_inventory', 'munyaka_library_books', 'munyaka_library_allocations', 'munyaka_library_eresources'],
     events: ['munyaka:data-changed', 'storage'],
   },
   {
@@ -2008,6 +2013,22 @@ async function flushUniversalQueueOnce(): Promise<{ successCount: number; failed
       remaining.push(item);
       continue;
     }
+    // Flush-time tombstone guard: a `set` queued BEFORE its record was
+    // deleted (e.g. an offline marks write) must never resurrect the
+    // record when the queue finally flushes — drop it silently (the
+    // explicit 4-segment delete queued by `deleteEntity` owns removal).
+    // Mirrors the SyncEngine flush guard; the diff-time filters alone
+    // can't catch mutations already sitting in the queue.
+    if (item.action === 'set' && item.data) {
+      const collectionName = String(item.collectionPath || '').split('/').pop() || '';
+      if (
+        collectionName &&
+        isRecordTombstoned(collectionName, { ...item.data, id: item.docId })
+      ) {
+        successCount++;
+        continue;
+      }
+    }
     try {
       const { ref, data } = prepareMutation(item);
       ready.push({ item, ref, data });
@@ -2343,6 +2364,33 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
           if (v !== null && typeof v === 'object') {
             const unwrapped = unwrapSettingsValue(v);
             if (unwrapped !== '') nextMap[k] = unwrapped;
+          }
+        }
+      }
+
+      // Unified tombstones (object-shaped modules: marks, attendance, …):
+      // a tombstoned entry must never be pushed back to Firestore — filter
+      // both sides so the diff neither re-creates nor re-deletes it (the
+      // explicit 4-segment delete queued by `deleteEntity` owns removal).
+      // Mirrors the array-shape guard above; without it a stale local map
+      // still carrying a deleted learner's marks/attendance re-created
+      // the remote docs on the next write.
+      const tombstoneIds = tombstonedIdsFor(mod.collection);
+      if (tombstoneIds.size > 0) {
+        for (const k of Object.keys(prevMap)) {
+          if (
+            tombstoneIds.has(normalizeKey(k)) ||
+            isRecordTombstoned(mod.collection, prevMap[k], tombstoneIds)
+          ) {
+            delete prevMap[k];
+          }
+        }
+        for (const k of Object.keys(nextMap)) {
+          if (
+            tombstoneIds.has(normalizeKey(k)) ||
+            isRecordTombstoned(mod.collection, nextMap[k], tombstoneIds)
+          ) {
+            delete nextMap[k];
           }
         }
       }

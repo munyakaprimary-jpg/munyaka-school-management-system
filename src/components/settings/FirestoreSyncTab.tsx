@@ -349,7 +349,7 @@ export default function FirestoreSyncTab() {
       key: 'library',
       label: 'Library & E-Resources',
       collections: ['library_records', 'library'],
-      localKeys: ['munyaka_library_inventory', 'munyaka_library_books', 'library_inventory', 'library_books', 'munyaka_library_circulation', 'munyaka_library_loans', 'school_library_inventory_v1', 'school_library_logs_v1', 'textbook_inventory', 'munyaka_library_borrowings'],
+      localKeys: ['munyaka_library_inventory', 'munyaka_library_books', 'library_inventory', 'library_books', 'munyaka_library_circulation', 'munyaka_library_loans', 'munyaka_library_allocations', 'munyaka_book_allocations', 'munyaka_library_eresources', 'munyaka_study_materials', 'school_library_inventory_v1', 'school_library_logs_v1', 'textbook_inventory', 'munyaka_library_borrowings'],
       sync: async () => (await handleSyncLibraryToCloud()) || 0,
     },
     {
@@ -440,7 +440,7 @@ export default function FirestoreSyncTab() {
       key: 'timetable',
       label: 'Timetable',
       collections: ['timetables'],
-      localKeys: ['school-timetable-data', 'munyaka_timetable'],
+      localKeys: ['school-timetable-data', 'munyaka_timetable', 'munyaka_timetable_allocations'],
       sync: async () => (await handleSyncTimetables()) || 0,
     },
     {

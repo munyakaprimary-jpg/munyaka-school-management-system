@@ -24,6 +24,7 @@ import {
   parseCheckInKey,
 } from '@/utils/firestoreKeys';
 import { sanitizeDocument, findInvalidField } from '@/utils/firestoreSanitize';
+import { isTombstoned, isRecordTombstoned } from '@/utils/deletedTombstones';
 
 /**
  * Firestore codes that will never succeed on retry with the same payload.
@@ -144,11 +145,13 @@ export async function saveGranularAttendance({
   const schoolId = getActiveSchoolId();
   const docKey = attendanceKey(date, grade, stream);
 
-  // Convert records array to map keyed by admission number
+  // Convert records array to map keyed by admission number.
+  // Tombstone guard: a deleted learner's attendance must never be pushed
+  // back to Firestore (e.g. a stale roll-call list still carrying them).
   const recordsMap: Record<string, { status: string; remarks?: string; updatedAt: string; updatedBy?: string }> = {};
   (records || []).forEach((r: any) => {
     const adm = String(r.learnerId || r.admissionNumber || r.admissionNo || r.id || '').trim();
-    if (adm) {
+    if (adm && !isTombstoned('learners', adm) && !isRecordTombstoned('learners', r)) {
       recordsMap[adm] = {
         status: r.morningStatus || r.afternoonStatus || r.status || 'Present',
         remarks: r.remarks || '',
@@ -214,15 +217,23 @@ export function subscribeGranularAttendance(
       if (snap.exists()) {
         const data = snap.data();
         if (data && data.records) {
+          // Tombstone guard: never merge a deleted learner's attendance
+          // back into local state from a stale remote snapshot.
+          const liveRecords: Record<string, any> = {};
+          for (const [adm, rec] of Object.entries(data.records)) {
+            if (!isTombstoned('learners', adm) && !isRecordTombstoned('learners', rec)) {
+              liveRecords[adm] = rec;
+            }
+          }
           try {
-            localStorage.setItem(`roll_call_${date}_${grade}_${stream}`, JSON.stringify(data.records));
+            localStorage.setItem(`roll_call_${date}_${grade}_${stream}`, JSON.stringify(liveRecords));
             if (data.locks) {
               localStorage.setItem(`submitted_${date}_${grade}_${stream}`, JSON.stringify(data.locks));
             }
           } catch (e) {}
 
           onUpdate({
-            records: data.records,
+            records: liveRecords,
             locks: data.locks || { morning: false, afternoon: false },
           });
         }
@@ -269,11 +280,14 @@ export async function saveGranularMarks({
   const schoolId = getActiveSchoolId();
   const docKey = marksKey(term, exam, grade, stream, subject);
 
-  // Convert scores array to map keyed by admission number
+  // Convert scores array to map keyed by admission number.
+  // Tombstone guard: a deleted learner's marks must never be pushed back
+  // to Firestore (ExamMarksEntry re-saves the whole class map, so a stale
+  // entry for a deleted learner would otherwise resurrect their scores).
   const scoresMap: Record<string, { score: number; level?: string; updatedAt: string; updatedBy?: string }> = {};
   (scores || []).forEach((s: any) => {
     const adm = String(s.admissionNumber || s.admissionNo || s.learnerId || s.id || '').trim();
-    if (adm) {
+    if (adm && !isTombstoned('learners', adm) && !isRecordTombstoned('learners', s)) {
       scoresMap[adm] = {
         score: s.marks || s.score || 0,
         level: s.level || '',
@@ -335,10 +349,18 @@ export function subscribeGranularMarks(
       if (snap.exists()) {
         const data = snap.data();
         if (data && data.scores) {
+          // Tombstone guard: never merge a deleted learner's marks back
+          // into local state from a stale remote snapshot.
+          const liveScores: Record<string, any> = {};
+          for (const [adm, score] of Object.entries(data.scores)) {
+            if (!isTombstoned('learners', adm) && !isRecordTombstoned('learners', score)) {
+              liveScores[adm] = score;
+            }
+          }
           try {
-            localStorage.setItem(`munyaka_marks_${docKey}`, JSON.stringify(data.scores));
+            localStorage.setItem(`munyaka_marks_${docKey}`, JSON.stringify(liveScores));
           } catch (e) {}
-          onUpdate(data.scores);
+          onUpdate(liveScores);
         }
       }
     }, () => {});
@@ -382,6 +404,16 @@ export async function saveStaffCheckIn({
   earlyDepartureReason?: string;
   earlyDepartureTime?: string;
 }): Promise<void> {
+  // Tombstone guard: a purged staff member's check-in must never be
+  // pushed back to Firestore (a stale session could otherwise resurrect
+  // them in the Staff Attendance Register / Attendance Monitor).
+  if (
+    isTombstoned('staff', staffId) ||
+    isTombstoned('staff', staffName) ||
+    isRecordTombstoned('staff', { id: staffId, staffId, staffName, name: staffName })
+  ) {
+    return;
+  }
   const schoolId = getActiveSchoolId();
   const docKey = checkInKey(date, staffName || staffId);
 
@@ -434,6 +466,15 @@ export function subscribeStaffCheckIns(
       const items: any[] = [];
       snap.forEach(d => {
         const data = d.data();
+        // Tombstone guard: a purged staff member's check-in must never
+        // reappear in the Register/Monitor from a stale snapshot.
+        if (
+          isTombstoned('staff', data.staffId) ||
+          isTombstoned('staff', data.staffName) ||
+          isRecordTombstoned('staff', data)
+        ) {
+          return;
+        }
         if (!date || data.date === date) {
           items.push({
             date: data.date,
@@ -483,6 +524,39 @@ export async function flushGranularOfflineQueue(): Promise<void> {
     const remaining: any[] = [];
 
     for (const item of queue) {
+      // Flush-time tombstone guard: an operation queued BEFORE its record
+      // was deleted must never resurrect it when the queue finally
+      // flushes. Marks/attendance payloads are admission-keyed maps —
+      // drop tombstoned entries; a check-in for purged staff is dropped
+      // whole. (The explicit delete queued by `deleteEntity` owns removal.)
+      try {
+        const payloadObj = item.payload || {};
+        if (item.type === 'checkin') {
+          if (
+            isTombstoned('staff', payloadObj.staffId) ||
+            isTombstoned('staff', payloadObj.staffName) ||
+            isRecordTombstoned('staff', payloadObj)
+          ) {
+            continue;
+          }
+        } else if (item.type === 'marks' && payloadObj.scores && typeof payloadObj.scores === 'object') {
+          for (const adm of Object.keys(payloadObj.scores)) {
+            if (isTombstoned('learners', adm) || isRecordTombstoned('learners', payloadObj.scores[adm])) {
+              delete payloadObj.scores[adm];
+            }
+          }
+          if (Object.keys(payloadObj.scores).length === 0) continue;
+        } else if (item.type === 'attendance' && payloadObj.records && typeof payloadObj.records === 'object') {
+          for (const adm of Object.keys(payloadObj.records)) {
+            if (isTombstoned('learners', adm) || isRecordTombstoned('learners', payloadObj.records[adm])) {
+              delete payloadObj.records[adm];
+            }
+          }
+          if (Object.keys(payloadObj.records).length === 0) continue;
+        }
+      } catch (e) {
+        /* tombstone check is best-effort — fall through to the write */
+      }
       try {
         const ref = doc(db, 'schools', schoolId, item.type, item.docKey);
         // Re-sanitize before pushing — cleans payloads queued before the

@@ -25,6 +25,11 @@ import {
   isValidLoginQuoteText,
 } from '@/utils/schoolSettings';
 import { mirrorQuoteToActiveSettingsDocs } from '@/services/publicBrandingSync';
+import {
+  filterTombstoned,
+  isRecordTombstoned,
+  isTombstoned,
+} from '@/utils/deletedTombstones';
 
 export { getActiveSchoolId };
 
@@ -151,9 +156,46 @@ export async function flushOfflineQueue(): Promise<void> {
   const remaining: any[] = [];
   const schoolId = getActiveSchoolId();
   let lastError: string | null = null;
+  let successCount = 0;
 
   for (const item of queue) {
     try {
+      // Flush-time tombstone guard: an operation queued BEFORE its record
+      // was deleted must never resurrect it when the queue finally flushes.
+      // Drop tombstoned learners/marks silently (the explicit delete queued
+      // by `deleteEntity` owns removal).
+      if (item.type === 'learner_profile' && item.data) {
+        const learnerId = String(item.data.id || item.data.admissionNumber || '');
+        if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', item.data))) {
+          successCount++;
+          continue;
+        }
+      }
+      if (item.type === 'marks' && item.data) {
+        const learnerId = String(item.data.learnerId || item.data.studentId || item.data.id || '');
+        if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', item.data))) {
+          successCount++;
+          continue;
+        }
+      }
+      if (item.type === 'attendance' && item.data && Array.isArray(item.data.records)) {
+        item.data.records = item.data.records.filter((r: any) => {
+          const adm = String(r.learnerId || r.studentId || r.admissionNo || r.id || '');
+          return !adm || !(isTombstoned('learners', adm) || isRecordTombstoned('learners', r));
+        });
+        if (item.data.records.length === 0) {
+          successCount++;
+          continue;
+        }
+      }
+      if (item.type === 'assessment_submission' && item.data) {
+        const learnerId = String(item.data.learnerId || item.data.studentId || item.data.id || '');
+        if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', item.data))) {
+          successCount++;
+          continue;
+        }
+      }
+
       // Re-sanitize immediately before every write — queued payloads may
       // predate the deep sanitizer and must never poison the offline
       // write queue with undefined/NaN/nested-array values.
@@ -185,7 +227,11 @@ export async function flushOfflineQueue(): Promise<void> {
 
   saveOfflineQueue(remaining);
 
+  const processed = successCount + (queue.length - remaining.length);
   if (remaining.length === 0) {
+    setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
+  } else if (processed === queue.length) {
+    // All items were either flushed or tombstone-skipped — treat as synced.
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } else {
     setSyncState({ state: 'error', errorMessage: lastError || 'Some items failed to sync' });
@@ -199,7 +245,14 @@ export async function saveAttendanceRecordsAndLocks({ date, records, locks }: At
   const stream = records[0]?.stream || 'Blue';
 
   // Normalize records
-  const normalizedRecords = (records || []).map((r) => normalizeAttendanceRecord(r, date));
+  const normalizedRecords = (records || [])
+    .map((r) => normalizeAttendanceRecord(r, date))
+    // Tombstone guard: a deleted learner's attendance must never be
+    // written to Firestore or localStorage (stale roll-call list).
+    .filter((r) => {
+      const adm = String(r.learnerId || r.studentId || r.admissionNo || r.id || '');
+      return !adm || !(isTombstoned('learners', adm) || isRecordTombstoned('learners', r));
+    });
 
   // 1. Update localStorage
   try {
@@ -268,7 +321,13 @@ export function subscribeSchoolAttendance(
         if (docSnap.exists()) {
           const data = docSnap.data();
           if (data && data.records) {
-            const records = data.records;
+            // Tombstone guard: never merge a deleted learner's attendance
+            // back into local state from a stale remote snapshot.
+            const liveRecords = (data.records || []).filter((r: any) => {
+              const adm = String(r.learnerId || r.studentId || r.admissionNo || r.id || '');
+              return !adm || !(isTombstoned('learners', adm) || isRecordTombstoned('learners', r));
+            });
+            const records = liveRecords;
             const locks = data.locks || { morning: false, afternoon: false };
 
             // Update localStorage cache
@@ -330,6 +389,13 @@ export async function saveAssessmentSubmission(sub: AssessmentSubmissionPayload)
     console.error('Error saving assessment submission to localStorage:', e);
   }
 
+  // Tombstone guard: a deleted learner's assessment submission must never
+  // be written to Firestore or queued for sync.
+  const subLearnerId = String(enhancedSub.learnerId || enhancedSub.studentId || enhancedSub.id || '');
+  if (subLearnerId && (isTombstoned('learners', subLearnerId) || isRecordTombstoned('learners', enhancedSub))) {
+    return;
+  }
+
   // 2. Save to Firestore or queue
   try {
     if (!navigator.onLine) {
@@ -368,7 +434,14 @@ export function subscribeAssessmentSubmissions(onUpdate: (subs: any[]) => void):
       (snapshot) => {
         const subs: any[] = [];
         snapshot.forEach((doc) => {
-          subs.push(doc.data());
+          const data = doc.data();
+          // Tombstone guard: never merge a deleted learner's submission
+          // back into local state from a stale remote snapshot.
+          const learnerId = String(data.learnerId || data.studentId || data.id || '');
+          if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
+            return;
+          }
+          subs.push(data);
         });
 
         // Merge with any unsynced local queue items (offline entries)
@@ -446,6 +519,12 @@ export async function saveLearnerProfile(learner: LearnerProfilePayload): Promis
     console.error('Error saving learner profile to localStorage:', e);
   }
 
+  // Tombstone guard: a purged learner's profile must never be written to
+  // Firestore or queued for sync (prevents resurrection after delete).
+  if (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', enhancedLearner)) {
+    return;
+  }
+
   // 2. Save to Firestore or queue
   try {
     if (!navigator.onLine) {
@@ -484,7 +563,14 @@ export function subscribeLearnerProfiles(onUpdate: (learners: any[]) => void): (
       (snapshot) => {
         const learners: any[] = [];
         snapshot.forEach((doc) => {
-          learners.push(doc.data());
+          const data = doc.data();
+          // Tombstone guard: never merge a purged learner back into local
+          // state from a stale remote snapshot.
+          const learnerId = String(data.id || data.admissionNumber || '');
+          if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
+            return;
+          }
+          learners.push(data);
         });
 
         // Merge with any unsynced local queue items (offline entries)
@@ -570,6 +656,13 @@ export async function saveMarks(marks: MarksPayload): Promise<void> {
     console.error('Error saving marks to localStorage:', e);
   }
 
+  // Tombstone guard: a deleted learner's marks must never be written to
+  // Firestore or queued for sync (prevents resurrection after delete).
+  const marksLearnerId = String(enhancedMarks.learnerId || enhancedMarks.studentId || enhancedMarks.id || '');
+  if (marksLearnerId && (isTombstoned('learners', marksLearnerId) || isRecordTombstoned('learners', enhancedMarks))) {
+    return;
+  }
+
   // 2. Save to Firestore or queue
   try {
     if (!navigator.onLine) {
@@ -608,7 +701,14 @@ export function subscribeMarks(onUpdate: (marks: any[]) => void): () => void {
       (snapshot) => {
         const marks: any[] = [];
         snapshot.forEach((doc) => {
-          marks.push(doc.data());
+          const data = doc.data();
+          // Tombstone guard: never merge a deleted learner's marks back
+          // into local state from a stale remote snapshot.
+          const learnerId = String(data.learnerId || data.studentId || data.id || '');
+          if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
+            return;
+          }
+          marks.push(data);
         });
 
         // Merge with any unsynced local queue items (offline entries)
@@ -668,9 +768,15 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
     if (attSnap.exists()) {
       const data = attSnap.data();
       if (data && data.records) {
+        // Tombstone guard: never pull a deleted learner's attendance into
+        // localStorage.
+        const liveRecords = (data.records || []).filter((r: any) => {
+          const adm = String(r.learnerId || r.studentId || r.admissionNo || r.id || '');
+          return !adm || !(isTombstoned('learners', adm) || isRecordTombstoned('learners', r));
+        });
         const allRollCallStr = localStorage.getItem(ROLL_CALL_KEY);
         const allRollCall = allRollCallStr ? JSON.parse(allRollCallStr) : {};
-        allRollCall[targetDate] = data.records;
+        allRollCall[targetDate] = liveRecords;
         localStorage.setItem(ROLL_CALL_KEY, JSON.stringify(allRollCall));
         if (data.locks) {
           localStorage.setItem(`submitted_${targetDate}`, JSON.stringify(data.locks));
@@ -682,7 +788,15 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
     const subColRef = collection(db, 'schools', schoolId, 'submissions');
     const subSnap = await getDocs(subColRef);
     const subs: any[] = [];
-    subSnap.forEach((d) => subs.push(d.data()));
+    subSnap.forEach((d) => {
+      const data = d.data();
+      // Tombstone guard: never pull a deleted learner's submission.
+      const learnerId = String(data.learnerId || data.studentId || data.id || '');
+      if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
+        return;
+      }
+      subs.push(data);
+    });
     if (subs.length > 0) {
       localStorage.setItem(ASSESSMENT_SUBMISSIONS_KEY, JSON.stringify(subs));
     }
@@ -691,7 +805,15 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
     const learnerColRef = collection(db, 'schools', schoolId, 'learners');
     const learnerSnap = await getDocs(learnerColRef);
     const learners: any[] = [];
-    learnerSnap.forEach((d) => learners.push(d.data()));
+    learnerSnap.forEach((d) => {
+      const data = d.data();
+      // Tombstone guard: never pull a purged learner into localStorage.
+      const learnerId = String(data.id || data.admissionNumber || '');
+      if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
+        return;
+      }
+      learners.push(data);
+    });
     if (learners.length > 0) {
       localStorage.setItem(LEARNER_PROFILES_KEY, JSON.stringify(learners));
       localStorage.setItem('munyaka_learners', JSON.stringify(learners));
@@ -706,7 +828,15 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
     const marksColRef = collection(db, 'schools', schoolId, 'marks');
     const marksSnap = await getDocs(marksColRef);
     const marks: any[] = [];
-    marksSnap.forEach((d) => marks.push(d.data()));
+    marksSnap.forEach((d) => {
+      const data = d.data();
+      // Tombstone guard: never pull a deleted learner's marks.
+      const learnerId = String(data.learnerId || data.studentId || data.id || '');
+      if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
+        return;
+      }
+      marks.push(data);
+    });
     if (marks.length > 0) {
       localStorage.setItem(MARKS_KEY, JSON.stringify(marks));
     }
