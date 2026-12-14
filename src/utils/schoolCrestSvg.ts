@@ -12,7 +12,8 @@
  *   - Navy-and-gold motto ribbon ("KNOWLEDGE IS POWER") across the lower
  *     inner border of the shield.
  *   - Curved white bold uppercase <textPath> lettering along the bottom arc
- *     of the ring, directly beneath the motto ribbon: "P.O BOX 5239-30100".
+ *     of the ring, directly beneath the motto ribbon:
+ *     "P.O. BOX 5239-30100, ELDORET".
  *
  * The same builder feeds the React component (SchoolShieldClock), the
  * certificate HTML template, the shared print headers, and the jsPDF
@@ -28,17 +29,18 @@
  *   - Top text: wide arc (baseline r=100, ±88°) drawn left→right over the
  *     top (sweep-flag 1) with an adaptive font size so the full school name
  *     fits without clipping; glyphs rise outward to r≈109.
- *   - Bottom text: arc (baseline r=100, 180°±70°) drawn left→right under the
- *     bottom (sweep-flag 1, clockwise) so "P.O BOX 5239-30100" reads upright
- *     — glyph tops point toward the centre, never inverted, and the arc is
- *     fully separated from the top arc (no collision at the top of the ring).
+ *   - Bottom text: arc (baseline r=100, 180°±70°) drawn right→left under the
+ *     bottom (sweep-flag 0, counter-clockwise) so "P.O. BOX 5239-30100,
+ *     ELDORET" reads upright left-to-right — glyph tops point toward the
+ *     centre, never inverted, and the arc is fully separated from the top
+ *     arc (no collision at the top of the ring).
  *   - The shield sits on the white disc; the motto ribbon crosses the
  *     shield's lower border well above the bottom arc, clear of the blue band.
  */
 
 export const CREST_VIEWBOX = '0 0 240 240';
 export const CREST_DEFAULT_SCHOOL_NAME = 'MUNYAKA PRIMARY & JUNIOR SCHOOL';
-export const CREST_DEFAULT_LOCATION = 'P.O BOX 5239-30100';
+export const CREST_DEFAULT_LOCATION = 'P.O. BOX 5239-30100, ELDORET';
 export const CREST_DEFAULT_MOTTO = 'KNOWLEDGE IS POWER';
 
 export const CREST_COLORS = {
@@ -133,30 +135,34 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
   const cy = 120;
 
   // ── Arc paths for the curved ring lettering ──────────────────────────────
-  // Both arcs are drawn left → right (clockwise, sweep-flag 1) and are fully
-  // separated by the gold side stars at 9 and 3 o'clock:
-  //   • Top arc passes over the top of the ring (0°±88°) — glyphs rise outward.
-  //   • Bottom arc passes under the bottom of the ring (180°±70°) — glyph tops
-  //     point toward the centre, so the text reads upright (never inverted)
-  //     and never collides with the top arc or the motto ribbon.
+  // The two arcs are fully separated by the gold side stars at 9 and 3
+  // o'clock:
+  //   • Top arc passes over the top of the ring (0°±88°), drawn left → right
+  //     (clockwise, sweep-flag 1) — glyphs rise outward.
+  //   • Bottom arc passes under the bottom of the ring (180°±70°), drawn
+  //     right → left (counter-clockwise, sweep-flag 0) — glyph tops point
+  //     toward the centre, so the text reads upright left-to-right (never
+  //     inverted) and never collides with the top arc or the motto ribbon.
   // Font sizes are adapted to each text's length so both fit without clipping.
   const topStart = polar(cx, cy, 100, -88);
   const topEnd = polar(cx, cy, 100, 88);
   const topArc = `M ${round2(topStart[0])} ${round2(topStart[1])} A 100 100 0 0 1 ${round2(topEnd[0])} ${round2(topEnd[1])}`;
-  const bottomStart = polar(cx, cy, 100, 110);
-  const bottomEnd = polar(cx, cy, 100, 250);
-  const bottomArc = `M ${round2(bottomStart[0])} ${round2(bottomStart[1])} A 100 100 0 0 1 ${round2(bottomEnd[0])} ${round2(bottomEnd[1])}`;
+  const bottomStart = polar(cx, cy, 100, 250);
+  const bottomEnd = polar(cx, cy, 100, 110);
+  const bottomArc = `M ${round2(bottomStart[0])} ${round2(bottomStart[1])} A 100 100 0 0 0 ${round2(bottomEnd[0])} ${round2(bottomEnd[1])}`;
 
   // Adaptive font sizes: the top name must fit the ±88° arc (length ≈ 307
   // units) and the bottom text the 140° arc (length ≈ 244 units). Estimate
   // ~0.72em average glyph advance plus letter-spacing, then shrink if needed
-  // (floors keep both legible).
+  // (floors keep both legible). The bottom text is longer now that it carries
+  // ", ELDORET", so its size shrinks to stay centred between the side stars
+  // without touching the inner or outer gold borders.
   const topFontSize = Math.max(
     10.5,
     Math.min(15.5, 307 / Math.max(1, schoolName.length * 0.8)),
   );
   const bottomFontSize = Math.max(
-    10,
+    9.5,
     Math.min(15, 244 / Math.max(1, location.length * 0.8)),
   );
 
