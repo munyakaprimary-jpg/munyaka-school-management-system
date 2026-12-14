@@ -17,6 +17,8 @@ import {
 } from '@/services/adminCredentials';
 import { getStaffMaster, initializeStaffMaster } from '@/services/staffMasterService';
 import { resolveStaffAccessCode, matchesStaffAccessCode } from '@/utils/staffCanonicalUtils';
+import { withDerivedAllocations } from '@/utils/staffAllocationRules';
+import { getStaffAllocationClassOptions } from '@/utils/classLockUtils';
 import { mapRoleLabelToRbacKey, getExactStaffRoleTitle } from '@/constants/roles';
 import { startHeartbeatService, stopHeartbeatService } from '@/services/deviceHeartbeat';
 import { auth } from '@/config/firebase';
@@ -45,6 +47,18 @@ interface User {
   grade?: string;
   stream?: string;
   department?: string;
+  /** Full allocation picture carried on the session so dashboards can
+   *  auto-bind without re-reading the staff directory. */
+  allocationRules?: Array<{ id: string; grade: string; streams: string[]; subjects: string[] }>;
+  assignedClasses?: string[];
+  assignedGrades?: string[];
+  assignedStreams?: string[];
+  subjects?: string[];
+  learningAreas?: string[];
+  teachingSubjects?: string[];
+  homeroomGrade?: string;
+  homeroomStream?: string;
+  lockedClass?: string;
 }
 
 interface StoredUser extends User {
@@ -253,10 +267,12 @@ const initializeUsersStorage = () => {
       isActive: staff.status !== 'Suspended',
       emailConfirmed: true,
       staffId: staff.staffId,
-      assignedClass: staff.assignedGrade || 'Grade 4',
-      assignedStream: staff.assignedStream || 'Green',
-      grade: staff.assignedGrade || 'Grade 4',
-      stream: staff.assignedStream || 'Green',
+      // No fake 'Grade 4 Green' defaults: an unallocated teacher must
+      // surface as unbound, never silently bound to a wrong class.
+      assignedClass: staff.assignedGrade || '',
+      assignedStream: staff.assignedStream || '',
+      grade: staff.assignedGrade || '',
+      stream: staff.assignedStream || '',
       department: staff.department || 'Academics'
     };
 
@@ -305,6 +321,39 @@ const persistCurrentAuthRole = (role: string | null) => {
 };
 
 /**
+ * Allocation fields to carry on the session user, derived from a staff
+ * record's `allocationRules` / `assignedGrades` / `assignedStreams` /
+ * `subjects` (plus legacy homeroom/lock fields). This is what lets the
+ * Teacher Dashboard auto-bind Mark Attendance / Enter Exam Marks to the
+ * teacher's own classes instead of showing "No Class Assigned".
+ */
+const allocationSessionFields = (staffRecord: any): Partial<User> => {
+  if (!staffRecord || typeof staffRecord !== 'object') return {};
+  const derived: any = withDerivedAllocations(staffRecord);
+  const classOptions = getStaffAllocationClassOptions(derived);
+  const firstClass = classOptions[0] || '';
+  const firstPair = firstClass ? firstClass.split(/\s+/) : [];
+  const firstStream = firstPair.length >= 2 ? firstPair[firstPair.length - 1] : '';
+  const firstGrade = firstPair.length >= 2 ? firstPair.slice(0, -1).join(' ') : firstClass;
+  return {
+    allocationRules: derived.allocationRules || [],
+    assignedClasses: classOptions,
+    assignedGrades: derived.assignedGrades || [],
+    assignedStreams: derived.assignedStreams || [],
+    subjects: derived.subjects || [],
+    learningAreas: derived.learningAreas || [],
+    teachingSubjects: derived.teachingSubjects || [],
+    homeroomGrade: String(staffRecord.homeroomGrade || derived.homeroomGrade || ''),
+    homeroomStream: String(staffRecord.homeroomStream || derived.homeroomStream || ''),
+    lockedClass: String(staffRecord.lockedClass || ''),
+    assignedClass: String(staffRecord.assignedClass || firstClass || ''),
+    assignedStream: String(staffRecord.assignedStream || firstStream || ''),
+    grade: String(staffRecord.grade || firstGrade || ''),
+    stream: String(staffRecord.stream || firstStream || ''),
+  };
+};
+
+/**
  * Re-match a session user against the live Staff Directory and persist their
  * exact role string into React auth state and localStorage. If no match is
  * found, the session user is returned unchanged (no default fallback).
@@ -315,23 +364,24 @@ const syncSessionRoleWithStaffDirectory = (sessionUser: Partial<User> | null): P
     const staffList = getStaffMaster();
     const emailKey = String(sessionUser.email || '').trim().toLowerCase();
     const idKey = String(sessionUser.id || '').trim().toLowerCase();
+    const nameKey = String(sessionUser.name || '').trim().toUpperCase();
     const matched = staffList.find(s => {
       const sEmail = String(s.email || '').trim().toLowerCase();
       const sId = String(s.id || s.staffId || '').trim().toLowerCase();
-      return (emailKey && sEmail === emailKey) || (idKey && sId === idKey);
+      const sName = String((s as any).name || '').trim().toUpperCase();
+      return (emailKey && sEmail === emailKey) || (idKey && sId === idKey) || (nameKey && sName === nameKey);
     });
     if (matched) {
       const rawRole = String((matched as any).role || (matched as any).category || (matched as any).title || (matched as any).designation || '').trim();
-      if (rawRole) {
-        const exactRole = getExactStaffRoleTitle(rawRole);
-        const rbacKey = mapRoleLabelToRbacKey(exactRole);
-        return {
-          ...sessionUser,
-          role: exactRole,
-          rbacRole: rbacKey,
-          title: exactRole,
-        };
-      }
+      const exactRole = rawRole ? getExactStaffRoleTitle(rawRole) : String(sessionUser.role || '');
+      const rbacKey = exactRole ? mapRoleLabelToRbacKey(exactRole) : sessionUser.rbacRole;
+      return {
+        ...sessionUser,
+        ...(exactRole ? { role: exactRole, rbacRole: rbacKey, title: exactRole } : {}),
+        // Always refresh allocations from the live staff record so a
+        // restored session reflects the latest admin assignments.
+        ...allocationSessionFields(matched),
+      };
     }
   } catch {}
   return sessionUser;
@@ -532,7 +582,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         assignedClass: (matchedStaff as any).assignedGrade || (matchedStaff as any).assignedClass || '',
         assignedStream: (matchedStaff as any).assignedStream || (matchedStaff as any).assigned_stream || (matchedStaff as any).stream || '',
         department: (matchedStaff as any).department || (matchedStaff as any).category || '',
-        staff_id: (matchedStaff as any).staffId || ''
+        staff_id: (matchedStaff as any).staffId || '',
+        // Full allocation picture (allocationRules / assignedGrades /
+        // assignedStreams / subjects) so the Teacher Dashboard auto-binds
+        // to the teacher's own classes on first render.
+        ...allocationSessionFields(matchedStaff),
       };
 
       setUser(loggedUser);

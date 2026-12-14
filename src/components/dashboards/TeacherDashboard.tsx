@@ -29,7 +29,7 @@ import TeacherExportModule from '@/components/teacher/TeacherExportModule';
 import TeacherSyncQrGenerator from '@/components/teacher/TeacherSyncQrGenerator';
 import { getFormattedRoleLabel } from '@/utils/staffRoleUtils';
 import { getCanonicalStaffId } from '@/utils/staffCanonicalUtils';
-import { matchesBoundClass, getTeacherBoundClass } from '@/utils/classLockUtils';
+import { matchesBoundClass, getTeacherBoundClass, getStaffAllocationPairs, getStaffAllocationClassOptions, getStaffAllocatedSubjects, formatClassLabel, isAllocatedClass } from '@/utils/classLockUtils';
 import { db } from '@/config/firebase';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
 import { useTeacherPortalLockState } from '@/hooks/useTeacherPortalLockState';
@@ -111,7 +111,11 @@ export default function TeacherDashboard() {
     ];
   }, [gradesStreamsConfig]);
   const [selectedClassState, setSelectedClassState] = React.useState<string>(() => {
-    return currUserObj.assignedClass || (user as any)?.assignedClass || (user as any)?.gradeStream || (user as any)?.assignedGrade || 'Grade 4 Blue';
+    // No fake 'Grade 4 Blue' default: an unallocated teacher must surface
+    // as unbound (and be prompted to select), never silently bound to a
+    // wrong class. Allocation auto-binding happens below once the staff
+    // record is resolved.
+    return currUserObj.assignedClass || (user as any)?.assignedClass || (user as any)?.gradeStream || (user as any)?.assignedGrade || '';
   });
   const selectedClass = selectedClassState;
   const setSelectedClass = setSelectedClassState;
@@ -824,25 +828,100 @@ export default function TeacherDashboard() {
       const userId = String(user?.id || currentUserObj.id || currentUserObj.email || '');
       const userEmail = String(user?.email || currentUserObj.email || '').toLowerCase();
       const userNameKey = String(teacherName).toLowerCase();
-      const found = staffList.find((st: any) => {
+      const matchesSelf = (st: any) => {
         const stId = String(st.id || st.staffId || st.tscNo || '');
         const stEmail = String(st.email || '').toLowerCase();
         const stName = String(st.name || st.fullName || st.username || '').toLowerCase();
         return (userId && stId === userId) || (userEmail && stEmail === userEmail) || (userNameKey && stName.includes(userNameKey));
-      });
+      };
+      const found = staffList.find(matchesSelf);
+      // Staff master (munyaka_staff_master_v2) is the canonical directory
+      // and carries allocationRules + derived flat fields; the central-db
+      // copy can lag behind it. Merge both (master wins per-field) plus
+      // the session payload so allocations assigned in the Staff Registry
+      // always bind the dashboard.
+      let masterFound: any = null;
+      try {
+        masterFound = getStaffMaster().find(matchesSelf) || null;
+      } catch {}
+      const merged: any = { ...(found || {}), ...(masterFound || {}) };
       // Independent allocation rules are the source of truth; derive the
       // flat assignedClasses/subjects fields so class lock + mark-entry
       // filters stay consistent even for legacy central-db records.
-      return found ? withDerivedAllocations(found) : {};
+      return withDerivedAllocations(merged);
     } catch {
       return {};
     }
   }, [user, currentUserObj, teacherName]);
 
+  // Every grade+stream pair this staff member is allocated to, merged
+  // across the staff record, the auth session and the stored current
+  // user. allocationRules win; flat assignedGrades/assignedStreams and
+  // scalar fields are honored too (see getStaffAllocationPairs).
+  const allocationPairs = React.useMemo(() => {
+    const seen = new Set<string>();
+    const out: Array<{ grade: string; stream: string }> = [];
+    const pushPair = (grade: string, stream: string) => {
+      const g = String(grade || '').trim();
+      const s = String(stream || '').trim();
+      if (!g) return;
+      const key = `${g.toLowerCase()}|${s.toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ grade: g, stream: s });
+    };
+    for (const src of [matchedStaffRecord, user, currentUserObj]) {
+      getStaffAllocationPairs(src).forEach((p) => pushPair(p.grade, p.stream));
+    }
+    // Drop grade-only pairs when a concrete stream pair exists for the
+    // same grade (the grade-only entry is the "all streams" shorthand).
+    return out.filter(
+      (p) => p.stream || !out.some((q) => q.stream && q.grade.toLowerCase() === p.grade.toLowerCase())
+    );
+  }, [matchedStaffRecord, user, currentUserObj]);
+
+  // Concrete class labels ("Grade 5 Blue") for every allocated pair.
+  // Grade-only allocations (all streams) expand against the configured
+  // streams for that grade so the teacher can switch between their own
+  // classes/streams while unassigned grades stay locked out.
+  const allocatedClassOptions = React.useMemo(() => {
+    const list: string[] = [];
+    const pushLabel = (label: string) => {
+      const v = String(label || '').trim();
+      if (v && !list.some((x) => x.toLowerCase() === v.toLowerCase())) list.push(v);
+    };
+    allocationPairs.forEach((p) => {
+      if (p.stream) {
+        pushLabel(formatClassLabel(p.grade, p.stream));
+      } else {
+        const streams = getStreamsForGrade(p.grade, gradesStreamsConfig);
+        if (streams.length > 0) {
+          streams.forEach((s) => pushLabel(formatClassLabel(p.grade, s)));
+        } else {
+          pushLabel(formatClassLabel(p.grade, ''));
+        }
+      }
+    });
+    return list;
+  }, [allocationPairs, gradesStreamsConfig]);
+
+  // Subjects/learning areas this teacher is allocated to teach.
+  const allocatedSubjects = React.useMemo(() => {
+    const out: string[] = [];
+    const pushSub = (s: any) => {
+      const v = String(s || '').trim();
+      if (v && !out.some((x) => x.toLowerCase() === v.toLowerCase())) out.push(v);
+    };
+    for (const src of [matchedStaffRecord, user, currentUserObj]) {
+      getStaffAllocatedSubjects(src).forEach(pushSub);
+    }
+    return out;
+  }, [matchedStaffRecord, user, currentUserObj]);
+
   const assignedClassesRaw = matchedStaffRecord?.assignedClasses || matchedStaffRecord?.assignedClass || (user as any)?.assignedClasses || currentUserObj.assignedClasses || [];
-  const defaultAssignedClass = Array.isArray(assignedClassesRaw) && assignedClassesRaw.length > 0
+  const defaultAssignedClass = allocatedClassOptions[0] || (Array.isArray(assignedClassesRaw) && assignedClassesRaw.length > 0
     ? assignedClassesRaw[0]
-    : String(matchedStaffRecord?.assignedGrade || matchedStaffRecord?.grade || (user as any)?.assignedClass || (user as any)?.gradeStream || currentUserObj.assignedClass || currentUserObj.gradeStream || '');
+    : String(matchedStaffRecord?.assignedGrade || matchedStaffRecord?.grade || (user as any)?.assignedClass || (user as any)?.gradeStream || currentUserObj.assignedClass || currentUserObj.gradeStream || ''));
 
   // 1. Initialize selectedClassOverride and isClassLocked from Firestore staff collection first, falling back to localStorage
   const [selectedClassOverride, setSelectedClassOverride] = React.useState<string | null>(() => {
@@ -851,7 +930,17 @@ export default function TeacherDashboard() {
       if (storedLock) return storedLock;
     } catch {}
 
-    // 2. Only auto-bind & lock from explicit staff profile fields
+    // 2. Auto-bind from the staff member's FULL allocation picture:
+    // allocationRules → assignedGrades/assignedStreams → assignedClasses
+    // → homeroom → legacy locked/assigned class fields. A teacher with
+    // grades/streams/subjects on their staff record (e.g. Grade 5 Blue /
+    // Grade 6) binds immediately instead of showing UNBOUND.
+    const allocationOptions = [
+      ...getStaffAllocationClassOptions(matchedStaffRecord, (g) => getStreamsForGrade(g, gradesStreamsConfig)),
+      ...getStaffAllocationClassOptions(user, (g) => getStreamsForGrade(g, gradesStreamsConfig)),
+      ...getStaffAllocationClassOptions(currentUserObj, (g) => getStreamsForGrade(g, gradesStreamsConfig)),
+    ].filter((v, i, arr) => arr.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === i);
+
     const explicitAssignment =
       matchedStaffRecord?.lockedClass ||
       currentUserObj.lockedClass ||
@@ -859,8 +948,7 @@ export default function TeacherDashboard() {
       currentUserObj.assignedClass ||
       (matchedStaffRecord?.homeroomGrade && matchedStaffRecord?.homeroomStream ? `${matchedStaffRecord.homeroomGrade} ${matchedStaffRecord.homeroomStream}` : '') ||
       (currentUserObj.homeroomGrade && currentUserObj.homeroomStream ? `${currentUserObj.homeroomGrade} ${currentUserObj.homeroomStream}` : '') ||
-      (Array.isArray(matchedStaffRecord?.assignedClasses) && matchedStaffRecord.assignedClasses[0] ? matchedStaffRecord.assignedClasses[0] : '') ||
-      (Array.isArray(currentUserObj.assignedClasses) && currentUserObj.assignedClasses[0] ? currentUserObj.assignedClasses[0] : '') ||
+      allocationOptions[0] ||
       '';
 
     // Ignore generic placeholder "Grade 1 Blue" unless explicitly present in their record
@@ -885,12 +973,19 @@ export default function TeacherDashboard() {
             const fsGrade = String(data.homeroomGrade || '').trim();
             const fsStream = String(data.homeroomStream || '').trim();
             const fsIsLocked = Boolean(data.isClassLocked);
-            
+
             let targetClass = '';
             if (fsGrade && fsStream) {
               targetClass = `${fsGrade} ${fsStream}`;
             } else if (data.assignedClass) {
               targetClass = String(data.assignedClass);
+            } else if (data.lockedClass) {
+              targetClass = String(data.lockedClass);
+            } else {
+              // Allocation rules / flat grade+stream fields on the remote
+              // record bind the dashboard too.
+              const remoteOptions = getStaffAllocationClassOptions(data, (g) => getStreamsForGrade(g, gradesStreamsConfig));
+              if (remoteOptions.length > 0) targetClass = remoteOptions[0];
             }
 
             if (fsIsLocked && targetClass) {
@@ -899,8 +994,11 @@ export default function TeacherDashboard() {
               try {
                 localStorage.setItem(lockStorageKey, targetClass);
               } catch {}
-            } else if (!fsIsLocked) {
-              // If admin unlocked class, clear override
+            } else if (!fsIsLocked && !targetClass) {
+              // Admin unlocked AND no allocation-derived class exists:
+              // clear the override so the teacher can pick. When the
+              // staff record carries allocations, the auto-bind effect
+              // below re-binds instead of leaving the dashboard UNBOUND.
               setSelectedClassOverride(null);
               try {
                 localStorage.removeItem(lockStorageKey);
@@ -913,12 +1011,42 @@ export default function TeacherDashboard() {
       }
     };
     fetchFirestoreStaffLock();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matchedStaffRecord?.id, currentUserObj.id, user?.id]);
+
+  // Auto-bind: whenever the staff record carries allocations (grades /
+  // streams / subjects) and no valid class is bound yet — or the bound
+  // class is a bare grade with no stream — bind the first allocated
+  // class so Mark Attendance / Enter Exam Marks unlock immediately.
+  // The teacher can still switch between their OWN allocated classes;
+  // unassigned grades never appear in the options.
+  React.useEffect(() => {
+    if (allocatedClassOptions.length === 0) return;
+    const current = selectedClassOverride || '';
+    const isConcrete = (v: string) => {
+      const parts = String(v || '').trim().split(/\s+/).filter(Boolean);
+      return parts.length >= 2;
+    };
+    const isValid = current && allocatedClassOptions.some((o) => o.toLowerCase() === current.toLowerCase());
+    if (isValid && isConcrete(current)) return;
+    const next = allocatedClassOptions.find((o) => o.toLowerCase() === current.toLowerCase()) || allocatedClassOptions[0];
+    if (!next || next === current) return;
+    setSelectedClassOverride(next);
+    setSelectedClass(next);
+    try {
+      localStorage.setItem(lockStorageKey, next);
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allocatedClassOptions.join('|'), selectedClassOverride]);
 
   // If no explicit class is assigned in Firestore/profile, keep empty so teacher selects
   const activeAssignedClass = selectedClassOverride !== null ? selectedClassOverride : '';
   const isClassLocked = Boolean(selectedClassOverride && selectedClassOverride !== '');
   const fullClassTitle = activeAssignedClass ? activeAssignedClass : 'No Class Assigned';
+  // Teachers with allocations may switch between their OWN classes;
+  // the lock only blocks classes outside their allocations.
+  const canSwitchAllocatedClass = allocatedClassOptions.length > 1;
+  const hasAllocatedClasses = allocatedClassOptions.length > 0;
 
   // Automatically lock class and persist to localStorage & staff record when chosen or assigned
   const handleClassSelectionLock = async (val: string) => {
@@ -950,24 +1078,28 @@ export default function TeacherDashboard() {
     }
   };
 
-  // Restrict dropdown options strictly to teacher's assigned allocations (assignedClasses / assignedStreams / homeroom)
+  // Restrict dropdown options strictly to teacher's assigned allocations
+  // (allocationRules / assignedGrades / assignedStreams / assignedClasses /
+  // homeroom). Teachers with allocations can switch between their OWN
+  // classes/streams; unassigned grades never appear. Only staff with no
+  // allocations at all fall back to the full dynamic list.
   const allowedClassOptions = React.useMemo(() => {
     const list: string[] = [];
+    const pushOpt = (c: string) => {
+      const v = String(c || '').trim();
+      if (v && !list.some((x) => x.toLowerCase() === v.toLowerCase())) list.push(v);
+    };
+    allocatedClassOptions.forEach(pushOpt);
     if (Array.isArray(assignedClassesRaw) && assignedClassesRaw.length > 0) {
-      assignedClassesRaw.forEach((c: string) => {
-        if (c && !list.includes(c)) list.push(c);
-      });
+      assignedClassesRaw.forEach((c: string) => pushOpt(c));
     }
     if (matchedStaffRecord?.homeroomGrade && matchedStaffRecord?.homeroomStream) {
-      const home = `${matchedStaffRecord.homeroomGrade} ${matchedStaffRecord.homeroomStream}`;
-      if (!list.includes(home)) list.push(home);
+      pushOpt(`${matchedStaffRecord.homeroomGrade} ${matchedStaffRecord.homeroomStream}`);
     }
-    if (defaultAssignedClass && !list.includes(defaultAssignedClass)) {
-      list.push(defaultAssignedClass);
-    }
+    if (defaultAssignedClass) pushOpt(defaultAssignedClass);
     // If no assigned allocations found, fallback to all dynamic options
     return list.length > 0 ? list : allDynamicClassOptions;
-  }, [assignedClassesRaw, matchedStaffRecord, defaultAssignedClass, allDynamicClassOptions]);
+  }, [allocatedClassOptions, assignedClassesRaw, matchedStaffRecord, defaultAssignedClass, allDynamicClassOptions]);
 
   // Load learners from all possible unified sources (Firestore central DB and offline localStorage caches)
   // Reactive tombstone filtering: deleted learners drop out instantly.
@@ -1111,7 +1243,7 @@ export default function TeacherDashboard() {
             <Badge className="bg-white/20 text-white hover:bg-white/30 border-none font-bold uppercase tracking-wider text-[10px]">
               {user?.role ? user.role.toUpperCase() + ' DASHBOARD' : 'STAFF DASHBOARD'}
             </Badge>
-            <Badge variant="outline" className="bg-emerald-500/30 text-emerald-200 border-emerald-400 font-bold text-[10px] flex items-center gap-1">
+            <Badge variant="outline" className="bg-emerald-500/30 text-emerald-200 border-emerald-400 font-bold text-[10px] flex items-center gap-1" data-testid="teacher-locked-class-badge">
               <Lock className="w-3 h-3" /> Locked Class: {fullClassTitle}
             </Badge>
           </div>
@@ -1119,20 +1251,28 @@ export default function TeacherDashboard() {
             Welcome back, {teacherName}!
           </h1>
           <p className="text-blue-100 text-sm md:text-base max-w-xl font-medium">
-            Your data entry is strictly locked to <strong className="text-white underline">{fullClassTitle}</strong>. Cross-grade access is locked.
+            {isClassLocked ? (
+              <>Your data entry is strictly locked to <strong className="text-white underline">{fullClassTitle}</strong>. Cross-grade access is locked.{allocatedSubjects.length > 0 ? <> Subjects: <strong className="text-white">{allocatedSubjects.join(', ')}</strong>.</> : null}</>
+            ) : (
+              <>Select your assigned class below to unlock Mark Attendance and Enter Exam Marks for your allocated grades, streams and subjects.</>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 relative z-10">
           <Button
             onClick={() => navigate('/attendance')}
-            className="bg-white text-indigo-700 hover:bg-blue-50 font-bold rounded-xl shadow-sm"
+            disabled={!isClassLocked}
+            data-testid="teacher-mark-attendance-button"
+            className="bg-white text-indigo-700 hover:bg-blue-50 font-bold rounded-xl shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <ClipboardCheck className="w-4 h-4 mr-2 text-indigo-600" />
             Mark Attendance ({fullClassTitle})
           </Button>
           <Button
             onClick={() => navigate('/assessments')}
-            className="bg-indigo-600 text-white hover:bg-indigo-500 font-bold rounded-xl border border-indigo-400 shadow-sm"
+            disabled={!isClassLocked}
+            data-testid="teacher-enter-marks-button"
+            className="bg-indigo-600 text-white hover:bg-indigo-500 font-bold rounded-xl border border-indigo-400 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <FileSpreadsheet className="w-4 h-4 mr-2 text-white" />
             Enter Exam Marks ({fullClassTitle})
@@ -1162,11 +1302,11 @@ export default function TeacherDashboard() {
                 {getFormattedRoleLabel(teacherRole)}
               </span>
               {isClassLocked ? (
-                <Badge variant="outline" className="bg-emerald-500/20 text-emerald-300 border-emerald-400 font-bold text-xs flex items-center gap-1">
+                <Badge variant="outline" className="bg-emerald-500/20 text-emerald-300 border-emerald-400 font-bold text-xs flex items-center gap-1" data-testid="teacher-homeroom-lock-badge">
                   <Lock className="w-3 h-3 text-emerald-400" /> LOCKED
                 </Badge>
               ) : (
-                <Badge variant="outline" className="bg-amber-500/20 text-amber-300 border-amber-400 font-bold text-xs flex items-center gap-1">
+                <Badge variant="outline" className="bg-amber-500/20 text-amber-300 border-amber-400 font-bold text-xs flex items-center gap-1" data-testid="teacher-homeroom-lock-badge">
                   <AlertCircle className="w-3 h-3 text-amber-400" /> UNBOUND
                 </Badge>
               )}
@@ -1175,7 +1315,11 @@ export default function TeacherDashboard() {
               <CardTitle className="text-lg font-black text-white">Assigned Homeroom Lock</CardTitle>
                           </div>
             <CardDescription className="text-slate-300 text-xs">
-              {isClassLocked ? `Strictly bound to ${fullClassTitle}. All data entry is restricted.` : `Please select your assigned class and stream to lock your session.`}
+              {isClassLocked
+                ? `Strictly bound to ${fullClassTitle}. All data entry is restricted.${allocatedSubjects.length > 0 ? ` Subjects: ${allocatedSubjects.join(', ')}.` : ''}`
+                : hasAllocatedClasses
+                  ? `Your allocated classes (${allocatedClassOptions.join(', ')}) are ready — pick one to bind your session.`
+                  : `Please select your assigned class and stream to lock your session.`}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -1191,7 +1335,7 @@ export default function TeacherDashboard() {
                 onValueChange={(val) => {
                   handleClassSelectionLock(val);
                 }}
-                disabled={isClassLocked}
+                disabled={isClassLocked && allowedClassOptions.length <= 1}
               >
                 <SelectTrigger className="bg-slate-950 border-slate-700 text-white font-bold rounded-xl h-10">
                   <SelectValue placeholder="-- Select Your Class & Stream --" />
@@ -1205,9 +1349,21 @@ export default function TeacherDashboard() {
                 </SelectContent>
               </Select>
             </div>
+            {allocatedSubjects.length > 0 && (
+              <div className="bg-white/5 p-3.5 rounded-xl border border-white/10 space-y-2">
+                <div className="text-xs font-semibold text-slate-300">Allocated Subjects / Learning Areas</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {allocatedSubjects.map((sub: string) => (
+                    <span key={sub} className="text-[11px] font-bold bg-teal-800/60 text-teal-100 px-2 py-0.5 rounded-full border border-teal-700/60">
+                      {sub}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="flex items-start gap-2 text-xs text-amber-200/90 bg-amber-950/40 p-3 rounded-xl border border-amber-800/50">
               <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
-              <span>{isClassLocked ? 'Cross-grade selection is disabled. Contact Admin to reassign or unlock your teaching stream.' : 'Select your class above to bind your session and unlock student registers & assessments.'}</span>
+              <span>{isClassLocked ? (allowedClassOptions.length > 1 ? 'Bound to your allocated classes above — switch between your own assigned classes/streams; unassigned grades stay locked. Contact Admin to change allocations.' : 'Cross-grade selection is disabled. Contact Admin to reassign or unlock your teaching stream.') : 'Select your class above to bind your session and unlock student registers & assessments.'}</span>
             </div>
           </CardContent>
         </Card>

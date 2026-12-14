@@ -1,9 +1,20 @@
 /**
  * Strict Class Lock & Matching Utilities for Teachers
- * 
+ *
  * Provides robust parsing and matching for bound class strings like
  * "Grade 8 Jupiter" or "Grade 8 (Jupiter)" against learner records.
+ *
+ * Allocation-aware helpers (`getStaffAllocationClassOptions`,
+ * `getTeacherBoundClass`) read the FULL staff allocation picture —
+ * `allocationRules`, `assignedGrades`, `assignedStreams`, `subjects` /
+ * `learningAreas` — not just a single legacy homeroom field, so a
+ * SUBJECT_TEACHER with grades/streams/subjects on their staff record
+ * (e.g. Grade 5 Blue / Grade 6) auto-binds instead of showing
+ * "No Class Assigned / UNBOUND".
  */
+
+import { normalizeAllocationRules, expandRuleStreams, isAllStreamsRule } from '@/utils/staffAllocationRules';
+import { normalizeKey } from '@/utils/caseNormalize';
 
 export interface ParsedClass {
   grade: string;
@@ -49,7 +60,126 @@ export function getStaffAllocationPairs(staffRecord: any): ParsedClass[] {
     if (parsed.grade) push(parsed.grade, parsed.stream);
   });
   if (staffRecord.homeroomGrade) push(String(staffRecord.homeroomGrade), String(staffRecord.homeroomStream || ''));
+
+  // Flat allocation fields: assignedGrades × assignedStreams (and the
+  // singular assignedGrade/assignedStream pair). These are the fields
+  // the Staff Registry writes for teachers registered before allocation
+  // rules existed — they must bind the dashboard too.
+  const flatGrades: string[] = [];
+  const pushGrade = (g: any) => {
+    const v = String(g || '').trim();
+    if (v && !flatGrades.some((x) => x.toLowerCase() === v.toLowerCase())) flatGrades.push(v);
+  };
+  (Array.isArray(staffRecord.assignedGrades) ? staffRecord.assignedGrades : []).forEach(pushGrade);
+  pushGrade(staffRecord.assignedGrade);
+  pushGrade(staffRecord.grade);
+  const flatStreams: string[] = [];
+  const pushStream = (s: any) => {
+    const v = String(s || '').trim();
+    if (v && normalizeKey(v) !== 'mercury' && !flatStreams.some((x) => x.toLowerCase() === v.toLowerCase())) flatStreams.push(v);
+  };
+  (Array.isArray(staffRecord.assignedStreams) ? staffRecord.assignedStreams : []).forEach(pushStream);
+  (Array.isArray(staffRecord.streams) ? staffRecord.streams : []).forEach(pushStream);
+  pushStream(staffRecord.assignedStream);
+  pushStream(staffRecord.stream);
+  if (flatGrades.length > 0) {
+    if (flatStreams.length > 0) {
+      flatGrades.forEach((g) => flatStreams.forEach((s) => push(g, s)));
+    } else {
+      flatGrades.forEach((g) => push(g, ''));
+    }
+  }
   return pairs;
+}
+
+/** Display-format a grade for class labels: "5" → "Grade 5", "Grade 5" stays. */
+export function formatGradeLabel(grade: string): string {
+  const g = String(grade || '').trim();
+  if (!g) return '';
+  if (/^grade\b/i.test(g)) return g.replace(/\s+/g, ' ');
+  if (/^\d+$/.test(g)) return `Grade ${g}`;
+  return g;
+}
+
+/** Display-format a grade+stream pair as a class label ("Grade 5 Blue"). */
+export function formatClassLabel(grade: string, stream: string): string {
+  const g = formatGradeLabel(grade);
+  const s = String(stream || '').trim();
+  return s ? `${g} ${s}`.trim() : g;
+}
+
+/**
+ * Every concrete class label ("Grade 5 Blue") a staff record is allocated
+ * to, derived from `allocationRules` first (expanding `['*']` All-Streams
+ * rules against the configured streams for the grade), then from the flat
+ * `assignedGrades`/`assignedStreams`/`assignedClasses`/homeroom fields.
+ * Case-insensitively deduped, first-seen display casing kept.
+ */
+export function getStaffAllocationClassOptions(
+  staffRecord: any,
+  getStreamsForGrade?: (grade: string) => string[],
+): string[] {
+  if (!staffRecord || typeof staffRecord !== 'object') return [];
+  const options: string[] = [];
+  const pushLabel = (label: string) => {
+    const v = String(label || '').trim();
+    if (!v) return;
+    if (!options.some((o) => o.toLowerCase() === v.toLowerCase())) options.push(v);
+  };
+
+  // 1. Structured allocation rules (source of truth).
+  const rules = normalizeAllocationRules(staffRecord.allocationRules);
+  for (const rule of rules) {
+    const expanded = expandRuleStreams(rule, getStreamsForGrade ? getStreamsForGrade(rule.grade) : []);
+    if (expanded.length === 0) {
+      pushLabel(formatClassLabel(rule.grade, ''));
+    } else {
+      expanded.forEach((s) => pushLabel(formatClassLabel(rule.grade, s === '*' ? '' : s)));
+    }
+  }
+
+  // 2. Flat pairs (assignedGrades × assignedStreams, assignedClasses, homeroom).
+  for (const pair of getStaffAllocationPairs(staffRecord)) {
+    pushLabel(formatClassLabel(pair.grade, pair.stream));
+  }
+
+  // 3. Legacy single fields.
+  if (staffRecord.assignedClass) pushLabel(String(staffRecord.assignedClass));
+  if (staffRecord.lockedClass) pushLabel(String(staffRecord.lockedClass));
+  if (staffRecord.homeroomGrade) {
+    pushLabel(formatClassLabel(String(staffRecord.homeroomGrade), String(staffRecord.homeroomStream || '')));
+  }
+  return options;
+}
+
+/** Subjects/learning areas a staff record is allocated to (case-insensitive dedupe). */
+export function getStaffAllocatedSubjects(staffRecord: any): string[] {
+  if (!staffRecord || typeof staffRecord !== 'object') return [];
+  const out: string[] = [];
+  const push = (v: any) => {
+    const s = String(v || '').trim();
+    if (s && !out.some((x) => x.toLowerCase() === s.toLowerCase())) out.push(s);
+  };
+  normalizeAllocationRules(staffRecord.allocationRules).forEach((r) => r.subjects.forEach(push));
+  (Array.isArray(staffRecord.subjects) ? staffRecord.subjects : []).forEach(push);
+  (Array.isArray(staffRecord.learningAreas) ? staffRecord.learningAreas : []).forEach(push);
+  (Array.isArray(staffRecord.teachingSubjects) ? staffRecord.teachingSubjects : []).forEach(push);
+  (Array.isArray(staffRecord.assignedSubjects) ? staffRecord.assignedSubjects : []).forEach(push);
+  if (staffRecord.subject) push(staffRecord.subject);
+  return out;
+}
+
+/** True when `classLabel` is one of the staff member's own allocated classes. */
+export function isAllocatedClass(staffRecord: any, classLabel: string | null | undefined): boolean {
+  if (!classLabel) return false;
+  const target = parseBoundClass(classLabel);
+  if (!target.grade) return false;
+  return getStaffAllocationPairs(staffRecord).some((p) => {
+    const gradeOk = p.grade.toLowerCase() === target.grade.toLowerCase() || normalizeKey(p.grade) === normalizeKey(target.grade);
+    if (!gradeOk) return false;
+    // Empty stream on either side = grade-wide allocation.
+    return !p.stream || !target.stream || p.stream.toLowerCase() === target.stream.toLowerCase();
+  });
 }
 
 /**
@@ -136,7 +266,11 @@ export function matchesBoundClass(learner: any, boundClass: string | null | unde
  * Checks multiple sources: user object, matchedStaffRecord, localStorage.
  */
 export function getTeacherBoundClass(user: any, staffRecord: any): string | null {
-  // Priority order for bound class sources
+  // Priority order for bound class sources. Explicit locks win, then the
+  // full allocation picture (allocationRules / assignedGrades /
+  // assignedStreams / assignedClasses / homeroom) from BOTH the session
+  // user and the staff record — a teacher with allocations on their staff
+  // record must auto-bind even when the session only carries a role.
   const sources = [
     user?.lockedClass,
     staffRecord?.lockedClass,
@@ -149,12 +283,21 @@ export function getTeacherBoundClass(user: any, staffRecord: any): string | null
     // Independent allocation rules: first concrete grade+stream pair.
     (() => {
       const pair = getStaffAllocationPairs(staffRecord).find((p) => p.stream);
-      return pair ? `${pair.grade} ${pair.stream}` : null;
+      return pair ? formatClassLabel(pair.grade, pair.stream) : null;
     })(),
     (() => {
       const pair = getStaffAllocationPairs(user).find((p) => p.stream);
-      return pair ? `${pair.grade} ${pair.stream}` : null;
-    })()
+      return pair ? formatClassLabel(pair.grade, pair.stream) : null;
+    })(),
+    // Grade-wide allocations (no stream): still a real binding.
+    (() => {
+      const pair = getStaffAllocationPairs(staffRecord)[0];
+      return pair ? formatClassLabel(pair.grade, pair.stream) : null;
+    })(),
+    (() => {
+      const pair = getStaffAllocationPairs(user)[0];
+      return pair ? formatClassLabel(pair.grade, pair.stream) : null;
+    })(),
   ].filter(Boolean) as string[];
 
   // Ignore generic placeholders

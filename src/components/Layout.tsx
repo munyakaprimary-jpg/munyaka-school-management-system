@@ -323,28 +323,60 @@ export const SyncButton: React.FC = () => {
   // just ADMIN. Anyone who enters marks, roll call, check-ins or early
   // departures must be able to trigger an immediate delta sync. Only
   // signed-out visitors and STUDENT/learner sessions are excluded.
+  //
+  // The check consults EVERY session source (AuthContext state,
+  // `munyaka_session`, `munyaka_current_user`, and the persisted
+  // `munyaka_current_auth_role`) and re-evaluates on storage/focus
+  // events: a session restored from localStorage before AuthContext
+  // hydrates (or a role string stored under a different field name)
+  // must never hide the button from a logged-in teacher.
+  const [sessionTick, setSessionTick] = useState(0);
+  useEffect(() => {
+    const bump = () => setSessionTick((t) => t + 1);
+    window.addEventListener('storage', bump);
+    window.addEventListener('focus', bump);
+    document.addEventListener('visibilitychange', bump);
+    return () => {
+      window.removeEventListener('storage', bump);
+      window.removeEventListener('focus', bump);
+      document.removeEventListener('visibilitychange', bump);
+    };
+  }, []);
   const canManualSync = useMemo(() => {
+    void sessionTick;
     try {
-      if (user) {
-        if (isStudentRole(user)) return false;
-        if (isStaffPortalRole(user)) return true;
-        // Authenticated session whose role string isn't recognized as
-        // staff (e.g. a custom designation) — still allow: syncing is
-        // a safe, non-destructive push of the local queue.
-        return true;
+      const candidates: any[] = [];
+      if (user) candidates.push(user);
+      try {
+        const sessionObj = JSON.parse(localStorage.getItem('munyaka_session') || '{}');
+        if (sessionObj && typeof sessionObj === 'object') candidates.push(sessionObj);
+      } catch {}
+      try {
+        const currentUserObj = JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
+        if (currentUserObj && typeof currentUserObj === 'object') candidates.push(currentUserObj);
+      } catch {}
+      const persistedRole = localStorage.getItem('munyaka_current_auth_role') || '';
+      if (persistedRole) candidates.push({ role: persistedRole });
+
+      // Any staff-shaped session wins; a student-shaped session only
+      // blocks when NO staff session exists anywhere.
+      let sawStudent = false;
+      for (const c of candidates) {
+        if (isStudentRole(c)) {
+          sawStudent = true;
+          continue;
+        }
+        if (isStaffPortalRole(c)) return true;
       }
-      // Fallback for sessions restored outside AuthContext state.
-      const currentUserObj = JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
-      const roleCandidate = {
-        role: currentUserObj.role || currentUserObj.systemRole || currentUserObj.accountType || localStorage.getItem('munyaka_current_auth_role') || '',
-      };
-      if (!roleCandidate.role) return false;
-      if (isStudentRole(roleCandidate)) return false;
-      return isStaffPortalRole(roleCandidate);
+      if (sawStudent) return false;
+      // Authenticated session whose role string isn't recognized as
+      // staff (e.g. a custom designation) — still allow: syncing is
+      // a safe, non-destructive push of the local queue.
+      return Boolean(user);
     } catch {
       return false;
     }
-  }, [user]);
+  }, [user, sessionTick]);
 
   useEffect(() => {
     let scheduled = false;
