@@ -481,9 +481,9 @@ export function buildOfficialCertificateJsPdf(data: OfficialCertificateData): js
   // fallback matches the HTML certificate exactly. Guarded: if the image
   // cannot be embedded for any reason, the text header still renders.
   const crestSizeMm = 26;
-  // Height follows the 240×282 crest aspect (ring + ribbon below it) so the
-  // motto ribbon is never squashed or clipped in the PDF certificate.
-  const crestHeightMm = crestSizeMm * (282 / 240);
+  // Height follows the 260×292 crest aspect (ring + laurel branches +
+  // ribbon) so the motto ribbon is never squashed or clipped in the PDF.
+  const crestHeightMm = crestSizeMm * (292 / 260);
   try {
     doc.addImage(
       schoolCrestPngDataUrl({ idPrefix: 'certificate-pdf-crest', size: 480 }),

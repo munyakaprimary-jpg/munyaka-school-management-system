@@ -790,7 +790,7 @@ const Login: React.FC = () => {
                             </button>
                             <div className="flex items-center justify-center mb-2">
                               <SchoolShieldClock
-                                className="w-24 aspect-[240/282] md:w-32 drop-shadow-2xl"
+                                className="w-24 aspect-[260/292] md:w-32 drop-shadow-2xl"
                                 logoUrl={liveBranding.logoUrl}
                                 motto={liveBranding.motto}
                                 schoolName={liveBranding.schoolName}

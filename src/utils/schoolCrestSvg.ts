@@ -1,8 +1,10 @@
 /**
  * schoolCrestSvg.ts — Single source of truth for the Munyaka circular crest.
  *
- * The emblem is a 240×282 vector design: the circular crest occupies the
- * top 240×240 and a dedicated motto ribbon sits cleanly below the ring:
+ * The emblem is a 260×292 vector design: the circular crest occupies the
+ * top 240×240 (centred at 120,120 inside 10-unit side margins), two curved
+ * gold laurel branches sweep from the lower sides of the ring down into
+ * the ribbon ends, and a cohesive heraldic motto scroll sits below:
  *   - Widened royal-blue outer ring (#1B3687) bordered by clean gold trim
  *     rings (#D4AF37 / #EAB308).
  *   - Curved white bold uppercase <textPath> lettering along the top arc of
@@ -12,9 +14,16 @@
  *     analogue clock hands, and gold side markers (torches).
  *   - Curved white bold uppercase <textPath> lettering along the bottom arc
  *     of the ring: "P.O. BOX 5239-30100, ELDORET".
- *   - Royal-blue motto ribbon ("KNOWLEDGE IS POWER") with gold trim and
- *     notched/folded ends, centred BELOW the bottom of the circular ring —
- *     it never covers the shield.
+ *   - Symmetric curved gold laurel branches (#D4AF37 / #EAB308) sweeping
+ *     from the lower-left and lower-right of the ring down into the ribbon
+ *     ends, so crest and ribbon read as one unified emblem. The branches
+ *     stay outside the ring's gold trim and never cover the bottom-arc
+ *     postal address.
+ *   - Royal-blue motto ribbon ("KNOWLEDGE IS POWER", #1B3687 with #D4AF37
+ *     trim) drawn as ONE cohesive scroll: a single body with soft fold
+ *     shading where it bends back at the sides and clean notched
+ *     swallowtail ends — no harsh vertical box seams. The motto is sized
+ *     with comfortable margin inside the body and never touches the edges.
  *
  * The same builder feeds the React component (SchoolShieldClock), the
  * certificate HTML template, the shared print headers, and the jsPDF
@@ -23,10 +32,11 @@
  * the landing/login screen, compact in the sidebar, and high-resolution on
  * printed A4 report cards and certificates — without clipping text paths.
  *
- * Geometry notes (viewBox 0 0 240 282, ring centre 120,120):
+ * Geometry notes (viewBox 0 0 260 292, ring centre 120,120):
  *   - Outer gold trim ring r=117, royal-blue band r=114 → r=84, inner gold
  *     trim ring r=84, crisp white inner disc r=81. The blue band is 30 units
- *     wide so the curved text sits comfortably inside it.
+ *     wide so the curved text sits comfortably inside it. The 10-unit side
+ *     margins (x=0–10 and x=230–260) frame the laurel branches.
  *   - Top text: wide arc (baseline r=100, ±88°) drawn left→right over the
  *     top (sweep-flag 1) with an adaptive font size so the full school name
  *     fits without clipping; glyphs rise outward to r≈109.
@@ -35,15 +45,21 @@
  *     ELDORET" reads upright left-to-right — glyph tops point toward the
  *     centre, never inverted, and the arc is fully separated from the top
  *     arc (no collision at the top of the ring).
- *   - The shield sits on the white disc. The motto ribbon hangs below the
- *     ring: its top edge (y=243) clears the ring's bottom gold border
- *     (y=237) by 6 units, the body spans y=243–267, and the folded tails
- *     end at y=275 — all inside the 282-tall viewBox, so nothing clips.
+ *   - Laurel branches: stems start on the ring's lower sides at ±128°
+ *     (r=119, just outside the gold trim) and sweep down/outward to the
+ *     ribbon ends at (34,262) / (206,262), tucking BEHIND the ribbon tails.
+ *     Leaves sit outside the ring (r≥121) so they never cover the
+ *     bottom-arc postal lettering.
+ *   - The shield sits on the white disc. The motto scroll hangs below the
+ *     ring: its top edge (y=240) overlaps the ring's bottom gold border
+ *     (y=237) by 3 units so there is no gap, the body spans y=240–268, and
+ *     the swallowtail ends finish at y=276 — all inside the 292-tall
+ *     viewBox, so nothing clips.
  */
 
-export const CREST_VIEWBOX = '0 0 240 282';
-/** Width ÷ height of the full crest (ring + motto ribbon below it). */
-export const CREST_ASPECT_RATIO = 240 / 282;
+export const CREST_VIEWBOX = '0 0 260 292';
+/** Width ÷ height of the full crest (ring + laurel branches + motto ribbon). */
+export const CREST_ASPECT_RATIO = 260 / 292;
 export const CREST_DEFAULT_SCHOOL_NAME = 'MUNYAKA PRIMARY & JUNIOR SCHOOL';
 export const CREST_DEFAULT_LOCATION = 'P.O. BOX 5239-30100, ELDORET';
 export const CREST_DEFAULT_MOTTO = 'KNOWLEDGE IS POWER';
@@ -171,12 +187,16 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     Math.min(15, 244 / Math.max(1, location.length * 0.8)),
   );
 
-  // Motto ribbon text: fit inside the ribbon body (x=44–196, 152 units wide)
-  // so the motto never spills past the folded ends. Same adaptive estimate
-  // as the ring lettering, capped at the ribbon's design size.
+  // Motto ribbon text: the scroll body spans x=44–196 (152 units), but the
+  // fold shading occupies the outer ~14 units at each side, leaving a safe
+  // text lane of x=58–182 (124 units). Size the motto to that lane with a
+  // conservative 0.82em advance estimate plus letter-spacing so it always
+  // sits centred with comfortable margin and never touches or spills past
+  // the folds/edges. The floor keeps short custom mottos legible.
+  const mottoLetterSpacing = 1.1;
   const mottoFontSize = Math.max(
-    8,
-    Math.min(12.5, 152 / Math.max(1, motto.length * 0.8)),
+    7.5,
+    Math.min(11.5, 124 / Math.max(1, motto.length * 0.82 + mottoLetterSpacing)),
   );
 
   // Side stars sit on the horizontal diameter of the blue band (r = 99).
@@ -198,6 +218,73 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
   const secondHand = showSecondHand
     ? `<line x1="120" y1="116" x2="120" y2="76" stroke="${C.red}" stroke-width="1.6" stroke-linecap="round" transform="rotate(${round2(secondDeg)} 120 116)"/>`
     : '';
+
+  // ── Curved gold laurel branches (crest → ribbon connectors) ─────────────
+  // One branch is built for the LEFT side and mirrored for the right with
+  // `translate(240 0) scale(-1 1)`, so the pair is perfectly symmetric.
+  // The stem starts on the ring's lower-left at −128° (r=119, just outside
+  // the gold trim ring) and sweeps down/outward to the ribbon end at
+  // (34,262), where it tucks BEHIND the ribbon tail (the ribbon is drawn
+  // after the branches). Leaves are placed along the stem at r≥121 from
+  // the ring centre, so they frame the ring without ever covering the
+  // bottom-arc "P.O. BOX 5239-30100, ELDORET" lettering (baseline r=100).
+  const laurelLeaf = (cxLeaf: number, cyLeaf: number, angleDeg: number, len: number, wid: number): string => {
+    const rad = (angleDeg * Math.PI) / 180;
+    const ux = Math.cos(rad);
+    const uy = Math.sin(rad);
+    const px = -uy;
+    const py = ux;
+    const tipX = cxLeaf + ux * len;
+    const tipY = cyLeaf + uy * len;
+    const c1x = cxLeaf + ux * len * 0.35 + px * wid;
+    const c1y = cyLeaf + uy * len * 0.35 + py * wid;
+    const c2x = cxLeaf + ux * len * 0.7 + px * wid * 0.55;
+    const c2y = cyLeaf + uy * len * 0.7 + py * wid * 0.55;
+    const c3x = cxLeaf + ux * len * 0.7 - px * wid * 0.55;
+    const c3y = cyLeaf + uy * len * 0.7 - py * wid * 0.55;
+    const c4x = cxLeaf + ux * len * 0.35 - px * wid;
+    const c4y = cyLeaf + uy * len * 0.35 - py * wid;
+    return (
+      `<path d="M ${round2(cxLeaf)} ${round2(cyLeaf)} ` +
+      `C ${round2(c1x)} ${round2(c1y)}, ${round2(c2x)} ${round2(c2y)}, ${round2(tipX)} ${round2(tipY)} ` +
+      `C ${round2(c3x)} ${round2(c3y)}, ${round2(c4x)} ${round2(c4y)}, ${round2(cxLeaf)} ${round2(cyLeaf)} Z" ` +
+      `fill="${C.goldBright}" stroke="${C.goldDeep}" stroke-width="0.7"/>`
+    );
+  };
+
+  const laurelStem = `M 26.7 193.2 C 14 214, 16 238, 34 262`;
+  const laurelLeaves = [
+    laurelLeaf(24.5, 200, -128, 13, 3.4),
+    laurelLeaf(19.5, 214, -108, 14, 3.6),
+    laurelLeaf(18.5, 229, -88, 14, 3.6),
+    laurelLeaf(21.5, 243, -66, 13, 3.4),
+    laurelLeaf(27, 254, -42, 11, 3),
+  ].join('');
+  const laurelBranch =
+    `<g data-laurel-branch="left">` +
+    `<path d="${laurelStem}" fill="none" stroke="${C.gold}" stroke-width="3" stroke-linecap="round"/>` +
+    `<path d="${laurelStem}" fill="none" stroke="${C.goldBright}" stroke-width="1.4" stroke-linecap="round"/>` +
+    laurelLeaves +
+    `</g>`;
+  const laurelBranches =
+    laurelBranch +
+    `<g data-laurel-branch="right" transform="translate(240 0) scale(-1 1)">${laurelBranch}</g>`;
+
+  // ── Cohesive heraldic motto scroll geometry ─────────────────────────────
+  // ONE continuous scroll (no separate centre box + side boxes, so no
+  // vertical seam lines): swallowtail tails peek out behind the body, soft
+  // fold shading marks where the ribbon bends back at x≈44 / x≈196, and a
+  // single gold-trimmed body carries the motto. The top edge (y=240)
+  // overlaps the ring's bottom gold border (y=237) by 3 units so the
+  // ribbon connects to the crest with no gap.
+  const ribbonTailLeft = 'M52 248 L16 254 L24 262 L16 270 L52 276 Z';
+  const ribbonTailRight = 'M188 248 L224 254 L216 262 L224 270 L188 276 Z';
+  const ribbonBody =
+    'M44 240 C84 236, 156 236, 196 240 L196 268 C156 272, 84 272, 44 268 Z';
+  const ribbonFoldLeft = 'M44 240 L58 241.5 L58 266.5 L44 268 Z';
+  const ribbonFoldRight = 'M196 240 L182 241.5 L182 266.5 L196 268 Z';
+  const ribbonInnerTrim =
+    'M52 246.5 C88 243, 152 243, 188 246.5 L188 261.5 C152 265, 88 265, 52 261.5 Z';
 
   const attrs = options.svgAttrs ? ` ${options.svgAttrs}` : '';
   const declaration = options.standalone ? '<?xml version="1.0" encoding="UTF-8"?>\n' : '';
@@ -248,18 +335,24 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     secondHand +
     `<circle cx="120" cy="116" r="4" fill="#F59E0B" stroke="${C.goldDeep}" stroke-width="1"/>` +
 
-    // ── Royal-blue motto ribbon BELOW the circular ring ──
-    // The ribbon hangs under the ring's bottom gold border (ring bottom
-    // y=237; ribbon top y=243) so it never covers the shield. Folded tails
-    // with swallowtail notches peek out behind the body (drawn first), the
-    // body carries gold trim, and the motto is centred inside it.
-    `<path d="M44 251 L14 251 L22 259 L14 267 L44 267 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="2"/>` +
-    `<path d="M196 251 L226 251 L218 259 L226 267 L196 267 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="2"/>` +
-    `<path d="M44 243 L196 243 L196 267 L44 267 Z" fill="${C.royalBlue}" stroke="${C.gold}" stroke-width="2.4"/>` +
-    `<path d="M44 251 L196 251 L196 259 L44 259 Z" fill="${C.gold}" opacity="0.18"/>` +
-    `<path d="M44 243 L44 267 L52 259 Z" fill="${C.royalBlueDeep}"/>` +
-    `<path d="M196 243 L196 267 L188 259 Z" fill="${C.royalBlueDeep}"/>` +
-    `<text x="120" y="255" text-anchor="middle" dominant-baseline="central" fill="${C.goldBright}" font-size="${round2(mottoFontSize)}" font-family="Georgia, serif" font-weight="bold" letter-spacing="1">${escapeXml(motto)}</text>` +
+    // ── Curved gold laurel branches: ring → ribbon connectors ──
+    // Drawn BEFORE the ribbon so the branch tips tuck behind the ribbon
+    // ends, reading as one unified emblem. They stay outside the ring's
+    // gold trim and never cover the bottom-arc postal address.
+    laurelBranches +
+
+    // ── Cohesive heraldic motto scroll BELOW the circular ring ──
+    // One continuous scroll: swallowtail tails behind the body, soft fold
+    // shading where the ribbon bends back at the sides (no vertical box
+    // seams), a single gold-trimmed body, and the motto centred inside
+    // the safe text lane (x=58–182) with comfortable margin.
+    `<path d="${ribbonTailLeft}" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="2" stroke-linejoin="round"/>` +
+    `<path d="${ribbonTailRight}" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="2" stroke-linejoin="round"/>` +
+    `<path d="${ribbonBody}" fill="${C.royalBlue}" stroke="${C.gold}" stroke-width="2.4" stroke-linejoin="round"/>` +
+    `<path d="${ribbonFoldLeft}" fill="${C.royalBlueDeep}" opacity="0.55"/>` +
+    `<path d="${ribbonFoldRight}" fill="${C.royalBlueDeep}" opacity="0.55"/>` +
+    `<path d="${ribbonInnerTrim}" fill="none" stroke="${C.gold}" stroke-width="1" opacity="0.65"/>` +
+    `<text x="120" y="254" text-anchor="middle" dominant-baseline="central" fill="${C.goldBright}" font-size="${round2(mottoFontSize)}" font-family="Georgia, serif" font-weight="bold" letter-spacing="${mottoLetterSpacing}">${escapeXml(motto)}</text>` +
 
     `</svg>`
   );
@@ -273,7 +366,7 @@ export function schoolCrestPngDataUrl(
   const svg = buildSchoolCrestSvg({
     ...options,
     standalone: true,
-    // Height follows the 240×282 viewBox so the ribbon below the ring is
+    // Height follows the 260×292 viewBox so the ribbon below the ring is
     // never squashed or clipped in PDF embeds.
     svgAttrs: `width="${size}" height="${round2(size / CREST_ASPECT_RATIO)}"`,
   });

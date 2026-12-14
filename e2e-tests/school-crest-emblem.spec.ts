@@ -4,11 +4,13 @@ import { test, expect } from '@playwright/test';
 // The portal crest is a circular emblem: widened royal-blue ring with gold
 // trim, curved "MUNYAKA PRIMARY & JUNIOR SCHOOL" lettering flanked by gold
 // stars, green shield with live clock, and curved "P.O. BOX 5239-30100,
-// ELDORET" along the bottom arc reading upright left-to-right. The
-// royal-blue "KNOWLEDGE IS POWER" motto ribbon hangs BELOW the bottom of
-// the circular ring (never covering the shield) with notched/folded ends.
-// It must render on the landing/login screen and scale crisply (240×282
-// aspect, no clipping) at every size.
+// ELDORET" along the bottom arc reading upright left-to-right. Two curved
+// gold laurel branches sweep from the lower sides of the ring down into the
+// ribbon ends, and the cohesive royal-blue "KNOWLEDGE IS POWER" motto scroll
+// (single body, soft fold shading, notched swallowtail ends — no vertical
+// box seams) hangs BELOW the ring, connected with no gap and never covering
+// the shield or the postal address. It must render on the landing/login
+// screen and scale crisply (260×292 aspect, no clipping) at every size.
 
 test('landing screen shows the circular crest emblem with curved ring lettering', async ({ page }) => {
   await page.goto('/login');
@@ -22,12 +24,13 @@ test('landing screen shows the circular crest emblem with curved ring lettering'
   await expect(crest).toContainText(/KNOWLEDGE IS POWER/i);
   await expect(crest).toContainText(/P\.O\. BOX 5239-30100, ELDORET/i);
 
-  // Emblem box follows the 240×282 viewBox (ring + ribbon below it) — the
-  // ribbon must not be letterboxed away or clipped at landing size.
+  // Emblem box follows the 260×292 viewBox (ring + laurel branches + ribbon
+  // below it) — the ribbon must not be letterboxed away or clipped at
+  // landing size.
   const box = await crest.boundingBox();
   expect(box).not.toBeNull();
   if (box) {
-    expect(Math.abs(box.width / box.height - 240 / 282)).toBeLessThan(0.03);
+    expect(Math.abs(box.width / box.height - 260 / 292)).toBeLessThan(0.03);
     expect(box.width).toBeGreaterThan(100);
   }
 
@@ -39,6 +42,17 @@ test('landing screen shows the circular crest emblem with curved ring lettering'
   expect(addressBox).not.toBeNull();
   if (mottoBox && addressBox) {
     expect(mottoBox.y).toBeGreaterThan(addressBox.y);
+  }
+
+  // Symmetric gold laurel branches connect the ring to the ribbon ends.
+  await expect(crest.locator('[data-laurel-branch="left"]')).toHaveCount(1);
+  await expect(crest.locator('[data-laurel-branch="right"]')).toHaveCount(1);
+
+  // The motto sits centred inside the ribbon with comfortable margin: its
+  // rendered box stays well within the crest box (never touching the edges).
+  if (box && mottoBox) {
+    expect(mottoBox.x).toBeGreaterThan(box.x + box.width * 0.12);
+    expect(mottoBox.x + mottoBox.width).toBeLessThan(box.x + box.width * 0.88);
   }
 });
 

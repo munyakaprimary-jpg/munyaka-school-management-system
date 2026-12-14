@@ -1058,7 +1058,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
           {!isCollapsed && (
             <div className="flex items-center gap-3 min-w-0">
               <SchoolShieldClock
-                className="w-11 aspect-[240/282] shrink-0 drop-shadow-md"
+                className="w-11 aspect-[260/292] shrink-0 drop-shadow-md"
                 logoUrl={liveBranding.logoUrl}
                 motto={liveBranding.motto}
                 schoolName={liveBranding.schoolName}
@@ -1073,7 +1073,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
           {isCollapsed && (
             <div className="flex items-center justify-center mx-auto">
               <SchoolShieldClock
-                className="w-11 aspect-[240/282] shrink-0 drop-shadow-md"
+                className="w-11 aspect-[260/292] shrink-0 drop-shadow-md"
                 logoUrl={liveBranding.logoUrl}
                 motto={liveBranding.motto}
                 schoolName={liveBranding.schoolName}
