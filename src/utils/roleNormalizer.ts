@@ -5,7 +5,6 @@
  * "administrator", "superadmin", etc.) into a clean canonical set:
  * "admin", "teacher", "bursar", "librarian", "student", "support", etc.
  */
-import { isFullAdmin } from '@/utils/roleGuard';
 
 export function normalizeSystemRole(rawRole: string | undefined | null): string {
   const norm = String(rawRole || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -65,11 +64,9 @@ export function isJamlyanAnalyticsRole(roleOrUser: any): boolean {
 }
 
 export function isAdminRole(roleOrUser: any): boolean {
-  // Unified full-admin check: OWNER and ADMIN (plus super_admin,
-  // school_admin, administrator, platform_owner, developer, HOI/DHOI)
-  // share full administrative privileges everywhere. Delegates to the
-  // centralized guard so no gate can drift back to admin-only.
-  return isFullAdmin(roleOrUser);
+  const raw = typeof roleOrUser === 'string' ? roleOrUser : (roleOrUser?.role || roleOrUser?.systemRole || roleOrUser?.userType || '');
+  const norm = normalizeSystemRole(raw);
+  return norm === 'admin' || norm === 'platform_owner';
 }
 
 export function isPlatformOwnerRole(roleOrUser: any): boolean {

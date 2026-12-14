@@ -5,9 +5,7 @@ import { test, expect } from "@playwright/test";
  * section for the ADMIN role.
  *
  * Sign-in path: the School Administrator tab uses the password
- * "ownerpass2026". OWNER and ADMIN are one unified full-admin identity —
- * both tabs resolve to the same session (name/role from the synced staff
- * record) and the same Admin Dashboard.
+ * "ownerpass2026", which resolves to user.role === "admin".
  */
 
 const ADMIN_PASSWORD = "ownerpass2026";
@@ -121,7 +119,7 @@ test("Simulation buttons append a new alert to the Recent Alerts timeline", asyn
   await expect(page.getByText(/Fee payment: AUTO-GEN \(KES 300\)/i)).toBeVisible();
 });
 
-test("OWNER and ADMIN are one unified full-admin identity with identical dashboard access", async ({ page }) => {
+test("OWNER is redirected to Owner Dashboard and does NOT see admin overview sections", async ({ page }) => {
   await page.goto("/login");
   await page.evaluate(() => {
     localStorage.removeItem("munyaka_session");
@@ -141,23 +139,11 @@ test("OWNER and ADMIN are one unified full-admin identity with identical dashboa
 
   await page.waitForURL("**/dashboard", { timeout: 10_000 });
 
-  // Unified full-admin: the Owner tab lands on the SAME Admin Dashboard
-  // overview as the Administrator tab (no separate Owner-only dashboard).
-  await expect(page.getByRole("heading", { name: /Dashboard Overview/i })).toBeVisible();
-  await expect(page.getByText(/Current School Enrollment/i)).toBeVisible();
-  await expect(page.getByText(/Junior School/i)).toBeVisible();
+  // Owner Dashboard sections are visible
+  await expect(page.getByRole("heading", { name: /Owner Dashboard/i })).toBeVisible();
+  await expect(page.getByText(/Subscription/i)).toBeVisible();
 
-  // The session role is a full-admin role (owner or admin) — never a
-  // teaching/support role — and the header Sync/Pull controls are visible.
-  const sessionRole = await page.evaluate(() => {
-    try {
-      const parsed = JSON.parse(localStorage.getItem("munyaka_session") || "{}");
-      return String(parsed.role || "").toLowerCase();
-    } catch {
-      return "";
-    }
-  });
-  expect(["owner", "admin"]).toContain(sessionRole);
-  await expect(page.getByTestId("header-sync-button")).toBeVisible();
-  await expect(page.getByTestId("header-pull-button")).toBeVisible();
+  // Admin overview sections (not in scope for owner) are absent
+  await expect(page.getByText(/Current School Enrollment/i)).not.toBeVisible();
+  await expect(page.getByText(/Junior School/i)).not.toBeVisible();
 });

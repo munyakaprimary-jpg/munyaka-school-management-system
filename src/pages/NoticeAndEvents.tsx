@@ -9,7 +9,6 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import Modal from '@/components/ui/Modal';
-import { isFullAdmin } from '@/utils/roleGuard';
 import {
   Bell,
   Megaphone,
@@ -101,7 +100,8 @@ export default function NoticeAndEvents({ defaultTab = 'announcements' }: { defa
   const canDeleteNotice = (notice: Notice): boolean => {
     if (isTeacher) return false;
     if (!user) return false;
-    const isAdmin = isFullAdmin(user);
+    const role = (user.role || '').toLowerCase();
+    const isAdmin = role === 'admin' || role === 'head_teacher';
     const isCreator = notice.createdBy === user.id;
     return isAdmin || isCreator;
   };
@@ -111,7 +111,7 @@ export default function NoticeAndEvents({ defaultTab = 'announcements' }: { defa
     if (isTeacher) return false;
     if (!user) return false;
     const role = (user.role || '').toLowerCase();
-    return isFullAdmin(user) || role === 'accountant';
+    return role === 'admin' || role === 'head_teacher' || role === 'accountant';
   };
   // LocalStorage Persistence for Notices and Events
   const [notices, setNotices] = useState<Notice[]>(() => {

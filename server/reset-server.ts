@@ -70,7 +70,7 @@ const BANNER = (account: string) => `
 interface ResetOverride {
   action: string;
   secretKey: string;
-  role: 'admin' | 'owner' | 'superadmin' | 'super_admin';
+  role: 'admin' | 'superadmin';
   newPassword: string;
 }
 
@@ -109,13 +109,10 @@ async function hashPassword(plaintext: string): Promise<string> {
 /** Find the user record matching the specified role. */
 function findUserByRole(
   db: UsersDatabase,
-  role: 'admin' | 'owner' | 'superadmin' | 'super_admin'
+  role: 'admin' | 'superadmin'
 ): UserRecord | undefined {
-  // OWNER and ADMIN share one unified full-admin credential — a reset for
-  // either role updates the first active full-admin record.
-  const fullAdminRoles = ['admin', 'owner', 'superadmin', 'super_admin'];
   return db.users.find(
-    (u) => fullAdminRoles.includes(u.role) && u.isActive !== false
+    (u) => u.role === role && u.isActive !== false
   );
 }
 
@@ -187,9 +184,8 @@ async function processOverride(): Promise<void> {
 
   // ── 6. Validate role ────────────────────────────────────────────────────
   const role = obj['role'];
-  // OWNER and ADMIN share one unified full-admin credential.
-  if (role !== 'admin' && role !== 'owner' && role !== 'superadmin' && role !== 'super_admin') {
-    logError(`role must be "admin", "owner" or "superadmin", got "${role}" — ABORTING. File NOT deleted.`);
+  if (role !== 'admin' && role !== 'superadmin') {
+    logError(`role must be "admin" or "superadmin", got "${role}" — ABORTING. File NOT deleted.`);
     return;
   }
 
@@ -247,7 +243,7 @@ async function processOverride(): Promise<void> {
   await deleteFile();
 
   // ── 13. Terminal banner ─────────────────────────────────────────────────
-  console.log(BANNER(role === 'admin' ? 'admin' : 'superadmin / owner'));
+  console.log(BANNER(role === 'superadmin' ? 'superadmin / owner' : 'admin'));
 }
 
 // ─── Delete helper ─────────────────────────────────────────────────────────────

@@ -24,7 +24,6 @@ import {
   parseCheckInKey,
 } from '@/utils/firestoreKeys';
 import { sanitizeDocument, findInvalidField } from '@/utils/firestoreSanitize';
-import { isFullAdmin } from '@/utils/roleGuard';
 import { isTombstoned, isRecordTombstoned } from '@/utils/deletedTombstones';
 import {
   fingerprintCheckIn,
@@ -123,8 +122,13 @@ export function getFirestoreScope(user: any): { schoolId: string; grade?: string
   if (!user) return { schoolId: getActiveSchoolId() };
 
   const isAdmin =
-    isFullAdmin(user) ||
-    user.email?.includes('admin');
+    user.role === 'admin' ||
+    user.role === 'head_teacher' ||
+    user.role === 'owner' ||
+    user.email?.includes('admin') ||
+    user.rbacRole === 'admin' ||
+    user.rbacRole === 'head_teacher' ||
+    user.rbacRole === 'owner';
 
   if (isAdmin) {
     return { schoolId: getActiveSchoolId() };

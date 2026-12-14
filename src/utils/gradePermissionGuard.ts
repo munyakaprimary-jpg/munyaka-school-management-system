@@ -2,7 +2,6 @@
  * Global Grade-Specific Teacher Permission Guard Helper
  * Enforces that teachers can only view/modify records for their explicitly assigned grade and stream.
  */
-import { isFullAdmin } from '@/utils/roleGuard';
 
 export interface UserContextType {
   role?: string;
@@ -46,7 +45,7 @@ export const checkGradePermission = (
   }
 
   const role = String(user.role || '').toLowerCase();
-  const isAdmin = isFullAdmin(user) || role === 'librarian';
+  const isAdmin = role === 'admin' || role === 'owner' || role === 'super_admin' || role === 'librarian';
 
   if (isAdmin) {
     return { isAuthorized: true, isGradeMatch: true, isStreamMatch: true };

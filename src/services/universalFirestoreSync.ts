@@ -3655,7 +3655,7 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
       currentCollection: 'Deleted Tombstones',
       collectionsDone: 0,
       collectionsTotal: options?.preLogin
-        ? 2
+        ? 1
         : UNIVERSAL_SYNC_MODULES.filter((m) => m.key !== 'deletedTombstones').length,
       recordsRead: 0,
     });
@@ -3672,14 +3672,9 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
         /* tombstone pull is best-effort — local registry still applies */
       }
 
-      // 2. Every shared collection (or just `staff` + `settings` pre-login).
-      // Pre-login pulls hydrate the canonical staff directory AND the
-      // single-document `settings/general` record FIRST, so session
-      // identity resolution (name/role from the synced staff store) and
-      // branding/settings reads on the Cover/Login screens always see
-      // the cloud truth — identical on Dyad, Vercel and the APK.
+      // 2. Every shared collection (or just `staff` pre-login).
       const modules = options?.preLogin
-        ? UNIVERSAL_SYNC_MODULES.filter((m) => m.key === 'staff' || m.key === 'settings')
+        ? UNIVERSAL_SYNC_MODULES.filter((m) => m.key === 'staff')
         : UNIVERSAL_SYNC_MODULES.filter((m) => m.key !== 'deletedTombstones');
 
       let nextIndex = 0;

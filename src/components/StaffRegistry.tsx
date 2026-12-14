@@ -1036,7 +1036,8 @@ export default function StaffRegistry() {
     if (norm === 'bursar' || norm === 'accountant') return 'Bursar';
     if (norm === 'store_master' || norm === 'storekeeper') return 'Store Master';
     if (norm === 'lab_teacher') return 'Lab Teacher';
-    if (norm === 'admin' || norm === 'owner') return 'Administrator';
+    if (norm === 'admin') return 'Administrator';
+    if (norm === 'owner') return 'School Owner';
     if (norm === 'support_staff') return 'Support Staff';
     return String(roleKey).split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   };

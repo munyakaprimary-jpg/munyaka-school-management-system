@@ -24,7 +24,6 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { showSuccess, showError } from '@/utils/toast';
 import { ActiveSession } from '@/utils/sessionHeartbeat';
-import { isFullAdmin } from '@/utils/roleGuard';
 
 export function ConnectedActiveUsersMonitor() {
   const [sessions, setSessions] = useState<ActiveSession[]>([]);
@@ -124,7 +123,7 @@ export function ConnectedActiveUsersMonitor() {
     showSuccess(`Successfully revoked session and forced sign out for ${name}.`);
   };
 
-  // Live Presence Metrics calculations (full admins — owner/admin — counted together, jamlyan_analytics kept separate, 90s freshness)
+  // Live Presence Metrics calculations (Strictly separating role === 'admin' from 'jamlyan_analytics' and enforcing 90s freshness)
   const nowTime = Date.now();
   const activeSessionsList = sessions.filter(s => {
     const ageMs = nowTime - (s.lastSeenAt || 0);
@@ -135,8 +134,8 @@ export function ConnectedActiveUsersMonitor() {
 
   const totalOnline = activeSessionsList.length;
   const staffOnline = activeSessionsList.filter(s => ['staff', 'teacher', 'instructor'].includes((s.role || '').toLowerCase())).length;
-  // ADMINS ONLINE counts the unified full-admin class (owner + admin + aliases)
-  const adminsOnline = activeSessionsList.filter(s => isFullAdmin(s.role)).length;
+  // Strict separation: ADMINS ONLINE counts ONLY role === 'admin'
+  const adminsOnline = activeSessionsList.filter(s => (s.role || '').toLowerCase() === 'admin').length;
   const studentsOnline = activeSessionsList.filter(s => ['student', 'learner', 'pupil'].includes((s.role || '').toLowerCase())).length;
 
   const filteredSessions = sessions.filter(s => {
