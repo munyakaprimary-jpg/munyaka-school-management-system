@@ -12,7 +12,7 @@
  *   - Navy-and-gold motto ribbon ("KNOWLEDGE IS POWER") across the lower
  *     inner border of the shield.
  *   - Curved white bold uppercase <textPath> lettering along the bottom arc
- *     of the ring, directly beneath the motto ribbon: "ELDORET".
+ *     of the ring, directly beneath the motto ribbon: "P.O BOX 5239-30100".
  *
  * The same builder feeds the React component (SchoolShieldClock), the
  * certificate HTML template, the shared print headers, and the jsPDF
@@ -28,16 +28,17 @@
  *   - Top text: wide arc (baseline r=100, ±88°) drawn left→right over the
  *     top (sweep-flag 1) with an adaptive font size so the full school name
  *     fits without clipping; glyphs rise outward to r≈109.
- *   - Bottom text: arc (baseline r=100, ±55°) drawn left→right under the
- *     bottom (sweep-flag 1, clockwise) so ELDORET reads upright — glyph tops
- *     point toward the centre, never inverted.
+ *   - Bottom text: arc (baseline r=100, 180°±70°) drawn left→right under the
+ *     bottom (sweep-flag 1, clockwise) so "P.O BOX 5239-30100" reads upright
+ *     — glyph tops point toward the centre, never inverted, and the arc is
+ *     fully separated from the top arc (no collision at the top of the ring).
  *   - The shield sits on the white disc; the motto ribbon crosses the
- *     shield's lower border well above ELDORET, clear of the blue band.
+ *     shield's lower border well above the bottom arc, clear of the blue band.
  */
 
 export const CREST_VIEWBOX = '0 0 240 240';
 export const CREST_DEFAULT_SCHOOL_NAME = 'MUNYAKA PRIMARY & JUNIOR SCHOOL';
-export const CREST_DEFAULT_LOCATION = 'ELDORET';
+export const CREST_DEFAULT_LOCATION = 'P.O BOX 5239-30100';
 export const CREST_DEFAULT_MOTTO = 'KNOWLEDGE IS POWER';
 
 export const CREST_COLORS = {
@@ -132,25 +133,31 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
   const cy = 120;
 
   // ── Arc paths for the curved ring lettering ──────────────────────────────
-  // Both arcs are drawn left → right (clockwise, sweep-flag 1):
-  //   • Top arc passes over the top of the ring — glyphs rise outward.
-  //   • Bottom arc passes under the bottom of the ring — glyph tops point
-  //     toward the centre, so ELDORET reads upright (never inverted).
-  // The top arc spans ±88° (generous start/end margin) and the font size is
-  // adapted to the name length so the full text fits without clipping.
+  // Both arcs are drawn left → right (clockwise, sweep-flag 1) and are fully
+  // separated by the gold side stars at 9 and 3 o'clock:
+  //   • Top arc passes over the top of the ring (0°±88°) — glyphs rise outward.
+  //   • Bottom arc passes under the bottom of the ring (180°±70°) — glyph tops
+  //     point toward the centre, so the text reads upright (never inverted)
+  //     and never collides with the top arc or the motto ribbon.
+  // Font sizes are adapted to each text's length so both fit without clipping.
   const topStart = polar(cx, cy, 100, -88);
   const topEnd = polar(cx, cy, 100, 88);
   const topArc = `M ${round2(topStart[0])} ${round2(topStart[1])} A 100 100 0 0 1 ${round2(topEnd[0])} ${round2(topEnd[1])}`;
-  const bottomStart = polar(cx, cy, 100, -55);
-  const bottomEnd = polar(cx, cy, 100, 55);
+  const bottomStart = polar(cx, cy, 100, 110);
+  const bottomEnd = polar(cx, cy, 100, 250);
   const bottomArc = `M ${round2(bottomStart[0])} ${round2(bottomStart[1])} A 100 100 0 0 1 ${round2(bottomEnd[0])} ${round2(bottomEnd[1])}`;
 
-  // Adaptive top font size: the full school name must fit the ±88° arc
-  // (arc length ≈ 307 units). Estimate ~0.72em average glyph advance plus
-  // letter-spacing, then shrink if needed (floor 10.5 keeps it legible).
+  // Adaptive font sizes: the top name must fit the ±88° arc (length ≈ 307
+  // units) and the bottom text the 140° arc (length ≈ 244 units). Estimate
+  // ~0.72em average glyph advance plus letter-spacing, then shrink if needed
+  // (floors keep both legible).
   const topFontSize = Math.max(
     10.5,
     Math.min(15.5, 307 / Math.max(1, schoolName.length * 0.8)),
+  );
+  const bottomFontSize = Math.max(
+    10,
+    Math.min(15, 244 / Math.max(1, location.length * 0.8)),
   );
 
   // Side stars sit on the horizontal diameter of the blue band (r = 99).
@@ -194,7 +201,7 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     `<text font-family="Georgia, 'Times New Roman', serif" font-size="${round2(topFontSize)}" font-weight="bold" fill="${C.white}" letter-spacing="1.2">` +
     `<textPath href="#${id}-top-arc" startOffset="50%" text-anchor="middle">${escapeXml(schoolName)}</textPath>` +
     `</text>` +
-    `<text font-family="Georgia, 'Times New Roman', serif" font-size="16" font-weight="bold" fill="${C.white}" letter-spacing="4">` +
+    `<text font-family="Georgia, 'Times New Roman', serif" font-size="${round2(bottomFontSize)}" font-weight="bold" fill="${C.white}" letter-spacing="1.2">` +
     `<textPath href="#${id}-bottom-arc" startOffset="50%" text-anchor="middle">${escapeXml(location)}</textPath>` +
     `</text>` +
 
@@ -223,8 +230,8 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     `<circle cx="120" cy="116" r="4" fill="#F59E0B" stroke="${C.goldDeep}" stroke-width="1"/>` +
 
     // ── Navy-and-gold motto ribbon across the shield's lower border ──
-    // Raised so it sits neatly on the lower shield, well above ELDORET and
-    // clear of the blue band; the motto text is vertically centred in it.
+    // Raised so it sits neatly on the lower shield, well above the bottom
+    // arc text and clear of the blue band; motto text is vertically centred.
     `<path d="M56 146 Q120 137 184 146 L184 166 Q120 157 56 166 Z" fill="${C.royalBlue}" stroke="${C.gold}" stroke-width="2.4"/>` +
     `<path d="M56 146 L40 146 L46 156 L56 159 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="1.6"/>` +
     `<path d="M184 146 L200 146 L194 156 L184 159 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="1.6"/>` +

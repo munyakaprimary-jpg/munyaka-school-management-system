@@ -27,7 +27,7 @@ test('cover page shows the school name once above the EST. 1991 pill', async ({ 
   const crest = page.getByTestId('school-crest-clock');
   await expect(crest).toBeVisible();
   await expect(crest).toContainText(/MUNYAKA PRIMARY & JUNIOR SCHOOL/i);
-  await expect(crest).toContainText(/ELDORET/i);
+  await expect(crest).toContainText(/P\.O BOX 5239-30100/i);
   await expect(crest).toContainText(/KNOWLEDGE IS POWER/i);
 
   // EST. 1991 pill sits below the title.
