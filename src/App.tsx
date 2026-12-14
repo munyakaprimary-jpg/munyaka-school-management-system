@@ -193,10 +193,12 @@ if (typeof window !== 'undefined') {
     console.error('Failed to run billing auto-lock check on boot:', err);
   }
 
-  // Start background device heartbeat service on app boot/mount
+  // Start background device heartbeat service on app boot/mount.
+  // LAN-only and optional: on hosted/remote origins (no explicitly
+  // configured `lan_server_url`) the service stays silent instead of
+  // spamming failed fetches to the default LAN address.
   try {
-    const serverUrl = localStorage.getItem('lan_server_url') || 'http://10.53.221.196:5000';
-    startHeartbeatService(serverUrl);
+    startHeartbeatService(localStorage.getItem('lan_server_url') || undefined);
   } catch (err) {
     console.error('Failed to start device heartbeat service on boot:', err);
   }

@@ -510,8 +510,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         persistCurrentAuthRole(userData.role);
         setUser(userData as unknown as User);
         try {
-          const serverUrl = localStorage.getItem('lan_server_url') || 'http://10.53.221.196:5000';
-          startHeartbeatService(serverUrl, userData as unknown as User);
+          // LAN heartbeat is optional/local-only — on hosted origins
+          // without an explicitly configured LAN URL it stays silent.
+          startHeartbeatService(localStorage.getItem('lan_server_url') || undefined, userData as unknown as User);
         } catch {}
         try { ensureUniversalSyncStarted(); } catch {}
         showSuccess(`Welcome back, ${userData.name}!`);
@@ -895,8 +896,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       localStorage.setItem('munyaka_session', JSON.stringify(newUser));
       persistCurrentAuthRole(newUser.role);
       try {
-        const serverUrl = localStorage.getItem('lan_server_url') || 'http://10.53.221.196:5000';
-        startHeartbeatService(serverUrl, newUser);
+        // LAN heartbeat is optional/local-only — on hosted origins
+        // without an explicitly configured LAN URL it stays silent.
+        startHeartbeatService(localStorage.getItem('lan_server_url') || undefined, newUser);
       } catch {}
     } else {
       localStorage.removeItem('munyaka_session');

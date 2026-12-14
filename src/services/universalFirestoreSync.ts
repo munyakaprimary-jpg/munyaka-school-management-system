@@ -280,6 +280,16 @@ function purgeLegacySettingsQueueItems(): void {
 const REST_POLL_INTERVAL_MS = 5 * 60 * 1000;
 /** Per-collection REST read budget — a stalled read must never block the poll loop. */
 const REST_PULL_TIMEOUT_MS = 8000;
+/**
+ * Strict per-collection pull budget (SDK attempt + REST fallback
+ * COMBINED). A single slow/stalled Firestore WebChannel request must
+ * never freeze the pull banner at "0/N collections": every collection
+ * read in `pullFromFirestore` is bounded by this budget, after which
+ * the collection is counted as failed and the pull moves on.
+ */
+const PULL_COLLECTION_TIMEOUT_MS = 6000;
+/** SDK (`getDocsFromServer`) attempt budget before REST takes over. */
+const PULL_SDK_TIMEOUT_MS = 3000;
 /** Minimum gap between full REST pulls (focus/online bursts coalesce). */
 const REST_PULL_MIN_GAP_MS = 5000;
 /**
@@ -1092,6 +1102,54 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     events: ['munyaka:data-changed', 'storage'],
   },
 ];
+
+/**
+ * Canonical ACTIVE pull list — the only collections a pull reads.
+ *
+ * The full registry above (42 modules) also drives the storage
+ * interceptor (local → cloud pushes), the live `onSnapshot`
+ * listeners, and the Settings → Cloud DB manual sync, so it stays
+ * intact. But a pull only needs the canonical collections that hold
+ * live school data: reading every legacy/duplicate collection
+ * (`library_records` next to `library`, `ict_lab_records` next to
+ * `ict_assets`, the five `settings`-collection scalar modules, …)
+ * burned ~42 collection reads per pull and let one stalled read
+ * freeze the banner at "0/42". Pulling only these 17 steps
+ * (tombstones + 16 collections) cuts a pull to ~1–2s and drastically
+ * reduces daily Firestore reads, while every device still converges
+ * to exact parity with Firestore through the same
+ * `mergeRemoteSnapshot` anti-wipe path.
+ *
+ * `settings/general` is the single authoritative settings document
+ * (see the `settings` module's pull branch) — the scalar settings
+ * modules (`rbacMatrix`, `appTheme`, `idleAutoLogout`, `activeTerm`,
+ * `termLocked`, `loginQuote`) share that one collection and are
+ * hydrated from the `general` blob, so they are not read separately.
+ */
+const ACTIVE_PULL_MODULE_KEYS = [
+  'deletedTombstones',
+  'settings',
+  'learners',
+  'staff',
+  'staffAttendance',
+  'attendance',
+  'fees',
+  'transactions',
+  'grades',
+  'learningAreas',
+  'examTypes',
+  'assessmentScores',
+  'assessmentResults',
+  'libraryCanonical',
+  'ictAssets',
+  'subscriptions',
+  'posters',
+] as const;
+
+/** Active pull modules in canonical order (tombstones first). */
+const ACTIVE_PULL_MODULES: SyncModule[] = ACTIVE_PULL_MODULE_KEYS.map(
+  (key) => UNIVERSAL_SYNC_MODULES.find((m) => m.key === key),
+).filter((m): m is SyncModule => Boolean(m));
 
 /** localStorage key → module lookup (built once). */
 const KEY_TO_MODULE = new Map<string, SyncModule>();
@@ -3188,8 +3246,10 @@ const TOMBSTONES_GENERAL_DOC_ID = 'general';
 async function pullTombstoneRegistry(): Promise<{ changed: boolean; ok: boolean }> {
   const schoolId = getActiveSchoolId();
   const collectionPath = `schools/${schoolId}/deletedTombstones`;
-  let docs = await sdkListCollection(collectionPath);
-  if (docs === null) docs = await restListCollection(collectionPath);
+  // Bounded by the same strict per-collection pull budget so the
+  // tombstone read at the head of every pull can never stall the
+  // banner at "0/N" (SDK first, REST fallback within the budget).
+  let docs = await listCollectionWithTimeout(collectionPath);
   // `ok` distinguishes a successful (possibly empty) read from a failed
   // one, so the manual-pull outcome can report "unreachable" honestly.
   if (!docs) return { changed: false, ok: false };
@@ -3404,7 +3464,10 @@ function restDocumentToPlain(docJson: any): { id: string; data: Record<string, a
  * Resolves with the plain documents, or `null` when the read failed /
  * timed out (caller skips the merge — local data is never touched).
  */
-async function restListCollection(collectionPath: string): Promise<Array<{ id: string; data: Record<string, any> }> | null> {
+async function restListCollection(
+  collectionPath: string,
+  timeoutMs: number = REST_PULL_TIMEOUT_MS,
+): Promise<Array<{ id: string; data: Record<string, any> }> | null> {
   const projectId = String(firebaseConfig?.projectId || '').trim();
   const apiKey = String(firebaseConfig?.apiKey || '').trim();
   if (!projectId || !apiKey) return null;
@@ -3415,7 +3478,7 @@ async function restListCollection(collectionPath: string): Promise<Array<{ id: s
     `?key=${encodeURIComponent(apiKey)}`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REST_PULL_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       method: 'GET',
@@ -3445,7 +3508,10 @@ async function restListCollection(collectionPath: string): Promise<Array<{ id: s
  * when healthy; falls back to REST when the SDK stream is stalled.
  * Resolves `null` on any failure (caller then tries REST / skips).
  */
-async function sdkListCollection(collectionPath: string): Promise<Array<{ id: string; data: Record<string, any> }> | null> {
+async function sdkListCollection(
+  collectionPath: string,
+  timeoutMs: number = REST_PULL_TIMEOUT_MS,
+): Promise<Array<{ id: string; data: Record<string, any> }> | null> {
   const segments = collectionPath.split('/');
   let colRef: any;
   try {
@@ -3456,10 +3522,10 @@ async function sdkListCollection(collectionPath: string): Promise<Array<{ id: st
   try {
     const snap: any = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        const err: any = new Error(`Firestore getDocs timed out after ${Math.round(REST_PULL_TIMEOUT_MS / 1000)}s`);
+        const err: any = new Error(`Firestore getDocs timed out after ${Math.round(timeoutMs / 1000)}s`);
         err.code = 'deadline-exceeded';
         reject(err);
-      }, REST_PULL_TIMEOUT_MS);
+      }, timeoutMs);
       getDocsFromServer(colRef).then(
         (s) => { clearTimeout(timer); resolve(s); },
         (err) => { clearTimeout(timer); reject(err); },
@@ -3473,6 +3539,32 @@ async function sdkListCollection(collectionPath: string): Promise<Array<{ id: st
   } catch {
     return null;
   }
+}
+
+/**
+ * Read one collection for a pull under a STRICT total budget
+ * (`PULL_COLLECTION_TIMEOUT_MS`): SDK server-fresh read first with a
+ * short attempt budget, then an automatic REST fallback for whatever
+ * time remains. Resolves `null` when the budget is exhausted or both
+ * transports fail — the caller counts the collection as failed and
+ * moves on, so a stalled Firestore WebChannel request can never
+ * freeze the pull banner at "0/N collections". Local data is never
+ * touched on failure (the merge is simply skipped).
+ */
+async function listCollectionWithTimeout(
+  collectionPath: string,
+): Promise<Array<{ id: string; data: Record<string, any> }> | null> {
+  const deadline = Date.now() + PULL_COLLECTION_TIMEOUT_MS;
+  const remaining = () => Math.max(0, deadline - Date.now());
+
+  let docs = await sdkListCollection(
+    collectionPath,
+    Math.min(PULL_SDK_TIMEOUT_MS, remaining()),
+  );
+  if (docs !== null) return docs;
+  if (remaining() <= 0) return null;
+  docs = await restListCollection(collectionPath, remaining());
+  return docs;
 }
 
 let restPullInFlight = false;
@@ -3650,17 +3742,25 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
     let collectionsRead = 0;
     let collectionsFailed = 0;
     let recordsRead = 0;
+    // Pull scope: the canonical ACTIVE collections only (tombstones +
+    // 16 collections = 17 steps) — or just `staff` pre-login. The
+    // banner total matches this scope exactly, so progress always
+    // advances 0/17 → 17/17 instead of stalling on legacy reads.
+    const modules = options?.preLogin
+      ? UNIVERSAL_SYNC_MODULES.filter((m) => m.key === 'staff')
+      : ACTIVE_PULL_MODULES.filter((m) => m.key !== 'deletedTombstones');
+    const collectionsTotal = options?.preLogin ? 1 : modules.length + 1;
     emitUniversalSyncStatus({
       phase: 'pulling',
       currentCollection: 'Deleted Tombstones',
       collectionsDone: 0,
-      collectionsTotal: options?.preLogin
-        ? 1
-        : UNIVERSAL_SYNC_MODULES.filter((m) => m.key !== 'deletedTombstones').length,
+      collectionsTotal,
       recordsRead: 0,
     });
     try {
-      // 1. Tombstones first (union merge).
+      // 1. Tombstones first (union merge) — bounded by the strict
+      // per-collection pull budget so this head read can never stall
+      // the banner at "0/N".
       try {
         const tombstoneResult = await pullTombstoneRegistry();
         tombstonesChanged = tombstoneResult.changed;
@@ -3671,12 +3771,18 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
       } catch {
         /* tombstone pull is best-effort — local registry still applies */
       }
+      // Tombstone step settled — advance the banner past 0/N.
+      emitUniversalSyncStatus({
+        phase: 'pulling',
+        currentCollection: modules[0]?.label,
+        collectionsDone: 1,
+        collectionsTotal,
+        recordsRead,
+      });
 
-      // 2. Every shared collection (or just `staff` pre-login).
-      const modules = options?.preLogin
-        ? UNIVERSAL_SYNC_MODULES.filter((m) => m.key === 'staff')
-        : UNIVERSAL_SYNC_MODULES.filter((m) => m.key !== 'deletedTombstones');
-
+      // 2. Every ACTIVE collection (or just `staff` pre-login), each
+      // read bounded by the strict per-collection timeout with an
+      // automatic REST fallback.
       let nextIndex = 0;
       const worker = async () => {
         while (nextIndex < modules.length) {
@@ -3684,31 +3790,39 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
           emitUniversalSyncStatus({
             phase: 'pulling',
             currentCollection: mod.label,
-            collectionsDone: collectionsRead + collectionsFailed,
-            collectionsTotal: modules.length,
+            collectionsDone: 1 + collectionsRead + collectionsFailed,
+            collectionsTotal,
             recordsRead,
           });
           const collectionPath = collectionPathFor(mod);
-          let docs = await sdkListCollection(collectionPath);
-          if (docs === null) docs = await restListCollection(collectionPath);
+          const docs = await listCollectionWithTimeout(collectionPath);
           // Failed read (null) → skip this collection entirely; local
           // data is untouched. An EMPTY successful read is handed to
           // mergeRemoteSnapshot, whose anti-wipe guard blocks it
           // whenever local data exists.
           if (docs === null) {
             collectionsFailed += 1;
-            continue;
+          } else {
+            collectionsRead += 1;
+            recordsRead += docs.length;
+            try {
+              mergeRemoteSnapshot(mod, docs);
+              // Record pulled hashes under the remote-suppression flag so
+              // hydrated records are treated as already-synced.
+              withRemoteSuppressed(() => recordPulledHashes(mod, docs));
+            } catch (err) {
+              reportSyncError(`Pull ${mod.key}`, err);
+            }
           }
-          collectionsRead += 1;
-          recordsRead += docs.length;
-          try {
-            mergeRemoteSnapshot(mod, docs);
-            // Record pulled hashes under the remote-suppression flag so
-            // hydrated records are treated as already-synced.
-            withRemoteSuppressed(() => recordPulledHashes(mod, docs));
-          } catch (err) {
-            reportSyncError(`Pull ${mod.key}`, err);
-          }
+          // Advance progress after EVERY collection (success or
+          // failure) so the banner can never sit at 0/N.
+          emitUniversalSyncStatus({
+            phase: 'pulling',
+            currentCollection: mod.label,
+            collectionsDone: 1 + collectionsRead + collectionsFailed,
+            collectionsTotal,
+            recordsRead,
+          });
         }
       };
       await Promise.all(
