@@ -1,7 +1,8 @@
 import { db } from "../config/firebase";
-import { doc, setDoc, onSnapshot, getDoc } from "firebase/firestore";
+import { doc, setDoc, getDoc } from "firebase/firestore";
 import { getActiveSchoolId } from "./firestoreSync";
 import { sanitizeDocument } from "@/utils/firestoreSanitize";
+import { subscribeSharedDoc } from "./sharedFirestoreListeners";
 
 export interface AppAccessLocksPayload {
   teacherAppLocked?: boolean;
@@ -112,28 +113,30 @@ export function subscribeAppAccessLocks(onUpdate: (payload: AppAccessLocksPayloa
 
   try {
     const mainRef = doc(db, "schools", schoolId, "app_access_locks", "default");
-    const unsubscribe = onSnapshot(
+    // Shared single-document hub: ONE underlying listener for this doc
+    // no matter how many components subscribe (see
+    // sharedFirestoreListeners). The localStorage merge + event fan-out
+    // below still runs per snapshot delivery.
+    const unsubscribe = subscribeSharedDoc(
       mainRef,
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data() as AppAccessLocksPayload;
-          if (data) {
-            try {
-              const current = getAppAccessLocksSync();
-              const merged = { ...current, ...data };
-              localStorage.setItem(LOCAL_STORAGE_LOCKS_KEY, JSON.stringify(merged));
-              if (merged.teacherAppLocked !== undefined) {
-                localStorage.setItem(LEGACY_TEACHER_LOCK_KEY, String(merged.teacherAppLocked));
-              }
-              if (merged.appLocked !== undefined) {
-                localStorage.setItem(LEGACY_TEACHER_LOCK_KEY, String(merged.appLocked));
-              }
-              window.dispatchEvent(new CustomEvent('munyaka_locks_updated', { detail: merged }));
-              window.dispatchEvent(new Event('storage'));
-              onUpdate(merged);
-            } catch (e) {
-              onUpdate(data);
+      (rawData) => {
+        if (rawData) {
+          const data = rawData as AppAccessLocksPayload;
+          try {
+            const current = getAppAccessLocksSync();
+            const merged = { ...current, ...data };
+            localStorage.setItem(LOCAL_STORAGE_LOCKS_KEY, JSON.stringify(merged));
+            if (merged.teacherAppLocked !== undefined) {
+              localStorage.setItem(LEGACY_TEACHER_LOCK_KEY, String(merged.teacherAppLocked));
             }
+            if (merged.appLocked !== undefined) {
+              localStorage.setItem(LEGACY_TEACHER_LOCK_KEY, String(merged.appLocked));
+            }
+            window.dispatchEvent(new CustomEvent('munyaka_locks_updated', { detail: merged }));
+            window.dispatchEvent(new Event('storage'));
+            onUpdate(merged);
+          } catch (e) {
+            onUpdate(data);
           }
         }
       },

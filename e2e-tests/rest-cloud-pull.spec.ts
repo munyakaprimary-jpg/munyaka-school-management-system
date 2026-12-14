@@ -102,7 +102,9 @@ test.describe("REST cloud pull merges online entries automatically", () => {
       });
     });
 
-    // Trigger the focus pull (the same path the 20s poll uses).
+    // Trigger the focus pull (the same path the background safety poll
+    // uses). Automatic pulls are debounced/throttled for the read
+    // budget, so allow time for the debounce + pull to complete.
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 
     await expect
@@ -129,15 +131,18 @@ test.describe("REST cloud pull merges online entries automatically", () => {
     expect(after.count).toBeGreaterThanOrEqual(2);
 
     // Anti-wipe: clear the cloud learners collection entirely and pull
-    // again — local records must survive untouched.
+    // again — local records must survive untouched. Automatic pulls are
+    // throttled (60s gap) for the read budget, so drive the second pull
+    // through the manual header Pull button, which always bypasses the
+    // throttle.
     await page.evaluate(() => {
       const store = (window as any).__mockFirestoreStore as Map<string, any>;
       for (const key of Array.from(store.keys())) {
         if (key.startsWith("schools/munyaka-primary-js/learners/")) store.delete(key);
       }
     });
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await page.waitForTimeout(2500);
+    await page.getByTestId("header-pull-button").click();
+    await expect(page.getByText("Pulled latest school data from cloud")).toBeVisible({ timeout: 15_000 });
 
     const survived = await page.evaluate(() => {
       const raw = localStorage.getItem("munyaka_learners_directory") || "[]";

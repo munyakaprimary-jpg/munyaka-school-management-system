@@ -45,13 +45,13 @@ import {
   doc,
   getDoc,
   getDocFromServer,
-  onSnapshot,
   setDoc,
   type DocumentReference,
   type DocumentSnapshot,
 } from 'firebase/firestore';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
+import { subscribeSharedDoc } from '@/services/sharedFirestoreListeners';
 import {
   applyLiveQuoteSettings,
   applyLiveSchoolSettings,
@@ -212,8 +212,17 @@ const isPermissionDenied = (err: unknown): boolean =>
 
 /** How long a successful public hydration is considered fresh (ms). */
 const HYDRATION_FRESH_MS = 60_000;
+/**
+ * Minimum gap between FORCED public hydrations (focus/online/visibility
+ * bursts). `force: true` used to bypass the freshness window entirely,
+ * so every focus/online/visibility burst re-read the branding docs
+ * from the server. Forced hydrations now coalesce to at most one per
+ * gap; the live `onSnapshot` hub remains the realtime path.
+ */
+const HYDRATION_FORCE_MIN_GAP_MS = 30_000;
 
 let lastHydrationAt = 0;
+let lastForcedHydrationAt = 0;
 let hydrationInFlight: Promise<boolean> | null = null;
 
 const isOnline = (): boolean =>
@@ -375,6 +384,13 @@ export async function hydratePublicBranding(
   if (!options?.force && lastHydrationAt > 0 && now - lastHydrationAt < HYDRATION_FRESH_MS) {
     return true;
   }
+  // Forced (focus/online/auth) hydrations are throttled too: a burst of
+  // focus + online + visibilitychange within a few seconds collapses
+  // to a single server read of the branding docs.
+  if (options?.force && lastForcedHydrationAt > 0 && now - lastForcedHydrationAt < HYDRATION_FORCE_MIN_GAP_MS) {
+    return lastHydrationAt > 0;
+  }
+  if (options?.force) lastForcedHydrationAt = now;
   if (hydrationInFlight) return hydrationInFlight;
 
   hydrationInFlight = (async (): Promise<boolean> => {
@@ -567,11 +583,13 @@ export function subscribePublicBranding(
     kind: 'branding' | 'quote',
   ) => {
     try {
-      const unsubscribe = onSnapshot(
+      // Shared single-document hub: ONE underlying listener per doc no
+      // matter how many Cover/Login hooks subscribe (see
+      // sharedFirestoreListeners). The apply/repair logic below still
+      // runs per snapshot delivery.
+      const unsubscribe = subscribeSharedDoc(
         ref,
-        (snap) => {
-          if (!snap.exists()) return;
-          const data = snap.data() as Record<string, any>;
+        (data) => {
           if (!data) return;
           if (kind === 'quote') {
             const quote = extractLiveQuoteSettings(data);

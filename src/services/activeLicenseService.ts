@@ -1,7 +1,8 @@
 import { db } from "../config/firebase";
-import { doc, setDoc, onSnapshot } from "firebase/firestore";
+import { doc, setDoc } from "firebase/firestore";
 import { getActiveSchoolId } from "./firestoreSync";
 import { sanitizeDocument } from "@/utils/firestoreSanitize";
+import { subscribeSharedDoc } from "./sharedFirestoreListeners";
 
 export interface ActiveLicensePayload {
   schoolId: string;
@@ -227,40 +228,42 @@ export function subscribeActiveLicense(onUpdate: (payload: ActiveLicensePayload)
 
   try {
     const mainRef = doc(db, "schools", schoolId, "subscriptions", "active_license");
-    const unsubscribe = onSnapshot(
+    // Shared single-document hub: ONE underlying listener for this doc
+    // no matter how many components subscribe (see
+    // sharedFirestoreListeners). The localStorage merge + event fan-out
+    // below still runs per snapshot delivery.
+    const unsubscribe = subscribeSharedDoc(
       mainRef,
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data() as ActiveLicensePayload;
-          if (data) {
-            try {
-              const current = getActiveLicenseSync();
-              const merged: ActiveLicensePayload = { ...current, ...data };
-              localStorage.setItem(LOCAL_STORAGE_LICENSE_KEY, JSON.stringify(merged));
-              
-              const dueDate = merged.monthlyPaymentDueDate || merged.expiresAt;
-              if (dueDate) {
-                localStorage.setItem('monthlyPaymentDueDate', dueDate);
-                localStorage.setItem('munyaka_billing_due_date', dueDate);
-                localStorage.setItem('school_license_expiry', dueDate);
-              }
-              const fee = merged.monthlyLicenseFeePerSeat ?? merged.feePerSeat;
-              if (fee !== undefined) {
-                localStorage.setItem('monthlyLicenseFeePerSeat', String(fee));
-                localStorage.setItem('munyaka_fee_per_seat', String(fee));
-              }
-              if (merged.status) localStorage.setItem('munyaka_billing_status', merged.status);
-              if (merged.activeSeats !== undefined) localStorage.setItem('munyaka_active_seats', String(merged.activeSeats));
-              if (merged.isLocked !== undefined) localStorage.setItem('isTeacherAppLocked', String(merged.isLocked));
+      (rawData) => {
+        if (rawData) {
+          const data = rawData as ActiveLicensePayload;
+          try {
+            const current = getActiveLicenseSync();
+            const merged: ActiveLicensePayload = { ...current, ...data };
+            localStorage.setItem(LOCAL_STORAGE_LICENSE_KEY, JSON.stringify(merged));
 
-              window.dispatchEvent(new CustomEvent('munyaka_license_updated', { detail: merged }));
-              window.dispatchEvent(new Event('storage'));
-              window.dispatchEvent(new Event('billing_invoices_updated'));
-              window.dispatchEvent(new Event('fee_per_seat_updated'));
-              onUpdate(merged);
-            } catch (e) {
-              onUpdate(data);
+            const dueDate = merged.monthlyPaymentDueDate || merged.expiresAt;
+            if (dueDate) {
+              localStorage.setItem('monthlyPaymentDueDate', dueDate);
+              localStorage.setItem('munyaka_billing_due_date', dueDate);
+              localStorage.setItem('school_license_expiry', dueDate);
             }
+            const fee = merged.monthlyLicenseFeePerSeat ?? merged.feePerSeat;
+            if (fee !== undefined) {
+              localStorage.setItem('monthlyLicenseFeePerSeat', String(fee));
+              localStorage.setItem('munyaka_fee_per_seat', String(fee));
+            }
+            if (merged.status) localStorage.setItem('munyaka_billing_status', merged.status);
+            if (merged.activeSeats !== undefined) localStorage.setItem('munyaka_active_seats', String(merged.activeSeats));
+            if (merged.isLocked !== undefined) localStorage.setItem('isTeacherAppLocked', String(merged.isLocked));
+
+            window.dispatchEvent(new CustomEvent('munyaka_license_updated', { detail: merged }));
+            window.dispatchEvent(new Event('storage'));
+            window.dispatchEvent(new Event('billing_invoices_updated'));
+            window.dispatchEvent(new Event('fee_per_seat_updated'));
+            onUpdate(merged);
+          } catch (e) {
+            onUpdate(data);
           }
         }
       },

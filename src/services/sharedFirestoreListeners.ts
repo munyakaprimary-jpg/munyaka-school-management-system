@@ -20,6 +20,7 @@
 
 import { db } from '@/config/firebase';
 import { collection, doc, onSnapshot, query, orderBy } from 'firebase/firestore';
+import type { DocumentReference } from 'firebase/firestore';
 
 // ─── exam_types hub ─────────────────────────────────────────────────────────
 
@@ -195,4 +196,123 @@ export function subscribeSharedEventsNotices(
       eventsNoticesLastSnapshot = null;
     }
   };
+}
+
+// ─── single-document hub ──────────────────────────────────────────────────────
+//
+// Generic reference-counted hub for one-document `onSnapshot` listeners
+// (active license, app access locks, public branding/quote docs). Each
+// distinct document path gets exactly ONE underlying listener no matter
+// how many components subscribe; snapshots are fanned out to every
+// subscriber and the last snapshot per path is replayed to late
+// subscribers so a freshly mounted page renders instantly without a
+// fresh server read. The listener detaches when the last subscriber
+// for a path leaves.
+
+interface DocHubEntry {
+  unsubscribe: (() => void) | null;
+  subscribers: Set<(data: Record<string, any> | null) => void>;
+  errorSubscribers: Set<(err: any) => void>;
+  lastData: Record<string, any> | null;
+  hasSnapshot: boolean;
+}
+
+const docHub = new Map<string, DocHubEntry>();
+
+function getDocHubEntry(path: string): DocHubEntry {
+  let entry = docHub.get(path);
+  if (!entry) {
+    entry = {
+      unsubscribe: null,
+      subscribers: new Set(),
+      errorSubscribers: new Set(),
+      lastData: null,
+      hasSnapshot: false,
+    };
+    docHub.set(path, entry);
+  }
+  return entry;
+}
+
+/**
+ * Subscribe to a single Firestore document through the shared hub.
+ * `onUpdate` receives the document data (or `null` when the document
+ * does not exist) and fires immediately with the cached snapshot when
+ * one is already available for this path. Returns an unsubscribe
+ * function; the underlying listener detaches when the last subscriber
+ * for the path leaves.
+ */
+export function subscribeSharedDoc(
+  ref: DocumentReference,
+  onUpdate: (data: Record<string, any> | null) => void,
+  onError?: (err: any) => void,
+): () => void {
+  const path = ref.path;
+  const entry = getDocHubEntry(path);
+  entry.subscribers.add(onUpdate);
+  if (onError) entry.errorSubscribers.add(onError);
+
+  if (!entry.unsubscribe) {
+    try {
+      entry.unsubscribe = onSnapshot(
+        ref,
+        (snap) => {
+          const data = snap.exists() ? (snap.data() as Record<string, any>) : null;
+          entry.lastData = data;
+          entry.hasSnapshot = true;
+          for (const cb of Array.from(entry.subscribers)) {
+            try {
+              cb(data);
+            } catch {
+              /* one bad subscriber must not starve the others */
+            }
+          }
+        },
+        (err) => {
+          for (const cb of Array.from(entry.errorSubscribers)) {
+            try {
+              cb(err);
+            } catch {
+              /* ignore */
+            }
+          }
+        },
+      );
+    } catch {
+      entry.unsubscribe = null;
+    }
+  }
+
+  if (entry.hasSnapshot) {
+    try {
+      onUpdate(entry.lastData);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return () => {
+    entry.subscribers.delete(onUpdate);
+    if (onError) entry.errorSubscribers.delete(onError);
+    if (entry.subscribers.size === 0 && entry.unsubscribe) {
+      try {
+        entry.unsubscribe();
+      } catch {
+        /* ignore */
+      }
+      entry.unsubscribe = null;
+      entry.lastData = null;
+      entry.hasSnapshot = false;
+      docHub.delete(path);
+    }
+  };
+}
+
+/** Convenience wrapper: subscribe to a document by its Firestore path. */
+export function subscribeSharedDocByPath(
+  path: string,
+  onUpdate: (data: Record<string, any> | null) => void,
+  onError?: (err: any) => void,
+): () => void {
+  return subscribeSharedDoc(doc(db, path), onUpdate, onError);
 }
