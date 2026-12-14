@@ -216,7 +216,7 @@ const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({ open, onClose
                 </label>
                 <Input
                   type="text"
-                  placeholder="e.g. jamesndiki@gmail.com or admin"
+                  placeholder="Enter registered email or admin username"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   className="h-11 rounded-2xl border-slate-200"
