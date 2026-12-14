@@ -28,7 +28,8 @@ test('cover page shows the school name once above the EST. 1991 pill', async ({ 
   await expect(crest).toBeVisible();
   await expect(crest).toContainText(/MUNYAKA PRIMARY & JUNIOR SCHOOL/i);
   await expect(crest).toContainText(/P\.O\. BOX 5239-30100, ELDORET/i);
-  await expect(crest).toContainText(/KNOWLEDGE IS POWER/i);
+  // The motto ribbon was removed from the crest — no motto text inside it.
+  await expect(crest).not.toContainText(/KNOWLEDGE IS POWER/i);
 
   // EST. 1991 pill sits below the title.
   await expect(page.getByText(/Est\. 1991/i)).toBeVisible();

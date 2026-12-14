@@ -99,7 +99,6 @@ const CoverPage: React.FC<CoverPageProps> = ({ onEnter }) => {
                 <SchoolShieldClock
                   className="w-44 h-44 md:w-56 md:h-56 drop-shadow-2xl"
                   logoUrl={logoUrl}
-                  motto={motto}
                   schoolName={schoolName}
                   label={`${schoolName} Crest`}
                 />
