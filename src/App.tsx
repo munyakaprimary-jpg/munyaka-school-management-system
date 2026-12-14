@@ -126,8 +126,6 @@ import ProfileSettings from "./pages/ProfileSettings";
 import AdminControlCenter from "./pages/AdminControlCenter";
 import JamlyanAnalyticsPortal from "./pages/JamlyanAnalyticsPortal";
 import MobileSettings from "./pages/MobileSettings";
-import LANServerConfig from "./pages/LANServerConfig";
-import TeacherLanConfig from "./pages/TeacherLanConfig";
 import AdminHarmonizationHub from "./components/admin/AdminHarmonizationHub";
 import TeacherExportView from "./pages/TeacherExportView";
 import LibrarianPortalView from "./pages/LibrarianPortalView";
@@ -154,7 +152,6 @@ import { SchoolProvider } from "./context/SchoolContext";
 import { LearnerProvider } from './context/LearnerContext';
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import AuthGate from "./components/AuthGate";
-import { startHeartbeatService, stopHeartbeatService } from "./services/deviceHeartbeat";
 import { runOneTimeAdmissionNoBackfill } from "./utils/backfillAdmissionNumbers";
 import { runOneTimeAssessmentCleanup, runOneTimeLegacyAdmNoMigration } from "./utils/assessmentNoMigration";
 import { initializeCentralStorage } from "./utils/centralDbInit";
@@ -193,15 +190,17 @@ if (typeof window !== 'undefined') {
     console.error('Failed to run billing auto-lock check on boot:', err);
   }
 
-  // Start background device heartbeat service on app boot/mount.
-  // LAN-only and optional: on hosted/remote origins (no explicitly
-  // configured `lan_server_url`) the service stays silent instead of
-  // spamming failed fetches to the default LAN address.
+  // Legacy LAN server settings are retired: clear any leftover LAN
+  // keys so no stale local-server URL can resurrect LAN polling.
+  // Firestore sync + Teacher QR/.json packages are the official
+  // zero-internet offline backup path.
   try {
-    startHeartbeatService(localStorage.getItem('lan_server_url') || undefined);
-  } catch (err) {
-    console.error('Failed to start device heartbeat service on boot:', err);
-  }
+    localStorage.removeItem('lan_server_url');
+    localStorage.removeItem('munyaka_lan_server_url');
+    localStorage.removeItem('munyaka_munyaka_lan_server_url');
+    localStorage.removeItem('server_ip');
+    localStorage.removeItem('admin_server_url');
+  } catch { /* private mode — nothing to clean */ }
 }
 
 // ── Critical Central Database Initialization ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -656,10 +655,12 @@ const App = () => {
                       <Route path="/settings/profile" element={<ProtectedRoute allowedRoles={['owner', 'admin', 'developer']}><AppUnlock><Layout><ProfileSettings /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/admin/control-center" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer']} blockedRoles={['bursar', 'parent', 'student', 'teacher', 'subject_teacher', 'class_teacher']}><AppUnlock><Layout><AdminControlCenter /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/mobile/settings" element={<ProtectedRoute><AppUnlock><Layout><MobileSettings /></Layout></AppUnlock></ProtectedRoute>} />
-                      <Route path="/lan-config" element={<ProtectedRoute allowedRoles={['owner', 'ict_technician', 'ict_teacher', 'teacher', 'class_teacher', 'subject_teacher', 'senior_teacher', 'admin', 'bursar', 'support_staff', 'librarian', 'developer']}><AppUnlock><Layout><LANServerConfig /></Layout></AppUnlock></ProtectedRoute>} />
-                      <Route path="/lan-server-config" element={<ProtectedRoute allowedRoles={['owner', 'ict_technician', 'ict_teacher', 'teacher', 'class_teacher', 'subject_teacher', 'senior_teacher', 'admin', 'bursar', 'support_staff', 'librarian', 'developer']}><AppUnlock><Layout><LANServerConfig /></Layout></AppUnlock></ProtectedRoute>} />
-                      <Route path="/teacher-lan-config" element={<ProtectedRoute allowedRoles={['owner', 'ict_technician', 'ict_teacher', 'teacher', 'class_teacher', 'subject_teacher', 'senior_teacher', 'admin', 'bursar', 'support_staff', 'librarian', 'developer']}><AppUnlock><Layout><TeacherLanConfig /></Layout></AppUnlock></ProtectedRoute>} />
-                      <Route path="/server" element={<ProtectedRoute allowedRoles={['owner', 'ict_technician', 'ict_teacher', 'teacher', 'class_teacher', 'subject_teacher', 'senior_teacher', 'admin', 'bursar', 'support_staff', 'librarian', 'developer']}><AppUnlock><Layout><LANServerConfig /></Layout></AppUnlock></ProtectedRoute>} />
+                      {/* Legacy LAN server config routes retired — redirect to the
+                          Firestore sync settings (Settings → Cloud DB) instead. */}
+                      <Route path="/lan-config" element={<Navigate to="/settings" replace />} />
+                      <Route path="/lan-server-config" element={<Navigate to="/settings" replace />} />
+                      <Route path="/teacher-lan-config" element={<Navigate to="/teacher/export" replace />} />
+                      <Route path="/server" element={<Navigate to="/settings" replace />} />
                       <Route path="/media-player" element={<ProtectedRoute><AppUnlock><Layout><MediaPlayerPage /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="*" element={<Navigate to="/dashboard" replace />} />
                     </Routes>

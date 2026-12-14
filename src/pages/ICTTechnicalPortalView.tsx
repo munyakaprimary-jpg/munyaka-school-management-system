@@ -42,12 +42,12 @@ export const ICTTechnicalPortalView: React.FC = () => {
     setPingResult(null);
     setTimeout(() => {
       setIsTestingPing(false);
-      setPingResult('Connected (Latency: 1.4ms - Local Access Point Active)');
+      setPingResult('Firestore cloud sync is the active transport — use Pull / Sync (N) in the header.');
       toast({
-        title: "LAN Server Ping Successful",
-        description: "Local Wi-Fi server and SQLite bridge are fully operational."
+        title: "Cloud Sync Active",
+        description: "LAN server polling is retired. Sync runs over Firestore; Teacher QR/.json packages cover zero-internet backup."
       });
-    }, 1200);
+    }, 600);
   };
 
   const handleGenerateDiagnosticExport = () => {
@@ -66,7 +66,7 @@ export const ICTTechnicalPortalView: React.FC = () => {
           ictStaffName: ictName,
           timestamp: new Date().toISOString(),
           appVersion: 'v3.5.0-munyaka-offline',
-          environment: 'Local LAN Node'
+          environment: 'Firestore Cloud'
         },
         systemStatus: {
           wifiServerStatus: 'Online',
@@ -76,7 +76,7 @@ export const ICTTechnicalPortalView: React.FC = () => {
           storageUsage: '1.2 GB / 32 GB'
         },
         logs: [
-          { time: new Date(Date.now() - 3600000).toISOString(), level: 'INFO', message: 'Local Wi-Fi sync beacon broadcasted successfully.' },
+          { time: new Date(Date.now() - 3600000).toISOString(), level: 'INFO', message: 'Firestore cloud sync checkpoint completed successfully.' },
           { time: new Date(Date.now() - 1800000).toISOString(), level: 'INFO', message: 'Database backup checkpoint generated.' },
           { time: new Date().toISOString(), level: 'SUCCESS', message: 'Diagnostic audit initiated by ICT staff.' }
         ]
@@ -118,7 +118,7 @@ export const ICTTechnicalPortalView: React.FC = () => {
   const getShareText = () => {
     return `🖥️ *Munyaka ICT & Technical Diagnostic Report*
 👨‍💻 Staff: ${ictName} (ID: ${ictId})
-📶 Wi-Fi Server: Online (1.4ms latency)
+☁️ Cloud Sync: Firestore Active
 💾 Database Sync: 100% Synchronized
 🔒 Backup Integrity: SHA-256 Verified
 🕒 Generated: ${new Date().toLocaleString()}
@@ -147,7 +147,7 @@ export const ICTTechnicalPortalView: React.FC = () => {
             </div>
             <h1 className="text-3xl font-black tracking-tight">Network Health & Device Monitoring Dashboard</h1>
             <p className="text-slate-300 text-sm max-w-2xl font-medium">
-              Monitor local Wi-Fi server status, offline database sync logs, backup integrity, and generate administrative diagnostic exports.
+              Monitor Firestore cloud sync status, offline database sync logs, backup integrity, and generate administrative diagnostic exports.
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -172,11 +172,11 @@ export const ICTTechnicalPortalView: React.FC = () => {
         </Card>
 
         <Card className="rounded-2xl border-slate-200 bg-white shadow-sm p-5 space-y-1">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Local Wi-Fi Server</p>
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Cloud Sync (Firestore)</p>
           <p className="text-base font-extrabold text-emerald-600 flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" /> Online
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" /> Active
           </p>
-          <p className="text-xs text-slate-500">AP SSID: Munyaka_Offline_LAN</p>
+          <p className="text-xs text-slate-500">Pull / Sync (N) + Teacher QR/.json backup</p>
         </Card>
 
         <Card className="rounded-2xl border-slate-200 bg-white shadow-sm p-5 space-y-1">
@@ -201,10 +201,10 @@ export const ICTTechnicalPortalView: React.FC = () => {
               <div className="flex items-center justify-between">
                 <div>
                   <CardTitle className="text-lg font-bold flex items-center gap-2">
-                    <Wifi size={18} className="text-cyan-600" /> Local Access Point & Server Diagnostics
+                    <Wifi size={18} className="text-cyan-600" /> Cloud Sync & Server Diagnostics
                   </CardTitle>
                   <CardDescription className="text-xs mt-0.5">
-                    Real-time network telemetry and local bridge status.
+                    Firestore sync status and local cache health.
                   </CardDescription>
                 </div>
                 <Button
@@ -214,7 +214,7 @@ export const ICTTechnicalPortalView: React.FC = () => {
                   className="border-slate-200 hover:bg-slate-50 font-bold text-xs rounded-xl flex items-center gap-1.5"
                 >
                   <RefreshCw size={14} className={isTestingPing ? "animate-spin" : ""} />
-                  {isTestingPing ? 'Testing Ping...' : 'Test LAN Server'}
+                  {isTestingPing ? 'Checking...' : 'Check Cloud Sync'}
                 </Button>
               </div>
             </CardHeader>
@@ -260,7 +260,7 @@ export const ICTTechnicalPortalView: React.FC = () => {
                 <div className="p-3 rounded-xl bg-slate-900 text-slate-100 flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span className="text-emerald-400">[SUCCESS]</span>
-                    <span>Local Wi-Fi sync beacon broadcasted successfully.</span>
+                    <span>Firestore cloud sync checkpoint completed successfully.</span>
                   </div>
                   <span className="text-[10px] text-slate-400">1 hr ago</span>
                 </div>

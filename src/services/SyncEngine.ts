@@ -196,7 +196,13 @@ export const initAutoSyncListeners = () => {
   };
 };
 
-export const startAutoSync = (_syncInterval = 30000, _heartbeatInterval = 60000) => {
+// ─── Firestore auto-sync lifecycle (LAN heartbeat retired) ────────────────────
+// The legacy LAN auto-sync/heartbeat/register-device functions have been
+// removed. What remains is the Firestore offline-queue flush on reconnect,
+// which is the official sync path (alongside Pull / Sync (N) and the
+// Teacher QR / .json Sync Packages).
+
+export const startAutoSync = (_syncInterval = 30000) => {
   return initAutoSyncListeners();
 };
 export const stopAutoSync = () => {};
@@ -222,16 +228,6 @@ export const subscribeToConnectionStatus = (callback: (status: ConnectionStatus)
     window.removeEventListener('offline', update);
   };
 };
-
-export const registerDevice = async (_deviceName: string) => true;
-
-export const checkServerConnection = async (): Promise<ConnectionStatus> => ({
-  isOnline: navigator.onLine,
-  serverReachable: navigator.onLine,
-  latency: null,
-  lastChecked: new Date(),
-  serverUrl: null,
-});
 
 /**
  * Syncs user accounts to Firestore cloud collection `users`.

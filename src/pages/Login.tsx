@@ -132,9 +132,8 @@ import { signInWithEmailAndPassword } from 'firebase/auth';
 import { useAuth } from '@/context/AuthContext';
 import { showError, showSuccess } from '@/utils/toast';
 import { cn } from '@/lib/utils';
-import { teacherLogin, checkServerHealth } from '@/services/mobileAuthService';
+import { checkServerHealth } from '@/services/mobileAuthService';
 import { getStaffMaster } from '@/services/staffMasterService';
-import { getApiBaseUrl } from '@/lib/apiBase';
 import { PreRegisteredStaff, SYSTEM_ROLE_LABELS } from '@/types/staff-access';
 import { verifyStaffLogin, setActiveStaffSession } from '@/services/staffMasterService';
 import { mapRoleLabelToRbacKey } from '@/constants/roles';
@@ -707,7 +706,7 @@ const Login: React.FC = () => {
       setIsStaffVerifying(false);
   };
 
-  // ── Lightweight server reachability check on mount (Once only) ──────────────────────
+  // ── Client-only mode notice on mount (LAN health checks retired) ──────────
   useEffect(() => {
     let isMounted = true;
     const loggedRef = { current: false };

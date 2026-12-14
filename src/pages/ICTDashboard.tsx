@@ -45,8 +45,8 @@ export default function ICTDashboard() {
     setIsSyncing(true);
     setSyncStatus('Syncing');
     toast({
-      title: 'Initiating Local LAN Sync',
-      description: 'Synchronizing local SQLite offline cache with cloud repository...',
+      title: 'Initiating Cloud Sync',
+      description: 'Synchronizing local offline cache with Firestore...',
     });
     setTimeout(() => {
       setIsSyncing(false);
@@ -71,7 +71,7 @@ export default function ICTDashboard() {
                 ICT Technician Control Center
               </Badge>
               <Badge className="bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
-                LAN Server Online
+                Firestore Cloud Sync Active
               </Badge>
             </div>
             <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight">ICT Infrastructure Dashboard</h1>
@@ -95,7 +95,7 @@ export default function ICTDashboard() {
               className="border-violet-400 text-violet-100 hover:bg-violet-800/60 bg-violet-900/40 backdrop-blur-sm"
             >
               <RefreshCw className={`w-4 h-4 mr-2 ${isSyncing ? 'animate-spin' : ''}`} />
-              {syncStatus === 'Syncing' ? 'Syncing...' : 'Sync LAN Server'}
+              {syncStatus === 'Syncing' ? 'Syncing...' : 'Sync Cloud (Firestore)'}
             </Button>
           </div>
         </div>
@@ -387,13 +387,13 @@ export default function ICTDashboard() {
             <CardHeader className="pb-3">
               <CardTitle className="text-sm font-bold flex items-center gap-2">
                 <HardDrive className="w-4 h-4 text-violet-600" />
-                LAN Node & Storage Stats
+                Cloud Node & Storage Stats
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 text-xs">
               <div className="flex justify-between items-center py-1.5 border-b border-border/40">
-                <span className="text-muted-foreground">Server IP Address</span>
-                <span className="font-mono font-semibold">192.168.10.1 (Local Mesh)</span>
+                <span className="text-muted-foreground">Sync Transport</span>
+                <span className="font-mono font-semibold">Firestore Cloud</span>
               </div>
               <div className="flex justify-between items-center py-1.5 border-b border-border/40">
                 <span className="text-muted-foreground">Storage Used</span>

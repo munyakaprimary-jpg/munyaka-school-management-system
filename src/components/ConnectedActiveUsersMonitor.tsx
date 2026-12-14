@@ -72,7 +72,7 @@ export function ConnectedActiveUsersMonitor() {
         name: userName,
         role: userRole,
         deviceType: navigator.userAgent.includes('Mobile') ? 'Mobile / Tablet' : 'Desktop Browser',
-        connectionType: localStorage.getItem('munyaka_lan_server_url') ? 'LAN' : (localStorage.getItem('munyaka_use_firestore') ? 'Firestore' : 'Local'),
+        connectionType: localStorage.getItem('munyaka_use_firestore') ? 'Firestore' : 'Local',
         currentScreen: window.location.hash || window.location.pathname,
         lastSeenAt: Date.now()
       };

@@ -120,12 +120,12 @@ export default function ICTPortalDashboard() {
             >
               <Monitor className="w-4 h-4 mr-2" /> Full Lab Inventory
             </Button>
-            <Button 
-              onClick={() => navigate('/lan-server-config')}
+            <Button
+              onClick={() => navigate('/settings')}
               variant="outline"
               className="border-slate-700 bg-slate-900/50 hover:bg-slate-800 text-slate-200 rounded-xl"
             >
-              <Server className="w-4 h-4 mr-2 text-cyan-400" /> LAN Server Sync
+              <Server className="w-4 h-4 mr-2 text-cyan-400" /> Cloud Sync Settings
             </Button>
           </div>
         </div>
@@ -201,7 +201,7 @@ export default function ICTPortalDashboard() {
                 <div className="space-y-1">
                   <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Network Health</p>
                   <p className="text-3xl font-extrabold text-white">99.8%</p>
-                  <p className="text-[11px] text-emerald-400 font-medium">Local Server Node Active</p>
+                  <p className="text-[11px] text-emerald-400 font-medium">Firestore Cloud Sync Active</p>
                 </div>
                 <div className="w-14 h-14 rounded-2xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-purple-400">
                   <Wifi className="w-7 h-7" />
@@ -260,15 +260,15 @@ export default function ICTPortalDashboard() {
                   </div>
                   <Badge className="bg-purple-500/10 text-purple-400 text-[10px]">Infrastructure</Badge>
                 </div>
-                <CardTitle className="text-white text-lg mt-3">LAN & Server Sync</CardTitle>
-                <CardDescription className="text-slate-400 text-xs">
-                  Configure local server nodes for offline school environments and data export.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="pt-0">
-                <Button onClick={() => navigate('/lan-server-config')} className="w-full bg-slate-800 hover:bg-slate-700 text-purple-400 font-semibold rounded-xl">
-                  Configure Server <ArrowRight className="w-4 h-4 ml-2" />
-                </Button>
+                <CardTitle className="text-white text-lg mt-3">Cloud Sync & Packages</CardTitle>
+              <CardDescription className="text-slate-400 text-xs">
+                Firestore sync plus Teacher QR / .json packages for zero-internet offline backup.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="pt-0">
+              <Button onClick={() => navigate('/settings')} className="w-full bg-slate-800 hover:bg-slate-700 text-purple-400 font-semibold rounded-xl">
+                Open Sync Settings <ArrowRight className="w-4 h-4 ml-2" />
+              </Button>
               </CardContent>
             </Card>
           </div>
@@ -304,12 +304,12 @@ export default function ICTPortalDashboard() {
                   <Database className="w-6 h-6" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-bold text-white">Offline Local Server Node</h3>
-                  <p className="text-xs text-slate-400">Munyaka Local Area Network Sync Service</p>
+                  <h3 className="text-lg font-bold text-white">Firestore Cloud Sync</h3>
+                  <p className="text-xs text-slate-400">Pull / Sync (N) with Teacher QR & .json package backup</p>
                 </div>
               </div>
               <p className="text-sm text-slate-300">
-                The local school server is synchronized with cloud records. All lab assessments and asset checks are cached locally for resilient offline classroom execution.
+                Records sync to Firestore when online and stay cached locally for resilient offline classroom execution. Use Teacher Sync Packages (.json / QR) as the zero-internet backup.
               </p>
               <div className="pt-2 flex items-center justify-between border-t border-slate-800">
                 <span className="text-xs text-emerald-400 font-medium flex items-center gap-1.5">

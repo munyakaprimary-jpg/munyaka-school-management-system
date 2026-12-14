@@ -381,8 +381,13 @@ const EXCLUDED_KEYS = new Set<string>([
   'isTeacherAppLocked',
   'munyaka_geofence_locked',
   'password_updated_at',
+  // Retired legacy LAN server keys — device-local only, never synced.
+  // Leftover values in settings/general or JSON backups are ignored.
   'lan_server_url',
   'munyaka_lan_server_url',
+  'munyaka_munyaka_lan_server_url',
+  'server_ip',
+  'admin_server_url',
   // NOTE: `munyaka_app_theme`, `munyaka_idle_auto_logout_minutes`,
   // `munyaka_active_term`, `activeTerm`, and `munyaka_term_locked` were
   // previously excluded here, which kept Theme & Appearance, the idle

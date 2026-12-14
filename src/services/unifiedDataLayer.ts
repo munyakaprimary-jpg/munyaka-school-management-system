@@ -276,8 +276,8 @@ const LS_KEY_TO_IDB_STORE: Record<string, string> = {
   'munyaka_owner_academic': 'system_settings',
   'school_academic_settings': 'system_settings',
   'munyaka_academic_calendar': 'system_settings',
-  'lan_server_url': 'system_settings',
-  'munyaka_lan_server_url': 'system_settings',
+  // Retired legacy LAN server keys intentionally unmapped — leftover
+  // values are ignored (never written to IndexedDB system_settings).
 };
 
 async function _idbWriteThru(key: string, value: unknown): Promise<void> {

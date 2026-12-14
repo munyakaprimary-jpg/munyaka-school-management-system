@@ -1,19 +1,22 @@
 /**
- * Central API Client for Munyaka LAN School Management System
- * 
- * 1. Dynamically resolves API base URL using `admin_server_url` (and fallback keys).
- * 2. Prompts user or handles unconfigured server state.
- * 3. Intercepts network failure errors, shows "Working Offline - Changes saved locally" banner,
- *    and falls back to cached data in localStorage / IndexedDB.
+ * Central API Client — LAN server support retired.
+ *
+ * The legacy local LAN server (`admin_server_url` / `lan_server_url` /
+ * `server_ip` in localStorage) has been removed. Firestore
+ * (`Pull` / `Sync (N)`) and the Teacher QR / `.json` Sync Packages are
+ * now the official sync and zero-internet offline backup paths.
+ *
+ * This module is kept as a thin compatibility shim so existing imports
+ * (`api`, `ApiError`, `getApiBaseUrl`, `getApiBase`, `API_BASE_URL`,
+ * `isServerConfigured`) keep working. It NEVER reads the retired LAN
+ * keys and NEVER falls back to a hardcoded LAN address — it only
+ * honours an explicit build-time `VITE_API_URL` override, otherwise it
+ * resolves against the current origin host (loopback → localhost:5000
+ * for local dev only). Requests still fail soft to the local cache /
+ * offline mutation queue exactly as before.
  */
 
 import { toast } from "@/components/ui/use-toast";
-
-const STORAGE_KEYS = {
-  ADMIN_SERVER_URL: "admin_server_url",
-  LAN_SERVER_URL: "lan_server_url",
-  SERVER_IP: "server_ip"
-};
 
 const DEFAULT_PORT = 5000;
 
@@ -31,29 +34,25 @@ export class ApiError extends Error {
   }
 }
 
+const normalizeUrl = (url: string): string => {
+  let cleaned = url.trim();
+  if (!/^https?:\/\//i.test(cleaned)) {
+    cleaned = `http://${cleaned}`;
+  }
+  if (!/(:\d+)$/.test(cleaned.replace(/\/+$/, ''))) {
+    cleaned = `${cleaned.replace(/\/+$/, '')}:${DEFAULT_PORT}`;
+  }
+  return cleaned.replace(/\/+$/, '');
+};
+
 /**
- * Get dynamic API Base URL with precedence:
- * 1. localStorage `admin_server_url`
- * 2. localStorage `lan_server_url` / `server_ip`
- * 3. Vite env `VITE_API_URL`
- * 4. Fallback: http://<window.location.hostname>:5000
+ * Get dynamic API Base URL. Only an explicit build-time `VITE_API_URL`
+ * override is honoured; retired LAN localStorage keys are ignored.
  */
 export const getApiBaseUrl = (): string => {
   if (typeof window === 'undefined') {
     return `http://localhost:${DEFAULT_PORT}`;
   }
-
-  try {
-    const adminUrl = localStorage.getItem(STORAGE_KEYS.ADMIN_SERVER_URL);
-    if (adminUrl && adminUrl.trim()) {
-      return normalizeUrl(adminUrl.trim());
-    }
-
-    const lanUrl = localStorage.getItem(STORAGE_KEYS.LAN_SERVER_URL) || localStorage.getItem(STORAGE_KEYS.SERVER_IP);
-    if (lanUrl && lanUrl.trim()) {
-      return normalizeUrl(lanUrl.trim());
-    }
-  } catch { /* private mode / SSR */ }
 
   const envUrl = (import.meta as any)?.env?.VITE_API_URL;
   if (envUrl && String(envUrl).trim()) {
@@ -68,29 +67,11 @@ export const getApiBaseUrl = (): string => {
   return `http://${hostname}:${DEFAULT_PORT}`;
 };
 
-const normalizeUrl = (url: string): string => {
-  let cleaned = url.trim();
-  if (!/^https?:\/\//i.test(cleaned)) {
-    cleaned = `http://${cleaned}`;
-  }
-  if (!/(:\d+)$/.test(cleaned.replace(/\/+$/, ''))) {
-    cleaned = `${cleaned.replace(/\/+$/, '')}:${DEFAULT_PORT}`;
-  }
-  return cleaned.replace(/\/+$/, '');
-};
-
 /**
- * Check if server address has been configured. If not, dispatches event or returns false.
+ * LAN server configuration is retired — there is nothing to configure.
+ * Always returns true so legacy callers never block on a missing LAN URL.
  */
-export const isServerConfigured = (): boolean => {
-  if (typeof window === 'undefined') return true;
-  try {
-    const url = localStorage.getItem(STORAGE_KEYS.ADMIN_SERVER_URL) || localStorage.getItem(STORAGE_KEYS.LAN_SERVER_URL);
-    return !!(url && url.trim().length > 0);
-  } catch {
-    return true;
-  }
-};
+export const isServerConfigured = (): boolean => true;
 
 // Global offline banner trigger flag to prevent toast spamming
 let lastOfflineToastTime = 0;

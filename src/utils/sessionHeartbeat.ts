@@ -62,7 +62,7 @@ export function useSessionHeartbeat() {
           name: userName,
           role: userRole,
           deviceType: navigator.userAgent.includes('Mobile') ? 'Mobile / Tablet' : 'Desktop Browser',
-          connectionType: localStorage.getItem('munyaka_lan_server_url') ? 'LAN' : 'Firestore',
+          connectionType: 'Firestore',
           currentScreen: window.location.hash || window.location.pathname,
           lastSeenAt: Date.now()
         };

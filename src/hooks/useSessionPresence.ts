@@ -1,6 +1,14 @@
 import { useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 
+/**
+ * Session presence — Firestore/local only.
+ *
+ * The legacy LAN presence endpoint (`POST /api/presence/heartbeat`)
+ * has been retired. Presence is now recorded locally (and via the
+ * Firestore-backed session heartbeat used by the Connected Users
+ * monitors); no LAN fetch is ever attempted.
+ */
 export function useSessionPresence() {
   const { user, isAuthenticated, logout } = useAuth();
 
@@ -22,11 +30,8 @@ export function useSessionPresence() {
       return 'Web Browser';
     };
 
-    const sendHeartbeat = async (status = 'online') => {
+    const recordPresence = (status = 'online') => {
       try {
-        const lanUrl = localStorage.getItem('munyaka_lan_server_url') || localStorage.getItem('lan_server_url');
-        const isLanConnected = localStorage.getItem('munyaka_lan_connected') === 'true' || !!lanUrl;
-        
         const payload = {
           deviceId,
           userId: user.id || user.email || 'unknown',
@@ -34,28 +39,19 @@ export function useSessionPresence() {
           role: user.role || 'staff',
           deviceType: getDeviceType(),
           userAgent: navigator.userAgent.substring(0, 100),
-          connectionSource: isLanConnected ? 'LAN Server' : 'Firestore Cloud',
+          connectionSource: 'Firestore Cloud',
           currentRoute: window.location.hash || window.location.pathname || '/dashboard',
           lastSeenAt: new Date().toISOString(),
           status,
         };
 
-        // 1. Send to Local LAN Server if configured
-        if (lanUrl) {
-          fetch(`${lanUrl}/api/presence/heartbeat`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(3000),
-          }).catch(() => {});
-        }
-
-        // 2. Also save to localStorage for local analytics sync
+        // Save to localStorage for local analytics sync (Firestore
+        // presence is handled by the session heartbeat monitors).
         const activeSessions = JSON.parse(localStorage.getItem('munyaka_active_sessions_store') || '{}');
         activeSessions[deviceId] = payload;
         localStorage.setItem('munyaka_active_sessions_store', JSON.stringify(activeSessions));
 
-        // 3. Check for remote force-logout signal
+        // Check for remote force-logout signal
         const forceLogoutFlag = localStorage.getItem('munyaka_force_logout_' + deviceId);
         if (forceLogoutFlag === 'true') {
           localStorage.removeItem('munyaka_force_logout_' + deviceId);
@@ -67,24 +63,24 @@ export function useSessionPresence() {
       }
     };
 
-    // Send initial heartbeat
-    sendHeartbeat('online');
+    // Record initial presence
+    recordPresence('online');
 
     // Interval every 30 seconds
     const interval = setInterval(() => {
-      sendHeartbeat('online');
+      recordPresence('online');
     }, 30000);
 
     const handleVisibility = () => {
       if (document.hidden) {
-        sendHeartbeat('idle');
+        recordPresence('idle');
       } else {
-        sendHeartbeat('online');
+        recordPresence('online');
       }
     };
 
     const handleBeforeUnload = () => {
-      sendHeartbeat('offline');
+      recordPresence('offline');
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
@@ -94,7 +90,7 @@ export function useSessionPresence() {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('beforeunload', handleBeforeUnload);
-      sendHeartbeat('offline');
+      recordPresence('offline');
     };
   }, [isAuthenticated, user, logout]);
 }

@@ -21,7 +21,6 @@ import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 import { getStaffAllocationClassOptions } from '@/utils/classLockUtils';
 import { extractSubjectLabels } from '@/utils/subjectLabels';
 import { mapRoleLabelToRbacKey, getExactStaffRoleTitle } from '@/constants/roles';
-import { startHeartbeatService, stopHeartbeatService } from '@/services/deviceHeartbeat';
 import { auth } from '@/config/firebase';
 import { signOut } from 'firebase/auth';
 import { ensureUniversalSyncStarted, deactivateUniversalSync } from '@/services/universalFirestoreSync';
@@ -509,11 +508,6 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         localStorage.setItem('munyaka_current_user', JSON.stringify(userData));
         persistCurrentAuthRole(userData.role);
         setUser(userData as unknown as User);
-        try {
-          // LAN heartbeat is optional/local-only — on hosted origins
-          // without an explicitly configured LAN URL it stays silent.
-          startHeartbeatService(localStorage.getItem('lan_server_url') || undefined, userData as unknown as User);
-        } catch {}
         try { ensureUniversalSyncStarted(); } catch {}
         showSuccess(`Welcome back, ${userData.name}!`);
         return true;
@@ -895,17 +889,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     if (newUser) {
       localStorage.setItem('munyaka_session', JSON.stringify(newUser));
       persistCurrentAuthRole(newUser.role);
-      try {
-        // LAN heartbeat is optional/local-only — on hosted origins
-        // without an explicitly configured LAN URL it stays silent.
-        startHeartbeatService(localStorage.getItem('lan_server_url') || undefined, newUser);
-      } catch {}
     } else {
       localStorage.removeItem('munyaka_session');
       persistCurrentAuthRole(null);
-      try {
-        stopHeartbeatService();
-      } catch {}
     }
     setUser(newUser);
   };

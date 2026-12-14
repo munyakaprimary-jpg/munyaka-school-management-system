@@ -33,7 +33,7 @@ import { getAppAccessLocksSync, saveAppAccessLocks, subscribeAppAccessLocks, App
 export default function JamlyanAnalyticsPortal() {
   useSessionHeartbeat();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'overview' | 'subscriptions' | 'locks' | 'updates' | 'diagnostics' | 'lan' | 'users' | 'tenants'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'subscriptions' | 'locks' | 'updates' | 'diagnostics' | 'users' | 'tenants'>('overview');
 
   // Dynamic Subscription & Lock State using unified utility
   const [licenseInfo, setLicenseInfo] = useState(() => {
@@ -69,7 +69,6 @@ export default function JamlyanAnalyticsPortal() {
     };
   }, []);
 
-  const [lanServerUrl, setLanServerUrl] = useState(() => localStorage.getItem('munyaka_lan_server_url') || localStorage.getItem('lan_server_url') || 'http://192.168.1.100:3001');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState('Synchronized with Firestore (cloud_sync_ok)');
@@ -98,8 +97,7 @@ export default function JamlyanAnalyticsPortal() {
 
       const storedBilling = localStorage.getItem('munyaka_billing_status');
       if (storedBilling) setBillingStatus(storedBilling);
-      const storedLan = localStorage.getItem('munyaka_munyaka_lan_server_url') || localStorage.getItem('munyaka_lan_server_url');
-      if (storedLan) setLanServerUrl(storedLan);
+      // Retired legacy LAN keys are ignored if present in old backups.
     } catch (e) {}
 
     // Subscribe to app access locks live via onSnapshot under schools/munyaka-primary-js/app_access_locks/default
@@ -397,7 +395,6 @@ export default function JamlyanAnalyticsPortal() {
                 {activeTab === 'locks' && 'Teacher App Access & Persistent Locks'}
                 {activeTab === 'updates' && 'System Releases & Maintenance Mode'}
                 {activeTab === 'diagnostics' && 'System Diagnostics & Firestore Sync'}
-                {activeTab === 'lan' && 'LAN Wi-Fi Server Configuration & Sync'}
                 {activeTab === 'users' && 'Connected Active Users Monitor'}
                 {activeTab === 'tenants' && 'Tenants & Campuses Management'}
               </h1>
@@ -543,42 +540,6 @@ export default function JamlyanAnalyticsPortal() {
                   <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800">
                     <p className="text-xs text-slate-400 font-bold">Tenant RLS Security</p>
                     <p className="text-sm font-bold text-emerald-400 mt-1 flex items-center gap-1.5"><CheckCircle2 size={14} /> Enforced</p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        ) : activeTab === 'lan' ? (
-          <div className="space-y-6">
-            <Card className="rounded-[2rem] bg-slate-900 border-slate-800 text-white shadow-xl">
-              <CardHeader>
-                <CardTitle className="text-lg font-black flex items-center gap-2">
-                  <Building2 size={20} className="text-amber-400" /> Standalone LAN Wi-Fi Server
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <p className="text-sm text-slate-300">
-                  Configure local server IP for schools running offline over local Wi-Fi routers without active internet.
-                </p>
-                <div className="space-y-3">
-                  <label className="text-xs font-bold text-slate-300">LAN Server Base URL</label>
-                  <div className="flex gap-3">
-                    <input
-                      type="text"
-                      value={lanServerUrl}
-                      onChange={(e) => {
-                        setLanServerUrl(e.target.value);
-                        localStorage.setItem('munyaka_lan_server_url', e.target.value);
-                      }}
-                      className="flex-1 bg-slate-950 border border-slate-800 rounded-2xl px-4 py-3 text-xs text-white"
-                      placeholder="http://192.168.1.100:3001"
-                    />
-                    <Button
-                      onClick={() => showSuccess('LAN Server URL saved successfully.')}
-                      className="bg-amber-600 hover:bg-amber-500 text-white font-bold"
-                    >
-                      Save LAN URL
-                    </Button>
                   </div>
                 </div>
               </CardContent>

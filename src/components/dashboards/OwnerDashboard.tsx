@@ -51,7 +51,6 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { useCentralData, notifyDataChanged, getActiveLearners, getActiveTeachers } from '@/hooks/useCentralData';
-import { useLanSync } from '@/hooks/useLanSync';
 import {
   getActiveLicense,
   getAllLicenses,
@@ -61,7 +60,6 @@ import {
 import { downloadCSV } from '@/utils/downloadHelper';
 import { showSuccess, showError } from '@/utils/toast';
 import { setTeacherAppLock, getTeacherAppLock } from '@/utils/teacherAppLock';
-import { DeviceMonitoringDashboard } from '@/components/device-monitoring/DeviceMonitoringDashboard';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -802,7 +800,6 @@ const BillingRowSkeleton: React.FC = () => (
 const OwnerDashboard: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const { connectionStatus, isConnected } = useLanSync();
 
   const {
     license,
@@ -818,7 +815,6 @@ const OwnerDashboard: React.FC = () => {
 
   const handleOpenProfileSettings = () => navigate('/settings/profile');
   const handleUpgrade = () => { window.location.hash = '#/payment-management'; };
-  const handleOpenLanConfig = () => navigate('/lan-config');
 
   // ── Export Billing Report ────────────────────────────────────────────────
   const handleExportBillingReport = useCallback(async () => {
@@ -1343,7 +1339,7 @@ const OwnerDashboard: React.FC = () => {
                           </Card>
                         </div>
                   
-                                {/* ── 2b. LAN Server Config & Teacher Monitoring moved to /lan-config ───────────────────────────── */}
+                                {/* ── 2b. Legacy LAN server config retired — sync runs over Firestore + Teacher Sync Packages ── */}
                     
                           {/* ── 4. System Billing & Subscription Audit ───────────────────────── */}
       <Card className="border-none shadow-sm rounded-2xl bg-white overflow-hidden">
