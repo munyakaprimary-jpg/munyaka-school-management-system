@@ -379,7 +379,7 @@ const ProfileSettings: React.FC = () => {
                     value={billingEmail}
                     onChange={(e) => setBillingEmail(e.target.value)}
                     className="pl-9 rounded-xl h-12 bg-slate-50 border-slate-100 focus:bg-white"
-                    placeholder="admin@school.ac.ke"
+                    placeholder="jamesndiki@gmail.com"
                   />
                 </div>
               </div>
