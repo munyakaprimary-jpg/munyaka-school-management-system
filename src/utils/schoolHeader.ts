@@ -1,4 +1,4 @@
-import { buildSchoolCrestSvg } from "@/utils/schoolCrestSvg";
+import { buildSchoolCrestSvg, CREST_ASPECT_RATIO } from "@/utils/schoolCrestSvg";
 
 export const SCHOOL_HEADER_LINES = [
   "MUNYAKA PRIMARY AND JUNIOR SCHOOL",
@@ -13,11 +13,14 @@ export const SCHOOL_HEADER_LINES = [
  * unique per document instance so textPath arcs never collide.
  */
 export function renderSchoolCrestHtml(idPrefix: string, sizePx = 84): string {
+  // `sizePx` is the crest WIDTH; the height follows the 240×282 viewBox
+  // (ring + motto ribbon below it) so print headers never clip the ribbon.
+  const heightPx = Math.round(sizePx / CREST_ASPECT_RATIO);
   const svg = buildSchoolCrestSvg({
     idPrefix,
-    svgAttrs: `width="${sizePx}" height="${sizePx}" style="display:block;"`,
+    svgAttrs: `width="${sizePx}" height="${heightPx}" style="display:block;"`,
   });
-  return `<div style="width:${sizePx}px;height:${sizePx}px;flex-shrink:0;">${svg}</div>`;
+  return `<div style="width:${sizePx}px;height:${heightPx}px;flex-shrink:0;">${svg}</div>`;
 }
 
 /**

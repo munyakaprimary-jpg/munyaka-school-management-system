@@ -1,7 +1,8 @@
 /**
  * schoolCrestSvg.ts — Single source of truth for the Munyaka circular crest.
  *
- * The emblem is a 240×240 vector design:
+ * The emblem is a 240×282 vector design: the circular crest occupies the
+ * top 240×240 and a dedicated motto ribbon sits cleanly below the ring:
  *   - Widened royal-blue outer ring (#1B3687) bordered by clean gold trim
  *     rings (#D4AF37 / #EAB308).
  *   - Curved white bold uppercase <textPath> lettering along the top arc of
@@ -9,11 +10,11 @@
  *     five-pointed stars on the left and right sides.
  *   - Inner green shield (#1E5B2A) with a gold star at the top, the live
  *     analogue clock hands, and gold side markers (torches).
- *   - Navy-and-gold motto ribbon ("KNOWLEDGE IS POWER") across the lower
- *     inner border of the shield.
  *   - Curved white bold uppercase <textPath> lettering along the bottom arc
- *     of the ring, directly beneath the motto ribbon:
- *     "P.O. BOX 5239-30100, ELDORET".
+ *     of the ring: "P.O. BOX 5239-30100, ELDORET".
+ *   - Royal-blue motto ribbon ("KNOWLEDGE IS POWER") with gold trim and
+ *     notched/folded ends, centred BELOW the bottom of the circular ring —
+ *     it never covers the shield.
  *
  * The same builder feeds the React component (SchoolShieldClock), the
  * certificate HTML template, the shared print headers, and the jsPDF
@@ -22,7 +23,7 @@
  * the landing/login screen, compact in the sidebar, and high-resolution on
  * printed A4 report cards and certificates — without clipping text paths.
  *
- * Geometry notes (viewBox 0 0 240 240, centre 120,120):
+ * Geometry notes (viewBox 0 0 240 282, ring centre 120,120):
  *   - Outer gold trim ring r=117, royal-blue band r=114 → r=84, inner gold
  *     trim ring r=84, crisp white inner disc r=81. The blue band is 30 units
  *     wide so the curved text sits comfortably inside it.
@@ -34,11 +35,15 @@
  *     ELDORET" reads upright left-to-right — glyph tops point toward the
  *     centre, never inverted, and the arc is fully separated from the top
  *     arc (no collision at the top of the ring).
- *   - The shield sits on the white disc; the motto ribbon crosses the
- *     shield's lower border well above the bottom arc, clear of the blue band.
+ *   - The shield sits on the white disc. The motto ribbon hangs below the
+ *     ring: its top edge (y=243) clears the ring's bottom gold border
+ *     (y=237) by 6 units, the body spans y=243–267, and the folded tails
+ *     end at y=275 — all inside the 282-tall viewBox, so nothing clips.
  */
 
-export const CREST_VIEWBOX = '0 0 240 240';
+export const CREST_VIEWBOX = '0 0 240 282';
+/** Width ÷ height of the full crest (ring + motto ribbon below it). */
+export const CREST_ASPECT_RATIO = 240 / 282;
 export const CREST_DEFAULT_SCHOOL_NAME = 'MUNYAKA PRIMARY & JUNIOR SCHOOL';
 export const CREST_DEFAULT_LOCATION = 'P.O. BOX 5239-30100, ELDORET';
 export const CREST_DEFAULT_MOTTO = 'KNOWLEDGE IS POWER';
@@ -166,6 +171,14 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     Math.min(15, 244 / Math.max(1, location.length * 0.8)),
   );
 
+  // Motto ribbon text: fit inside the ribbon body (x=44–196, 152 units wide)
+  // so the motto never spills past the folded ends. Same adaptive estimate
+  // as the ring lettering, capped at the ribbon's design size.
+  const mottoFontSize = Math.max(
+    8,
+    Math.min(12.5, 152 / Math.max(1, motto.length * 0.8)),
+  );
+
   // Side stars sit on the horizontal diameter of the blue band (r = 99).
   const leftStar = starPoints(21, 120, 7.5, 3.1);
   const rightStar = starPoints(219, 120, 7.5, 3.1);
@@ -235,13 +248,18 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     secondHand +
     `<circle cx="120" cy="116" r="4" fill="#F59E0B" stroke="${C.goldDeep}" stroke-width="1"/>` +
 
-    // ── Navy-and-gold motto ribbon across the shield's lower border ──
-    // Raised so it sits neatly on the lower shield, well above the bottom
-    // arc text and clear of the blue band; motto text is vertically centred.
-    `<path d="M56 146 Q120 137 184 146 L184 166 Q120 157 56 166 Z" fill="${C.royalBlue}" stroke="${C.gold}" stroke-width="2.4"/>` +
-    `<path d="M56 146 L40 146 L46 156 L56 159 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="1.6"/>` +
-    `<path d="M184 146 L200 146 L194 156 L184 159 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="1.6"/>` +
-    `<text x="120" y="160" text-anchor="middle" dominant-baseline="central" fill="${C.goldBright}" font-size="11.5" font-family="Georgia, serif" font-weight="bold" letter-spacing="1">${escapeXml(motto)}</text>` +
+    // ── Royal-blue motto ribbon BELOW the circular ring ──
+    // The ribbon hangs under the ring's bottom gold border (ring bottom
+    // y=237; ribbon top y=243) so it never covers the shield. Folded tails
+    // with swallowtail notches peek out behind the body (drawn first), the
+    // body carries gold trim, and the motto is centred inside it.
+    `<path d="M44 251 L14 251 L22 259 L14 267 L44 267 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="2"/>` +
+    `<path d="M196 251 L226 251 L218 259 L226 267 L196 267 Z" fill="${C.royalBlueDeep}" stroke="${C.gold}" stroke-width="2"/>` +
+    `<path d="M44 243 L196 243 L196 267 L44 267 Z" fill="${C.royalBlue}" stroke="${C.gold}" stroke-width="2.4"/>` +
+    `<path d="M44 251 L196 251 L196 259 L44 259 Z" fill="${C.gold}" opacity="0.18"/>` +
+    `<path d="M44 243 L44 267 L52 259 Z" fill="${C.royalBlueDeep}"/>` +
+    `<path d="M196 243 L196 267 L188 259 Z" fill="${C.royalBlueDeep}"/>` +
+    `<text x="120" y="255" text-anchor="middle" dominant-baseline="central" fill="${C.goldBright}" font-size="${round2(mottoFontSize)}" font-family="Georgia, serif" font-weight="bold" letter-spacing="1">${escapeXml(motto)}</text>` +
 
     `</svg>`
   );
@@ -255,7 +273,9 @@ export function schoolCrestPngDataUrl(
   const svg = buildSchoolCrestSvg({
     ...options,
     standalone: true,
-    svgAttrs: `width="${size}" height="${size}"`,
+    // Height follows the 240×282 viewBox so the ribbon below the ring is
+    // never squashed or clipped in PDF embeds.
+    svgAttrs: `width="${size}" height="${round2(size / CREST_ASPECT_RATIO)}"`,
   });
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }

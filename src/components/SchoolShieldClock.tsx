@@ -17,7 +17,9 @@ interface SchoolShieldClockProps {
 }
 
 export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
-  className = "w-48 h-48",
+  // Default box follows the 240×282 crest aspect (ring + ribbon below it)
+  // so the emblem fills its box without letterboxing or clipping.
+  className = "w-48 aspect-[240/282]",
   logoUrl,
   motto,
   schoolName,
@@ -80,8 +82,9 @@ export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
   // Circular emblem (see schoolCrestSvg): widened royal-blue ring with gold
   // trim, curved "MUNYAKA PRIMARY & JUNIOR SCHOOL" lettering flanked by gold
   // stars, green shield with gold star + live clock + gold side markers,
-  // navy-and-gold motto ribbon, and curved "P.O. BOX 5239-30100, ELDORET" beneath it. The SVG is
-  // built by the shared builder so screen and print crests always match.
+  // curved "P.O. BOX 5239-30100, ELDORET" along the bottom arc, and the
+  // royal-blue motto ribbon hanging below the ring. The SVG is built by the
+  // shared builder so screen and print crests always match.
   const crestSvg = buildSchoolCrestSvg({
     idPrefix: `crest-${reactId}`,
     schoolName,
