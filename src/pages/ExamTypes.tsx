@@ -52,6 +52,35 @@ const ExamTypes = () => {
   const navigate = useNavigate();
   const isAdmin = user?.role === "admin";
 
+  // Session-based RBAC for exam-type management. The route itself is
+  // already gated by ProtectedRoute (valid session + `assessments`
+  // module permission + allowedRoles), so an authenticated user with an
+  // authorized role may add exam types directly — no secondary admin
+  // password prompt. Unauthorized roles (students, parents, bursar,
+  // librarian, store, support, etc.) are still blocked cleanly here.
+  const canManageExamTypes = (() => {
+    if (!user) return false;
+    const role = String(user.role || "").trim().toLowerCase();
+    const rbac = String((user as any).rbacRole || "").trim().toLowerCase();
+    const title = String((user as any).title || "").trim().toLowerCase();
+    const candidates = [role, rbac, title];
+    const ADMIN_LIKE = [
+      "admin", "owner", "developer", "super_admin", "superadmin",
+      "school_admin", "administrator", "platform_owner",
+      "hoi", "dhoi", "head of institution", "deputy head of institution",
+      "head_teacher", "head teacher", "senior_teacher", "senior teacher",
+    ];
+    if (candidates.some((c) => ADMIN_LIKE.includes(c))) return true;
+    // Authorized academic staff (teachers) may also create exam types.
+    const ACADEMIC = [
+      "teacher", "class_teacher", "subject_teacher", "ict_teacher",
+      "lab_teacher", "class teacher", "subject teacher", "ict teacher",
+      "lab teacher", "staff",
+    ];
+    if (candidates.some((c) => ACADEMIC.includes(c))) return true;
+    return false;
+  })();
+
   // LOCAL-FIRST: seed synchronously from the localStorage mirror so the
   // list renders instantly on first paint — never blocked on a cloud read.
   const [examTypesRaw, setExamTypes] = useState<ExamType[]>(() => {
@@ -200,8 +229,11 @@ const ExamTypes = () => {
     e.preventDefault();
     if (!title.trim()) return;
 
-    if (!isAdmin) {
-      showError("Only administrators can create exam types.");
+    // Session/RBAC gate (no secondary password prompt): the active
+    // authenticated session + authorized role is sufficient. The route
+    // is already ProtectedRoute-gated; this is the in-page defense.
+    if (!canManageExamTypes) {
+      showError("You do not have permission to create exam types.");
       return;
     }
 
@@ -325,14 +357,23 @@ const ExamTypes = () => {
     navigate("/assessments");
   };
 
-  // Admin password gate: intercept add/edit/delete actions.
-  // For delete, the FULL exam-type record (id + name/title) is saved
-  // into `examTypeToDelete` BEFORE the auth modal opens, so the
-  // confirmation dialog always displays the actual exam type name.
+  // Add: authorized users (valid session + role) open the form
+  // directly — no secondary admin password prompt. Delete keeps the
+  // admin password gate (destructive action), with the FULL exam-type
+  // record (id + name/title) saved into `examTypeToDelete` BEFORE the
+  // auth modal opens so the confirmation shows the actual name.
   const requireAdminAuth = (
     action: "add" | "edit" | "delete",
     payload?: { id: string; title?: string; name?: string }
   ) => {
+    if (action === "add") {
+      if (!canManageExamTypes) {
+        showError("You do not have permission to add exam types.");
+        return;
+      }
+      setIsOpen(true);
+      return;
+    }
     if (!isAdmin) {
       showError("Only administrators can manage exam types.");
       return;
@@ -359,9 +400,7 @@ const ExamTypes = () => {
   const keepDeleteTargetRef = useRef(false);
 
   const handleAdminAuthSuccess = () => {
-    if (pendingAction === "add") {
-      setIsOpen(true);
-    } else if (pendingAction === "delete" && examTypeToDelete?.id) {
+    if (pendingAction === "delete" && examTypeToDelete?.id) {
       keepDeleteTargetRef.current = true;
       setIsDeleteOpen(true);
     }
@@ -405,7 +444,7 @@ const ExamTypes = () => {
             </p>
           </div>
         </div>
-        {isAdmin && (
+        {canManageExamTypes && (
           <Button
             className="rounded-2xl gap-2 h-11 px-6 shadow-lg shadow-indigo-100 bg-indigo-600 hover:bg-indigo-700"
             onClick={() => requireAdminAuth("add")}
@@ -500,7 +539,7 @@ const ExamTypes = () => {
                 ? "Get started by creating your first exam type."
                 : "Try adjusting your search or filters."}
             </p>
-            {isAdmin && examTypes.length === 0 && (
+            {canManageExamTypes && examTypes.length === 0 && (
               <Button
                 className="rounded-xl bg-indigo-600 hover:bg-indigo-700 font-bold px-8 shadow-lg shadow-indigo-100"
                 onClick={() => requireAdminAuth("add")}
@@ -711,16 +750,15 @@ const ExamTypes = () => {
         </div>
       </Modal>
 
-      {/* Admin Password Gate Modal */}
+      {/* Admin Password Gate Modal — delete/edit only. Adding an exam
+          type no longer routes through here (session/RBAC gated). */}
       <AdminAuthModal
         isOpen={adminAuthOpen}
         onClose={handleAdminAuthClose}
         onSuccess={handleAdminAuthSuccess}
         title="Admin Authorization Required"
         description={
-          pendingAction === "add"
-            ? "Enter your admin password to add a new exam type."
-            : pendingAction === "edit"
+          pendingAction === "edit"
             ? "Enter your admin password to edit this exam type."
             : "Enter your admin password to delete this exam type."
         }
