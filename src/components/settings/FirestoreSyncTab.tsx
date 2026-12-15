@@ -848,7 +848,7 @@ export default function FirestoreSyncTab() {
       // Instant badge/preview reset for every module card, then a full refetch
       // so the Firestore Cloud Collections Status counts match the cloud.
       resetAllCloudBadges();
-      await refreshAllCloudCounters();
+      await refreshAllCloudCounters(true);
     } catch (e: any) {
       console.error('Error clearing all cloud modules:', e);
       showError('Failed to clear all cloud modules: ' + e.message);
@@ -1169,7 +1169,7 @@ export default function FirestoreSyncTab() {
         showSuccess(`Successfully synchronized all ${totalModules} modules to Firestore!`);
       }
       cloudClearedRef.current = false;
-      await refreshAllCloudCounters();
+      await refreshAllCloudCounters(true);
     } catch (err: any) {
       console.error('Firestore sync error:', err);
       addSystemMessage({
@@ -1563,7 +1563,7 @@ export default function FirestoreSyncTab() {
       }
       const count = marksSummary.added + marksSummary.updated;
 
-      await fetchCloudMarks();
+      await fetchCloudMarks(true);
       setIsSyncingMarks(false);
       showSuccess(formatSyncSummary('Assessment Marks', marksSummary));
       return count;
@@ -1743,7 +1743,7 @@ export default function FirestoreSyncTab() {
       showSuccess(`Successfully cleared ${deleted} cloud promotion record(s) from Firestore.`);
       setCloudPromoteList([]);
       setCloudPromoteCount(0);
-      await refreshAllCloudCounters();
+      await refreshAllCloudCounters(true);
     } catch (err: any) {
       console.error('Error clearing cloud promotion records:', err);
       showError(`Failed to clear cloud promotion records: ${err?.message || 'Unknown error'}`);
@@ -1848,7 +1848,7 @@ export default function FirestoreSyncTab() {
       const preserved = cloudSettingsList.filter((s: any) => isProtectedSettingsDoc(String(s.id || '')));
       setCloudSettingsList(preserved);
       setCloudSettingsCount(preserved.length);
-      await refreshAllCloudCounters();
+      await refreshAllCloudCounters(true);
     } catch (err: any) {
       console.error('Error clearing cloud settings records:', err);
       showError(`Failed to clear cloud settings records: ${err?.message || 'Unknown error'}`);
@@ -1956,7 +1956,7 @@ export default function FirestoreSyncTab() {
       showSuccess(`Successfully cleared ${deleted} cloud transferred archive record(s) from Firestore.`);
       setCloudArchiveList([]);
       setCloudArchiveCount(0);
-      await refreshAllCloudCounters();
+      await refreshAllCloudCounters(true);
     } catch (err: any) {
       console.error('Error clearing cloud transferred archive records:', err);
       showError(`Failed to clear cloud transferred archive records: ${err?.message || 'Unknown error'}`);
@@ -2720,7 +2720,7 @@ export default function FirestoreSyncTab() {
       });
 
       // Auto-refresh all counters
-      await refreshAllCloudCounters();
+      await refreshAllCloudCounters(true);
 
       setToastsSuppressed(false);
       if (failedModules.length > 0) {

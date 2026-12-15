@@ -1,5 +1,5 @@
 import { db } from "../config/firebase";
-import { doc, setDoc, getDoc } from "firebase/firestore";
+import { doc, setDoc } from "firebase/firestore";
 import { getActiveSchoolId } from "./firestoreSync";
 import { sanitizeDocument } from "@/utils/firestoreSanitize";
 import { pullDocument, canPull, isQuotaError } from "./centralizedPull";
