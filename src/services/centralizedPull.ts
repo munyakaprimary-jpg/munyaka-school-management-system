@@ -29,6 +29,26 @@ const LAST_PULL_KEY = 'munyaka_last_pull_timestamp_v1';
 /** Strict 5-minute cooldown between automatic pulls. */
 const COOLDOWN_MS = 5 * 60 * 1000;
 
+/**
+ * Strict 5-minute cooldown shared by EVERY automatic pull path
+ * (centralized pull, universal sync engine, public branding hydration).
+ * Automatic triggers — page reload, tab focus, visibility change,
+ * login, background poll — must not re-read Firestore within this
+ * window of the last successful sync; only a manual "Sync Now"
+ * (`force: true`) bypasses it. Persisted in localStorage so the
+ * cooldown survives reloads (`memoryLocalCache()` clears on reload).
+ */
+export const AUTO_PULL_COOLDOWN_MS = COOLDOWN_MS;
+
+/**
+ * True when an automatic pull is allowed: no pull has run yet, or the
+ * strict 5-minute cooldown since the last successful pull has elapsed.
+ * Manual "Sync Now" callers bypass this check with `force: true`.
+ */
+export function canAutoPull(): boolean {
+  return canPull();
+}
+
 /** Single-flight mutex — at most one pull in progress at any time. */
 let pullInProgress = false;
 /** Promise of the in-flight pull (overlapping callers coalesce). */
@@ -114,6 +134,19 @@ export function isTransportError(err: any): boolean {
 export async function pullCollection(
   collectionPath: string,
 ): Promise<Array<{ id: string; data: Record<string, any> }> | null> {
+  // Ignore malformed/legacy paths (defense in depth — also enforced in
+  // `pullCollections`): URL-encoded separators and the legacy
+  // `settings_records` collection must never be read.
+  if (
+    collectionPath.includes('%2F') ||
+    collectionPath.includes('%2f') ||
+    collectionPath.includes('settings_records')
+  ) {
+    console.warn(
+      `[CentralizedPull] Skipping malformed collection path: ${collectionPath}`,
+    );
+    return null;
+  }
   const segments = collectionPath.split('/').filter(Boolean);
   if (segments.length === 0) return null;
 
@@ -159,6 +192,16 @@ export async function pullCollection(
 export async function pullDocument(
   docPath: string,
 ): Promise<Record<string, any> | null> {
+  // Ignore malformed/legacy paths (defense in depth): URL-encoded
+  // separators and the legacy `settings_records` collection.
+  if (
+    docPath.includes('%2F') ||
+    docPath.includes('%2f') ||
+    docPath.includes('settings_records')
+  ) {
+    console.warn(`[CentralizedPull] Skipping malformed document path: ${docPath}`);
+    return null;
+  }
   const segments = docPath.split('/').filter(Boolean);
   if (segments.length < 2 || segments.length % 2 !== 0) return null;
 

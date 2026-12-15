@@ -10,8 +10,9 @@
  *   - Curved white bold uppercase <textPath> lettering along the top arc of
  *     the ring: "MUNYAKA PRIMARY AND JUNIOR SCHOOL", flanked by two small
  *     gold five-pointed stars on the left and right sides.
- *   - Inner green shield (#1F5A2E) with a gold star at the top, the live
- *     analogue clock hands, and gold side markers (torches).
+ *   - Inner green shield (#1F5A2E) with a gold star at the top and the live
+ *     analogue clock hands/tick marks — the interior is kept clean and
+ *     uncluttered (no matchstick/torch shapes on the lower sides).
  *   - Curved white bold uppercase <textPath> lettering along the bottom arc
  *     of the ring: "P.O. BOX 5239-30100, ELDORET", reading upright.
  *   - A gold-nibbed fountain pen frames the lower-left side (nib pointing
@@ -424,13 +425,9 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     `<g opacity="0.75">${ticks.join('')}</g>` +
     `<polygon points="${shieldStar}" fill="${C.goldBright}" stroke="${C.goldDeep}" stroke-width="0.8"/>` +
 
-    // ── Gold side markers (torches) ──
-    `<rect x="106" y="140" width="6" height="20" rx="2.5" fill="${C.gold}" opacity="0.95"/>` +
-    `<ellipse cx="109" cy="136" rx="6" ry="8" fill="#FFB300" opacity="0.95"/>` +
-    `<rect x="168" y="140" width="6" height="20" rx="2.5" fill="${C.gold}" opacity="0.95"/>` +
-    `<ellipse cx="171" cy="136" rx="6" ry="8" fill="#FFB300" opacity="0.95"/>` +
-
     // ── Clock hands & centre pin (centre 140,124) ──
+    // The shield interior stays clean and uncluttered: only the gold star,
+    // tick marks and hands — no matchstick/torch shapes on the lower sides.
     `<line x1="140" y1="124" x2="140" y2="98" stroke="${C.white}" stroke-width="4.5" stroke-linecap="round" transform="rotate(${round2(hourDeg)} 140 124)"/>` +
     `<line x1="140" y1="124" x2="140" y2="88" stroke="#FCD34D" stroke-width="3" stroke-linecap="round" transform="rotate(${round2(minuteDeg)} 140 124)"/>` +
     secondHand +

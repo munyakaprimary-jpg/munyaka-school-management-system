@@ -2,7 +2,7 @@ import { db } from "../config/firebase";
 import { doc, setDoc } from "firebase/firestore";
 import { getActiveSchoolId } from "./firestoreSync";
 import { sanitizeDocument } from "@/utils/firestoreSanitize";
-import { subscribeSharedDoc } from "./sharedFirestoreListeners";
+import { pullDocument, canPull, isQuotaError } from "./centralizedPull";
 
 export interface ActiveLicensePayload {
   schoolId: string;
@@ -217,7 +217,14 @@ export async function saveActiveLicenseState(payload: Partial<ActiveLicensePaylo
 }
 
 /**
- * Subscribe to schools/munyaka-primary-js/subscriptions/active_license via onSnapshot
+ * Subscribe to schools/munyaka-primary-js/subscriptions/active_license.
+ *
+ * READ-BUDGET: no continuous `onSnapshot` listener. The document is
+ * read through the centralized pull (`getDoc`, strict 5-minute
+ * cooldown) on subscribe; a manual "Sync Now" re-reads it via
+ * `pullDocumentGoverned({ force: true })`. Quota errors fail silently
+ * to the localStorage copy. The localStorage merge + event fan-out
+ * below is unchanged.
  */
 export function subscribeActiveLicense(onUpdate: (payload: ActiveLicensePayload) => void): () => void {
   const schoolId = getActiveSchoolId();
@@ -226,68 +233,66 @@ export function subscribeActiveLicense(onUpdate: (payload: ActiveLicensePayload)
     onUpdate(getActiveLicenseSync());
   } catch (e) {}
 
-  try {
-    const mainRef = doc(db, "schools", schoolId, "subscriptions", "active_license");
-    // Shared single-document hub: ONE underlying listener for this doc
-    // no matter how many components subscribe (see
-    // sharedFirestoreListeners). The localStorage merge + event fan-out
-    // below still runs per snapshot delivery.
-    const unsubscribe = subscribeSharedDoc(
-      mainRef,
-      (rawData) => {
-        if (rawData) {
-          const data = rawData as ActiveLicensePayload;
-          try {
-            const current = getActiveLicenseSync();
-            const merged: ActiveLicensePayload = { ...current, ...data };
-            localStorage.setItem(LOCAL_STORAGE_LICENSE_KEY, JSON.stringify(merged));
+  let cancelled = false;
 
-            const dueDate = merged.monthlyPaymentDueDate || merged.expiresAt;
-            if (dueDate) {
-              localStorage.setItem('monthlyPaymentDueDate', dueDate);
-              localStorage.setItem('munyaka_billing_due_date', dueDate);
-              localStorage.setItem('school_license_expiry', dueDate);
-            }
-            const fee = merged.monthlyLicenseFeePerSeat ?? merged.feePerSeat;
-            if (fee !== undefined) {
-              localStorage.setItem('monthlyLicenseFeePerSeat', String(fee));
-              localStorage.setItem('munyaka_fee_per_seat', String(fee));
-            }
-            if (merged.status) localStorage.setItem('munyaka_billing_status', merged.status);
-            if (merged.activeSeats !== undefined) localStorage.setItem('munyaka_active_seats', String(merged.activeSeats));
-            if (merged.isLocked !== undefined) localStorage.setItem('isTeacherAppLocked', String(merged.isLocked));
+  const applyRemote = (rawData: Record<string, any> | null) => {
+    if (!rawData) return;
+    const data = rawData as ActiveLicensePayload;
+    try {
+      const current = getActiveLicenseSync();
+      const merged: ActiveLicensePayload = { ...current, ...data };
+      localStorage.setItem(LOCAL_STORAGE_LICENSE_KEY, JSON.stringify(merged));
 
-            window.dispatchEvent(new CustomEvent('munyaka_license_updated', { detail: merged }));
-            window.dispatchEvent(new Event('storage'));
-            window.dispatchEvent(new Event('billing_invoices_updated'));
-            window.dispatchEvent(new Event('fee_per_seat_updated'));
-            onUpdate(merged);
-          } catch (e) {
-            onUpdate(data);
-          }
-        }
-      },
-      (err) => {
-        console.warn("Firestore active_license onSnapshot warning:", err?.message || err);
+      const dueDate = merged.monthlyPaymentDueDate || merged.expiresAt;
+      if (dueDate) {
+        localStorage.setItem('monthlyPaymentDueDate', dueDate);
+        localStorage.setItem('munyaka_billing_due_date', dueDate);
+        localStorage.setItem('school_license_expiry', dueDate);
       }
-    );
+      const fee = merged.monthlyLicenseFeePerSeat ?? merged.feePerSeat;
+      if (fee !== undefined) {
+        localStorage.setItem('monthlyLicenseFeePerSeat', String(fee));
+        localStorage.setItem('munyaka_fee_per_seat', String(fee));
+      }
+      if (merged.status) localStorage.setItem('munyaka_billing_status', merged.status);
+      if (merged.activeSeats !== undefined) localStorage.setItem('munyaka_active_seats', String(merged.activeSeats));
+      if (merged.isLocked !== undefined) localStorage.setItem('isTeacherAppLocked', String(merged.isLocked));
 
-    const handleStorage = () => {
-      onUpdate(getActiveLicenseSync());
-    };
+      window.dispatchEvent(new CustomEvent('munyaka_license_updated', { detail: merged }));
+      window.dispatchEvent(new Event('storage'));
+      window.dispatchEvent(new Event('billing_invoices_updated'));
+      window.dispatchEvent(new Event('fee_per_seat_updated'));
+      onUpdate(merged);
+    } catch (e) {
+      onUpdate(data);
+    }
+  };
 
-    window.addEventListener('storage', handleStorage);
-    window.addEventListener('munyaka_license_updated', handleStorage as EventListener);
+  // Centralized pull (getDoc) governed by the strict 5-minute cooldown.
+  (async () => {
+    if (!canPull()) return;
+    try {
+      const data = await pullDocument(
+        `schools/${schoolId}/subscriptions/active_license`,
+      );
+      if (!cancelled) applyRemote(data);
+    } catch (err: any) {
+      if (!isQuotaError(err)) {
+        console.warn("Firestore active_license pull warning:", err?.message || err);
+      }
+    }
+  })();
 
-    return () => {
-      try {
-        unsubscribe();
-      } catch (e) {}
-      window.removeEventListener('storage', handleStorage);
-      window.removeEventListener('munyaka_license_updated', handleStorage as EventListener);
-    };
-  } catch (e) {
-    console.error("Error setting up active_license subscription:", e);
-    return () => {};
-  }
+  const handleStorage = () => {
+    onUpdate(getActiveLicenseSync());
+  };
+
+  window.addEventListener('storage', handleStorage);
+  window.addEventListener('munyaka_license_updated', handleStorage as EventListener);
+
+  return () => {
+    cancelled = true;
+    window.removeEventListener('storage', handleStorage);
+    window.removeEventListener('munyaka_license_updated', handleStorage as EventListener);
+  };
 }

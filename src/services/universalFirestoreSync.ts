@@ -62,6 +62,12 @@ import {
   getDocsFromServer,
 } from 'firebase/firestore';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
+import {
+  canAutoPull,
+  getLastPullTimestamp,
+  recordPull,
+  isQuotaError,
+} from '@/services/centralizedPull';
 import { setSyncState } from '@/services/firestoreSync';
 import { showError } from '@/utils/toast';
 import {
@@ -296,8 +302,17 @@ const REST_PULL_MIN_GAP_MS = 5000;
  * Wi-Fi/mobile data fires `online`/`focus`/`visibilitychange` in
  * bursts; without this gap each burst re-read every collection.
  * Manual Pull / Sync pass `manual: true` and bypass it.
+ *
+ * STRICT 5-MINUTE COOLDOWN: automatic pulls (reload, tab focus,
+ * visibility change, login, background poll) are governed by the
+ * shared persisted cooldown in `centralizedPull.ts`
+ * (`munyaka_last_pull_timestamp_v1`) — a sync within the last
+ * 5 minutes blocks every automatic re-read, across page reloads.
+ * Only a manual "Sync Now" (`manual: true`) bypasses it. The
+ * in-memory `lastAutoPullAt` stamp below is kept as a second,
+ * same-session guard and mirrors the same 5-minute window.
  */
-const AUTO_PULL_MIN_GAP_MS = 60000;
+const AUTO_PULL_MIN_GAP_MS = 5 * 60 * 1000;
 /** Debounce for reconnect handlers so a burst collapses to one pull. */
 const RECONNECT_DEBOUNCE_MS = 3000;
 
@@ -3472,16 +3487,23 @@ async function restListCollection(
  * Used as the first attempt because it reuses the configured transport
  * when healthy; falls back to REST when the SDK stream is stalled.
  * Resolves `null` on any failure (caller then tries REST / skips).
+ * The caught error is exposed via `lastSdkError` so the caller can
+ * distinguish a quota failure (fail silently to offline mode — never
+ * a parallel REST read) from a transport failure (REST fallback).
  */
+let lastSdkError: any = null;
+
 async function sdkListCollection(
   collectionPath: string,
   timeoutMs: number = REST_PULL_TIMEOUT_MS,
 ): Promise<Array<{ id: string; data: Record<string, any> }> | null> {
+  lastSdkError = null;
   const segments = collectionPath.split('/');
   let colRef: any;
   try {
     colRef = collection(db, ...(segments as [string, ...string[]]));
-  } catch {
+  } catch (err) {
+    lastSdkError = err;
     return null;
   }
   try {
@@ -3493,7 +3515,23 @@ async function sdkListCollection(
       }, timeoutMs);
       getDocsFromServer(colRef).then(
         (s) => { clearTimeout(timer); resolve(s); },
-        (err) => { clearTimeout(timer); reject(err); },
+        (err) => {
+          clearTimeout(timer);
+          // Quota exhausted: fail silently to offline mode — never
+          // fall through to a parallel REST read (which would burn
+          // the same exhausted quota) and never surface an error.
+          if (isQuotaError(err)) {
+            console.warn(
+              `[UniversalSync] Quota exhausted reading ${collectionPath} — falling back to local storage silently.`,
+            );
+            const quotaErr: any = new Error('resource-exhausted');
+            quotaErr.code = 'resource-exhausted';
+            quotaErr.quotaExhausted = true;
+            reject(quotaErr);
+            return;
+          }
+          reject(err);
+        },
       );
     });
     const docs: Array<{ id: string; data: Record<string, any> }> = [];
@@ -3501,7 +3539,8 @@ async function sdkListCollection(
       docs.push({ id: d.id, data: (d.data() || {}) as Record<string, any> });
     });
     return docs;
-  } catch {
+  } catch (err) {
+    lastSdkError = err;
     return null;
   }
 }
@@ -3519,6 +3558,18 @@ async function sdkListCollection(
 async function listCollectionWithTimeout(
   collectionPath: string,
 ): Promise<Array<{ id: string; data: Record<string, any> }> | null> {
+  // Ignore malformed/legacy paths (defense in depth): URL-encoded
+  // separators and the legacy `settings_records` collection.
+  if (
+    collectionPath.includes('%2F') ||
+    collectionPath.includes('%2f') ||
+    collectionPath.includes('settings_records')
+  ) {
+    console.warn(
+      `[UniversalSync] Skipping malformed collection path: ${collectionPath}`,
+    );
+    return null;
+  }
   const deadline = Date.now() + PULL_COLLECTION_TIMEOUT_MS;
   const remaining = () => Math.max(0, deadline - Date.now());
 
@@ -3527,6 +3578,10 @@ async function listCollectionWithTimeout(
     Math.min(PULL_SDK_TIMEOUT_MS, remaining()),
   );
   if (docs !== null) return docs;
+  // Quota exhausted: fail silently to offline mode. Never run a
+  // parallel REST read against the same exhausted quota, and never
+  // surface an error — local data stays untouched.
+  if (isQuotaError(lastSdkError)) return null;
   if (remaining() <= 0) return null;
   docs = await restListCollection(collectionPath, remaining());
   return docs;
@@ -3553,6 +3608,14 @@ let lastAutoPullAt = 0;
 let lastPreLoginPullAt = 0;
 /** Pre-login staff pulls are throttled too (repeated login attempts). */
 const PRELOGIN_PULL_MIN_GAP_MS = 30000;
+/**
+ * Session-once hydration is ALSO bounded by the persisted 5-minute
+ * cooldown: a reload or re-login within 5 minutes of the last
+ * successful sync must not re-read full collections. The boot/login
+ * hydration checks `getLastPullTimestamp()` before pulling; manual
+ * "Sync Now" always bypasses.
+ */
+const SESSION_HYDRATION_COOLDOWN_MS = 5 * 60 * 1000;
 
 /** In-flight `pullFromFirestore` promise — overlapping callers coalesce. */
 let pullInFlight: Promise<PullFromFirestoreResult> | null = null;
@@ -3697,6 +3760,13 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
     lastPreLoginPullAt = now;
   } else if (!isManual) {
     const now = Date.now();
+    // Strict 5-minute cooldown (persisted across reloads): a sync
+    // within the last 5 minutes blocks automatic re-reads on reload,
+    // tab focus, visibility change, login and the background poll.
+    // Only a manual "Sync Now" (`manual: true`) bypasses it.
+    if (!canAutoPull()) {
+      return SKIPPED_PULL_RESULT;
+    }
     if (lastAutoPullAt > 0 && now - lastAutoPullAt < AUTO_PULL_MIN_GAP_MS) {
       return SKIPPED_PULL_RESULT;
     }
@@ -3816,6 +3886,18 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
       // refresh it — a manual pull just read everything, so an
       // automatic trigger seconds later would only re-read it).
       lastAutoPullAt = Date.now();
+      // Persist the shared 5-minute cooldown timestamp so automatic
+      // pulls stay blocked across page reloads (memoryLocalCache
+      // clears on reload). Only stamp when at least one collection
+      // actually read — a fully failed/offline pull must not block
+      // the next automatic retry for 5 minutes.
+      if (collectionsRead > 0) {
+        try {
+          recordPull();
+        } catch {
+          /* cooldown persistence is best-effort */
+        }
+      }
       if (!initialPullSettled) {
         initialPullSettled = true;
         try { initialPullResolve?.(); } catch { /* ignore */ }
@@ -3984,6 +4066,18 @@ export function startUniversalSync(): void {
   // pull is skipped (and vice versa) — see `hasPulledSessionRef`.
   if (hasPulledSessionRef) return;
   hasPulledSessionRef = true;
+  // Strict 5-minute cooldown across reloads: if a sync completed
+  // within the last 5 minutes (persisted timestamp), skip the boot
+  // re-read entirely — localStorage already holds that data. Manual
+  // "Sync Now" remains available for an immediate fresh pull.
+  try {
+    const lastPullAt = getLastPullTimestamp();
+    if (lastPullAt > 0 && Date.now() - lastPullAt < SESSION_HYDRATION_COOLDOWN_MS) {
+      return;
+    }
+  } catch {
+    /* cooldown check is best-effort — fall through to the pull */
+  }
   void (async () => {
     try {
       await waitForFirebaseAuth(AUTH_WAIT_TIMEOUT_MS);
@@ -4040,10 +4134,26 @@ export function ensureUniversalSyncStarted(): void {
     // guard). Then keep the slow background safety poll running.
     if (!hasPulledSessionRef) {
       hasPulledSessionRef = true;
-      void pullFromFirestore().then(() => {
-        // Flush anything queued from a previous session / while signed out.
+      // Strict 5-minute cooldown across reloads/logins: a sync within
+      // the last 5 minutes (persisted timestamp) blocks the post-login
+      // full re-read — localStorage already holds that data. The
+      // queued local writes still flush below.
+      let withinCooldown = false;
+      try {
+        const lastPullAt = getLastPullTimestamp();
+        withinCooldown =
+          lastPullAt > 0 && Date.now() - lastPullAt < SESSION_HYDRATION_COOLDOWN_MS;
+      } catch {
+        /* cooldown check is best-effort */
+      }
+      if (withinCooldown) {
         scheduleFlush(600);
-      });
+      } else {
+        void pullFromFirestore().then(() => {
+          // Flush anything queued from a previous session / while signed out.
+          scheduleFlush(600);
+        });
+      }
     } else {
       // Already hydrated this session — just flush the backlog.
       scheduleFlush(600);

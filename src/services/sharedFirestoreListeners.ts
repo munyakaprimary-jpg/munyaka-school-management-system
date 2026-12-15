@@ -11,20 +11,20 @@
  * 5-minute cooldown — so N pages cost at most one governed pull per
  * 5 minutes instead of one continuous listener each.
  *
- * The single-document hub (`subscribeSharedDoc`) now delegates to the
- * module-level singleton guard (`singletonListener.ts`), which
- * enforces at most ONE underlying listener per path per tab with
- * guaranteed cleanup — the only sanctioned continuous listener.
+ * The single-document hub (`subscribeSharedDoc`) is now ALSO a
+ * governed pull: it reads the document once through the centralized
+ * pull (`getDoc`, strict 5-minute cooldown) and replays the cached
+ * snapshot to late subscribers — no continuous listener at all. A
+ * manual "Sync Now" re-reads via `pullDocumentGoverned({ force: true })`.
  *
  * API compatibility: exported function signatures are unchanged, so
  * page code needs no modifications.
  */
 
 import { db } from '@/config/firebase';
-import { collection, doc, query, orderBy } from 'firebase/firestore';
+import { doc } from 'firebase/firestore';
 import type { DocumentReference } from 'firebase/firestore';
 import { pullCollection, pullDocument, canPull, isQuotaError } from '@/services/centralizedPull';
-import { subscribeSingletonDoc } from '@/services/singletonListener';
 
 // ─── exam_types hub ─────────────────────────────────────────────────────────
 
@@ -178,25 +178,101 @@ export function subscribeSharedEventsNotices(
   };
 }
 
-// ─── single-document hub (singleton-guarded) ────────────────────────────────
+// ─── single-document hub (centralized-pull-backed) ──────────────────────────
 //
-// Delegates to the module-level singleton guard (`singletonListener.ts`):
-// at most ONE underlying `onSnapshot` listener per document path per tab,
-// reference-counted with guaranteed `unsubscribe()` cleanup. This is the
-// ONLY sanctioned continuous listener after the read-budget migration.
+// Reads the document ONCE through the centralized pull (`getDoc`,
+// strict 5-minute cooldown) and replays the cached snapshot to late
+// subscribers — no continuous `onSnapshot` listener at all. A manual
+// "Sync Now" re-reads via `pullDocumentGoverned({ force: true })`.
+// Quota errors fail silently to the cached/local copy.
+
+interface SharedDocEntry {
+  subscribers: Set<(data: Record<string, any> | null) => void>;
+  errorSubscribers: Set<(err: any) => void>;
+  lastData: Record<string, any> | null;
+  hasSnapshot: boolean;
+  pullInFlight: boolean;
+}
+
+const sharedDocRegistry = new Map<string, SharedDocEntry>();
+
+function getSharedDocEntry(path: string): SharedDocEntry {
+  let entry = sharedDocRegistry.get(path);
+  if (!entry) {
+    entry = {
+      subscribers: new Set(),
+      errorSubscribers: new Set(),
+      lastData: null,
+      hasSnapshot: false,
+      pullInFlight: false,
+    };
+    sharedDocRegistry.set(path, entry);
+  }
+  return entry;
+}
+
+async function pullSharedDoc(path: string, entry: SharedDocEntry): Promise<void> {
+  if (entry.pullInFlight) return;
+  if (!canPull()) {
+    // Cooldown active — replay cached snapshot if available.
+    if (entry.hasSnapshot) {
+      for (const cb of Array.from(entry.subscribers)) {
+        try { cb(entry.lastData); } catch { /* ignore */ }
+      }
+    }
+    return;
+  }
+  entry.pullInFlight = true;
+  try {
+    const data = await pullDocument(path);
+    entry.lastData = data;
+    entry.hasSnapshot = true;
+    for (const cb of Array.from(entry.subscribers)) {
+      try { cb(data); } catch { /* one bad subscriber must not starve the others */ }
+    }
+  } catch (err: any) {
+    if (!isQuotaError(err)) {
+      for (const cb of Array.from(entry.errorSubscribers)) {
+        try { cb(err); } catch { /* ignore */ }
+      }
+    }
+  } finally {
+    entry.pullInFlight = false;
+  }
+}
 
 /**
- * Subscribe to a single Firestore document through the singleton guard.
- * `onUpdate` receives the document data (or `null` when the document
- * does not exist) and fires immediately with the cached snapshot when
- * one is already available. Returns an unsubscribe function.
+ * Subscribe to a single Firestore document through the centralized
+ * pull (strict 5-minute cooldown). `onUpdate` receives the document
+ * data (or `null` when the document does not exist) and fires
+ * immediately with the cached snapshot when one is already available.
+ * Returns an unsubscribe function.
  */
 export function subscribeSharedDoc(
   ref: DocumentReference,
   onUpdate: (data: Record<string, any> | null) => void,
   onError?: (err: any) => void,
 ): () => void {
-  return subscribeSingletonDoc(ref, onUpdate, onError);
+  const path = ref.path;
+  const entry = getSharedDocEntry(path);
+  entry.subscribers.add(onUpdate);
+  if (onError) entry.errorSubscribers.add(onError);
+
+  if (entry.hasSnapshot) {
+    try { onUpdate(entry.lastData); } catch { /* ignore */ }
+  } else {
+    void pullSharedDoc(path, entry);
+  }
+
+  return () => {
+    entry.subscribers.delete(onUpdate);
+    if (onError) entry.errorSubscribers.delete(onError);
+    if (entry.subscribers.size === 0) {
+      entry.lastData = null;
+      entry.hasSnapshot = false;
+      sharedDocRegistry.delete(path);
+    }
+  };
 }
 
 /** Convenience wrapper: subscribe to a document by its Firestore path. */

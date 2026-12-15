@@ -82,7 +82,7 @@ export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
 
   // Circular emblem (see schoolCrestSvg): widened royal-blue ring with gold
   // trim, curved "MUNYAKA PRIMARY AND JUNIOR SCHOOL" lettering flanked by gold
-  // stars, green shield with gold star + live clock + gold side markers,
+  // stars, clean green shield with gold star + live clock hands/ticks,
   // curved "P.O. BOX 5239-30100, ELDORET" along the bottom arc, a gold-nibbed
   // fountain pen on the left and a sharpened gold/amber pencil on the right
   // framing the lower sides and crossing behind the ribbon, curved gold

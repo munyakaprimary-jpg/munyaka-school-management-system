@@ -2,7 +2,7 @@ import { db } from "../config/firebase";
 import { doc, setDoc, getDoc } from "firebase/firestore";
 import { getActiveSchoolId } from "./firestoreSync";
 import { sanitizeDocument } from "@/utils/firestoreSanitize";
-import { subscribeSharedDoc } from "./sharedFirestoreListeners";
+import { pullDocument, canPull, isQuotaError } from "./centralizedPull";
 
 export interface AppAccessLocksPayload {
   teacherAppLocked?: boolean;
@@ -100,8 +100,14 @@ export async function saveAppAccessLocks(payload: AppAccessLocksPayload): Promis
 }
 
 /**
- * Subscribe to schools/munyaka-primary-js/app_access_locks/default via onSnapshot (wrapped in try/catch)
- * so locking a module or portal immediately restricts or unlocks on all connected teacher/admin devices.
+ * Subscribe to schools/munyaka-primary-js/app_access_locks/default.
+ *
+ * READ-BUDGET: no continuous `onSnapshot` listener. The document is
+ * read through the centralized pull (`getDoc`, strict 5-minute
+ * cooldown) on subscribe; a manual "Sync Now" re-reads it via
+ * `pullDocumentGoverned({ force: true })`. Quota errors fail silently
+ * to the localStorage copy. The localStorage merge + event fan-out
+ * below is unchanged.
  */
 export function subscribeAppAccessLocks(onUpdate: (payload: AppAccessLocksPayload) => void): () => void {
   const schoolId = getActiveSchoolId();
@@ -111,62 +117,60 @@ export function subscribeAppAccessLocks(onUpdate: (payload: AppAccessLocksPayloa
     onUpdate(getAppAccessLocksSync());
   } catch (e) {}
 
-  try {
-    const mainRef = doc(db, "schools", schoolId, "app_access_locks", "default");
-    // Shared single-document hub: ONE underlying listener for this doc
-    // no matter how many components subscribe (see
-    // sharedFirestoreListeners). The localStorage merge + event fan-out
-    // below still runs per snapshot delivery.
-    const unsubscribe = subscribeSharedDoc(
-      mainRef,
-      (rawData) => {
-        if (rawData) {
-          const data = rawData as AppAccessLocksPayload;
-          try {
-            const current = getAppAccessLocksSync();
-            const merged = { ...current, ...data };
-            localStorage.setItem(LOCAL_STORAGE_LOCKS_KEY, JSON.stringify(merged));
-            if (merged.teacherAppLocked !== undefined) {
-              localStorage.setItem(LEGACY_TEACHER_LOCK_KEY, String(merged.teacherAppLocked));
-            }
-            if (merged.appLocked !== undefined) {
-              localStorage.setItem(LEGACY_TEACHER_LOCK_KEY, String(merged.appLocked));
-            }
-            window.dispatchEvent(new CustomEvent('munyaka_locks_updated', { detail: merged }));
-            window.dispatchEvent(new Event('storage'));
-            onUpdate(merged);
-          } catch (e) {
-            onUpdate(data);
-          }
-        }
-      },
-      (err) => {
-        console.warn("Firestore app_access_locks onSnapshot warning:", err);
-      }
-    );
+  let cancelled = false;
 
-    // Also support window storage event for cross-tab sync
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === LOCAL_STORAGE_LOCKS_KEY || e.key === LEGACY_TEACHER_LOCK_KEY) {
-        onUpdate(getAppAccessLocksSync());
+  const applyRemote = (rawData: Record<string, any> | null) => {
+    if (!rawData) return;
+    const data = rawData as AppAccessLocksPayload;
+    try {
+      const current = getAppAccessLocksSync();
+      const merged = { ...current, ...data };
+      localStorage.setItem(LOCAL_STORAGE_LOCKS_KEY, JSON.stringify(merged));
+      if (merged.teacherAppLocked !== undefined) {
+        localStorage.setItem(LEGACY_TEACHER_LOCK_KEY, String(merged.teacherAppLocked));
       }
-    };
-    const handleCustom = () => {
+      if (merged.appLocked !== undefined) {
+        localStorage.setItem(LEGACY_TEACHER_LOCK_KEY, String(merged.appLocked));
+      }
+      window.dispatchEvent(new CustomEvent('munyaka_locks_updated', { detail: merged }));
+      window.dispatchEvent(new Event('storage'));
+      onUpdate(merged);
+    } catch (e) {
+      onUpdate(data);
+    }
+  };
+
+  // Centralized pull (getDoc) governed by the strict 5-minute cooldown.
+  (async () => {
+    if (!canPull()) return;
+    try {
+      const data = await pullDocument(
+        `schools/${schoolId}/app_access_locks/default`,
+      );
+      if (!cancelled) applyRemote(data);
+    } catch (err: any) {
+      if (!isQuotaError(err)) {
+        console.warn("Firestore app_access_locks pull warning:", err);
+      }
+    }
+  })();
+
+  // Also support window storage event for cross-tab sync
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === LOCAL_STORAGE_LOCKS_KEY || e.key === LEGACY_TEACHER_LOCK_KEY) {
       onUpdate(getAppAccessLocksSync());
-    };
+    }
+  };
+  const handleCustom = () => {
+    onUpdate(getAppAccessLocksSync());
+  };
 
-    window.addEventListener('storage', handleStorage);
-    window.addEventListener('munyaka_locks_updated', handleCustom as EventListener);
+  window.addEventListener('storage', handleStorage);
+  window.addEventListener('munyaka_locks_updated', handleCustom as EventListener);
 
-    return () => {
-      try {
-        unsubscribe();
-      } catch (e) {}
-      window.removeEventListener('storage', handleStorage);
-      window.removeEventListener('munyaka_locks_updated', handleCustom as EventListener);
-    };
-  } catch (e) {
-    console.error("Error setting up app_access_locks subscription:", e);
-    return () => {};
-  }
+  return () => {
+    cancelled = true;
+    window.removeEventListener('storage', handleStorage);
+    window.removeEventListener('munyaka_locks_updated', handleCustom as EventListener);
+  };
 }

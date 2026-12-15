@@ -53,6 +53,12 @@ import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
 import { subscribeSharedDoc } from '@/services/sharedFirestoreListeners';
 import {
+  canAutoPull,
+  getLastPullTimestamp,
+  recordPull,
+  isQuotaError,
+} from '@/services/centralizedPull';
+import {
   applyLiveQuoteSettings,
   applyLiveSchoolSettings,
   extractLiveQuoteSettings,
@@ -210,14 +216,21 @@ const isPermissionDenied = (err: unknown): boolean =>
   typeof err === 'object' &&
   (err as { code?: unknown }).code === 'permission-denied';
 
-/** How long a successful public hydration is considered fresh (ms). */
-const HYDRATION_FRESH_MS = 60_000;
+/**
+ * How long a successful public hydration is considered fresh (ms).
+ * Aligned with the strict shared 5-minute cooldown: a hydration (or
+ * any other successful sync) within the last 5 minutes blocks
+ * automatic re-reads on reload, tab focus, visibility change and
+ * login. Only a manual "Sync Now" bypasses it.
+ */
+const HYDRATION_FRESH_MS = 5 * 60 * 1000;
 /**
  * Minimum gap between FORCED public hydrations (focus/online/visibility
  * bursts). `force: true` used to bypass the freshness window entirely,
  * so every focus/online/visibility burst re-read the branding docs
  * from the server. Forced hydrations now coalesce to at most one per
- * gap; the live `onSnapshot` hub remains the realtime path.
+ * gap AND respect the shared 5-minute cooldown; the live
+ * `onSnapshot` hub remains the realtime path.
  */
 const HYDRATION_FORCE_MIN_GAP_MS = 30_000;
 
@@ -361,6 +374,14 @@ async function getDocServerFresh(
   try {
     return await getDocFromServer(ref);
   } catch (err: any) {
+    // Quota exhausted: fail silently to offline mode — never fall
+    // through to a parallel cached read and never surface an error.
+    if (isQuotaError(err)) {
+      console.warn(
+        `[PublicBranding] Quota exhausted reading ${ref.path} — falling back to local storage silently.`,
+      );
+      throw err;
+    }
     if (err?.code === 'unavailable' || !isOnline()) {
       return getDoc(ref);
     }
@@ -376,13 +397,26 @@ async function getDocServerFresh(
  * `HYDRATION_FRESH_MS` of a successful hydration are skipped.
  */
 export async function hydratePublicBranding(
-  options?: { force?: boolean },
+  options?: { force?: boolean; manual?: boolean },
 ): Promise<boolean> {
   if (typeof window === 'undefined' || !isOnline()) return false;
+  // Manual "Sync Now" is the ONLY caller allowed to bypass the strict
+  // 5-minute cooldown. Focus/online/auth triggers pass `force: true`
+  // for burst coalescing only and remain cooldown-governed below.
+  const isManual = options?.manual === true;
 
   const now = Date.now();
-  if (!options?.force && lastHydrationAt > 0 && now - lastHydrationAt < HYDRATION_FRESH_MS) {
+  if (!isManual && !options?.force && lastHydrationAt > 0 && now - lastHydrationAt < HYDRATION_FRESH_MS) {
     return true;
+  }
+  // Strict shared 5-minute cooldown (persisted across reloads): a sync
+  // within the last 5 minutes blocks automatic re-reads on reload,
+  // tab focus, visibility change and login. Only a manual "Sync Now"
+  // (`manual: true`) bypasses it — the focus/online/auth triggers
+  // below pass `force: true` for burst coalescing only and are still
+  // governed by this cooldown.
+  if (!isManual && !canAutoPull()) {
+    return lastHydrationAt > 0;
   }
   // Forced (focus/online/auth) hydrations are throttled too: a burst of
   // focus + online + visibilitychange within a few seconds collapses
@@ -552,7 +586,17 @@ export async function hydratePublicBranding(
       }
     }
 
-    if (applied) lastHydrationAt = Date.now();
+    if (applied) {
+      lastHydrationAt = Date.now();
+      // Stamp the shared persisted cooldown so every automatic pull
+      // path (universal engine, centralized pull, branding) honours
+      // the same strict 5-minute window across reloads.
+      try {
+        recordPull();
+      } catch {
+        /* cooldown persistence is best-effort */
+      }
+    }
     return applied;
   })();
 
