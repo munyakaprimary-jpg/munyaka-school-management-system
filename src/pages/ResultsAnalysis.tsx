@@ -37,7 +37,7 @@ import { GRADES_DATA, GradeInfo as Grade } from '@/lib/mock-data';
 import { showSuccess, showError } from '@/utils/toast';
 import { cn } from "@/lib/utils";
 import { useFileDownload } from '@/utils/fileDownloader';
-import { subscribeSharedExamTypes } from '@/services/sharedFirestoreListeners';
+import { subscribeSharedExamTypes, readLocalExamTypes } from '@/services/sharedFirestoreListeners';
 import { subscribeGranularMarks } from '@/services/granularFirestoreSync';
 import { marksKey } from '@/utils/firestoreKeys';
 
@@ -206,47 +206,88 @@ const ResultsAnalysis = () => {
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [showSavedBadge, setShowSavedBadge] = useState<boolean>(false);
 
-  // Dynamic exam types from Firestore 'exam_types' collection (matching Exam Types menu)
-  const [examTypesList, setExamTypesList] = useState<any[]>([]);
-  const [loadingExamTypes, setLoadingExamTypes] = useState<boolean>(true);
+  // Dynamic exam types from Firestore 'exam_types' collection (matching Exam Types menu).
+  // LOCAL-FIRST: seeded synchronously from the localStorage mirror so the
+  // dropdown is populated on first paint — never blocked on a cloud read.
+  const [examTypesList, setExamTypesList] = useState<any[]>(() => {
+    try {
+      return readLocalExamTypes().map((data: any) => {
+        const title = data.name || data.examName || data.title || data.code || "Exam";
+        return {
+          id: data.id,
+          title,
+          name: title,
+          term: data.term || "Term 1",
+          academicYear: data.academicYear || data.year || new Date().getFullYear(),
+          status: data.status || "Active",
+        };
+      });
+    } catch {
+      return [];
+    }
+  });
+  // Starts false: local state is already on screen. Cleared in `finally`
+  // on every path so a throttled/offline/quota cloud read can never
+  // leave the dropdown stuck on "Loading exam types...".
+  const [loadingExamTypes, setLoadingExamTypes] = useState<boolean>(false);
 
-  // Shared Firestore live listener for exam_types (one underlying
-  // listener for every page — see sharedFirestoreListeners).
+  // Shared exam_types hub (one governed pull for every page — see
+  // sharedFirestoreListeners). The hub replays local data synchronously;
+  // the background pull refreshes in place and falls back silently to
+  // local data on cooldown/quota/offline errors.
   useEffect(() => {
-    setLoadingExamTypes(true);
-    const unsubscribe = subscribeSharedExamTypes(
-      (docs) => {
-        const types: any[] = docs.map((data) => {
-          const title = data.name || data.examName || data.title || data.code || "Exam";
-          return {
-            id: data.id,
-            title,
-            name: title,
-            term: data.term || "Term 1",
-            academicYear: data.academicYear || data.year || new Date().getFullYear(),
-            status: data.status || "Active",
-          };
-        });
-        setExamTypesList(types);
-        setLoadingExamTypes(false);
-
-        if (types.length > 0) {
-          setExamType((prev) => {
-            if (prev && types.some((t) => t.title === prev || t.id === prev || t.name === prev)) {
-              return prev;
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = subscribeSharedExamTypes(
+        (docs) => {
+          if (cancelled) return;
+          try {
+            const types: any[] = docs.map((data) => {
+              const title = data.name || data.examName || data.title || data.code || "Exam";
+              return {
+                id: data.id,
+                title,
+                name: title,
+                term: data.term || "Term 1",
+                academicYear: data.academicYear || data.year || new Date().getFullYear(),
+                status: data.status || "Active",
+              };
+            });
+            // Anti-wipe: an empty payload must not erase the local list.
+            if (types.length > 0) {
+              setExamTypesList(types);
+              setExamType((prev) => {
+                if (prev && types.some((t) => t.title === prev || t.id === prev || t.name === prev)) {
+                  return prev;
+                }
+                return types[0].title;
+              });
             }
-            return types[0].title;
-          });
-        } else {
-          setExamType("");
+          } catch (mapErr) {
+            console.error("Error mapping exam_types in ResultsAnalysis:", mapErr);
+          } finally {
+            if (!cancelled) setLoadingExamTypes(false);
+          }
+        },
+        (err) => {
+          if (cancelled) return;
+          try {
+            console.error("Error listening to exam_types in ResultsAnalysis:", err);
+          } finally {
+            if (!cancelled) setLoadingExamTypes(false);
+          }
         }
-      },
-      (err) => {
-        console.error("Error listening to exam_types in ResultsAnalysis:", err);
-        setLoadingExamTypes(false);
-      }
-    );
-    return () => unsubscribe();
+      );
+    } catch (err) {
+      console.error("Failed to subscribe to exam_types in ResultsAnalysis:", err);
+    } finally {
+      if (!cancelled) setLoadingExamTypes(false);
+    }
+    return () => {
+      cancelled = true;
+      try { unsubscribe?.(); } catch { /* ignore */ }
+    };
   }, []);
 
   const [grade, setGrade] = useState('Grade 6');

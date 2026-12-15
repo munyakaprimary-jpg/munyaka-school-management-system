@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -28,7 +28,7 @@ import {
   serverTimestamp,
   setDoc,
 } from "firebase/firestore";
-import { subscribeSharedExamTypes } from "@/services/sharedFirestoreListeners";
+import { subscribeSharedExamTypes, readLocalExamTypes } from "@/services/sharedFirestoreListeners";
 import { deleteEntity, useLiveRecords } from "@/services/cascadeDelete";
 import { normalizeTermValue } from "@/utils/schoolSettings";
 
@@ -51,11 +51,36 @@ const ExamTypes = () => {
   const navigate = useNavigate();
   const isAdmin = user?.role === "admin";
 
-  const [examTypesRaw, setExamTypes] = useState<ExamType[]>([]);
+  // LOCAL-FIRST: seed synchronously from the localStorage mirror so the
+  // list renders instantly on first paint — never blocked on a cloud read.
+  const [examTypesRaw, setExamTypes] = useState<ExamType[]>(() => {
+    try {
+      return readLocalExamTypes().map((d) => ({
+        id: d.id,
+        title: d.title || d.name || "",
+        term: normalizeTermValue(d.term) || d.term || "Term 1",
+        academicYear: d.academicYear || d.year || CURRENT_YEAR,
+        status: (d.status as "Active" | "Closed") || "Active",
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt,
+      }));
+    } catch {
+      return [];
+    }
+  });
   // Reactive tombstone binding: deleted exam types disappear instantly.
   const examTypes = useLiveRecords("exam_types", examTypesRaw);
-  const [loading, setLoading] = useState(true);
+  // Loading starts false: local state is already on screen. The flag is
+  // only ever cleared (in finally) — it must never gate first render.
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Mirror of the raw list length for the subscription callbacks (avoids
+  // setState-inside-updater side effects when deciding to surface errors).
+  // Seeded from the same local mirror as the initial state above.
+  const examTypesCountRef = useRef<number>(0);
+  if (examTypesCountRef.current === 0 && examTypesRaw.length > 0) {
+    examTypesCountRef.current = examTypesRaw.length;
+  }
 
   // Filter states
   const [searchTerm, setSearchTerm] = useState("");
@@ -78,34 +103,70 @@ const ExamTypes = () => {
   const [academicYear, setAcademicYear] = useState(CURRENT_YEAR);
   const [status, setStatus] = useState<"Active" | "Closed">("Active");
 
-  // Shared Firestore live listener (one underlying listener for every
-  // page — see sharedFirestoreListeners).
+  // Shared exam_types hub (one governed pull for every page — see
+  // sharedFirestoreListeners). LOCAL-FIRST: the hub replays the
+  // localStorage mirror synchronously, so this effect never blocks
+  // rendering on Firestore. The background pull refreshes when the
+  // 5-minute cooldown allows and falls back silently to local data on
+  // quota/offline errors. `loading` is cleared in `finally` on every
+  // path so the spinner can never stick.
   useEffect(() => {
-    setLoading(true);
-    setError(null);
-
-    const unsubscribe = subscribeSharedExamTypes(
-      (docs) => {
-        const types: ExamType[] = docs.map((data) => ({
-          id: data.id,
-          title: data.title || data.name || "",
-          term: normalizeTermValue(data.term) || data.term || "Term 1",
-          academicYear: data.academicYear || data.year || CURRENT_YEAR,
-          status: (data.status as "Active" | "Closed") || "Active",
-          createdAt: data.createdAt,
-          updatedAt: data.updatedAt,
-        }));
-        setExamTypes(types);
-        setLoading(false);
-      },
-      (err) => {
-        console.error("Error listening to exam_types:", err);
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = subscribeSharedExamTypes(
+        (docs) => {
+          if (cancelled) return;
+          try {
+            const types: ExamType[] = docs.map((data) => ({
+              id: data.id,
+              title: data.title || data.name || "",
+              term: normalizeTermValue(data.term) || data.term || "Term 1",
+              academicYear: data.academicYear || data.year || CURRENT_YEAR,
+              status: (data.status as "Active" | "Closed") || "Active",
+              createdAt: data.createdAt,
+              updatedAt: data.updatedAt,
+            }));
+            // Anti-wipe: an empty cloud payload must not erase the
+            // locally cached list already on screen.
+            if (types.length > 0) {
+              examTypesCountRef.current = types.length;
+              setExamTypes(types);
+            }
+            setError(null);
+          } catch (mapErr) {
+            console.error("Error mapping exam_types:", mapErr);
+          } finally {
+            if (!cancelled) setLoading(false);
+          }
+        },
+        (err) => {
+          if (cancelled) return;
+          try {
+            console.error("Error listening to exam_types:", err);
+            // Only surface an error when there is nothing local to show;
+            // otherwise keep rendering the cached list.
+            if (examTypesCountRef.current === 0) {
+              setError("Failed to load exam types. Please check your connection.");
+            }
+          } finally {
+            if (!cancelled) setLoading(false);
+          }
+        }
+      );
+    } catch (err) {
+      console.error("Failed to subscribe to exam_types:", err);
+      if (!cancelled && examTypesCountRef.current === 0) {
         setError("Failed to load exam types. Please check your connection.");
-        setLoading(false);
       }
-    );
+    } finally {
+      if (!cancelled) setLoading(false);
+    }
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      try { unsubscribe?.(); } catch { /* ignore */ }
+    };
   }, []);
 
   // Filtered exam types
@@ -134,7 +195,7 @@ const ExamTypes = () => {
     }
 
     try {
-      await addDoc(collection(db, "exam_types"), {
+      const docRef = await addDoc(collection(db, "exam_types"), {
         title: title.trim(),
         term,
         academicYear,
@@ -142,6 +203,22 @@ const ExamTypes = () => {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      // Optimistic local-first update: show the new exam type instantly
+      // and persist it to the localStorage mirror so the next open
+      // renders from cache with zero cloud delay.
+      const optimistic: ExamType = {
+        id: docRef.id,
+        title: title.trim(),
+        term,
+        academicYear,
+        status,
+      };
+      const next = [...examTypesRaw.filter((e) => e.id !== docRef.id), optimistic];
+      examTypesCountRef.current = next.length;
+      setExamTypes(next);
+      try {
+        localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
+      } catch { /* quota — best effort */ }
       setIsOpen(false);
       setTitle("");
       setTerm("Term 1");
@@ -172,7 +249,9 @@ const ExamTypes = () => {
         record: examToDelete,
         includeTopLevel: true,
       });
-      setExamTypes((prev) => prev.filter((e) => e.id !== examToDelete.id));
+      const next = examTypesRaw.filter((e) => e.id !== examToDelete.id);
+      examTypesCountRef.current = next.length;
+      setExamTypes(next);
       setIsDeleteOpen(false);
       showSuccess(`Removed "${examToDelete.title}" successfully.`);
       setExamToDelete(null);
@@ -234,49 +313,12 @@ const ExamTypes = () => {
 
   const hasActiveFilters = searchTerm || filterTerm !== "all" || filterStatus !== "all";
 
-  if (loading) {
-    return (
-      <div className="w-full max-w-full overflow-x-hidden px-4 py-3 space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
-        <div className="flex items-center gap-3">
-          <BackButton parentPath="/" />
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-900">Exam Types</h1>
-            <p className="text-muted-foreground">Loading exam types...</p>
-          </div>
-        </div>
-        <div className="flex justify-center items-center py-12">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600" />
-        </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="w-full max-w-full overflow-x-hidden px-4 py-3 space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
-        <div className="flex items-center gap-3">
-          <BackButton parentPath="/" />
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-900">Exam Types</h1>
-            <p className="text-muted-foreground">Configure and manage assessed exam types.</p>
-          </div>
-        </div>
-        <Card className="border-red-200 bg-red-50">
-          <CardContent className="p-6 text-center">
-            <AlertTriangle className="w-12 h-12 text-red-500 mx-auto mb-4" />
-            <p className="text-red-700">{error}</p>
-            <Button
-              variant="outline"
-              className="mt-4 rounded-xl"
-              onClick={() => window.location.reload()}
-            >
-              Retry
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
+  // NOTE: there is deliberately NO full-page loading gate here. The
+  // view renders instantly from local state/localStorage (seeded above)
+  // and the background hub refresh updates it in place. `loading` is
+  // retained only as a non-blocking flag (cleared in finally) so a
+  // throttled/offline/quota-exhausted cloud read can never trap the
+  // page on a spinner again.
 
   return (
     <div className="w-full max-w-full overflow-x-hidden px-4 py-3 space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
@@ -299,6 +341,25 @@ const ExamTypes = () => {
           </Button>
         )}
       </div>
+
+      {/* Non-blocking error notice — only shown when there is nothing
+          local to display; never replaces the list. */}
+      {error && examTypes.length === 0 && (
+        <Card className="border-red-200 bg-red-50">
+          <CardContent className="p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <p className="text-red-700 text-sm flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" /> {error}
+            </p>
+            <Button
+              variant="outline"
+              className="rounded-xl shrink-0"
+              onClick={() => window.location.reload()}
+            >
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Search & Filter Bar */}
       <Card className="border-none shadow-sm rounded-[1.5rem] bg-white">

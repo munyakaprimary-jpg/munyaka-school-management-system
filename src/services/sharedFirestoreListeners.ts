@@ -25,6 +25,8 @@ import { db } from '@/config/firebase';
 import { doc } from 'firebase/firestore';
 import type { DocumentReference } from 'firebase/firestore';
 import { pullCollection, pullDocument, canPull, isQuotaError } from '@/services/centralizedPull';
+import { idbStore } from '@/services/idbStore';
+import { filterTombstoned } from '@/utils/deletedTombstones';
 
 // ─── exam_types hub ─────────────────────────────────────────────────────────
 
@@ -50,13 +52,108 @@ const examTypesSubscribers = new Set<ExamTypesSubscriber>();
 let examTypesLastSnapshot: SharedExamTypeDoc[] | null = null;
 let examTypesPullInFlight = false;
 
+/** localStorage mirrors of the exam_types collection (same keys the
+ *  cascade-delete scrubber and the sync engines use). */
+const EXAM_TYPES_LOCAL_KEYS = ['munyaka_exam_types', 'exam_types', 'examTypes'] as const;
+
+/** Normalize one raw record (local mirror or Firestore doc) to the hub shape. */
+function normalizeExamTypeDoc(raw: any, fallbackId?: string): SharedExamTypeDoc | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || raw._id || fallbackId || '').trim();
+  const title = String(raw.title || raw.name || raw.code || id || '').trim();
+  if (!title) return null;
+  return {
+    ...raw,
+    id: id || title,
+    title,
+    name: raw.name || title,
+    code: raw.code || title,
+    term: raw.term || 'Term 1',
+    academicYear: raw.academicYear || raw.year || new Date().getFullYear(),
+    status: raw.status || 'Active',
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+  };
+}
+
+/**
+ * Read exam types SYNCHRONOUSLY from the localStorage mirrors — the
+ * instant local-first source. Returns [] when nothing is cached yet
+ * (never throws). Tombstoned records are filtered out so a deleted
+ * exam type can never resurrect from a stale mirror.
+ */
+export function readLocalExamTypes(): SharedExamTypeDoc[] {
+  try {
+    for (const key of EXAM_TYPES_LOCAL_KEYS) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed) || parsed.length === 0) continue;
+      const types = parsed
+        .map((rec: any) => normalizeExamTypeDoc(rec))
+        .filter((t): t is SharedExamTypeDoc => t !== null);
+      if (types.length > 0) return filterTombstoned('exam_types', types);
+    }
+  } catch {
+    /* corrupt mirror — fall through to [] */
+  }
+  return [];
+}
+
+/** Persist the latest exam types to the primary localStorage mirror. */
+function persistLocalExamTypes(types: SharedExamTypeDoc[]): void {
+  try {
+    localStorage.setItem('munyaka_exam_types', JSON.stringify(types));
+  } catch {
+    /* quota — local mirror is best-effort */
+  }
+}
+
+/** Broadcast a snapshot to every subscriber (one bad subscriber must
+ *  not starve the others). */
+function broadcastExamTypes(types: SharedExamTypeDoc[]): void {
+  for (const sub of Array.from(examTypesSubscribers)) {
+    try { sub.onUpdate(types); } catch { /* ignore */ }
+  }
+}
+
+/**
+ * Async local fallback: IndexedDB `exam_types` store (populated by the
+ * schema migration from the same localStorage mirror). Broadcasts only
+ * when it actually has records — callers keep whatever they already
+ * rendered from localStorage.
+ */
+async function replayIdbExamTypes(): Promise<void> {
+  try {
+    const records = await idbStore.getAll<any>('exam_types');
+    if (!Array.isArray(records) || records.length === 0) return;
+    const types = records
+      .map((rec: any) => normalizeExamTypeDoc(rec))
+      .filter((t): t is SharedExamTypeDoc => t !== null);
+    if (types.length === 0) return;
+    const live = filterTombstoned('exam_types', types);
+    examTypesLastSnapshot = live;
+    broadcastExamTypes(live);
+  } catch {
+    /* IDB unavailable — localStorage mirror already replayed */
+  }
+}
+
 async function pullExamTypes(): Promise<void> {
   if (examTypesPullInFlight) return;
   if (!canPull()) {
-    // Cooldown active — replay cached snapshot if available.
-    if (examTypesLastSnapshot) {
-      for (const sub of Array.from(examTypesSubscribers)) {
-        try { sub.onUpdate(examTypesLastSnapshot); } catch { /* ignore */ }
+    // 5-minute cooldown active (or sync throttled): NEVER stay silent —
+    // replay the in-memory snapshot, else the localStorage mirror, else
+    // IndexedDB, so subscribers always render instantly from local data.
+    if (examTypesLastSnapshot && examTypesLastSnapshot.length > 0) {
+      broadcastExamTypes(examTypesLastSnapshot);
+    } else {
+      const local = readLocalExamTypes();
+      if (local.length > 0) {
+        examTypesLastSnapshot = local;
+        broadcastExamTypes(local);
+      } else {
+        void replayIdbExamTypes();
       }
     }
     return;
@@ -64,32 +161,70 @@ async function pullExamTypes(): Promise<void> {
   examTypesPullInFlight = true;
   try {
     const docs = await pullCollection('exam_types');
-    if (!docs) return;
-    const types: SharedExamTypeDoc[] = docs.map((d) => {
-      const data = d.data;
-      const title = data.title || data.name || data.code || d.id;
-      return {
-        ...data,
-        id: d.id,
-        title,
-        name: data.name || title,
-        code: data.code || title,
-        term: data.term || 'Term 1',
-        academicYear: data.academicYear || data.year || new Date().getFullYear(),
-        status: data.status || 'Active',
-        createdAt: data.createdAt,
-        updatedAt: data.updatedAt,
-      };
-    });
-    examTypesLastSnapshot = types;
-    for (const sub of Array.from(examTypesSubscribers)) {
-      try { sub.onUpdate(types); } catch { /* ignore */ }
-    }
-  } catch (err: any) {
-    if (!isQuotaError(err)) {
-      for (const sub of Array.from(examTypesSubscribers)) {
-        try { sub.onError?.(err); } catch { /* ignore */ }
+    if (!docs) {
+      // Quota / transport failure (pullCollection already fell back
+      // silently): replay local data instead of leaving subscribers
+      // waiting forever.
+      if (examTypesLastSnapshot && examTypesLastSnapshot.length > 0) {
+        broadcastExamTypes(examTypesLastSnapshot);
+      } else {
+        const local = readLocalExamTypes();
+        if (local.length > 0) {
+          examTypesLastSnapshot = local;
+          broadcastExamTypes(local);
+        } else {
+          await replayIdbExamTypes();
+        }
       }
+      return;
+    }
+    const types: SharedExamTypeDoc[] = docs
+      .map((d) => normalizeExamTypeDoc(d.data, d.id))
+      .filter((t): t is SharedExamTypeDoc => t !== null);
+    // Anti-wipe guard: an empty cloud result must never erase locally
+    // known exam types (e.g. a throttled/partial read).
+    if (types.length === 0) {
+      const local = examTypesLastSnapshot && examTypesLastSnapshot.length > 0
+        ? examTypesLastSnapshot
+        : readLocalExamTypes();
+      if (local.length > 0) {
+        examTypesLastSnapshot = local;
+        broadcastExamTypes(local);
+        return;
+      }
+    }
+    const live = filterTombstoned('exam_types', types);
+    examTypesLastSnapshot = live;
+    persistLocalExamTypes(live);
+    broadcastExamTypes(live);
+  } catch (err: any) {
+    // Quota errors are silent by design — fall back to local data.
+    // Other errors still replay local data first; onError only fires
+    // when there is nothing local to show.
+    if (isQuotaError(err)) {
+      if (examTypesLastSnapshot && examTypesLastSnapshot.length > 0) {
+        broadcastExamTypes(examTypesLastSnapshot);
+      } else {
+        const local = readLocalExamTypes();
+        if (local.length > 0) {
+          examTypesLastSnapshot = local;
+          broadcastExamTypes(local);
+        } else {
+          await replayIdbExamTypes();
+        }
+      }
+      return;
+    }
+    const local = examTypesLastSnapshot && examTypesLastSnapshot.length > 0
+      ? examTypesLastSnapshot
+      : readLocalExamTypes();
+    if (local.length > 0) {
+      examTypesLastSnapshot = local;
+      broadcastExamTypes(local);
+      return;
+    }
+    for (const sub of Array.from(examTypesSubscribers)) {
+      try { sub.onError?.(err); } catch { /* ignore */ }
     }
   } finally {
     examTypesPullInFlight = false;
@@ -98,8 +233,13 @@ async function pullExamTypes(): Promise<void> {
 
 /**
  * Subscribe to exam types via the centralized pull (5-minute cooldown).
- * The callback fires immediately with the last snapshot when cached,
- * otherwise triggers a governed pull. Returns an unsubscribe function.
+ *
+ * LOCAL-FIRST: the callback fires SYNCHRONOUSLY with the in-memory
+ * snapshot or the localStorage mirror before any cloud read is even
+ * attempted, so pages render instantly with zero spinner delay. The
+ * governed pull then refreshes in the background (and silently falls
+ * back to local data on cooldown / quota / offline). Returns an
+ * unsubscribe function.
  */
 export function subscribeSharedExamTypes(
   onUpdate: (types: SharedExamTypeDoc[]) => void,
@@ -107,11 +247,19 @@ export function subscribeSharedExamTypes(
 ): () => void {
   const subscriber: ExamTypesSubscriber = { onUpdate, onError };
   examTypesSubscribers.add(subscriber);
-  if (examTypesLastSnapshot) {
-    try { onUpdate(examTypesLastSnapshot); } catch { /* ignore */ }
-  } else {
-    void pullExamTypes();
-  }
+  try {
+    if (examTypesLastSnapshot && examTypesLastSnapshot.length > 0) {
+      onUpdate(examTypesLastSnapshot);
+    } else {
+      const local = readLocalExamTypes();
+      if (local.length > 0) {
+        examTypesLastSnapshot = local;
+        onUpdate(local);
+      }
+    }
+  } catch { /* a throwing subscriber must not break subscription */ }
+  // Background governed refresh (cooldown/quota-safe — see pullExamTypes).
+  void pullExamTypes();
   return () => {
     examTypesSubscribers.delete(subscriber);
     if (examTypesSubscribers.size === 0) {
