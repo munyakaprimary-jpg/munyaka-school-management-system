@@ -139,7 +139,16 @@ export default function ICTPortalDashboard() {
                 <Monitor className="w-4 h-4 mr-2 shrink-0" /> Open ICT &amp; Device Inventory
               </Button>
               <Button
-                onClick={() => setActiveTab('hardware')}
+                type="button"
+                onClick={() => {
+                  setActiveTab('hardware');
+                  requestAnimationFrame(() => {
+                    const target = document.getElementById('ict-lab-status');
+                    if (!target) return;
+                    target.scrollIntoView({ behavior: 'auto', block: 'start' });
+                    target.focus({ preventScroll: true });
+                  });
+                }}
                 variant="outline"
                 className="border-slate-600 bg-slate-900/60 hover:bg-slate-800 text-slate-100 rounded-xl"
               >
@@ -370,7 +379,7 @@ export default function ICTPortalDashboard() {
 
         {/* Tab 2: Hardware */}
         <TabsContent value="hardware" className="space-y-6">
-          <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 shadow-xl">
+          <div id="ict-lab-status" tabIndex={-1} className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 shadow-xl scroll-mt-6 outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950">
             <ICTLabManagement />
           </div>
         </TabsContent>

@@ -444,7 +444,13 @@ export default function TeacherDashboard() {
                 Open ICT &amp; Device Inventory <ArrowRight className="w-4 h-4 shrink-0" />
               </Button>
               <Button
-                onClick={() => document.getElementById('ict-lab-status')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                type="button"
+                onClick={() => {
+                  const target = document.getElementById('ict-lab-status');
+                  if (!target) return;
+                  target.scrollIntoView({ behavior: 'auto', block: 'start' });
+                  target.focus({ preventScroll: true });
+                }}
                 variant="outline"
                 className="bg-white/10 hover:bg-white/20 text-white border-white/35 font-bold px-5 py-2.5 rounded-xl shadow-sm flex items-center gap-2 cursor-pointer backdrop-blur-sm"
               >
@@ -535,7 +541,13 @@ export default function TeacherDashboard() {
             </div>
             {attentionNeeded > 0 && (
               <Button
-                onClick={() => document.getElementById('ict-lab-status')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                type="button"
+                onClick={() => {
+                  const target = document.getElementById('ict-lab-status');
+                  if (!target) return;
+                  target.scrollIntoView({ behavior: 'auto', block: 'start' });
+                  target.focus({ preventScroll: true });
+                }}
                 variant="outline"
                 size="sm"
                 className="mt-4 w-full rounded-xl border-amber-300 bg-white/70 text-amber-800 hover:bg-amber-100 font-bold text-xs"
@@ -564,7 +576,7 @@ export default function TeacherDashboard() {
         </div>
 
         {/* Quick Access / Recent Activity Card */}
-        <div id="ict-lab-status" className="grid grid-cols-1 lg:grid-cols-3 gap-6 scroll-mt-6">
+        <div id="ict-lab-status" tabIndex={-1} className="grid grid-cols-1 lg:grid-cols-3 gap-6 scroll-mt-6 outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 rounded-3xl">
           <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-5 sm:p-6 lg:col-span-2 space-y-4 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 min-w-0">
