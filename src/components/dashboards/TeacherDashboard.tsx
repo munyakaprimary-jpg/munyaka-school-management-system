@@ -45,6 +45,7 @@ import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { useLiveRecords, useTombstoneVersion } from '@/services/cascadeDelete';
 import { PinnedPosterCard } from '@/components/posters/PinnedPosterCard';
 import { filterIctHardwareItems, isIctItemOperational, isIctItemUnderMaintenance } from '@/utils/ictAssetFilter';
+import { stripLegacyMockIctAssets } from '@/components/ICTLabManagement';
 
 export default function TeacherDashboard() {
   const isLocked = useTeacherPortalLockState();
@@ -209,13 +210,10 @@ export default function TeacherDashboard() {
           try {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed) && parsed.length > 0) {
-              const cleaned = key === 'munyaka_ict_assets'
-                ? parsed.filter((a: any) => !(
-                    a &&
-                    ['1|ICT-LP-01|CND12345XYZ', '2|ICT-TB-05|RF8S123456', '3|ICT-PJ-01|V11H843040', '4|ICT-NW-02|220C123456', '5|ICT-LP-02|DL5420-001', '6|ICT-TB-10|IPAD9-010']
-                      .includes(`${a.id}|${a.assetTag}|${a.serialNumber}`)
-                  ))
-                : parsed;
+              // Legacy seeded sample devices are stripped from EVERY
+              // source key (not just the canonical one) so a stale copy
+              // under a legacy key can never re-inject mock devices.
+              const cleaned = stripLegacyMockIctAssets(parsed);
               const ictOnly = filterIctHardwareItems(cleaned);
               if (ictOnly.length > 0) {
                 return ictOnly;
@@ -242,10 +240,21 @@ export default function TeacherDashboard() {
           loadIctData();
         }
       };
+      // Same-tab writes (ICT Lab Management add/edit/delete) fire the
+      // app's `munyaka:data-changed` bus — listen so pills, bars and
+      // rows refresh instantly from local state with zero Firestore reads.
+      const handleDataChanged = (e: Event) => {
+        const key = String((e as CustomEvent)?.detail?.key || '');
+        if (!key || key.includes('ict') || key.includes('device') || key.includes('inventory')) {
+          loadIctData();
+        }
+      };
       window.addEventListener('storage', handleStorageChange);
+      window.addEventListener('munyaka:data-changed', handleDataChanged as EventListener);
       const interval = setInterval(loadIctData, 2000);
       return () => {
         window.removeEventListener('storage', handleStorageChange);
+        window.removeEventListener('munyaka:data-changed', handleDataChanged as EventListener);
         clearInterval(interval);
       };
     }, []);
@@ -271,8 +280,14 @@ export default function TeacherDashboard() {
       return labs.size;
     }, [ictDevices]);
     const deviceStatusMeta = (dev: any) => {
-      const raw = String(dev?.status || dev?.condition || 'Active').trim() || 'Active';
+      // Strictly the record's own stored status/condition — a record
+      // with neither renders "Status not recorded" (never a fabricated
+      // "Active") and is not counted as operational.
+      const raw = String(dev?.status || dev?.condition || '').trim();
       const lower = raw.toLowerCase();
+      if (!raw) {
+        return { label: 'Status not recorded', badge: 'bg-slate-100 text-slate-600 border border-slate-200', dot: 'bg-slate-400' };
+      }
       if (isIctItemOperational(dev)) {
         return { label: raw, badge: 'bg-emerald-100 text-emerald-800 border border-emerald-200', dot: 'bg-emerald-500' };
       }
@@ -489,7 +504,7 @@ export default function TeacherDashboard() {
                 <p className="text-xs text-slate-400 italic py-2">No ICT devices registered.</p>
               ) : (
                 ictDevices.map((dev: any, idx: number) => {
-                  const devName = String(dev.name || dev.itemName || dev.model || 'Device');
+                  const devName = String(dev.name || dev.itemName || dev.assetName || dev.deviceName || dev.model || '').trim() || 'Unnamed device';
                   const meta = deviceStatusMeta(dev);
                   return (
                     <div key={dev.id || idx} className="flex items-center gap-2 rounded-xl bg-slate-50 border border-slate-100 px-3 py-2 min-w-0">
@@ -600,26 +615,34 @@ export default function TeacherDashboard() {
               {ictDevices.length > 0 ? (
                 ictDevices.slice(0, 5).map((d: any, idx: number) => {
                   const meta = deviceStatusMeta(d);
-                  const devName = String(d.name || d.itemName || d.model || 'Device');
+                  const devName = String(d.name || d.itemName || d.assetName || d.deviceName || d.model || '').trim() || 'Unnamed device';
+                  // Strictly the record's own stored fields — missing
+                  // location/category/condition render as "Not recorded",
+                  // never an invented lab, category, or condition.
+                  const devLocation = String(d.location || d.lab || d.room || '').trim();
+                  const devCategory = String(d.category || d.type || '').trim();
+                  const devCondition = String(d.condition || '').trim();
                   return (
                     <div key={d.id || idx} className="p-3 sm:px-4 bg-slate-50 rounded-xl flex items-center gap-3 text-xs border border-slate-100 min-w-0">
                       <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dot}`} aria-hidden="true" />
                       <div className="flex-1 min-w-0">
                         <p className="font-bold text-slate-900 truncate" title={devName}>{devName}</p>
-                        <p className="text-slate-500 text-[11px] truncate">Location: {d.location || d.lab || 'ICT Lab A'} ({d.category || d.type || 'Hardware'})</p>
+                        <p className="text-slate-500 text-[11px] truncate">
+                          Location: {devLocation || 'Not recorded'}{devCategory ? ` (${devCategory})` : ''}
+                        </p>
                       </div>
                       <div className="text-right shrink-0 space-y-1">
                         <span className={`inline-flex items-center px-2 py-1 rounded-full text-[10px] font-bold whitespace-nowrap ${meta.badge}`}>
                           {meta.label}
                         </span>
-                        <p className="text-[10px] text-slate-500">Condition: {d.condition || 'Good'}</p>
+                        <p className="text-[10px] text-slate-500">Condition: {devCondition || 'Not recorded'}</p>
                       </div>
                     </div>
                   );
                 })
               ) : (
                 <div className="p-8 text-center text-xs text-slate-500 bg-slate-50 rounded-2xl">
-                  No active ICT assets found.
+                  No ICT devices registered yet. Add a device in the ICT &amp; Device Inventory and it will appear here.
                 </div>
               )}
             </div>

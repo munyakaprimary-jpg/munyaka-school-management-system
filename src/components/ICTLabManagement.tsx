@@ -178,12 +178,15 @@ const ICTLabManagement = () => {
   // or network calls here.
   useEffect(() => {
     const refreshFromLocal = () => {
+      // Strictly record-derived: a cleared/missing key hydrates to []
+      // (never the previous in-memory list), so clearing local data
+      // fully resets every count to 0 with a clean empty state.
       setAssets(prev => {
-        const next = stripLegacyMockIctAssets(readLocalArray<ICTAsset>('munyaka_ict_assets', prev));
+        const next = stripLegacyMockIctAssets(readLocalArray<ICTAsset>('munyaka_ict_assets', []));
         return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
       });
       setLogs(prev => {
-        const next = stripLegacyMockIctLogs(readLocalArray<ICTLog>('munyaka_ict_logs', prev));
+        const next = stripLegacyMockIctLogs(readLocalArray<ICTLog>('munyaka_ict_logs', []));
         return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
       });
     };

@@ -245,10 +245,15 @@ export function filterIctHardwareItems<T = any>(items: T[] | null | undefined): 
   return items.filter((item) => isIctHardwareItem(item));
 }
 
-/** True when a status/condition string means the device is operational. */
+/**
+ * True only when the record's own stored status/condition explicitly
+ * means operational. A record with no status/condition is NOT counted
+ * as operational — missing fields never inflate the operational count
+ * or the fleet percentage (strict record-derived metrics).
+ */
 export function isIctItemOperational(item: any): boolean {
   const status = normalize(item?.status || item?.condition || '');
-  if (!status) return true;
+  if (!status) return false;
   return (
     status.includes('active') ||
     status.includes('operational') ||

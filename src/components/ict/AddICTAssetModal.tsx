@@ -60,19 +60,22 @@ const AddICTAssetModal = ({ isOpen, onClose, onAdd, onAddBatch }: AddICTAssetMod
     assetTag: "",
     name: "",
     category: "Laptops" as ICTCategory,
-    location: "Main Lab",
+    // No pre-filled location: the lab count derives strictly from
+    // locations the user actually enters on real records.
+    location: "",
     quantity: 1,
     isBulk: false,
     serialNumbers: [] as string[]
   });
 
   const [batchData, setBatchData] = useState({
-    baseName: "Student Chromebook",
+    // No pre-filled base name: batch names come only from user entry.
+    baseName: "",
     startNumber: 1,
     quantity: 10,
     category: "Laptops" as ICTCategory,
     status: "Active" as ICTStatus,
-    location: "Main Lab",
+    location: "",
     assetTagPrefix: "",
     serialPrefix: "",
   });
@@ -114,18 +117,18 @@ const AddICTAssetModal = ({ isOpen, onClose, onAdd, onAddBatch }: AddICTAssetMod
       assetTag: "",
       name: "",
       category: "Laptops",
-      location: "Main Lab",
+      location: "",
       quantity: 1,
       isBulk: false,
       serialNumbers: []
     });
     setBatchData({
-      baseName: "Student Chromebook",
+      baseName: "",
       startNumber: 1,
       quantity: 10,
       category: "Laptops",
       status: "Active",
-      location: "Main Lab",
+      location: "",
       assetTagPrefix: "",
       serialPrefix: "",
     });
@@ -164,13 +167,15 @@ const AddICTAssetModal = ({ isOpen, onClose, onAdd, onAddBatch }: AddICTAssetMod
   };
 
   const batchPreview = useMemo(() => {
-    const baseName = cleanText(batchData.baseName, 'ICT Device');
+    const baseName = cleanText(batchData.baseName);
     const start = clampInt(batchData.startNumber, 0, 999999);
     const quantity = clampInt(batchData.quantity, 1, MAX_BATCH_QUANTITY);
     const end = start + quantity - 1;
     const width = Math.max(2, String(end).length);
-    const first = `${baseName} ${padSequence(start, width)}`;
-    const last = `${baseName} ${padSequence(end, width)}`;
+    // No invented preview name: until the user types a base name the
+    // preview shows the sequence only, never a fabricated device name.
+    const first = baseName ? `${baseName} ${padSequence(start, width)}` : padSequence(start, width);
+    const last = baseName ? `${baseName} ${padSequence(end, width)}` : padSequence(end, width);
     return { first, last, quantity, start, end };
   }, [batchData.baseName, batchData.startNumber, batchData.quantity]);
 
@@ -185,7 +190,7 @@ const AddICTAssetModal = ({ isOpen, onClose, onAdd, onAddBatch }: AddICTAssetMod
     const startNumber = clampInt(batchData.startNumber, 0, 999999);
     const endNumber = startNumber + quantity - 1;
     const width = Math.max(2, String(endNumber).length);
-    const location = cleanText(batchData.location, 'Main Lab');
+    const location = cleanText(batchData.location);
     const tagPrefix = cleanText(batchData.assetTagPrefix).toUpperCase();
     const serialPrefix = cleanText(batchData.serialPrefix).toUpperCase();
 
@@ -300,7 +305,9 @@ const AddICTAssetModal = ({ isOpen, onClose, onAdd, onAddBatch }: AddICTAssetMod
             className="rounded-xl h-12 bg-slate-50 border-none font-bold"
           />
           <p className="text-[11px] text-slate-400 font-medium">
-            Preview: {batchPreview.first} … {batchPreview.last}
+            {cleanText(batchData.baseName)
+              ? `Preview: ${batchPreview.first} … ${batchPreview.last}`
+              : 'Enter a base name to preview the generated device names.'}
           </p>
         </div>
 

@@ -51,25 +51,36 @@ export default function ICTPortalDashboard() {
     }
   });
 
-  // Listen for storage changes
+  // Listen for storage changes — cross-tab `storage` events plus the
+  // same-tab `munyaka:data-changed` bus fired by ICT Lab Management
+  // writes (notifyDataChanged). Purely local reads: zero Firestore reads.
   React.useEffect(() => {
     const handleStorageChange = () => {
+      // Strictly record-derived: cleared/missing/malformed storage
+      // resets to [] (0 counts) — never retains stale in-memory rows.
       try {
         const rawAssets = localStorage.getItem('munyaka_ict_assets');
         const parsedAssets = rawAssets ? JSON.parse(rawAssets) : [];
         setAssetList(stripLegacyMockIctAssets(Array.isArray(parsedAssets) ? parsedAssets : []));
-
+      } catch {
+        setAssetList([]);
+      }
+      try {
         const rawComps = localStorage.getItem('munyaka_practical_competencies') || localStorage.getItem('munyaka_digital_skills');
         const parsedComps = rawComps ? JSON.parse(rawComps) : [];
         setCompetencyList(Array.isArray(parsedComps) ? parsedComps : []);
-      } catch {}
+      } catch {
+        setCompetencyList([]);
+      }
     };
 
     window.addEventListener('storage', handleStorageChange);
+    window.addEventListener('munyaka:data-changed', handleStorageChange as EventListener);
     window.addEventListener('munyaka_ict_assets', handleStorageChange);
     window.addEventListener('munyaka_practical_competencies', handleStorageChange);
     return () => {
       window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('munyaka:data-changed', handleStorageChange as EventListener);
       window.removeEventListener('munyaka_ict_assets', handleStorageChange);
       window.removeEventListener('munyaka_practical_competencies', handleStorageChange);
     };
@@ -86,8 +97,14 @@ export default function ICTPortalDashboard() {
   const attentionNeededCount = servicingAssetsCount;
   const operationalPct = totalAssetsCount > 0 ? Math.round((activeAssetsCount / totalAssetsCount) * 100) : 0;
   const deviceStatusMeta = (dev: any) => {
-    const raw = String(dev?.status || dev?.condition || 'Active').trim() || 'Active';
+    // Strictly the record's own stored status/condition — a record
+    // with neither renders "Status not recorded" (never a fabricated
+    // "Active") and is not counted as operational.
+    const raw = String(dev?.status || dev?.condition || '').trim();
     const lower = raw.toLowerCase();
+    if (!raw) {
+      return { label: 'Status not recorded', badge: 'bg-slate-500/15 text-slate-300 border border-slate-500/30', dot: 'bg-slate-400' };
+    }
     if (isIctItemOperational(dev)) {
       return { label: raw, badge: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30', dot: 'bg-emerald-400' };
     }
@@ -229,7 +246,7 @@ export default function ICTPortalDashboard() {
                     <p className="text-xs text-slate-500 italic py-2">No ICT devices registered.</p>
                   ) : (
                     ictAssetList.map((dev: any, idx: number) => {
-                      const devName = String(dev.name || dev.itemName || dev.assetName || dev.model || 'Device');
+                      const devName = String(dev.name || dev.itemName || dev.assetName || dev.deviceName || dev.model || '').trim() || 'Unnamed device';
                       const meta = deviceStatusMeta(dev);
                       return (
                         <div key={dev.id || dev.assetTag || idx} className="flex items-center gap-2 rounded-xl bg-slate-800/60 border border-slate-800 px-3 py-2 min-w-0">
@@ -467,8 +484,8 @@ export default function ICTPortalDashboard() {
                         const name = String(a.name || a.assetName || '').replace(/,/g, '');
                         const cat = String(a.category || a.type || '').replace(/,/g, '');
                         const lab = String(a.lab || a.location || '').replace(/,/g, '');
-                        const status = String(a.status || 'Active').replace(/,/g, '');
-                        const cond = String(a.condition || 'Good').replace(/,/g, '');
+                        const status = String(a.status || '').replace(/,/g, '');
+                        const cond = String(a.condition || '').replace(/,/g, '');
                         csvContent += `"${id}","${name}","${cat}","${lab}","${status}","${cond}"\n`;
                       });
                     }

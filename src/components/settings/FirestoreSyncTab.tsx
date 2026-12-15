@@ -3430,24 +3430,10 @@ export default function FirestoreSyncTab() {
         console.error("Error reading student station allocations from localStorage:", e);
       }
 
-      // Fallback defaults if storage is completely empty so sync demo works out of the box
-      if (!hardwareItems.length && !labAccessories.length && !maintenanceLogs.length && !studentAllocations.length && !hasZeroLearners()) {
-        hardwareItems = [
-          { id: 'ICT-SRV-01', name: 'Rack Server Alpha', category: 'Servers', status: 'Online', assignedUser: 'Lab Admin (Mr. Juma)', location: 'Server Room A' },
-          { id: 'ICT-PC-102', name: 'Workstation i7 32GB', category: 'Computers', status: 'Active', assignedUser: 'Student: Alex Kiprono (Form 4)', location: 'Station 12' },
-          { id: 'ICT-PRN-05', name: 'Network Laser Printer', category: 'Peripherals', status: 'Maintenance', assignedUser: 'Shared Lab Resource', location: 'Printing Bay' }
-        ];
-        labAccessories = [
-          { id: 'ACC-ETH-40', name: 'Cat6 Ethernet Patch Cable 5m', category: 'Accessories', status: 'Available', assignedUser: 'General Storage' },
-          { id: 'ACC-KEY-12', name: 'Ergonomic Mechanical Keyboard', category: 'Accessories', status: 'Good', assignedUser: 'Station 04' }
-        ];
-        maintenanceLogs = [
-          { id: 'LOG-2025-01', name: 'Quarterly Dust Cleaning & RAM Upgrade', category: 'Maintenance', status: 'Resolved', assignedUser: 'Tech Support Team' }
-        ];
-        studentAllocations = [
-          { id: 'STN-01', name: 'Station 01 Desktop PC', category: 'Student Station', status: 'Allocated', assignedUser: 'Brenda Chebet (Form 3E)' }
-        ];
-      }
+      // Strictly record-derived: when local ICT storage is empty there
+      // is nothing to sync — never fabricate demo hardware/accessories/
+      // logs/allocations. Empty arrays flow through as a clean 0-record
+      // sync (the incremental summary below reports 0 added/updated).
 
       const allRecords = [
         ...hardwareItems.map((item: any) => ({ ...item, recordType: 'hardware' })),
@@ -3469,14 +3455,16 @@ export default function FirestoreSyncTab() {
         const categorySlug = String(categoryRaw).toLowerCase().replace(/[^a-z0-9]/g, '_');
         const docId = `ict_${compositeIdSlug}_${categorySlug}`;
 
-        // Proper null checks and optional chaining (`?.`) to prevent runtime errors during mapping
+        // Proper null checks and optional chaining (`?.`) to prevent runtime errors during mapping.
+        // Strictly record-derived: missing fields stay empty strings —
+        // never invent a status, category, or location for a record.
         const mappedData = {
           deviceId: item?.id ?? item?.serialNumber ?? item?.code ?? '',
-          deviceName: item?.name ?? item?.title ?? item?.deviceName ?? item?.assetName ?? 'Unnamed Device',
-          category: item?.category ?? item?.recordType ?? 'Hardware',
-          status: item?.status ?? item?.condition ?? item?.state ?? 'Active',
-          assignedUser: item?.assignedUser ?? item?.assignedTo ?? item?.user ?? item?.location ?? 'Unassigned',
-          location: item?.location ?? item?.room ?? 'ICT Laboratory',
+          deviceName: item?.name ?? item?.title ?? item?.deviceName ?? item?.assetName ?? '',
+          category: item?.category ?? item?.recordType ?? '',
+          status: item?.status ?? item?.condition ?? item?.state ?? '',
+          assignedUser: item?.assignedUser ?? item?.assignedTo ?? item?.user ?? '',
+          location: item?.location ?? item?.room ?? '',
           serialNumber: item?.serialNumber ?? item?.serial ?? item?.id ?? '',
           recordType: item?.recordType ?? 'hardware',
           notes: item?.notes ?? item?.description ?? '',
@@ -7538,11 +7526,11 @@ export default function FirestoreSyncTab() {
                           <TableCell className="p-2 font-semibold text-slate-900">{item.name || item.owner || '—'}</TableCell>
                           <TableCell className="p-2 text-xs">
                             <Badge variant="outline" className="bg-cyan-50 text-cyan-700 border-cyan-200">
-                              {item.category || item.role || 'Hardware'}
+                              {item.category || item.role || 'Not recorded'}
                             </Badge>
                           </TableCell>
                           <TableCell className="p-2 text-xs">
-                            <span className="text-emerald-600 font-semibold">{item.status || 'Active'}</span>
+                            <span className="text-emerald-600 font-semibold">{item.status || 'Not recorded'}</span>
                           </TableCell>
                         </TableRow>
                       ))}
