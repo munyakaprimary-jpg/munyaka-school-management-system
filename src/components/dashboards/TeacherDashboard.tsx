@@ -462,7 +462,7 @@ export default function TeacherDashboard() {
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <BookOpen className="w-5 h-5 text-blue-600" /> ICT Hardware & Lab Status
               </h3>
-              <Button onClick={() => navigate('/inventory')} variant="outline" size="sm" className="text-xs font-bold rounded-xl">
+              <Button onClick={() => navigate('/ict-lab')} variant="outline" size="sm" className="text-xs font-bold rounded-xl">
                 Open Device Registry
               </Button>
             </div>
@@ -498,7 +498,7 @@ export default function TeacherDashboard() {
               Manage Chromebook allocations, report maintenance needs, and monitor computer lab schedules for learners.
             </p>
             <div className="space-y-2 pt-2">
-              <Button onClick={() => navigate('/inventory')} className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl justify-start">
+              <Button onClick={() => navigate('/ict-lab')} className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl justify-start">
                 <BookOpen className="w-4 h-4 mr-2" /> Open Device Inventory
               </Button>
               <Button onClick={() => navigate('/timetable')} variant="outline" className="w-full bg-white/10 hover:bg-white/20 text-white border-white/20 font-bold text-xs rounded-xl justify-start">

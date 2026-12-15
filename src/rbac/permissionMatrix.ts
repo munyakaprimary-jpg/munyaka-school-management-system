@@ -114,7 +114,7 @@ export const ROLE_DEFAULT_LANDING: Record<string, string> = {
   ACCOUNTANT: '/fees',
   SECRETARY: '/learners',
   STORE_MANAGER: '/inventory',
-  ICT: '/inventory',
+  ICT: '/ict-lab',
 };
 
 export function getDefaultLandingPage(role: string): string {

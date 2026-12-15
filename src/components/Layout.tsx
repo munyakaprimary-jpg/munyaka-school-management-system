@@ -922,6 +922,11 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   const isBursarRole = normalizedRole === 'bursar' || normalizedRole === 'accountant' || normalizedRole === 'finance';
   const isLibrarianRole = normalizedRole === 'librarian' || normalizedRole === 'library_teacher';
   const isTeacherRole = normalizedRole.includes('teacher') || normalizedRole === 'staff' || normalizedRole === 'subject_teacher' || normalizedRole === 'class_teacher' || normalizedRole === 'senior_teacher';
+  const isIctRole = normalizedRole.includes('ict') || normalizedRole === 'ict_technician' || normalizedRole === 'ict'
+    || String((user as any)?.department || '').toLowerCase().includes('ict')
+    || String((user as any)?.assignedDepartment || '').toLowerCase().includes('ict')
+    || String((user as any)?.category || '').toLowerCase().includes('ict')
+    || String((user as any)?.designation || '').toLowerCase().includes('ict');
 
   // Strict role precedence: Teacher/Bursar/Librarian roles MUST NEVER be treated as Admin
   const isActuallyAdmin = isAdminRole && !isTeacherRole && !isBursarRole && !isLibrarianRole;
@@ -1034,7 +1039,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: Play, label: 'Media & Player', path: '/media-player' },
   ];
 
-  const activeMenu = isActuallyAdmin
+  const baseActiveMenu = isActuallyAdmin
     ? adminMenuItems
     : isBursarRole
     ? bursarMenuItems
@@ -1043,6 +1048,13 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     : isStudentUser
     ? studentMenuItems
     : teacherMenuItems;
+
+  // Tools & Resources (/inventory) is removed from the ICT teacher portal:
+  // ICT staff never see the menu entry (ICT device work lives in
+  // ICT Lab & Devices / /ict-lab instead).
+  const activeMenu = isIctRole
+    ? baseActiveMenu.filter((item: any) => item.path !== '/inventory')
+    : baseActiveMenu;
 
   return (
     <div className={cn("flex min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-slate-950", isDarkMode ? "dark" : "")}>

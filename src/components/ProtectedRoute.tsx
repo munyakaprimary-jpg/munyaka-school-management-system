@@ -99,6 +99,29 @@ const ProtectedRoute = ({
     return <Navigate to="/jamlyan-analytics" replace />;
   }
 
+  // ── Tools & Resources (/inventory) removed from the ICT teacher portal ──
+  // ICT staff must never render or be redirected into Tools & Resources;
+  // send them to the ICT Lab instead. Other roles keep existing access.
+  // ICT identity is checked across every session field (role, systemRole,
+  // rbacRole, category, designation, department) so an ICT teacher whose
+  // role is stored as plain "teacher" is still covered. Pure admin/owner
+  // roles are excluded — admins keep their Tools & Inventory access.
+  const isPureAdminRole = ['admin', 'owner', 'developer', 'super_admin', 'school_admin', 'administrator', 'hoi', 'dhoi'].includes(rawRole);
+  const ictIdentityHaystack = [
+    rawRole,
+    String((user as any).systemRole || ''),
+    String((user as any).rbacRole || ''),
+    String((user as any).category || ''),
+    String((user as any).designation || ''),
+    String((user as any).title || ''),
+    String((user as any).department || ''),
+    String((user as any).assignedDepartment || ''),
+  ].join(' ').toLowerCase();
+  const isIctPortalUser = !isPureAdminRole && ictIdentityHaystack.includes('ict');
+  if (isIctPortalUser && (location.pathname === '/inventory' || location.pathname.startsWith('/inventory/'))) {
+    return <Navigate to="/ict-lab" replace />;
+  }
+
   // Strict check: subject teachers, class teachers, and teachers must never be treated as admin
   const isTeacherRole = rawRole.includes('teacher') || rawRole === 'staff' || rawRole === 'subject_teacher' || rawRole === 'class_teacher' || rawRole === 'senior_teacher';
   const isOwnerOrSuper = !isTeacherRole && (upperRole === 'OWNER' || upperRole === 'SUPER_ADMIN' || upperRole === 'SUPER' || upperRole === 'SUPERADMIN' || upperRole === 'SCHOOL_ADMIN');
