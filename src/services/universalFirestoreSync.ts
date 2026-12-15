@@ -3249,6 +3249,21 @@ function normalizePulledRecord(mod: SyncModule, record: any): any {
 /** Apply `normalizePulledRecord` to every record of a merged list. */
 function normalizePulledList(mod: SyncModule, list: any[]): any[] {
   if (!Array.isArray(list) || list.length === 0) return list;
+  // ICT modules: drop the legacy seeded demo rows (ACC-ETH-40, ACC-KEY-12,
+  // ICT-PC-102, ICT-PRN-05, ICT-SRV-01, LOG-2025-01) that an older build
+  // pushed to Firestore, so a pull can never re-inject them into
+  // `munyaka_ict_assets` / `munyaka_ict_logs`. Matched on the exact demo
+  // tags / log id only — real registrations are untouched.
+  if (mod.key === 'ictAssets' || mod.key === 'ictLab') {
+    const seedTags = new Set(['ACC-ETH-40', 'ACC-KEY-12', 'ICT-PC-102', 'ICT-PRN-05', 'ICT-SRV-01']);
+    const seedLogIds = new Set(['LOG-2025-01']);
+    list = list.filter((rec) => {
+      if (!isPlainObject(rec)) return true;
+      const tag = String(rec.assetTag ?? '').trim().toUpperCase();
+      const id = String(rec.id ?? '').trim().toUpperCase();
+      return !seedTags.has(tag) && !seedLogIds.has(id);
+    });
+  }
   return list.map((rec) => normalizePulledRecord(mod, rec));
 }
 

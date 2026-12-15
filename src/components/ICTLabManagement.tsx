@@ -95,14 +95,34 @@ const LEGACY_MOCK_ASSET_KEYS = new Set([
 
 const LEGACY_MOCK_LOG_IDS = new Set(['ISS-101', 'ISS-102', 'ISS-103']);
 
+// A later build seeded a second demo set (server / workstation / printer /
+// accessories / a sample log) into the same local keys and pushed it to
+// Firestore. Those exact tags are demo data, never real registrations —
+// strip any record carrying one of them (matched on the tag alone, since
+// the seeded rows were re-saved under fresh ids) so the inventory stays
+// empty until real devices are added. A teacher who genuinely registers
+// a device is never blocked from using a different tag.
+const LEGACY_SEED_ASSET_TAGS = new Set([
+  'ACC-ETH-40',
+  'ACC-KEY-12',
+  'ICT-PC-102',
+  'ICT-PRN-05',
+  'ICT-SRV-01',
+]);
+
+const LEGACY_SEED_LOG_IDS = new Set(['LOG-2025-01']);
+
 export const isLegacyMockIctAsset = (a: any): boolean =>
   !!a &&
-  LEGACY_MOCK_ASSET_KEYS.has(`${a.id}|${a.assetTag}|${a.serialNumber}`);
+  (LEGACY_MOCK_ASSET_KEYS.has(`${a.id}|${a.assetTag}|${a.serialNumber}`) ||
+    LEGACY_SEED_ASSET_TAGS.has(String(a.assetTag ?? '').trim().toUpperCase()));
 
 export const isLegacyMockIctLog = (l: any): boolean =>
   !!l &&
-  LEGACY_MOCK_LOG_IDS.has(String(l.id)) &&
-  ['1', '2', '3'].includes(String(l.assetId));
+  ((LEGACY_MOCK_LOG_IDS.has(String(l.id)) &&
+    ['1', '2', '3'].includes(String(l.assetId))) ||
+    LEGACY_SEED_LOG_IDS.has(String(l.id).trim().toUpperCase()) ||
+    LEGACY_SEED_ASSET_TAGS.has(String(l.assetTag ?? '').trim().toUpperCase()));
 
 export const stripLegacyMockIctAssets = <T,>(items: T[]): T[] =>
   Array.isArray(items) ? items.filter((a) => !isLegacyMockIctAsset(a)) : [];
@@ -756,15 +776,23 @@ const ICTLabManagement = () => {
           <Card className="border-none shadow-sm rounded-[2.5rem] bg-white overflow-hidden">
             <CardContent className="p-0">
               <div className="overflow-x-auto custom-scrollbar">
-                <table className="w-full text-sm text-left min-w-[1000px]">
+                <table className="w-full table-fixed text-sm text-left min-w-[760px]">
+                  <colgroup>
+                    <col className="w-[26%]" />
+                    <col className="w-[18%]" />
+                    <col className="w-[18%]" />
+                    <col className="w-[14%]" />
+                    <col className="w-[14%]" />
+                    <col className="w-[10%]" />
+                  </colgroup>
                   <thead className="text-slate-500 border-b bg-slate-50/50">
                     <tr>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">ID & Name</th>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Category</th>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Serial No.</th>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Status</th>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Assigned To</th>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-right">Actions</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">ID & Name</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Category</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Serial No.</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Status</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Assigned To</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -795,38 +823,44 @@ const ICTLabManagement = () => {
                         </td>
                       </tr>
                     )}
-                    {filteredAssets.map((asset) => (
-                      <tr key={asset.id} className="hover:bg-slate-50/50 transition-colors group">
-                        <td className="px-8 py-5">
-                          <p className="font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">{asset.name}</p>
-                          <p className="text-[10px] font-black text-slate-400 uppercase tracking-tighter">Tag: {asset.assetTag}</p>
+                    {filteredAssets.map((asset, assetIdx) => (
+                      <tr key={asset.id ? String(asset.id) : `asset-${assetIdx}`} className="hover:bg-slate-50/50 transition-colors group">
+                        <td className="px-4 sm:px-6 py-5">
+                          <p className="font-bold text-slate-900 group-hover:text-indigo-600 transition-colors break-words">{asset.name}</p>
+                          {asset.assetTag?.trim() && (
+                            <p className="text-[10px] font-black text-slate-400 uppercase tracking-tighter">Tag: {asset.assetTag}</p>
+                          )}
                         </td>
-                        <td className="px-8 py-5">
-                          <div className="flex items-center gap-2 font-bold text-slate-600">
-                            <div className="p-1.5 bg-slate-100 rounded-lg text-slate-400">{getCategoryIcon(asset.category)}</div>
-                            {asset.category}
+                        <td className="px-4 sm:px-6 py-5">
+                          <div className="flex items-center gap-2 font-bold text-slate-600 min-w-0">
+                            <div className="p-1.5 bg-slate-100 rounded-lg text-slate-400 shrink-0">{getCategoryIcon(asset.category)}</div>
+                            <span className="truncate">{asset.category}</span>
                           </div>
                         </td>
-                        <td className="px-8 py-5">
-                          <code className="text-xs font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded-lg">{asset.serialNumber}</code>
+                        <td className="px-4 sm:px-6 py-5">
+                          {asset.serialNumber?.trim() ? (
+                            <code className="text-xs font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded-lg break-all">{asset.serialNumber}</code>
+                          ) : (
+                            <span className="text-slate-400 italic text-xs">Not recorded</span>
+                          )}
                         </td>
-                        <td className="px-8 py-5">
-                          <Badge className={cn("rounded-lg border-none font-bold text-[10px] uppercase", 
-                            asset.status === 'Active' ? "bg-emerald-50 text-emerald-700" : 
+                        <td className="px-4 sm:px-6 py-5">
+                          <Badge className={cn("rounded-lg border-none font-bold text-[10px] uppercase whitespace-nowrap",
+                            asset.status === 'Active' ? "bg-emerald-50 text-emerald-700" :
                             asset.status === 'In Maintenance' ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-400")}>
                             {asset.status}
                           </Badge>
                         </td>
-                        <td className="px-8 py-5">
+                        <td className="px-4 sm:px-6 py-5">
                           {asset.assignedTo ? (
-                            <div className="flex items-center gap-2 font-bold text-indigo-600">
-                              <CheckCircle2 size={14} /> {asset.assignedTo}
+                            <div className="flex items-center gap-2 font-bold text-indigo-600 min-w-0">
+                              <CheckCircle2 size={14} className="shrink-0" /> <span className="truncate">{asset.assignedTo}</span>
                             </div>
                           ) : (
                             <span className="text-slate-400 italic">Not Assigned</span>
                           )}
                         </td>
-                        <td className="px-8 py-5 text-right">
+                        <td className="px-4 sm:px-6 py-5 text-right">
                           {renderAssetActions(asset)}
                         </td>
                       </tr>
@@ -869,16 +903,25 @@ const ICTLabManagement = () => {
           <Card className="border-none shadow-sm rounded-[2.5rem] bg-white overflow-hidden">
             <CardContent className="p-0">
               <div className="overflow-x-auto custom-scrollbar">
-                <table className="w-full text-sm text-left min-w-[1000px]">
+                <table className="w-full table-fixed text-sm text-left min-w-[820px]">
+                  <colgroup>
+                    <col className="w-[12%]" />
+                    <col className="w-[20%]" />
+                    <col className="w-[20%]" />
+                    <col className="w-[18%]" />
+                    <col className="w-[12%]" />
+                    <col className="w-[8%]" />
+                    <col className="w-[10%]" />
+                  </colgroup>
                   <thead className="text-slate-500 border-b bg-slate-50/50">
                     <tr>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Log ID</th>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Asset & Device</th>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Borrower / Purpose</th>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Dates (Out / Due)</th>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center">Status</th>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center">Qty Out / In</th>
-                      <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-right">Actions</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Log ID</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Asset & Device</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Borrower / Purpose</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Dates (Out / Due)</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center">Status</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-center">Qty Out / In</th>
+                      <th className="px-4 sm:px-6 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -918,39 +961,41 @@ const ICTLabManagement = () => {
                       </tr>
                     )}
                     {filteredLogs.map((log, logIdx) => (
-                      <tr key={`${log.id ?? 'log'}-${logIdx}`} className="hover:bg-slate-50/50 transition-colors group">
-                        <td className="px-8 py-5 font-black text-slate-400 text-[10px]">{log.id}</td>
-                        <td className="px-8 py-5">
-                          <p className="font-bold text-slate-900">{log.deviceName}</p>
-                          <p className="text-[10px] font-black text-slate-400 uppercase">{log.assetTag}</p>
+                      <tr key={log.id ? String(log.id) : `log-${logIdx}`} className="hover:bg-slate-50/50 transition-colors group">
+                        <td className="px-4 sm:px-6 py-5 font-black text-slate-400 text-[10px] break-all">{log.id}</td>
+                        <td className="px-4 sm:px-6 py-5">
+                          <p className="font-bold text-slate-900 break-words">{log.deviceName}</p>
+                          {log.assetTag?.trim() && (
+                            <p className="text-[10px] font-black text-slate-400 uppercase">{log.assetTag}</p>
+                          )}
                         </td>
-                        <td className="px-8 py-5">
-                          <p className="font-bold text-slate-700">{log.borrower}</p>
+                        <td className="px-4 sm:px-6 py-5">
+                          <p className="font-bold text-slate-700 break-words">{log.borrower}</p>
                           <p className="text-xs text-slate-400 italic line-clamp-1">{log.description}</p>
                         </td>
-                        <td className="px-8 py-5">
+                        <td className="px-4 sm:px-6 py-5">
                           <div className="space-y-1">
-                            <p className="text-xs font-bold text-slate-600 flex items-center gap-1.5"><Calendar size={12} className="text-slate-300" /> {log.dateIssued}</p>
+                            <p className="text-xs font-bold text-slate-600 flex items-center gap-1.5"><Calendar size={12} className="text-slate-300 shrink-0" /> {log.dateIssued}</p>
                             <p className={cn("text-xs font-bold flex items-center gap-1.5", log.status === 'Overdue' ? "text-rose-600" : "text-slate-400")}>
-                              <Clock size={12} className="text-slate-300" /> {log.status === 'Returned' ? `Ret: ${log.actualReturn}` : `Due: ${log.expectedReturn}`}
+                              <Clock size={12} className="text-slate-300 shrink-0" /> {log.status === 'Returned' ? `Ret: ${log.actualReturn}` : `Due: ${log.expectedReturn}`}
                             </p>
                           </div>
                         </td>
-                        <td className="px-8 py-5 text-center">
-                          <Badge className={cn("rounded-lg border-none font-bold text-[10px] uppercase", 
-                            log.status === 'Returned' ? "bg-emerald-50 text-emerald-700" : 
+                        <td className="px-4 sm:px-6 py-5 text-center">
+                          <Badge className={cn("rounded-lg border-none font-bold text-[10px] uppercase whitespace-nowrap",
+                            log.status === 'Returned' ? "bg-emerald-50 text-emerald-700" :
                             log.status === 'Issued' ? "bg-amber-50 text-amber-700" : "bg-rose-50 text-rose-700")}>
                             {log.status}
                           </Badge>
                         </td>
-                        <td className="px-8 py-5 text-center font-bold text-slate-700">
+                        <td className="px-4 sm:px-6 py-5 text-center font-bold text-slate-700">
                           <div className="flex items-center justify-center gap-2">
                             <span className="text-amber-600">{log.quantityIssued}</span>
                             <span className="text-slate-300">/</span>
                             <span className="text-emerald-600">{log.quantityReturned}</span>
                           </div>
                         </td>
-                        <td className="px-8 py-5 text-right">
+                        <td className="px-4 sm:px-6 py-5 text-right">
                           {log.status !== 'Returned' && (
                             <Button 
                               size="sm" 
