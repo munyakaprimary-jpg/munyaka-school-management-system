@@ -88,6 +88,15 @@ test.describe("Digital Hub offline media library", () => {
     await expect(page.getByText(/Introduction to Digital Literacy/i)).toHaveCount(0);
     await expect(page.getByText(/BigBuckBunny|ElephantsDream|ForBiggerBlazes/i)).toHaveCount(0);
 
+    // Uploads are behind the admin password gate: clicking
+    // "Upload Media" prompts first, and only a verified password
+    // opens the file picker.
+    await page.getByTestId("literacy-upload-button").click();
+    await expect(page.getByTestId("literacy-upload-gate")).toBeVisible();
+    await page.getByTestId("literacy-upload-gate-password").fill("munyaka2026");
+    await page.getByTestId("literacy-upload-gate-submit").click();
+    await expect(page.getByTestId("literacy-upload-gate")).toHaveCount(0);
+
     await page.getByTestId("literacy-upload-input").setInputFiles({
       name: "lesson-clip.mp4",
       mimeType: "video/mp4",
@@ -101,8 +110,47 @@ test.describe("Digital Hub offline media library", () => {
     await expect(page.getByText("lesson-clip")).toBeVisible();
   });
 
+  test("wrong admin password blocks the upload and writes nothing; playback stays ungated", async ({ page }) => {
+    await gotoHashRoute(page, "/digital-literacy-videos");
+
+    // Seed one video directly (as if uploaded earlier) so playback
+    // can be exercised without going through the gate.
+    await page.getByTestId("literacy-upload-button").click();
+    await page.getByTestId("literacy-upload-gate-password").fill("munyaka2026");
+    await page.getByTestId("literacy-upload-gate-submit").click();
+    await page.getByTestId("literacy-upload-input").setInputFiles({
+      name: "seeded-lesson.mp4",
+      mimeType: "video/mp4",
+      buffer: Buffer.from("fake-mp4-bytes-for-offline-test"),
+    });
+    await expect(page.getByText("seeded-lesson")).toBeVisible();
+
+    const metaBefore = await page.evaluate(() => localStorage.getItem("munyaka_digital_hub_media"));
+
+    // Wrong password: clear error, gate stays open, nothing written.
+    await page.getByTestId("literacy-upload-button").click();
+    await expect(page.getByTestId("literacy-upload-gate")).toBeVisible();
+    await page.getByTestId("literacy-upload-gate-password").fill("wrong-password");
+    await page.getByTestId("literacy-upload-gate-submit").click();
+    await expect(page.getByTestId("literacy-upload-gate-error")).toContainText(/Incorrect admin password/i);
+    await expect(page.getByTestId("literacy-upload-gate")).toBeVisible();
+    const metaAfter = await page.evaluate(() => localStorage.getItem("munyaka_digital_hub_media"));
+    expect(metaAfter).toBe(metaBefore);
+
+    // Cancel closes the gate; watching the existing video needs no
+    // password at all.
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("literacy-upload-gate")).toHaveCount(0);
+    await page.getByRole("button", { name: /Watch Video/i }).first().click();
+    await expect(page.getByTestId("safe-video-player")).toBeVisible();
+    await expect(page.getByTestId("literacy-upload-gate")).toHaveCount(0);
+  });
+
   test("opening a saved offline video resolves its IndexedDB blob in the modal (no empty-source error)", async ({ page }) => {
     await gotoHashRoute(page, "/digital-literacy-videos");
+    await page.getByTestId("literacy-upload-button").click();
+    await page.getByTestId("literacy-upload-gate-password").fill("munyaka2026");
+    await page.getByTestId("literacy-upload-gate-submit").click();
     await page.getByTestId("literacy-upload-input").setInputFiles({
       name: "saved-lesson.mp4",
       mimeType: "video/mp4",

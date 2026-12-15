@@ -26,6 +26,8 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
+  DialogFooter,
   DialogClose,
 } from "@/components/ui/dialog";
 import BackButton from "@/components/ui/BackButton";
@@ -43,6 +45,8 @@ import {
   Upload,
   Loader2,
   X,
+  Lock,
+  ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -58,6 +62,7 @@ import {
   DIGITAL_HUB_MEDIA_CHANGED_EVENT,
   type DigitalHubMediaMeta,
 } from "@/services/digitalHubMedia";
+import { verifyActiveAdminPassword } from "@/services/adminCredentials";
 import { toast } from "sonner";
 
 /**
@@ -111,6 +116,43 @@ const DigitalLiteracyVideos = () => {
   const teacherUploads = useTeacherUploads();
   const [isUploading, setIsUploading] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  // ── Admin password gate for uploads ───────────────────────────────
+  // Clicking "Upload Media" opens this prompt FIRST; the file picker
+  // only opens after the password verifies against the school's
+  // configured admin password (Security & Authentication settings —
+  // `verifyActiveAdminPassword` reads it fresh at call time, with the
+  // built-in default applying only until an admin saves their own).
+  // Nothing is written to IndexedDB or localStorage before a
+  // successful verification, and browsing/watching existing videos
+  // is never gated.
+  const [isUploadGateOpen, setIsUploadGateOpen] = useState(false);
+  const [uploadGatePassword, setUploadGatePassword] = useState("");
+  const [uploadGateError, setUploadGateError] = useState<string | null>(null);
+  const uploadGateInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openUploadGate = useCallback(() => {
+    setUploadGatePassword("");
+    setUploadGateError(null);
+    setIsUploadGateOpen(true);
+  }, []);
+
+  const closeUploadGate = useCallback(() => {
+    setIsUploadGateOpen(false);
+    setUploadGatePassword("");
+    setUploadGateError(null);
+  }, []);
+
+  const verifyUploadGate = useCallback(() => {
+    if (!verifyActiveAdminPassword(uploadGatePassword)) {
+      setUploadGateError("Incorrect admin password. Upload cancelled — nothing was saved.");
+      setUploadGatePassword("");
+      uploadGateInputRef.current?.focus();
+      return;
+    }
+    closeUploadGate();
+    uploadInputRef.current?.click();
+  }, [uploadGatePassword, closeUploadGate]);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -289,7 +331,7 @@ const DigitalLiteracyVideos = () => {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => uploadInputRef.current?.click()}
+            onClick={openUploadGate}
             disabled={isUploading}
             className="rounded-xl border-slate-200 text-slate-600 hover:bg-slate-100 h-10"
             data-testid="literacy-upload-button"
@@ -495,7 +537,7 @@ const DigitalLiteracyVideos = () => {
             </Button>
           ) : (
             <Button
-              onClick={() => uploadInputRef.current?.click()}
+              onClick={openUploadGate}
               disabled={isUploading}
               className="mt-5 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white font-bold h-11 px-6"
               data-testid="literacy-empty-upload"
@@ -532,6 +574,86 @@ const DigitalLiteracyVideos = () => {
           ))}
         </div>
       )}
+
+      {/* Admin password gate — shown before the upload file picker */}
+      <Dialog
+        open={isUploadGateOpen}
+        onOpenChange={(open) => {
+          if (!open) closeUploadGate();
+        }}
+      >
+        <DialogContent
+          className="sm:max-w-md rounded-3xl p-6 shadow-2xl"
+          data-testid="literacy-upload-gate"
+        >
+          <DialogHeader className="space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 mx-auto">
+              <Lock size={24} />
+            </div>
+            <DialogTitle className="text-center text-xl font-black text-slate-950">
+              Admin Password Required
+            </DialogTitle>
+            <DialogDescription className="text-center text-xs text-slate-500 font-medium">
+              Enter the school admin password to upload media to this library.
+              Watching existing videos stays available offline — no password needed.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form
+            className="mt-4 space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              verifyUploadGate();
+            }}
+          >
+            <Input
+              ref={uploadGateInputRef}
+              type="password"
+              value={uploadGatePassword}
+              onChange={(e) => {
+                setUploadGatePassword(e.target.value);
+                if (uploadGateError) setUploadGateError(null);
+              }}
+              placeholder="Enter admin password…"
+              aria-label="Admin password"
+              autoComplete="current-password"
+              autoFocus
+              className={cn(
+                "h-12 rounded-2xl border-slate-200 bg-white shadow-sm focus-visible:ring-2 focus-visible:ring-indigo-500/30 focus-visible:border-indigo-500",
+                uploadGateError && "border-rose-300 focus-visible:border-rose-500 focus-visible:ring-rose-500/20",
+              )}
+              data-testid="literacy-upload-gate-password"
+            />
+            {uploadGateError && (
+              <p
+                className="text-sm font-semibold text-rose-600"
+                role="alert"
+                data-testid="literacy-upload-gate-error"
+              >
+                {uploadGateError}
+              </p>
+            )}
+            <DialogFooter className="flex justify-end gap-3 sm:justify-end pt-1">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={closeUploadGate}
+                className="rounded-xl font-bold text-slate-600 hover:bg-slate-100"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                className="rounded-xl bg-slate-900 hover:bg-indigo-600 text-white font-bold px-6 shadow-lg shadow-indigo-200"
+                data-testid="literacy-upload-gate-submit"
+              >
+                <ShieldCheck size={16} className="mr-2" />
+                Verify &amp; Upload
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Video Player Modal */}
       <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
