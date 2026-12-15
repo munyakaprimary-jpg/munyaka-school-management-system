@@ -2,13 +2,13 @@ import { test, expect } from "@playwright/test";
 import { gotoHashRoute } from "./fixtures/session";
 import { installFirebaseMocks } from "./fixtures/firebase-mock";
 
-// The collapsible "Library & E-Resources" sidebar group is librarian-only
-// (LIBRARY_TEACHER / LIBRARIAN roles, never a specific staff name). Its six
-// submenus — Overview, Inventory, Circulation, Borrower Records,
-// E-Resources, Reports — deep-link to the Library Workstation / Librarian
-// Dashboard with a ?tab= param that activates the matching section and
-// highlights the active submenu. Standard Teacher and ICT Teacher portals
-// must never see the group.
+// "Library & E-Resources" is a plain sidebar link for librarian roles
+// (LIBRARY_TEACHER / LIBRARIAN, never a specific staff name) — no
+// collapsible accordion and no nested sidebar submenus. Clicking it opens
+// the Library & E-Resources page directly on Overview, and the page's own
+// section tabs (Overview, Inventory, Circulation, Borrower Records,
+// E-Resources, Reports) switch the active view. Standard Teacher and ICT
+// Teacher portals must never see the librarian Library link/group.
 async function installLibrarianSession(page: any) {
   await page.addInitScript(() => {
     const now = Date.now();
@@ -63,72 +63,66 @@ async function installIctTeacherSession(page: any) {
   });
 }
 
-test.describe("Librarian collapsible Library sidebar submenus", () => {
+test.describe("Librarian Library & E-Resources page navigation", () => {
   test.beforeEach(async ({ page }) => {
     await installFirebaseMocks(page);
     await installLibrarianSession(page);
   });
 
-  test("parent toggles the six submenus and each submenu activates its workstation section", async ({ page }) => {
+  test("sidebar link opens the Library page on Overview and page tabs switch sections", async ({ page }) => {
     await gotoHashRoute(page, "/dashboard");
 
-    const parent = page.getByTestId("library-sidebar-parent");
-    await expect(parent).toBeVisible();
-    await expect(parent).toHaveAttribute("aria-expanded", "true");
-
-    // All six exact submenus are visible by default.
-    for (const label of ["Overview", "Inventory", "Circulation", "Borrower Records", "E-Resources", "Reports"]) {
-      await expect(page.getByRole("link", { name: label, exact: true })).toBeVisible();
-    }
-
-    // Collapsing the parent hides the submenus; expanding restores them.
-    await parent.click();
-    await expect(parent).toHaveAttribute("aria-expanded", "false");
+    // Plain sidebar link — no accordion parent, no nested submenus.
+    const sidebarLink = page.getByRole("link", { name: "Library & E-Resources", exact: true });
+    await expect(sidebarLink).toBeVisible();
+    await expect(page.getByTestId("library-sidebar-group")).toHaveCount(0);
+    await expect(page.getByTestId("library-sidebar-parent")).toHaveCount(0);
     await expect(page.getByTestId("library-submenu-inventory")).toHaveCount(0);
-    await parent.click();
-    await expect(parent).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByTestId("library-submenu-inventory")).toBeVisible();
 
-    // Inventory submenu → workstation inventory section, highlighted.
-    await page.getByTestId("library-submenu-inventory").click();
-    await expect(page).toHaveURL(/#\/library\?tab=inventory$/);
+    await sidebarLink.click();
+    await expect(page).toHaveURL(/#\/library\?tab=overview$/);
+
+    // Page opens directly on Overview (no hero banner card).
+    await expect(page.getByText(/Librarian & Asset Portal/i)).toHaveCount(0);
+    await expect(page.getByText(/Catalog Titles/i)).toBeVisible();
+
+    // On-page section tabs are present; Overview is active.
+    await expect(page.getByTestId("library-page-sections")).toBeVisible();
+    await expect(page.getByTestId("library-section-overview")).toHaveAttribute("aria-pressed", "true");
+
+    // Inventory tab → inventory section with librarian actions in header.
+    await page.getByTestId("library-section-inventory").click();
     await expect(page.getByText(/Textbook Inventory/i).first()).toBeVisible();
-    await expect(page.getByTestId("library-submenu-inventory")).toHaveClass(/bg-indigo-600/);
+    await expect(page.getByTestId("library-section-inventory")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: /Register New Book/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Issue Book Loan/i })).toBeVisible();
 
-    // Circulation submenu → workstation circulation section (Process Return
-    // opens directly to active loans/returns there).
-    await page.getByTestId("library-submenu-circulation").click();
-    await expect(page).toHaveURL(/#\/library\?tab=circulation$/);
+    // Circulation tab → circulation section (Process Return opens directly
+    // to active loans/returns there).
+    await page.getByTestId("library-section-circulation").click();
     await expect(page.getByText(/Active Textbook Loans & Circulation/i)).toBeVisible();
     await expect(page.getByRole("button", { name: /Process Return/i })).toBeVisible();
-    await expect(page.getByTestId("library-submenu-circulation")).toHaveClass(/bg-indigo-600/);
+    await expect(page.getByTestId("library-section-circulation")).toHaveAttribute("aria-pressed", "true");
 
-    // Borrower Records submenu → borrower records section.
-    await page.getByTestId("library-submenu-borrowers").click();
-    await expect(page).toHaveURL(/#\/library\?tab=borrowers$/);
+    // Borrower Records tab → borrower records section.
+    await page.getByTestId("library-section-borrowers").click();
     await expect(page.getByRole("heading", { name: "Borrower Records" })).toBeVisible();
-    await expect(page.getByTestId("library-submenu-borrowers")).toHaveClass(/bg-indigo-600/);
+    await expect(page.getByTestId("library-section-borrowers")).toHaveAttribute("aria-pressed", "true");
 
-    // E-Resources submenu → digital e-resources section.
-    await page.getByTestId("library-submenu-eresources").click();
-    await expect(page).toHaveURL(/#\/library\?tab=eresources$/);
+    // E-Resources tab → digital e-resources section.
+    await page.getByTestId("library-section-eresources").click();
     await expect(page.getByText(/No digital e-resources uploaded yet/i)).toBeVisible();
-    await expect(page.getByTestId("library-submenu-eresources")).toHaveClass(/bg-indigo-600/);
+    await expect(page.getByTestId("library-section-eresources")).toHaveAttribute("aria-pressed", "true");
 
-    // Reports submenu → reports section.
-    await page.getByTestId("library-submenu-reports").click();
-    await expect(page).toHaveURL(/#\/library\?tab=reports$/);
+    // Reports tab → reports section.
+    await page.getByTestId("library-section-reports").click();
     await expect(page.getByRole("heading", { name: "Library Reports" })).toBeVisible();
-    await expect(page.getByTestId("library-submenu-reports")).toHaveClass(/bg-indigo-600/);
+    await expect(page.getByTestId("library-section-reports")).toHaveAttribute("aria-pressed", "true");
 
-    // Overview submenu → Librarian Dashboard overview section, rendered
-    // directly at the top of the workspace (no hero banner card).
-    await page.getByTestId("library-submenu-overview").click();
-    await expect(page).toHaveURL(/#\/dashboard\?tab=overview$/);
-    await expect(page.getByText(/LIBRARIAN DASHBOARD & WORKSTATION/i)).toHaveCount(0);
-    await expect(page.getByText(/Library & Learning Resource Center/i)).toHaveCount(0);
-    await expect(page.getByText(/Total Catalog Books/i)).toBeVisible();
-    await expect(page.getByTestId("library-submenu-overview")).toHaveClass(/bg-indigo-600/);
+    // Back to Overview via the page tab.
+    await page.getByTestId("library-section-overview").click();
+    await expect(page.getByText(/Catalog Titles/i)).toBeVisible();
+    await expect(page.getByTestId("library-section-overview")).toHaveAttribute("aria-pressed", "true");
   });
 
   test("Digital Hub remains in the librarian sidebar", async ({ page }) => {
@@ -138,7 +132,7 @@ test.describe("Librarian collapsible Library sidebar submenus", () => {
 });
 
 test.describe("Library sidebar group never leaks into other portals", () => {
-  test("standard Teachers Portal has no collapsible Library group", async ({ page }) => {
+  test("standard Teachers Portal has no Library sidebar group/submenus", async ({ page }) => {
     await installFirebaseMocks(page);
     await installStandardTeacherSession(page);
     await gotoHashRoute(page, "/dashboard");
@@ -150,7 +144,7 @@ test.describe("Library sidebar group never leaks into other portals", () => {
     await expect(page.getByText("ASSESSMENTS & EXAMS")).toBeVisible();
   });
 
-  test("ICT Teacher Portal has no collapsible Library group", async ({ page }) => {
+  test("ICT Teacher Portal has no Library sidebar group/submenus", async ({ page }) => {
     await installFirebaseMocks(page);
     await installIctTeacherSession(page);
     await gotoHashRoute(page, "/dashboard");

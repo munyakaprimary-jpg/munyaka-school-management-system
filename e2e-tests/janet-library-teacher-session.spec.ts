@@ -32,23 +32,25 @@ test('Janet Gathoni Kungu logs in with correct library teacher session role and 
   await expect(page.getByRole('button', { name: /Mark Attendance \(/i })).toBeHidden();
   await expect(page.getByRole('button', { name: /Enter Exam Marks \(/i })).toBeHidden();
 
-  // Navigate to Librarian / Library portal via the collapsible Library
-  // sidebar group (librarian roles only): expand the parent, then open
-  // the Inventory submenu, which deep-links to the workstation.
-  const libraryParent = page.getByTestId('library-sidebar-parent');
-  await expect(libraryParent).toBeVisible();
-  await libraryParent.click();
+  // Navigate to the Library & E-Resources page via the plain sidebar
+  // link (librarian roles only): it opens the page directly on Overview,
+  // with sections switched by the page's own tabs (no sidebar accordion).
+  const libraryLink = page.getByRole('link', { name: 'Library & E-Resources', exact: true });
+  await expect(libraryLink).toBeVisible();
+  await expect(page.getByTestId('library-sidebar-group')).toHaveCount(0);
+  await libraryLink.click();
 
-  const inventorySubmenu = page.getByTestId('library-submenu-inventory');
-  await expect(inventorySubmenu).toBeVisible();
-  await inventorySubmenu.click();
+  await page.waitForURL('**/library?tab=overview', { timeout: 10_000 });
+  expect(page.url()).toContain('/library?tab=overview');
 
-  await page.waitForURL('**/library?tab=inventory', { timeout: 10_000 });
-  expect(page.url()).toContain('/library?tab=inventory');
-
-  // Verify the workstation opens directly on the Inventory section with
-  // the librarian control buttons in the section header (no hero banner).
+  // Page opens on Overview with on-page section tabs (no hero banner).
   await expect(page.getByText(/Librarian & Asset Portal/i)).toHaveCount(0);
+  await expect(page.getByTestId('library-section-overview')).toHaveAttribute('aria-pressed', 'true');
+
+  // Switch to Inventory via the on-page section tab; librarian control
+  // buttons live in the section header.
+  await page.getByTestId('library-section-inventory').click();
+  await expect(page.getByTestId('library-section-inventory')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole("button", { name: /Register New Book/i })).toBeVisible();
   await expect(page.getByRole("button", { name: /Issue Book Loan/i })).toBeVisible();
 });

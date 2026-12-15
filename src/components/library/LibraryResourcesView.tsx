@@ -49,7 +49,7 @@ export default function LibraryResourcesView() {
   const { user } = useAuth();
   const currentUserRole = user?.role || (user as any)?.rbacRole || 'subject_teacher';
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'inventory' | 'circulation' | 'borrowers' | 'eresources' | 'reports'>('inventory');
+  const [activeTab, setActiveTab] = useState<'overview' | 'inventory' | 'circulation' | 'borrowers' | 'eresources' | 'reports'>('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
 
@@ -98,14 +98,15 @@ export default function LibraryResourcesView() {
     }
   };
 
-  // Sidebar deep-link sync: the librarian sidebar's collapsible Library
-  // submenus navigate here with ?tab= (e.g. /library?tab=circulation).
-  // "overview" is owned by the Librarian Dashboard (/dashboard?tab=overview),
-  // so it is ignored here; unknown params leave the tab untouched.
+  // Page section sync: the sidebar's plain "Library & E-Resources" link
+  // opens this page on Overview (/library?tab=overview); legacy ?tab=
+  // deep-links (e.g. /library?tab=circulation) still activate their
+  // section. Unknown params leave the tab untouched.
   useEffect(() => {
     const tabParam = new URLSearchParams(location.search).get('tab');
-    if (!tabParam || tabParam === 'overview') return;
+    if (!tabParam) return;
     if (
+      tabParam === 'overview' ||
       tabParam === 'inventory' ||
       tabParam === 'circulation' ||
       tabParam === 'borrowers' ||
@@ -178,41 +179,60 @@ export default function LibraryResourcesView() {
 
   return (
     <div className="space-y-6 pb-12 max-w-7xl mx-auto px-4">
-      {/* Tabs / Filter Navigation */}
+      {/* Page section navigation (replaces the old sidebar accordion):
+          clicking a section switches the active page view immediately. */}
       <div className="flex items-center justify-between border-b pb-4">
-        <div className="flex flex-wrap gap-2 bg-slate-100 p-1 rounded-2xl">
+        <div className="flex flex-wrap gap-2 bg-slate-100 p-1 rounded-2xl" data-testid="library-page-sections">
           <button
+            type="button"
             onClick={() => setActiveTab('overview')}
+            aria-pressed={activeTab === 'overview'}
+            data-testid="library-section-overview"
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'overview' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
             📊 Overview
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('inventory')}
+            aria-pressed={activeTab === 'inventory'}
+            data-testid="library-section-inventory"
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'inventory' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
-            📚 Textbook Inventory ({books.length})
+            📚 Inventory ({books.length})
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('circulation')}
+            aria-pressed={activeTab === 'circulation'}
+            data-testid="library-section-circulation"
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'circulation' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
-            🔄 Circulation & Loans ({circulation.length})
+            🔄 Circulation ({circulation.length})
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('borrowers')}
+            aria-pressed={activeTab === 'borrowers'}
+            data-testid="library-section-borrowers"
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'borrowers' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
             👥 Borrower Records ({circulation.length})
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('eresources')}
+            aria-pressed={activeTab === 'eresources'}
+            data-testid="library-section-eresources"
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'eresources' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
-            💻 Digital E-Resources ({eResources.length})
+            💻 E-Resources ({eResources.length})
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('reports')}
+            aria-pressed={activeTab === 'reports'}
+            data-testid="library-section-reports"
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'reports' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
             📄 Reports
