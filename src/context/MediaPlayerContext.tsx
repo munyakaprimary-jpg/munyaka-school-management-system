@@ -11,6 +11,11 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import { capitalizeWords } from "@/utils/capitalize";
+import {
+  saveDigitalHubMediaFile,
+  getDigitalHubMediaBlob,
+  deleteDigitalHubMedia,
+} from "@/services/digitalHubMedia";
 
 /** A single track in the media queue. */
 export interface MediaTrack {
@@ -21,30 +26,57 @@ export interface MediaTrack {
   youtubeId?: string;
   duration?: number;
   addedAt: number;
+  /**
+   * Offline-first local files: the raw Blob lives in IndexedDB
+   * (`digital_hub_media`) under this id; `source` is a fresh object URL
+   * minted on demand and revoked on unmount/close. Only metadata
+   * (id/title/type/mimeType/size/createdAt) is ever persisted.
+   */
+  mediaId?: string;
+  mimeType?: string;
+  size?: number;
 }
 
 /** LocalStorage key for persisted stream presets (never media blobs). */
 const PRESETS_KEY = "munyaka_media_presets";
 
-/** Default stream presets shipped with the portal. */
-const DEFAULT_PRESETS: MediaTrack[] = [
-  {
-    id: "preset-lofi-radio",
-    title: "Lofi Hip Hop Radio",
-    type: "audio",
-    source: "https://www.youtube-nocookie.com/embed/jfKfPfyJRdk?autoplay=1",
-    youtubeId: "jfKfPfyJRdk",
-    addedAt: Date.now(),
-  },
-  {
-    id: "preset-classical-radio",
-    title: "Classical Study Radio",
-    type: "audio",
-    source: "https://www.youtube-nocookie.com/embed/e5TslYZp1qo?autoplay=1",
-    youtubeId: "e5TslYZp1qo",
-    addedAt: Date.now(),
-  },
-];
+/** LocalStorage key for the persisted queue METADATA (never blobs/object URLs). */
+const QUEUE_KEY = "munyaka_media_queue_v1";
+
+/** Legacy hardcoded preset ids — purged on load so no sample media ships. */
+const LEGACY_PRESET_IDS = new Set(["preset-lofi-radio", "preset-classical-radio"]);
+
+/** Strip a track to its persistable metadata (no ephemeral object URLs). */
+function toPersistedTrack(track: MediaTrack): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    id: track.id,
+    title: track.title,
+    type: track.type,
+    addedAt: track.addedAt,
+  };
+  if (track.mediaId) {
+    out.mediaId = track.mediaId;
+    out.mimeType = track.mimeType || "";
+    out.size = track.size || 0;
+    // Local files resolve their source from IndexedDB on demand — the
+    // persisted record never carries a (dead-after-reload) blob: URL.
+    out.source = "";
+  } else {
+    out.source = track.source;
+  }
+  if (track.youtubeId) out.youtubeId = track.youtubeId;
+  if (track.duration) out.duration = track.duration;
+  return out;
+}
+
+function isPersistableTrack(raw: any): raw is MediaTrack {
+  if (!raw || typeof raw !== "object") return false;
+  if (typeof raw.id !== "string" || !raw.id) return false;
+  if (raw.type !== "audio" && raw.type !== "video" && raw.type !== "youtube") return false;
+  // Ephemeral blob: URLs die on reload — never resurrect them.
+  if (typeof raw.source === "string" && raw.source.startsWith("blob:")) return false;
+  return true;
+}
 
 interface MediaPlayerContextValue {
   /** Current queue of tracks. */
@@ -78,6 +110,12 @@ interface MediaPlayerContextValue {
 
   /** Add a local file track (creates an object URL). */
   addLocalFile: (file: File) => void;
+  /**
+   * Add a previously uploaded Digital Hub library item to the queue.
+   * The Blob is resolved from IndexedDB on demand (fresh object URL),
+   * so playback works after a full page reload, fully offline.
+   */
+  addLibraryMedia: (mediaId: string) => Promise<void>;
   /** Add a YouTube or direct stream URL. */
   addUrl: (url: string) => void;
   /** Remove a track by id. */
@@ -191,6 +229,8 @@ export function MediaPlayerProvider({
   useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
 
   // Persist stream presets to localStorage (never media files/blobs).
+  // No hardcoded sample presets ship with the portal: an untouched
+  // store is a clean `[]`, and legacy seeded presets are purged.
   const [presets, setPresets] = useState<MediaTrack[]>([]);
 
   useEffect(() => {
@@ -198,15 +238,73 @@ export function MediaPlayerProvider({
       const raw = localStorage.getItem(PRESETS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setPresets(parsed);
-      } else {
-        setPresets(DEFAULT_PRESETS);
-        localStorage.setItem(PRESETS_KEY, JSON.stringify(DEFAULT_PRESETS));
+        if (Array.isArray(parsed)) {
+          const clean = parsed.filter(
+            (p: any) => p && typeof p.id === "string" && !LEGACY_PRESET_IDS.has(p.id),
+          );
+          setPresets(clean);
+          if (clean.length !== parsed.length) {
+            localStorage.setItem(PRESETS_KEY, JSON.stringify(clean));
+          }
+        }
       }
     } catch {
       /* localStorage unavailable — non-fatal */
     }
   }, []);
+
+  // ── Reload-safe queue hydration ─────────────────────────────────────
+  // The queue persists as METADATA ONLY. On boot, local tracks have
+  // their Blobs re-resolved from IndexedDB and a fresh object URL is
+  // minted on demand — so a teacher's uploaded lesson still plays
+  // after a full page reload, fully offline. Tracks whose Blob is
+  // gone (e.g. metadata synced from another device) stay listed with
+  // an empty source and simply cannot play on this device.
+  const hydratedRef = useRef(false);
+  useEffect(() => {
+    if (hydratedRef.current) return;
+    hydratedRef.current = true;
+    let cancelled = false;
+    (async () => {
+      try {
+        const raw = localStorage.getItem(QUEUE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return;
+        const stored = parsed.filter(isPersistableTrack);
+        if (stored.length === 0) return;
+        const resolved: MediaTrack[] = [];
+        for (const t of stored) {
+          if (t.mediaId) {
+            const blob = await getDigitalHubMediaBlob(t.mediaId);
+            resolved.push({
+              ...t,
+              source: blob ? URL.createObjectURL(blob) : "",
+            });
+          } else {
+            resolved.push(t);
+          }
+        }
+        if (cancelled || resolved.length === 0) return;
+        queueRef.current = resolved;
+        setQueue(resolved);
+      } catch {
+        /* queue hydration is best-effort — the player still boots clean */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist queue metadata on every change (never blobs/object URLs).
+  useEffect(() => {
+    try {
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(queue.map(toPersistedTrack)));
+    } catch {
+      /* quota — queue persistence is best-effort */
+    }
+  }, [queue]);
 
   const currentTrack = queue[currentIndex] ?? null;
   const isActive = queue.length > 0;
@@ -276,6 +374,53 @@ export function MediaPlayerProvider({
     queueRef.current = [...queueRef.current, track];
     setQueue(queueRef.current);
     if (wasEmpty) playTrack(0);
+    // Offline-first persistence: park the Blob in IndexedDB and stamp
+    // the track with its media id so the queue survives a reload.
+    // Instant local playback above never waits on storage.
+    void saveDigitalHubMediaFile(file)
+      .then((meta) => {
+        const next = queueRef.current.map((t) =>
+          t.id === track.id
+            ? { ...t, mediaId: meta.id, mimeType: meta.mimeType, size: meta.size }
+            : t,
+        );
+        queueRef.current = next;
+        setQueue(next);
+      })
+      .catch(() => {
+        /* IDB unavailable — track still plays this session via object URL */
+      });
+  }, [playTrack]);
+
+  const addLibraryMedia = useCallback(async (mediaId: string) => {
+    if (!mediaId) return;
+    // Already queued? Just play it.
+    const existingIndex = queueRef.current.findIndex((t) => t.mediaId === mediaId);
+    if (existingIndex >= 0) {
+      playTrack(existingIndex);
+      return;
+    }
+    const blob = await getDigitalHubMediaBlob(mediaId);
+    if (!blob) return;
+    const type: MediaTrack["type"] = blob.type.startsWith("video/")
+      ? "video"
+      : blob.type.startsWith("audio/")
+        ? "audio"
+        : "video";
+    const track: MediaTrack = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      title: "Digital Hub Media",
+      type,
+      source: URL.createObjectURL(blob),
+      mediaId,
+      mimeType: blob.type,
+      size: blob.size,
+      addedAt: Date.now(),
+    };
+    const wasEmpty = queueRef.current.length === 0;
+    queueRef.current = [...queueRef.current, track];
+    setQueue(queueRef.current);
+    if (wasEmpty) playTrack(0);
   }, [playTrack]);
 
   const addUrl = useCallback((url: string) => {
@@ -329,6 +474,12 @@ export function MediaPlayerProvider({
     if (removed.type !== "youtube" && removed.source.startsWith("blob:")) {
       URL.revokeObjectURL(removed.source);
     }
+    // Removing the last queue reference to a library file also deletes
+    // its IndexedDB Blob + metadata, so the Digital Hub library and
+    // the player queue can never drift apart.
+    if (removed.mediaId && !prev.some((t) => t.id !== id && t.mediaId === removed.mediaId)) {
+      void deleteDigitalHubMedia(removed.mediaId).catch(() => {});
+    }
     const filtered = prev.filter((t) => t.id !== id);
     queueRef.current = filtered;
     setQueue(filtered);
@@ -370,10 +521,16 @@ export function MediaPlayerProvider({
   }, []);
 
   const clearQueue = useCallback(() => {
+    const mediaIds = new Set<string>();
     queueRef.current.forEach((t) => {
       if (t.type !== "youtube" && t.source.startsWith("blob:")) {
         URL.revokeObjectURL(t.source);
       }
+      if (t.mediaId) mediaIds.add(t.mediaId);
+    });
+    // Clearing the queue also clears the offline library files it owned.
+    mediaIds.forEach((mediaId) => {
+      void deleteDigitalHubMedia(mediaId).catch(() => {});
     });
     queueRef.current = [];
     setQueue([]);
@@ -456,6 +613,12 @@ export function MediaPlayerProvider({
       mediaEl.pause();
       return;
     }
+    // Local track whose Blob is not on this device (metadata-only):
+    // never point the element at an empty/dead source.
+    if (!track.source) {
+      mediaEl.pause();
+      return;
+    }
 
     if (mediaEl.getAttribute("src") !== track.source) {
       mediaEl.src = track.source;
@@ -529,6 +692,7 @@ export function MediaPlayerProvider({
       currentTrack,
       isActive,
       addLocalFile,
+      addLibraryMedia,
       addUrl,
       removeTrack,
       reorderTrack,
@@ -576,6 +740,7 @@ export function MediaPlayerProvider({
       currentTrack,
       isActive,
       addLocalFile,
+      addLibraryMedia,
       addUrl,
       removeTrack,
       reorderTrack,

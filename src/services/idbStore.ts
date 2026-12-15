@@ -34,7 +34,10 @@ export interface IdbStoreSchema {
 /** All stores the app uses */
 export const IDB_SCHEMA: IdbDialect = {
   name: 'munyaka_db',
-  version: 1,
+  // v2 adds the `digital_hub_media` blob store (offline-first Digital Hub
+  // media). The upgrade is additive only — every v1 store and record is
+  // preserved untouched.
+  version: 2,
   stores: {
     // ── Core entity stores ──────────────────────────────────────────────
     learners: {
@@ -257,6 +260,18 @@ export const IDB_SCHEMA: IdbDialect = {
         { name: 'grade', keyPath: 'grade' },
         { name: 'strand', keyPath: 'strand' },
         { name: 'category', keyPath: 'category' },
+      ],
+    },
+    // ── Digital Hub offline media blobs (v2) ─────────────────────────────
+    // Raw audio/video/poster/document Blobs live HERE — never in
+    // localStorage (5 MB quota) and never in Firestore. Only the
+    // lightweight metadata mirror (`munyaka_digital_hub_media`) is kept
+    // in localStorage / synced. See src/services/digitalHubMedia.ts.
+    digital_hub_media: {
+      keyPath: 'id',
+      indexes: [
+        { name: 'type', keyPath: 'type' },
+        { name: 'createdAt', keyPath: 'createdAt' },
       ],
     },
     schema_meta: {

@@ -1,11 +1,18 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogClose,
+} from "@/components/ui/dialog";
 import BackButton from '@/components/ui/BackButton';
 import {
   Laptop,
@@ -22,17 +29,125 @@ import {
   ShieldCheck,
   Loader2,
   WifiOff,
-  CheckCircle2
+  CheckCircle2,
+  Upload,
+  Play,
+  Trash2,
+  Music,
+  FileText,
+  Image as ImageIcon,
+  X,
+  Eye,
 } from 'lucide-react';
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { stripLegacyMockIctAssets } from '@/components/ICTLabManagement';
 import { filterIctHardwareItems, isIctItemOperational } from '@/utils/ictAssetFilter';
+import {
+  readDigitalHubMediaMeta,
+  saveDigitalHubMediaFile,
+  deleteDigitalHubMedia,
+  createDigitalHubMediaObjectUrl,
+  formatMediaSize,
+  DIGITAL_HUB_MEDIA_CHANGED_EVENT,
+  type DigitalHubMediaMeta,
+} from '@/services/digitalHubMedia';
+import { useMediaPlayer } from '@/context/MediaPlayerContext';
+import { syncNowUniversal } from '@/services/universalFirestoreSync';
 
 const DigitalHub = () => {
   const [isOnline, setIsOnline] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const navigate = useNavigate();
+  const { addLibraryMedia } = useMediaPlayer();
+
+  // ── Offline-first media library ─────────────────────────────────────
+  // Blobs live in IndexedDB; this state holds ONLY lightweight
+  // metadata. An untouched store is a clean `[]` — no sample media.
+  const [mediaItems, setMediaItems] = useState<DigitalHubMediaMeta[]>(() => readDigitalHubMediaMeta());
+  const [isUploading, setIsUploading] = useState(false);
+  const mediaFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [previewItem, setPreviewItem] = useState<DigitalHubMediaMeta | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const refresh = () => setMediaItems(readDigitalHubMediaMeta());
+    refresh();
+    window.addEventListener(DIGITAL_HUB_MEDIA_CHANGED_EVENT, refresh);
+    window.addEventListener('munyaka:data-changed', refresh as EventListener);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener(DIGITAL_HUB_MEDIA_CHANGED_EVENT, refresh);
+      window.removeEventListener('munyaka:data-changed', refresh as EventListener);
+      window.removeEventListener('storage', refresh);
+    };
+  }, []);
+
+  // Mint a fresh object URL for the previewed item; revoke on close/unmount.
+  useEffect(() => {
+    if (!previewItem) {
+      setPreviewUrl(null);
+      return;
+    }
+    let cancelled = false;
+    let minted: string | null = null;
+    void createDigitalHubMediaObjectUrl(previewItem.id).then((url) => {
+      if (cancelled) {
+        if (url) URL.revokeObjectURL(url);
+        return;
+      }
+      minted = url;
+      setPreviewUrl(url);
+    });
+    return () => {
+      cancelled = true;
+      if (minted) URL.revokeObjectURL(minted);
+    };
+  }, [previewItem]);
+
+  const handleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    setIsUploading(true);
+    let saved = 0;
+    try {
+      for (const file of files) {
+        // Instant + offline: Blob → IndexedDB, metadata → localStorage.
+        await saveDigitalHubMediaFile(file);
+        saved += 1;
+      }
+      if (saved > 0) {
+        toast.success(`Saved ${saved} file(s) to the Digital Hub library (offline-ready).`);
+      }
+    } catch {
+      toast.error('Could not save one or more files on this device.');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handlePlayMedia = useCallback(async (item: DigitalHubMediaMeta) => {
+    if (item.type === 'audio' || item.type === 'video') {
+      await addLibraryMedia(item.id);
+      navigate('/media-player');
+    } else {
+      setPreviewItem(item);
+    }
+  }, [addLibraryMedia, navigate]);
+
+  const handleDeleteMedia = async (item: DigitalHubMediaMeta) => {
+    await deleteDigitalHubMedia(item.id);
+    if (previewItem?.id === item.id) setPreviewItem(null);
+    toast.success(`Removed "${item.title}" from the Digital Hub library.`);
+  };
+
+  const mediaIconFor = (item: DigitalHubMediaMeta) => {
+    if (item.type === 'audio') return Music;
+    if (item.type === 'video') return Video;
+    if (item.type === 'image') return ImageIcon;
+    return FileText;
+  };
 
   // Strictly record-derived ICT metrics: read the canonical local ICT
   // store (`munyaka_ict_assets`) — legacy seeded devices stripped,
@@ -134,9 +249,24 @@ const DigitalHub = () => {
 
   const handleSyncResources = async () => {
     setIsSyncing(true);
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    setIsSyncing(false);
-    toast.success("Local ICT resources and asset logs synced successfully.");
+    try {
+      // Manual "Sync Now": pulls first (5-minute cooldown bypassed),
+      // then pushes the local delta queue. Only lightweight metadata
+      // (incl. the Digital Hub media metadata mirror) ever syncs —
+      // raw media Blobs stay in IndexedDB on this device, always.
+      const result = await syncNowUniversal();
+      if (!navigator.onLine) {
+        toast.info("You're offline — media stays saved on this device and will sync metadata when back online.");
+      } else if (result.failedCount > 0) {
+        toast.warning(`Sync finished with ${result.failedCount} item(s) still pending — they retry automatically.`);
+      } else {
+        toast.success("Local ICT resources, asset logs, and media metadata synced successfully.");
+      }
+    } catch {
+      toast.info("Sync will retry automatically — your media is safe on this device.");
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
   const handleOpenLink = (url: string) => {
@@ -185,10 +315,11 @@ const DigitalHub = () => {
               </>
             )}
           </Button>
-          <Button 
+          <Button
             className="rounded-2xl bg-indigo-600 hover:bg-indigo-700 font-bold shadow-lg shadow-indigo-100 gap-2"
             onClick={handleSyncResources}
             disabled={isSyncing}
+            data-testid="digital-hub-sync"
           >
             {isSyncing ? (
               <>
@@ -196,7 +327,7 @@ const DigitalHub = () => {
               </>
             ) : (
               <>
-                <Download size={18} /> Sync Resources
+                <Download size={18} /> Sync Now
               </>
             )}
           </Button>
@@ -227,6 +358,132 @@ const DigitalHub = () => {
           </Card>
         ))}
       </div>
+
+      {/* ── Offline Media Library ─────────────────────────────────── */}
+      <div className="space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-black text-slate-900">Media Library</h2>
+            <p className="text-xs text-slate-500 font-medium">
+              Uploaded audio, video, posters, and documents are stored on this device (IndexedDB) and play offline — even after a reload. Only titles/metadata sync; files never leave the device.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Badge variant="outline" className="rounded-lg border-slate-200 font-bold">
+              {mediaItems.length} {mediaItems.length === 1 ? 'File' : 'Files'} Saved
+            </Badge>
+            <input
+              ref={mediaFileInputRef}
+              type="file"
+              multiple
+              accept="audio/*,video/*,image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx"
+              onChange={handleMediaUpload}
+              className="sr-only"
+              data-testid="digital-hub-file-input"
+            />
+            <Button
+              className="rounded-2xl bg-slate-900 hover:bg-indigo-600 font-bold shadow-lg gap-2"
+              onClick={() => mediaFileInputRef.current?.click()}
+              disabled={isUploading}
+              data-testid="digital-hub-upload"
+            >
+              {isUploading ? <Loader2 className="animate-spin" size={18} /> : <Upload size={18} />}
+              {isUploading ? 'Saving…' : 'Upload Media'}
+            </Button>
+          </div>
+        </div>
+
+        {mediaItems.length === 0 ? (
+          <div
+            className="p-8 text-center text-sm text-slate-500 bg-white rounded-[2.5rem] border border-dashed border-slate-200"
+            data-testid="digital-hub-empty"
+          >
+            <p className="font-bold text-slate-700">No media uploaded yet</p>
+            <p className="text-xs mt-1">
+              Upload audio, video, poster images, or documents and they will appear here — stored offline on this device and ready to play after a reload.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="digital-hub-library">
+            {mediaItems.map((item) => {
+              const Icon = mediaIconFor(item);
+              const playable = item.type === 'audio' || item.type === 'video';
+              return (
+                <Card key={item.id} className="border-none shadow-sm rounded-[1.5rem] bg-white p-4 flex items-center gap-3">
+                  <div className="p-3 rounded-2xl bg-indigo-50 text-indigo-600 shrink-0">
+                    <Icon size={22} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-slate-900 truncate">{item.title}</p>
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      {item.type} • {formatMediaSize(item.size)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-indigo-600 hover:bg-indigo-50 rounded-xl"
+                      onClick={() => void handlePlayMedia(item)}
+                      aria-label={playable ? `Play ${item.title}` : `Preview ${item.title}`}
+                      title={playable ? 'Play' : 'Preview'}
+                    >
+                      {playable ? <Play size={16} /> : <Eye size={16} />}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl"
+                      onClick={() => void handleDeleteMedia(item)}
+                      aria-label={`Delete ${item.title}`}
+                      title="Delete"
+                    >
+                      <Trash2 size={16} />
+                    </Button>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* ── Poster / document preview (fresh object URL, revoked on close) ── */}
+      <Dialog open={!!previewItem} onOpenChange={(open) => { if (!open) setPreviewItem(null); }}>
+        <DialogContent className="w-full max-w-3xl p-0 bg-white border-none rounded-[2rem] shadow-2xl overflow-hidden">
+          <DialogHeader className="flex flex-row items-center justify-between p-5 border-b border-slate-100">
+            <DialogTitle className="text-slate-900 text-lg font-black truncate max-w-[80%]">
+              {previewItem?.title}
+            </DialogTitle>
+            <DialogClose asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setPreviewItem(null)}
+                className="text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl h-10 w-10 shrink-0"
+                aria-label="Close preview"
+              >
+                <X size={20} />
+              </Button>
+            </DialogClose>
+          </DialogHeader>
+          <div className="p-6 bg-slate-50 flex items-center justify-center min-h-[240px]">
+            {!previewUrl ? (
+              <p className="text-sm text-slate-500 font-medium flex items-center gap-2">
+                <Loader2 className="animate-spin" size={16} /> Loading preview…
+              </p>
+            ) : previewItem?.type === 'image' ? (
+              <img src={previewUrl} alt={previewItem.title} className="max-h-[60vh] w-auto rounded-xl object-contain" />
+            ) : previewItem?.type === 'video' ? (
+              <video src={previewUrl} controls className="max-h-[60vh] w-full rounded-xl bg-black" />
+            ) : previewItem?.type === 'audio' ? (
+              <audio src={previewUrl} controls className="w-full" />
+            ) : (
+              <iframe src={previewUrl} title={previewItem?.title} className="w-full h-[60vh] rounded-xl bg-white" />
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Lab Status Section */}

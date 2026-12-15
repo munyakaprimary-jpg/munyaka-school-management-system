@@ -66,7 +66,7 @@ async function readCloudCollection(path: string, force = false) {
   const shimDocs = list.map((d) => ({
     id: d.id,
     data: () => d.data,
-    ref: doc(db, ...([...segments, d.id] as [string, ...string[]])),
+    ref: doc(db, ...([...segments, d.id] as unknown as [string, ...string[]])),
   }));
   return {
     size: shimDocs.length,

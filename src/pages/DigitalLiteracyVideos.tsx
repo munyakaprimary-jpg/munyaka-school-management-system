@@ -16,7 +16,7 @@
  * stays focused on UI/UX.
  */
 
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,6 +40,8 @@ import {
   Search,
   SearchX,
   Sparkles,
+  Upload,
+  Loader2,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -48,106 +50,24 @@ import {
   type VideoResource,
   type YouTubeVideo,
 } from "@/hooks/useVideoSearch";
+import {
+  readDigitalHubMediaMeta,
+  saveDigitalHubMediaFile,
+  createDigitalHubMediaObjectUrl,
+  formatMediaSize,
+  DIGITAL_HUB_MEDIA_CHANGED_EVENT,
+  type DigitalHubMediaMeta,
+} from "@/services/digitalHubMedia";
+import { toast } from "sonner";
 
-const videoResources: VideoResource[] = [
-  {
-    id: "1",
-    title: "Introduction to Digital Literacy",
-    description:
-      "Learn the fundamental concepts of digital literacy and why it is essential in the modern world.",
-    duration: "5:30",
-    category: "Basics",
-    thumbnail:
-      "https://images.unsplash.com/photo-1550751827-40b859622351?auto=format&fit=crop&q=80&w=800",
-    videoUrl:
-      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-    youtubeId: "Z_97OqS6H7U",
-  },
-  {
-    id: "2",
-    title: "Internet Safety & Security",
-    description:
-      "How to stay safe while browsing the web and protecting your personal information online.",
-    duration: "8:45",
-    category: "Safety",
-    thumbnail:
-      "https://images.unsplash.com/photo-1563986768609-b6a39a703328?auto=format&fit=crop&q=80&w=800",
-    videoUrl:
-      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4",
-    youtubeId: "HxySrSbSY7o",
-  },
-  {
-    id: "3",
-    title: "Effective Online Communication",
-    description:
-      "Master the art of professional and respectful communication in digital spaces.",
-    duration: "6:15",
-    category: "Communication",
-    thumbnail:
-      "https://images.unsplash.com/photo-1573164763594-331915333001?auto=format&fit=crop&q=80&w=800",
-    videoUrl:
-      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
-    youtubeId: "vP6G7zZzG3U",
-  },
-  {
-    id: "4",
-    title: "Understanding Digital Footprints",
-    description:
-      "Explore how your online actions leave a lasting impression and how to manage it.",
-    duration: "7:20",
-    category: "Safety",
-    thumbnail:
-      "https://images.unsplash.com/photo-1516322572675-6787144333d1?auto=format&fit=crop&q=80&w=800",
-    videoUrl:
-      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4",
-  },
-  {
-    id: "5",
-    title: "Using Search Engines Effectively",
-    description:
-      "Tips and tricks for finding the information you need quickly and accurately.",
-    duration: "4:50",
-    category: "Productivity",
-    thumbnail:
-      "https://images.unsplash.com/photo-1544391492-51b39030093a?auto=format&fit=crop&q=80&w=800",
-    videoUrl: "https://www.w3schools.com/html/movie.mp4",
-  },
-  {
-    id: "6",
-    title: "Identifying Misinformation",
-    description:
-      "Learn how to distinguish between credible sources and fake news online.",
-    duration: "9:10",
-    category: "Critical Thinking",
-    thumbnail:
-      "https://images.unsplash.com/photo-1504711423350-71130003030a?auto=format&fit=crop&q=80&w=800",
-    videoUrl: "https://www.w3schools.com/html/movie.mp4",
-  },
-  {
-    id: "7",
-    title: "Keeping Your Devices Healthy",
-    description:
-      "Routine maintenance, updates, and security checks that keep your laptop and phone running smoothly.",
-    duration: "6:00",
-    category: "Device Maintenance",
-    thumbnail:
-      "https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&q=80&w=800",
-    videoUrl:
-      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4",
-  },
-  {
-    id: "8",
-    title: "Cloud Storage & File Organization",
-    description:
-      "How to keep your files synced, backed up, and easy to find across every device you use.",
-    duration: "7:40",
-    category: "Productivity",
-    thumbnail:
-      "https://images.unsplash.com/photo-1483728642387-6c3bdd6c93e5?auto=format&fit=crop&q=80&w=800",
-    videoUrl:
-      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-  },
-];
+/**
+ * The curated library starts EMPTY (`[]`) — no hardcoded sample
+ * videos, posters, or placeholder media ship with the portal.
+ * Teachers populate it by uploading real files (stored offline in
+ * IndexedDB via digitalHubMedia); uploaded videos are merged into
+ * this list at runtime by `useTeacherUploads` below.
+ */
+const videoResources: VideoResource[] = [];
 
 const CATEGORIES = [
   "All",
@@ -163,7 +83,80 @@ const CATEGORIES = [
 // When undefined, the YouTube tab is hidden and only the curated library shows.
 const YOUTUBE_API_KEY: string | undefined = undefined;
 
+/**
+ * Teacher uploads from the offline Digital Hub library, mapped into
+ * the VideoResource shape. Blobs stay in IndexedDB; each card's
+ * `videoUrl` is minted fresh on demand when the teacher presses play.
+ */
+function useTeacherUploads() {
+  const [uploads, setUploads] = useState<DigitalHubMediaMeta[]>(() => readDigitalHubMediaMeta());
+  useEffect(() => {
+    const refresh = () => setUploads(readDigitalHubMediaMeta());
+    refresh();
+    window.addEventListener(DIGITAL_HUB_MEDIA_CHANGED_EVENT, refresh);
+    window.addEventListener("munyaka:data-changed", refresh as EventListener);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(DIGITAL_HUB_MEDIA_CHANGED_EVENT, refresh);
+      window.removeEventListener("munyaka:data-changed", refresh as EventListener);
+      window.removeEventListener("storage", refresh);
+    };
+  }, []);
+  return uploads;
+}
+
 const DigitalLiteracyVideos = () => {
+  const teacherUploads = useTeacherUploads();
+  const [isUploading, setIsUploading] = useState(false);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const [resolvedSources, setResolvedSources] = useState<VideoResource[]>([]);
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (files.length === 0) return;
+    setIsUploading(true);
+    let saved = 0;
+    try {
+      for (const file of files) {
+        await saveDigitalHubMediaFile(file);
+        saved += 1;
+      }
+      if (saved > 0) toast.success(`Saved ${saved} file(s) — available offline, even after a reload.`);
+    } catch {
+      toast.error("Could not save one or more files on this device.");
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  // Resolve fresh object URLs for uploaded videos (revoked on unmount).
+  useEffect(() => {
+    let cancelled = false;
+    const minted: string[] = [];
+    void (async () => {
+      const videos = teacherUploads.filter((m) => m.type === "video");
+      const resolved: VideoResource[] = [];
+      for (const m of videos) {
+        const url = await createDigitalHubMediaObjectUrl(m.id);
+        if (url) minted.push(url);
+        resolved.push({
+          id: m.id,
+          title: m.title,
+          description: `${formatMediaSize(m.size)} • Saved on this device (offline)`,
+          duration: "",
+          category: "Basics",
+          thumbnail: "",
+          videoUrl: url ?? "",
+        });
+      }
+      if (!cancelled) setResolvedSources(resolved);
+    })();
+    return () => {
+      cancelled = true;
+      minted.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [teacherUploads]);
   const {
     filteredLibrary,
     youtubeResults,
@@ -180,7 +173,7 @@ const DigitalLiteracyVideos = () => {
     noResults,
     youtubeDisabled,
   } = useVideoSearch({
-    library: videoResources,
+    library: [...videoResources, ...resolvedSources],
     categories: CATEGORIES,
     youtubeApiKey: YOUTUBE_API_KEY,
   });
@@ -227,10 +220,31 @@ const DigitalLiteracyVideos = () => {
               Digital Literacy Videos
             </h1>
             <p className="text-muted-foreground font-medium">
-              Enhance your digital skills with our curated video library.
+              Videos uploaded by teachers on this device — stored offline and ready after a reload.
             </p>
           </div>
         </div>
+        <div className="flex items-center gap-2">
+          <input
+            ref={uploadInputRef}
+            type="file"
+            multiple
+            accept="video/*,audio/*,image/*,.pdf"
+            onChange={handleUpload}
+            className="sr-only"
+            data-testid="literacy-upload-input"
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => uploadInputRef.current?.click()}
+            disabled={isUploading}
+            className="rounded-xl border-slate-200 text-slate-600 hover:bg-slate-100 h-10"
+            data-testid="literacy-upload-button"
+          >
+            {isUploading ? <Loader2 size={16} className="mr-2 animate-spin" /> : <Upload size={16} className="mr-2" />}
+            {isUploading ? "Saving…" : "Upload Media"}
+          </Button>
         <Button
           variant="outline"
           size="sm"
@@ -244,6 +258,7 @@ const DigitalLiteracyVideos = () => {
           />
           {isRefreshing ? "Syncing..." : "Refresh Library"}
         </Button>
+        </div>
       </div>
 
       {/* Search + Filter Controls */}
@@ -400,30 +415,47 @@ const DigitalLiteracyVideos = () => {
         </div>
       )}
 
-      {/* Empty state */}
-      {noResults && (
-        <div className="flex flex-col items-center justify-center text-center py-16 px-6 rounded-[2rem] bg-slate-50 border-2 border-dashed border-slate-200">
+      {/* Empty state — clean `[]` library (no sample media) or no search hits */}
+      {sourceTab === "library" && filteredLibrary.length === 0 && (
+        <div
+          className="flex flex-col items-center justify-center text-center py-16 px-6 rounded-[2rem] bg-slate-50 border-2 border-dashed border-slate-200"
+          data-testid="literacy-empty"
+        >
           <div className="w-16 h-16 rounded-full bg-white text-slate-400 flex items-center justify-center mb-4 shadow-sm">
             <SearchX size={28} />
           </div>
           <h3 className="text-xl font-black text-slate-900">
-            No videos found matching your search
+            {searchQuery || activeCategory !== "All"
+              ? "No videos found matching your search"
+              : "No videos uploaded yet"}
           </h3>
           <p className="text-sm text-slate-500 max-w-sm mt-1">
-            Try a different keyword or pick another category from the filter
-            row above.
+            {searchQuery || activeCategory !== "All"
+              ? "Try a different keyword or pick another category from the filter row above."
+              : "This library starts empty. Upload a lesson video and it will be stored on this device — ready to play offline, even after a reload."}
           </p>
-          <Button
-            onClick={clearSearch}
-            className="mt-5 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white font-bold h-11 px-6"
-          >
-            <X size={16} className="mr-2" /> Clear Search
-          </Button>
+          {searchQuery || activeCategory !== "All" ? (
+            <Button
+              onClick={clearSearch}
+              className="mt-5 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white font-bold h-11 px-6"
+            >
+              <X size={16} className="mr-2" /> Clear Search
+            </Button>
+          ) : (
+            <Button
+              onClick={() => uploadInputRef.current?.click()}
+              disabled={isUploading}
+              className="mt-5 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white font-bold h-11 px-6"
+              data-testid="literacy-empty-upload"
+            >
+              <Upload size={16} className="mr-2" /> Upload Media
+            </Button>
+          )}
         </div>
       )}
 
       {/* Video grid */}
-      {!noResults && sourceTab === "library" && (
+      {filteredLibrary.length > 0 && sourceTab === "library" && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
           {filteredLibrary.map((video) => (
             <VideoCard
@@ -528,14 +560,20 @@ const VideoCard: React.FC<VideoCardProps> = ({ video, onWatch, variant }) => {
   return (
     <Card className="border-none shadow-lg rounded-[2rem] overflow-hidden group hover:shadow-xl transition-all duration-300 bg-white">
       <div
-        className="relative aspect-video overflow-hidden cursor-pointer"
+        className="relative aspect-video overflow-hidden cursor-pointer bg-slate-900"
         onClick={() => onWatch(video)}
       >
-        <img
-          src={video.thumbnail}
-          alt={video.title}
-          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-        />
+        {video.thumbnail ? (
+          <img
+            src={video.thumbnail}
+            alt={video.title}
+            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-indigo-300">
+            <BookOpen size={40} />
+          </div>
+        )}
         <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/30 transition-colors duration-300">
           <div
             className={cn(
@@ -556,10 +594,12 @@ const VideoCard: React.FC<VideoCardProps> = ({ video, onWatch, variant }) => {
             </svg>
           </div>
         </div>
-        <div className="absolute bottom-3 right-3 bg-black/70 text-white px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1">
-          <Clock size={14} />
-          {video.duration}
-        </div>
+        {video.duration && (
+          <div className="absolute bottom-3 right-3 bg-black/70 text-white px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1">
+            <Clock size={14} />
+            {video.duration}
+          </div>
+        )}
         {variant === "youtube" && (
           <div className="absolute top-3 left-3 bg-rose-600/95 text-white px-2 py-1 rounded-lg text-[10px] font-black flex items-center gap-1">
             <Globe size={12} />

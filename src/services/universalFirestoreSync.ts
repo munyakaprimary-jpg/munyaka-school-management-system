@@ -1057,6 +1057,22 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
     events: ['munyaka:data-changed', 'storage'],
   },
   {
+    // Digital Hub media METADATA only ({ id, title, type, mimeType,
+    // size, createdAt }). The raw audio/video/poster/document Blobs
+    // live in IndexedDB (`digital_hub_media`) on the uploading device
+    // and are NEVER pushed to Firestore — manual "Sync Now" syncs
+    // these lightweight records/links only. A metadata record pulled
+    // onto another device simply has no local Blob there.
+    key: 'digitalHubMedia',
+    label: 'Digital Hub Media',
+    collection: 'digital_hub_media',
+    schoolScoped: true,
+    localKeys: ['munyaka_digital_hub_media'],
+    shape: 'array',
+    aliases: ['munyaka_digital_hub_media'],
+    events: ['munyaka:digital-hub-media-updated', 'munyaka:data-changed', 'storage'],
+  },
+  {
     key: 'canteen',
     label: 'Canteen',
     collection: 'canteen_records',
@@ -1135,8 +1151,8 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
  * (`library_records` next to `library`, `ict_lab_records` next to
  * `ict_assets`, the five `settings`-collection scalar modules, …)
  * burned ~42 collection reads per pull and let one stalled read
- * freeze the banner at "0/42". Pulling only these 17 steps
- * (tombstones + 16 collections) cuts a pull to ~1–2s and drastically
+ * freeze the banner at "0/42". Pulling only these 18 steps
+ * (tombstones + 17 collections) cuts a pull to ~1–2s and drastically
  * reduces daily Firestore reads, while every device still converges
  * to exact parity with Firestore through the same
  * `mergeRemoteSnapshot` anti-wipe path.
@@ -1165,6 +1181,7 @@ const ACTIVE_PULL_MODULE_KEYS = [
   'ictAssets',
   'subscriptions',
   'posters',
+  'digitalHubMedia',
 ] as const;
 
 /** Active pull modules in canonical order (tombstones first). */
@@ -3795,9 +3812,9 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
     let collectionsFailed = 0;
     let recordsRead = 0;
     // Pull scope: the canonical ACTIVE collections only (tombstones +
-    // 16 collections = 17 steps) — or just `staff` pre-login. The
+    // 17 collections = 18 steps) — or just `staff` pre-login. The
     // banner total matches this scope exactly, so progress always
-    // advances 0/17 → 17/17 instead of stalling on legacy reads.
+    // advances 0/18 → 18/18 instead of stalling on legacy reads.
     const modules = options?.preLogin
       ? UNIVERSAL_SYNC_MODULES.filter((m) => m.key === 'staff')
       : ACTIVE_PULL_MODULES.filter((m) => m.key !== 'deletedTombstones');
