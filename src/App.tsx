@@ -109,6 +109,7 @@ import DigitalHub from "./pages/DigitalHub";
 import DigitalLiteracyVideos from "./pages/DigitalLiteracyVideos";
 import ICTPortalDashboard from "./pages/ICTPortalDashboard";
 import ICTLabManagement from "./components/ICTLabManagement";
+import LabTimetableSchedules from "./pages/LabTimetableSchedules";
 import SystemAndAccountManagement from "./pages/SystemAndAccountManagement";
 import DigitalSkillsAssessment from "./pages/DigitalSkillsAssessment";
 import PracticalCompetencies from "./pages/PracticalCompetencies";
@@ -640,6 +641,9 @@ const App = () => {
                       <Route path="/digital-hub" element={<ProtectedRoute><AppUnlock><Layout><DigitalHub /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/digital-literacy-videos" element={<ProtectedRoute><AppUnlock><Layout><DigitalLiteracyVideos /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/ict-lab" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'head_teacher', 'ict_teacher', 'ict_technician']}><AppUnlock><Layout><ICTLabManagement /></Layout></AppUnlock></ProtectedRoute>} />
+                      {/* Dedicated Lab Timetable & Schedules view (ICT sidebar menu item + dashboard quick link). Local-first: hydrates from localStorage with zero extra cloud reads. Kept separate from the general Class Timetable (/timetable). */}
+                      <Route path="/lab-timetable" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'head_teacher', 'ict_teacher', 'ict_technician']}><AppUnlock><Layout><LabTimetableSchedules /></Layout></AppUnlock></ProtectedRoute>} />
+                      <Route path="/ict-lab/timetable" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'head_teacher', 'ict_teacher', 'ict_technician']}><AppUnlock><Layout><LabTimetableSchedules /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/system-management" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'head_teacher']}><AppUnlock><Layout><SystemAndAccountManagement /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/owner/subscriptions" element={<ProtectedRoute allowedRoles={['owner', 'admin', 'developer']}><AppUnlock><Layout><PaymentManagement /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/dev/subscriptions" element={<ProtectedRoute allowedRoles={['owner', 'admin', 'developer']}><AppUnlock><Layout><PaymentManagement /></Layout></AppUnlock></ProtectedRoute>} />

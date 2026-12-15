@@ -10,6 +10,7 @@ import {
   Eye
 } from 'lucide-react';
 import { useSchoolStore } from '@/store/useSchoolStore';
+import LabTimetableSchedulesPanel from '@/components/ict/LabTimetableSchedulesPanel';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { DEFAULT_CBC_CLUSTERS } from '@/data/initialSeedData';
@@ -599,6 +600,14 @@ export default function Timetable() {
             </span>
           </div>
         </div>
+
+        {/* Local-first lab slots panel — "+ Add Lab Slot" form, slot list and
+            "+ Add Lab Schedule Slot" empty state, hydrated synchronously from
+            localStorage with zero extra cloud reads. */}
+        <LabTimetableSchedulesPanel
+          teacherName={String(currentUser?.name || currentUser?.fullName || '')}
+          full
+        />
 
         <Card className="rounded-3xl border-slate-200 bg-white shadow-sm p-4 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 sm:justify-between">

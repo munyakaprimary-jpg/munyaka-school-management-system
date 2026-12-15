@@ -934,7 +934,8 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   // STUDENT / learner users must never see the Teacher Portal navigation.
   const isStudentUser = isStudentRole(user) || normalizedRole.includes('student') || normalizedRole.includes('learner') || normalizedRole.includes('pupil');
 
-  // Exact 42 Admin items in order without duplicates, plus Section Header ASSESSMENTS & EXAMS before item #26
+  // Admin items in order without duplicates, plus Section Header ASSESSMENTS & EXAMS before item #26
+  // (includes the dedicated Lab Timetable & Schedules item after ICT Lab & Devices)
   const adminMenuItems = [
     { icon: LayoutDashboard, label: 'Dashboard', path: '/' },
     { icon: ShieldCheck, label: 'Data Harmonization', path: '/admin/harmonization' },
@@ -968,6 +969,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: Laptop, label: 'Digital Hub', path: '/digital-hub' },
     { icon: FlaskConical, label: 'Science Lab Workstation', path: '/science-lab' },
     { icon: Monitor, label: 'ICT Lab & Devices', path: '/ict-lab' },
+    { icon: Calendar, label: 'Lab Timetable & Schedules', path: '/lab-timetable' },
     { icon: Keyboard, label: 'Digital Skills Assessment', path: '/digital-skills' },
     { icon: Target, label: 'Practical Competencies', path: '/practical-competencies' },
     { icon: FolderHeart, label: 'Portfolios', path: '/portfolio' },
@@ -1052,9 +1054,34 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   // Tools & Resources (/inventory) is removed from the ICT teacher portal:
   // ICT staff never see the menu entry (ICT device work lives in
   // ICT Lab & Devices / /ict-lab instead).
-  const activeMenu = isIctRole
-    ? baseActiveMenu.filter((item: any) => item.path !== '/inventory')
-    : baseActiveMenu;
+  //
+  // ICT staff also get a dedicated "Lab Timetable & Schedules" sidebar menu
+  // item (calendar icon) that opens the local-first lab schedule view
+  // (/lab-timetable) directly — never the general Class Timetable. It is
+  // inserted right after "ICT Lab & Devices" when that entry exists, and
+  // appended otherwise, so every ICT portal menu (admin-shaped or
+  // teacher-shaped) carries it exactly once.
+  const LAB_TIMETABLE_MENU_ITEM = { icon: Calendar, label: 'Lab Timetable & Schedules', path: '/lab-timetable' };
+  const activeMenu = (() => {
+    const withoutInventory = isIctRole
+      ? baseActiveMenu.filter((item: any) => item.path !== '/inventory')
+      : baseActiveMenu;
+    if (!isIctRole) return withoutInventory;
+    if (withoutInventory.some((item: any) => item.path === '/lab-timetable')) return withoutInventory;
+    const ictLabIndex = withoutInventory.findIndex((item: any) => item.path === '/ict-lab');
+    const next = [...withoutInventory];
+    if (ictLabIndex !== -1) {
+      next.splice(ictLabIndex + 1, 0, LAB_TIMETABLE_MENU_ITEM);
+      return next;
+    }
+    // Teacher-shaped ICT menu has no ICT Lab entry — sit right after Timetable.
+    const timetableIndex = withoutInventory.findIndex((item: any) => item.path === '/timetable');
+    if (timetableIndex !== -1) {
+      next.splice(timetableIndex + 1, 0, LAB_TIMETABLE_MENU_ITEM);
+      return next;
+    }
+    return [...withoutInventory, LAB_TIMETABLE_MENU_ITEM];
+  })();
 
   return (
     <div className={cn("flex min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 dark:bg-slate-950", isDarkMode ? "dark" : "")}>
@@ -1135,7 +1162,21 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
               );
             }
 
-            const isActive = location.pathname === item.path;
+            // Search-aware active state: the dedicated lab view is also
+            // reachable as /timetable?view=ict-lab, so the Lab Timetable &
+            // Schedules item stays highlighted there too (while the plain
+            // Class Timetable item only highlights on the bare /timetable).
+            const isLabTimetableItem = item.path === '/lab-timetable';
+            const isLabTimetableView =
+              location.pathname === '/lab-timetable' ||
+              location.pathname === '/ict-lab/timetable' ||
+              (location.pathname === '/timetable' &&
+                new URLSearchParams(location.search).get('view') === 'ict-lab');
+            const isActive = isLabTimetableItem
+              ? isLabTimetableView
+              : item.path === '/timetable'
+                ? location.pathname === '/timetable' && !isLabTimetableView
+                : location.pathname === item.path;
 
             return (
               <Link
