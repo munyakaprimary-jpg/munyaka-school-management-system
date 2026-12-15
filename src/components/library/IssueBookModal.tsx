@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X, BookOpen, User, Calendar, Hash, ShieldCheck, Check, Search, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -50,6 +50,100 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   const [quantity, setQuantity] = useState(1);
   const [selectedUnit, setSelectedUnit] = useState('Pieces');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [borrowerSearchQuery, setBorrowerSearchQuery] = useState('');
+  const [isBorrowerDropdownOpen, setIsBorrowerDropdownOpen] = useState(false);
+
+  // ── Real learners from existing local state / localStorage (never mock) ──
+  // Mirrors the canonical learner-loading pattern used across the app
+  // (LearnersDirectory / TeacherDashboard): central DB first, then the
+  // known learner storage keys, deduplicated by id / admission number.
+  // Empty [] when no learner records exist (clean-slate policy).
+  const getAllLearners = (): any[] => {
+    const list: any[] = [];
+    try {
+      const centralDbRaw = localStorage.getItem('munyaka_central_db');
+      if (centralDbRaw) {
+        const parsedDb = JSON.parse(centralDbRaw);
+        if (Array.isArray(parsedDb)) list.push(...parsedDb);
+        else if (Array.isArray(parsedDb?.learners)) list.push(...parsedDb.learners);
+        else if (Array.isArray(parsedDb?.data?.learners)) list.push(...parsedDb.data.learners);
+      }
+    } catch {}
+    try {
+      const masterRaw = localStorage.getItem('munyaka_master_state');
+      if (masterRaw) {
+        const parsedMaster = JSON.parse(masterRaw);
+        if (Array.isArray(parsedMaster?.learners)) list.push(...parsedMaster.learners);
+        else if (Array.isArray(parsedMaster?.students)) list.push(...parsedMaster.students);
+      }
+    } catch {}
+    for (const key of ['munyaka_learners', 'munyaka_learners_directory', 'munyaka_learners_v2', 'munyaka_students', 'students', 'learners', 'school_students', 'school_learners_data']) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) list.push(...parsed);
+        }
+      } catch {}
+    }
+    const seen = new Set<string>();
+    return list.filter((l: any) => {
+      if (!l) return false;
+      const id = String(l?.id || l?.admissionNumber || l?.admNo || l?.admissionNo || l?.uuid || '').trim();
+      const name = String(l?.name || l?.fullName || `${l?.firstName || ''} ${l?.lastName || ''}`.trim() || '').trim();
+      if (!name) return false;
+      const dedupeKey = id || name.toLowerCase();
+      if (seen.has(dedupeKey)) return false;
+      seen.add(dedupeKey);
+      const st = String(l?.status || '').toLowerCase().trim();
+      if (st === 'transferred' || st === 'transferred_out' || st === 'archived' || l?.archived) return false;
+      return true;
+    });
+  };
+
+  // Normalize grade/stream for strict matching (whitespace/case-insensitive,
+  // "Grade 4" ≡ "4" ≡ "grade4"), mirroring TeacherDashboard's normalizer.
+  const normalizeGradeStream = (gradeStr: string, streamStr: string) => ({
+    cleanGrade: String(gradeStr || '').replace(/grade/gi, '').replace(/[^a-zA-Z0-9]/g, '').trim().toUpperCase(),
+    cleanStream: String(streamStr || '').trim().toUpperCase(),
+  });
+
+  // Learners strictly matching the currently selected Grade / Class + Stream.
+  const matchingLearners = useMemo(() => {
+    if (borrowerType !== 'Student') return [];
+    const target = normalizeGradeStream(grade, stream);
+    return getAllLearners()
+      .filter((l: any) => {
+        const lGrade = String(l?.grade || l?.currentGrade || l?.gradeLevel || l?.class || '').trim();
+        const lStream = String(l?.stream || '').trim();
+        const lNorm = normalizeGradeStream(lGrade, lStream);
+        return lNorm.cleanGrade === target.cleanGrade && lNorm.cleanStream === target.cleanStream;
+      })
+      .map((l: any) => ({
+        ...l,
+        displayName: String(l?.name || l?.fullName || `${l?.firstName || ''} ${l?.lastName || ''}`.trim() || '').trim(),
+      }))
+      .sort((a: any, b: any) => a.displayName.localeCompare(b.displayName));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [borrowerType, grade, stream, isOpen]);
+
+  // Searchable subset of the grade+stream-filtered learners.
+  const borrowerSearchMatches = useMemo(() => {
+    const q = borrowerSearchQuery.trim().toLowerCase();
+    if (!q) return matchingLearners;
+    return matchingLearners.filter((l: any) =>
+      l.displayName.toLowerCase().includes(q) ||
+      String(l?.admissionNumber || l?.admNo || l?.admissionNo || l?.id || '').toLowerCase().includes(q)
+    );
+  }, [matchingLearners, borrowerSearchQuery]);
+
+  // Reset the selected borrower whenever Grade / Class or Stream changes so
+  // a stale cross-class selection can never carry over.
+  useEffect(() => {
+    setBorrowerName('');
+    setBorrowerSearchQuery('');
+    setIsBorrowerDropdownOpen(false);
+  }, [grade, stream]);
 
   const getMasterInventory = (): any[] => {
     try {
@@ -121,7 +215,11 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!borrowerName.trim()) {
-      toast({ title: 'Error', description: 'Please enter the borrower name.', variant: 'destructive' });
+      toast({ title: 'Error', description: borrowerType === 'Student' ? 'Please select a learner from the selected grade and stream.' : 'Please enter the borrower name.', variant: 'destructive' });
+      return;
+    }
+    if (borrowerType === 'Student' && !matchingLearners.some((l: any) => l.displayName === borrowerName.trim())) {
+      toast({ title: 'Error', description: 'Selected borrower is not a learner in the selected grade and stream.', variant: 'destructive' });
       return;
     }
     if (!selectedBook) {
@@ -315,17 +413,69 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
 
           <div>
             <Label className="text-xs font-semibold text-slate-600 mb-1">Borrower Full Name <span className="text-rose-500">*</span></Label>
-            <div className="relative">
-              <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-              <Input
-                type="text"
-                required
-                placeholder={borrowerType === 'Student' ? 'e.g. Brian Kiprop' : 'e.g. Mr. Omwamba'}
-                value={borrowerName}
-                onChange={(e) => setBorrowerName(e.target.value)}
-                className="pl-9 border-slate-200 rounded-xl text-sm"
-              />
-            </div>
+            {borrowerType === 'Student' ? (
+              <div className="relative">
+                <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                <Input
+                  type="text"
+                  required
+                  disabled={matchingLearners.length === 0}
+                  placeholder={matchingLearners.length === 0 ? 'No learners in selected grade and stream' : 'Search learner in selected grade & stream...'}
+                  value={borrowerName || borrowerSearchQuery}
+                  onChange={(e) => {
+                    setBorrowerSearchQuery(e.target.value);
+                    setBorrowerName('');
+                    setIsBorrowerDropdownOpen(true);
+                  }}
+                  onFocus={() => setIsBorrowerDropdownOpen(true)}
+                  className="pl-9 border-slate-200 rounded-xl text-sm disabled:bg-slate-50 disabled:text-slate-400"
+                />
+                {isBorrowerDropdownOpen && matchingLearners.length > 0 && (
+                  <div className="absolute z-50 mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-2xl max-h-60 overflow-y-auto custom-scrollbar">
+                    {borrowerSearchMatches.length === 0 ? (
+                      <div className="px-4 py-3 text-sm text-gray-500 italic">No learners match your search in {grade} {stream}.</div>
+                    ) : (
+                      borrowerSearchMatches.map((learner: any, idx: number) => {
+                        const adm = String(learner?.admissionNumber || learner?.admNo || learner?.admissionNo || learner?.id || '').trim();
+                        return (
+                          <div
+                            key={learner?.id || idx}
+                            onClick={() => {
+                              setBorrowerName(learner.displayName);
+                              setBorrowerSearchQuery('');
+                              setIsBorrowerDropdownOpen(false);
+                            }}
+                            className="px-4 py-2.5 hover:bg-emerald-50 cursor-pointer text-sm border-b border-gray-100 last:border-0 flex items-center justify-between"
+                          >
+                            <p className="font-semibold text-gray-800">{learner.displayName}</p>
+                            {adm && (
+                              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                                {adm}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+                {matchingLearners.length === 0 && (
+                  <p className="text-[11px] text-slate-400 mt-1 italic">No learners in selected grade and stream</p>
+                )}
+              </div>
+            ) : (
+              <div className="relative">
+                <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                <Input
+                  type="text"
+                  required
+                  placeholder="e.g. Mr. Omwamba"
+                  value={borrowerName}
+                  onChange={(e) => setBorrowerName(e.target.value)}
+                  className="pl-9 border-slate-200 rounded-xl text-sm"
+                />
+              </div>
+            )}
           </div>
 
           {borrowerType === 'Student' && (
@@ -401,7 +551,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
             </Button>
             <Button
               type="submit"
-              disabled={isSubmitting || availableCopies <= 0 || !selectedBook}
+              disabled={isSubmitting || availableCopies <= 0 || !selectedBook || (borrowerType === 'Student' && matchingLearners.length === 0)}
               className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm"
             >
               {isSubmitting ? 'Issuing...' : consumableItem ? 'Confirm Dispense Item' : 'Confirm Book Issue'}
