@@ -15,7 +15,11 @@ import {
   Clock,
   BookmarkCheck,
   FileText,
-  AlertCircle
+  AlertCircle,
+  Laptop,
+  Monitor,
+  Wrench,
+  CheckCircle2
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -248,6 +252,30 @@ export default function TeacherDashboard() {
     const totalDevices = ictDevices.length;
     const activeDevices = ictDevices.filter(isIctItemOperational).length;
     const underMaintenance = ictDevices.filter(isIctItemUnderMaintenance).length;
+    // Devices needing attention = everything not operational (maintenance,
+    // repair, damaged, decommissioned, ...). Derived from the same
+    // ICT-only set so hero pills, KPI cards and rows always agree.
+    const attentionNeeded = totalDevices - activeDevices;
+    const operationalPct = totalDevices > 0 ? Math.round((activeDevices / totalDevices) * 100) : 0;
+    const ictLabsCount = React.useMemo(() => {
+      const labs = new Set<string>();
+      ictDevices.forEach((d: any) => {
+        const lab = String(d.lab || d.location || d.room || '').trim();
+        if (lab) labs.add(lab);
+      });
+      return labs.size;
+    }, [ictDevices]);
+    const deviceStatusMeta = (dev: any) => {
+      const raw = String(dev?.status || dev?.condition || 'Active').trim() || 'Active';
+      const lower = raw.toLowerCase();
+      if (isIctItemOperational(dev)) {
+        return { label: raw, badge: 'bg-emerald-100 text-emerald-800 border border-emerald-200', dot: 'bg-emerald-500' };
+      }
+      if (lower.includes('repair') || lower.includes('maintenance') || lower.includes('servic')) {
+        return { label: raw, badge: 'bg-amber-100 text-amber-800 border border-amber-200', dot: 'bg-amber-500' };
+      }
+      return { label: raw, badge: 'bg-rose-100 text-rose-800 border border-rose-200', dot: 'bg-rose-500' };
+    };
 
     // Unified learners list (combining localStorage cache and central DB)
     // Reactive tombstone filtering: deleted learners drop out instantly.
@@ -370,133 +398,205 @@ export default function TeacherDashboard() {
     }, [classStudents, totalLearners, gradePart, streamPart, todayStr]);
 
     return (
-      <div className="space-y-8 pb-12 max-w-6xl mx-auto px-4">
-        {/* Banner */}
-        <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-purple-800 rounded-3xl p-8 text-white shadow-xl relative overflow-hidden">
+      <div className="space-y-6 pb-12 max-w-6xl mx-auto px-4">
+        {/* Refined Hero Banner — pill, heading, subtext, CTAs + live metric pills */}
+        <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-purple-800 rounded-3xl p-6 sm:p-8 text-white shadow-xl relative overflow-hidden">
           <div className="absolute right-0 top-0 bottom-0 w-1/3 opacity-10 bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:16px_16px] pointer-events-none" />
-          <div className="space-y-3 relative z-10 max-w-2xl">
-            <Badge className="bg-white/20 text-white font-bold uppercase text-[10px]">ICT Lab & Devices Management Hub</Badge>
-            <h1 className="text-2xl md:text-3xl font-black">Welcome, {teacherName}!</h1>
-            <p className="text-blue-100 text-sm md:text-base font-medium leading-relaxed">
-              Live performance metrics for school computer labs, Chromebook inventory, and digital learning hardware.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-3 mt-6 relative z-10">
-            <Button
-              onClick={() => {
-                navigate('/ict-lab');
-                window.location.href = '/ict-lab';
-              }}
-              className="bg-white text-blue-950 hover:bg-blue-50 font-black px-5 py-2.5 rounded-xl shadow-lg flex items-center gap-2 cursor-pointer"
-            >
-              Open ICT & Device Inventory <ArrowRight className="w-4 h-4" />
-            </Button>
+          <div className="relative z-10 space-y-4">
+            <div className="space-y-3 max-w-2xl">
+              <Badge className="bg-white/20 text-white font-bold uppercase tracking-widest text-[10px] px-3 py-1 rounded-full border border-white/25">
+                ICT Lab &amp; Devices Management Hub
+              </Badge>
+              <h1 className="text-2xl md:text-3xl font-black tracking-tight break-words">
+                Welcome, {teacherName}!
+              </h1>
+              <p className="text-blue-100 text-sm md:text-base font-medium leading-relaxed">
+                Live performance metrics for school computer labs, Chromebook inventory, and digital learning hardware.
+              </p>
+            </div>
+
+            {/* Compact live metric pills — visible immediately, no scrolling */}
+            <div className="flex flex-wrap gap-2" aria-label="Live ICT metrics">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 border border-white/25 px-3 py-1.5 text-xs font-bold backdrop-blur-sm">
+                <Laptop className="w-3.5 h-3.5 shrink-0" />
+                <span className="whitespace-nowrap">{totalDevices} Total Units</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/20 border border-emerald-300/40 px-3 py-1.5 text-xs font-bold text-emerald-50 backdrop-blur-sm">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="whitespace-nowrap">{activeDevices} Operational</span>
+              </span>
+              <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold backdrop-blur-sm border ${attentionNeeded > 0 ? 'bg-amber-400/25 border-amber-300/50 text-amber-50' : 'bg-white/15 border-white/25 text-white'}`}>
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span className="whitespace-nowrap">{attentionNeeded} Need Attention</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 border border-white/25 px-3 py-1.5 text-xs font-bold backdrop-blur-sm">
+                <Monitor className="w-3.5 h-3.5 shrink-0" />
+                <span className="whitespace-nowrap">{ictLabsCount} {ictLabsCount === 1 ? 'Lab' : 'Labs'}</span>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              <Button
+                onClick={() => {
+                  navigate('/ict-lab');
+                  window.location.href = '/ict-lab';
+                }}
+                className="bg-white text-blue-950 hover:bg-blue-50 font-black px-5 py-2.5 rounded-xl shadow-lg flex items-center gap-2 cursor-pointer"
+              >
+                Open ICT &amp; Device Inventory <ArrowRight className="w-4 h-4 shrink-0" />
+              </Button>
+              <Button
+                onClick={() => document.getElementById('ict-lab-status')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                variant="outline"
+                className="bg-white/10 hover:bg-white/20 text-white border-white/35 font-bold px-5 py-2.5 rounded-xl shadow-sm flex items-center gap-2 cursor-pointer backdrop-blur-sm"
+              >
+                <Wrench className="w-4 h-4 shrink-0" /> View Lab Status
+              </Button>
+            </div>
           </div>
         </div>
 
-        {/* 4 Stat Cards Grid */}
+        {/* Cohesive KPI Grid — Total / Operational / Attention Needed (+ Labs) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6 flex flex-col justify-between">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold tracking-wider text-gray-400 uppercase">Total ICT Assets</span>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700">
-                  {totalDevices} Units
-                </span>
+          {/* Total ICT Assets — with clean device rows */}
+          <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-5 sm:p-6 flex flex-col min-w-0">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <p className="text-[11px] font-bold tracking-wider text-slate-500 uppercase leading-tight">Total ICT Assets</p>
+                <p className="text-3xl font-black text-slate-900 leading-none">{totalDevices}</p>
+                <p className="text-xs font-semibold text-slate-500">{totalDevices === 1 ? '1 Unit' : `${totalDevices} Units`} registered</p>
               </div>
-
-              <h3 className="text-xl font-bold text-gray-900">
-                {activeDevices} Operational
-              </h3>
-
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                {ictDevices.length === 0 ? (
-                  <p className="text-xs text-gray-400 italic">No ICT devices registered.</p>
-                ) : (
-                  ictDevices.map((dev: any, idx: number) => {
-                    const devName = dev.name || dev.itemName || dev.model || 'Device';
-                    const devStatus = dev.status || 'Active';
-                    return (
-                      <div key={idx} className="flex items-center justify-between text-sm py-1 border-b border-gray-50 last:border-0">
-                        <span className="font-medium text-gray-800 truncate max-w-[200px]">{idx + 1}. {devName}</span>
-                        <span className="text-xs font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
-                          {devStatus}
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
+              <div className="w-11 h-11 shrink-0 rounded-2xl bg-blue-50 border border-blue-100 text-blue-700 flex items-center justify-center">
+                <Laptop className="w-5 h-5" />
               </div>
             </div>
-            <div className="pt-4 mt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-medium">
-              <span>Hardware Inventory</span>
-              <Button onClick={() => navigate('/ict-lab')} variant="link" className="p-0 h-auto text-xs font-bold text-blue-600 hover:text-blue-700">
+
+            <div className="mt-4 space-y-1.5 max-h-52 overflow-y-auto pr-1 min-w-0">
+              {ictDevices.length === 0 ? (
+                <p className="text-xs text-slate-400 italic py-2">No ICT devices registered.</p>
+              ) : (
+                ictDevices.map((dev: any, idx: number) => {
+                  const devName = String(dev.name || dev.itemName || dev.model || 'Device');
+                  const meta = deviceStatusMeta(dev);
+                  return (
+                    <div key={dev.id || idx} className="flex items-center gap-2 rounded-xl bg-slate-50 border border-slate-100 px-3 py-2 min-w-0">
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dot}`} aria-hidden="true" />
+                      <span className="flex-1 min-w-0 truncate text-sm font-semibold text-slate-800" title={devName}>
+                        {idx + 1}. {devName}
+                      </span>
+                      <span className={`shrink-0 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ${meta.badge}`}>
+                        {meta.label}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500 font-medium min-w-0">
+              <span className="truncate">Hardware Inventory</span>
+              <Button onClick={() => navigate('/ict-lab')} variant="link" className="p-0 h-auto shrink-0 text-xs font-bold text-blue-700 hover:text-blue-800 whitespace-nowrap">
                 Manage Devices &rarr;
               </Button>
             </div>
           </Card>
 
-          <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6 flex items-center justify-between">
-            <div className="space-y-1">
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Active Devices</p>
-              <h3 className="text-3xl font-black text-slate-900">{activeDevices}</h3>
-              <p className="text-xs text-emerald-600 font-bold">Ready for Student Use</p>
+          {/* Operational / Active Devices */}
+          <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-5 sm:p-6 min-w-0">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <p className="text-[11px] font-bold tracking-wider text-slate-500 uppercase leading-tight">Operational / Active Devices</p>
+                <p className="text-3xl font-black text-slate-900 leading-none">{activeDevices}</p>
+                <p className="text-xs font-semibold text-emerald-700">Ready for student use</p>
+              </div>
+              <div className="w-11 h-11 shrink-0 rounded-2xl bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
             </div>
-            <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-              <Users className="w-6 h-6" />
-            </div>
-          </Card>
-
-          <Card className={`border shadow-sm rounded-2xl bg-white p-6 flex items-center justify-between ${underMaintenance > 0 ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200/80'}`}>
-            <div className="space-y-1">
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Maintenance / Repair</p>
-              <h3 className={`text-3xl font-black ${underMaintenance > 0 ? 'text-amber-700' : 'text-slate-900'}`}>{underMaintenance}</h3>
-              <p className={`text-xs font-bold ${underMaintenance > 0 ? 'text-amber-600' : 'text-slate-500'}`}>Units in Servicing</p>
-            </div>
-            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${underMaintenance > 0 ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>
-              <AlertCircle className="w-6 h-6" />
+            <div className="mt-4">
+              <div className="h-2 rounded-full bg-slate-100 overflow-hidden" role="progressbar" aria-valuenow={operationalPct} aria-valuemin={0} aria-valuemax={100} aria-label="Operational percentage">
+                <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${operationalPct}%` }} />
+              </div>
+              <p className="mt-2 text-[11px] font-semibold text-slate-500">{operationalPct}% of fleet operational</p>
             </div>
           </Card>
 
-          <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6 flex items-center justify-between">
-            <div className="space-y-1">
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">ICT Labs</p>
-              <h3 className="text-3xl font-black text-slate-900">2</h3>
-              <p className="text-xs text-indigo-600 font-bold">Computer Labs Open</p>
+          {/* Maintenance / Attention Needed */}
+          <Card className={`border shadow-sm rounded-2xl p-5 sm:p-6 min-w-0 ${attentionNeeded > 0 ? 'border-amber-300 bg-amber-50/50' : 'border-slate-200/80 bg-white'}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <p className="text-[11px] font-bold tracking-wider text-slate-500 uppercase leading-tight">Maintenance / Attention Needed</p>
+                <p className={`text-3xl font-black leading-none ${attentionNeeded > 0 ? 'text-amber-800' : 'text-slate-900'}`}>{attentionNeeded}</p>
+                <p className={`text-xs font-semibold ${attentionNeeded > 0 ? 'text-amber-700' : 'text-slate-500'}`}>
+                  {underMaintenance > 0 ? `${underMaintenance} in servicing` : 'No units in servicing'}
+                </p>
+              </div>
+              <div className={`w-11 h-11 shrink-0 rounded-2xl flex items-center justify-center border ${attentionNeeded > 0 ? 'bg-amber-100 border-amber-200 text-amber-800' : 'bg-slate-100 border-slate-200 text-slate-600'}`}>
+                <Wrench className="w-5 h-5" />
+              </div>
             </div>
-            <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
-              <BookOpen className="w-6 h-6" />
+            {attentionNeeded > 0 && (
+              <Button
+                onClick={() => document.getElementById('ict-lab-status')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                variant="outline"
+                size="sm"
+                className="mt-4 w-full rounded-xl border-amber-300 bg-white/70 text-amber-800 hover:bg-amber-100 font-bold text-xs"
+              >
+                Review devices needing attention
+              </Button>
+            )}
+          </Card>
+
+          {/* ICT Labs */}
+          <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-5 sm:p-6 min-w-0">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <p className="text-[11px] font-bold tracking-wider text-slate-500 uppercase leading-tight">ICT Labs</p>
+                <p className="text-3xl font-black text-slate-900 leading-none">{ictLabsCount}</p>
+                <p className="text-xs font-semibold text-indigo-700">Computer labs open</p>
+              </div>
+              <div className="w-11 h-11 shrink-0 rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-700 flex items-center justify-center">
+                <Monitor className="w-5 h-5" />
+              </div>
             </div>
+            <p className="mt-4 text-[11px] font-medium text-slate-500 leading-relaxed">
+              {ictLabsCount > 0 ? 'Locations derived live from registered device locations.' : 'Register a device location to track labs here.'}
+            </p>
           </Card>
         </div>
 
         {/* Quick Access / Recent Activity Card */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6 lg:col-span-2 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <BookOpen className="w-5 h-5 text-blue-600" /> ICT Hardware & Lab Status
+        <div id="ict-lab-status" className="grid grid-cols-1 lg:grid-cols-3 gap-6 scroll-mt-6">
+          <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-5 sm:p-6 lg:col-span-2 space-y-4 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 min-w-0">
+                <BookOpen className="w-5 h-5 text-blue-700 shrink-0" /> <span className="truncate">ICT Hardware &amp; Lab Status</span>
               </h3>
-              <Button onClick={() => navigate('/ict-lab')} variant="outline" size="sm" className="text-xs font-bold rounded-xl">
+              <Button onClick={() => navigate('/ict-lab')} variant="outline" size="sm" className="text-xs font-bold rounded-xl shrink-0">
                 Open Device Registry
               </Button>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-2 min-w-0">
               {ictDevices.length > 0 ? (
-                ictDevices.slice(0, 5).map((d: any, idx: number) => (
-                  <div key={idx} className="p-3 bg-slate-50 rounded-xl flex items-center justify-between text-xs border border-slate-100">
-                    <div>
-                      <p className="font-bold text-slate-900">{d.name || d.itemName || 'Device'}</p>
-                      <p className="text-slate-500 text-[11px]">Location: {d.location || 'ICT Lab A'} ({d.category || 'Hardware'})</p>
+                ictDevices.slice(0, 5).map((d: any, idx: number) => {
+                  const meta = deviceStatusMeta(d);
+                  const devName = String(d.name || d.itemName || d.model || 'Device');
+                  return (
+                    <div key={d.id || idx} className="p-3 sm:px-4 bg-slate-50 rounded-xl flex items-center gap-3 text-xs border border-slate-100 min-w-0">
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dot}`} aria-hidden="true" />
+                      <div className="flex-1 min-w-0">
+                        <p className="font-bold text-slate-900 truncate" title={devName}>{devName}</p>
+                        <p className="text-slate-500 text-[11px] truncate">Location: {d.location || d.lab || 'ICT Lab A'} ({d.category || d.type || 'Hardware'})</p>
+                      </div>
+                      <div className="text-right shrink-0 space-y-1">
+                        <span className={`inline-flex items-center px-2 py-1 rounded-full text-[10px] font-bold whitespace-nowrap ${meta.badge}`}>
+                          {meta.label}
+                        </span>
+                        <p className="text-[10px] text-slate-500">Condition: {d.condition || 'Good'}</p>
+                      </div>
                     </div>
-                    <div className="text-right">
-                      <span className={`px-2 py-1 rounded-full text-[10px] font-bold ${String(d.status || '').toLowerCase() === 'active' || String(d.status || '').toLowerCase() === 'operational' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
-                        {d.status || 'Active'}
-                      </span>
-                      <p className="text-[10px] text-slate-400 mt-1">Condition: {d.condition || 'Good'}</p>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               ) : (
                 <div className="p-8 text-center text-xs text-slate-500 bg-slate-50 rounded-2xl">
                   No active ICT assets found.

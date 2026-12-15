@@ -15,7 +15,7 @@ import ICTLabManagement from '@/components/ICTLabManagement';
 import DigitalSkillsAssessment from '@/pages/DigitalSkillsAssessment';
 import PracticalCompetencies from '@/pages/PracticalCompetencies';
 import { SCHOOL_HEADER_LINES, getSchoolHeaderCsv } from '@/utils/schoolHeader';
-import { filterIctHardwareItems, isIctItemOperational } from '@/utils/ictAssetFilter';
+import { filterIctHardwareItems, isIctItemOperational, isIctItemUnderMaintenance } from '@/utils/ictAssetFilter';
 import { toast } from 'sonner';
 
 export default function ICTPortalDashboard() {
@@ -76,6 +76,20 @@ export default function ICTPortalDashboard() {
   const totalAssetsCount = ictAssetList.length;
   const activeAssetsCount = ictAssetList.filter(isIctItemOperational).length;
   const servicingAssetsCount = totalAssetsCount - activeAssetsCount;
+  const underMaintenanceCount = ictAssetList.filter(isIctItemUnderMaintenance).length;
+  const attentionNeededCount = servicingAssetsCount;
+  const operationalPct = totalAssetsCount > 0 ? Math.round((activeAssetsCount / totalAssetsCount) * 100) : 0;
+  const deviceStatusMeta = (dev: any) => {
+    const raw = String(dev?.status || dev?.condition || 'Active').trim() || 'Active';
+    const lower = raw.toLowerCase();
+    if (isIctItemOperational(dev)) {
+      return { label: raw, badge: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30', dot: 'bg-emerald-400' };
+    }
+    if (lower.includes('repair') || lower.includes('maintenance') || lower.includes('servic')) {
+      return { label: raw, badge: 'bg-amber-500/15 text-amber-300 border border-amber-500/30', dot: 'bg-amber-400' };
+    }
+    return { label: raw, badge: 'bg-rose-500/15 text-rose-300 border border-rose-500/30', dot: 'bg-rose-400' };
+  };
 
   // Derive computer labs dynamically from asset location/lab fields or fallback to 0
   const uniqueLabs = React.useMemo(() => {
@@ -94,41 +108,63 @@ export default function ICTPortalDashboard() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8 space-y-6">
-      {/* Header Banner */}
+      {/* Refined Hero Banner — pill, heading, subtext, CTAs + live metric pills */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-cyan-950 via-slate-900 to-blue-950 border border-cyan-500/20 p-6 md:p-8 shadow-2xl">
         <div className="absolute top-0 right-0 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <div className="flex items-center gap-3">
-              <Badge className="bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 uppercase tracking-widest text-[11px] font-extrabold px-3 py-1">
-                ICT Teacher Portal & Workstation
-              </Badge>
-              <Badge className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 text-[11px] font-semibold">
-                Online & Connected
-              </Badge>
+        <div className="relative z-10 space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-6">
+            <div className="space-y-3 min-w-0 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge className="bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 uppercase tracking-widest text-[11px] font-extrabold px-3 py-1 rounded-full">
+                  ICT Lab &amp; Devices Management Hub
+                </Badge>
+                <Badge className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[11px] font-semibold rounded-full">
+                  Online &amp; Connected
+                </Badge>
+              </div>
+              <h1 className="text-2xl md:text-4xl font-extrabold tracking-tight text-white flex items-center gap-3 min-w-0">
+                <Laptop className="w-8 h-8 md:w-9 md:h-9 text-cyan-400 shrink-0" />
+                <span className="truncate">ICT Department &amp; Digital Lab Center</span>
+              </h1>
+              <p className="text-slate-300 max-w-2xl text-sm md:text-base leading-relaxed">
+                Welcome, <span className="text-cyan-300 font-semibold">{teacherName}</span>. Manage computer laboratories, student digital skill competencies, hardware maintenance logs, and offline local sync nodes.
+              </p>
             </div>
-            <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight text-white flex items-center gap-3">
-              <Laptop className="w-9 h-9 text-cyan-400" />
-              ICT Department & Digital Lab Center
-            </h1>
-            <p className="text-slate-400 max-w-2xl text-sm md:text-base">
-              Welcome, <span className="text-cyan-300 font-semibold">{teacherName}</span>. Manage computer laboratories, student digital skill competencies, hardware maintenance logs, and offline local sync nodes.
-            </p>
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <Button
+                onClick={() => navigate('/ict-lab')}
+                className="bg-cyan-600 hover:bg-cyan-500 text-white font-bold shadow-lg shadow-cyan-900/40 rounded-xl"
+              >
+                <Monitor className="w-4 h-4 mr-2 shrink-0" /> Open ICT &amp; Device Inventory
+              </Button>
+              <Button
+                onClick={() => setActiveTab('hardware')}
+                variant="outline"
+                className="border-slate-600 bg-slate-900/60 hover:bg-slate-800 text-slate-100 rounded-xl"
+              >
+                <Wrench className="w-4 h-4 mr-2 text-cyan-400 shrink-0" /> View Lab Status
+              </Button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button 
-              onClick={() => navigate('/ict-lab')}
-              className="bg-cyan-600 hover:bg-cyan-500 text-white font-bold shadow-lg shadow-cyan-900/40 rounded-xl"
-            >
-              <Monitor className="w-4 h-4 mr-2" /> Full Lab Inventory
-            </Button>
-            <Button
-              onClick={() => navigate('/settings')}
-              variant="outline"
-              className="border-slate-700 bg-slate-900/50 hover:bg-slate-800 text-slate-200 rounded-xl"
-            >
-              <Server className="w-4 h-4 mr-2 text-cyan-400" /> Cloud Sync Settings
-            </Button>
+
+          {/* Compact live metric pills — visible immediately, no scrolling */}
+          <div className="flex flex-wrap gap-2" aria-label="Live ICT metrics">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-800/80 border border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-100">
+              <Laptop className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
+              <span className="whitespace-nowrap">{totalAssetsCount} Total Units</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-3 py-1.5 text-xs font-bold text-emerald-200">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="whitespace-nowrap">{activeAssetsCount} Operational</span>
+            </span>
+            <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold border ${attentionNeededCount > 0 ? 'bg-amber-500/15 border-amber-500/40 text-amber-200' : 'bg-slate-800/80 border-slate-700 text-slate-100'}`}>
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span className="whitespace-nowrap">{attentionNeededCount} Need Attention</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-800/80 border border-slate-700 px-3 py-1.5 text-xs font-bold text-slate-100">
+              <Monitor className="w-3.5 h-3.5 shrink-0 text-blue-400" />
+              <span className="whitespace-nowrap">{computerLabsCount} {computerLabsCount === 1 ? 'Lab' : 'Labs'}</span>
+            </span>
           </div>
         </div>
       </div>
@@ -157,57 +193,112 @@ export default function ICTPortalDashboard() {
 
         {/* Tab 1: Overview */}
         <TabsContent value="overview" className="space-y-6">
-          {/* Quick Metrics Grid */}
+          {/* Cohesive KPI Grid — Total / Operational / Attention Needed (+ Labs) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <Card className="bg-slate-900/80 border-slate-800 rounded-2xl shadow-xl">
-              <CardContent className="p-6 flex items-center justify-between">
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total ICT Assets</p>
-                  <p className="text-3xl font-extrabold text-white">{totalAssetsCount}</p>
-                  <p className="text-[11px] text-emerald-400 font-medium">{activeAssetsCount} Active, {servicingAssetsCount} Servicing</p>
+            {/* Total ICT Assets — with clean device rows */}
+            <Card className="bg-slate-900/80 border-slate-800 rounded-2xl shadow-xl min-w-0">
+              <CardContent className="p-5 sm:p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider leading-tight">Total ICT Assets</p>
+                    <p className="text-3xl font-extrabold text-white leading-none">{totalAssetsCount}</p>
+                    <p className="text-[11px] text-slate-400 font-medium">{totalAssetsCount === 1 ? '1 Unit' : `${totalAssetsCount} Units`} registered</p>
+                  </div>
+                  <div className="w-11 h-11 shrink-0 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+                    <Laptop className="w-5 h-5" />
+                  </div>
                 </div>
-                <div className="w-14 h-14 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
-                  <Laptop className="w-7 h-7" />
+                <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1 min-w-0">
+                  {ictAssetList.length === 0 ? (
+                    <p className="text-xs text-slate-500 italic py-2">No ICT devices registered.</p>
+                  ) : (
+                    ictAssetList.map((dev: any, idx: number) => {
+                      const devName = String(dev.name || dev.itemName || dev.assetName || dev.model || 'Device');
+                      const meta = deviceStatusMeta(dev);
+                      return (
+                        <div key={dev.id || dev.assetTag || idx} className="flex items-center gap-2 rounded-xl bg-slate-800/60 border border-slate-800 px-3 py-2 min-w-0">
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${meta.dot}`} aria-hidden="true" />
+                          <span className="flex-1 min-w-0 truncate text-sm font-semibold text-slate-100" title={devName}>
+                            {idx + 1}. {devName}
+                          </span>
+                          <span className={`shrink-0 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ${meta.badge}`}>
+                            {meta.label}
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+                <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-400 font-medium min-w-0">
+                  <span className="truncate">Hardware Inventory</span>
+                  <Button onClick={() => setActiveTab('hardware')} variant="link" className="p-0 h-auto shrink-0 text-xs font-bold text-cyan-400 hover:text-cyan-300 whitespace-nowrap">
+                    Manage Devices &rarr;
+                  </Button>
                 </div>
               </CardContent>
             </Card>
 
-            <Card className="bg-slate-900/80 border-slate-800 rounded-2xl shadow-xl">
-              <CardContent className="p-6 flex items-center justify-between">
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Computer Labs</p>
-                  <p className="text-3xl font-extrabold text-white">{computerLabsCount}</p>
-                  <p className="text-[11px] text-cyan-400 font-medium truncate max-w-[160px]">{labsSubtitle}</p>
+            {/* Operational / Active Devices */}
+            <Card className="bg-slate-900/80 border-slate-800 rounded-2xl shadow-xl min-w-0">
+              <CardContent className="p-5 sm:p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider leading-tight">Operational / Active Devices</p>
+                    <p className="text-3xl font-extrabold text-white leading-none">{activeAssetsCount}</p>
+                    <p className="text-[11px] text-emerald-400 font-medium">Ready for student use</p>
+                  </div>
+                  <div className="w-11 h-11 shrink-0 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
                 </div>
-                <div className="w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
-                  <Monitor className="w-7 h-7" />
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card className="bg-slate-900/80 border-slate-800 rounded-2xl shadow-xl">
-              <CardContent className="p-6 flex items-center justify-between">
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Digital Skills Graded</p>
-                  <p className="text-3xl font-extrabold text-white">{digitalSkillsGradedCount}</p>
-                  <p className="text-[11px] text-emerald-400 font-medium">Learners assessed this term</p>
-                </div>
-                <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-                  <Sparkles className="w-7 h-7" />
+                <div>
+                  <div className="h-2 rounded-full bg-slate-800 overflow-hidden" role="progressbar" aria-valuenow={operationalPct} aria-valuemin={0} aria-valuemax={100} aria-label="Operational percentage">
+                    <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${operationalPct}%` }} />
+                  </div>
+                  <p className="mt-2 text-[11px] font-semibold text-slate-400">{operationalPct}% of fleet operational</p>
                 </div>
               </CardContent>
             </Card>
 
-            <Card className="bg-slate-900/80 border-slate-800 rounded-2xl shadow-xl">
-              <CardContent className="p-6 flex items-center justify-between">
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Network Health</p>
-                  <p className="text-3xl font-extrabold text-white">99.8%</p>
-                  <p className="text-[11px] text-emerald-400 font-medium">Firestore Cloud Sync Active</p>
+            {/* Maintenance / Attention Needed */}
+            <Card className={`rounded-2xl shadow-xl min-w-0 ${attentionNeededCount > 0 ? 'bg-amber-950/30 border border-amber-500/40' : 'bg-slate-900/80 border border-slate-800'}`}>
+              <CardContent className="p-5 sm:p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider leading-tight">Maintenance / Attention Needed</p>
+                    <p className={`text-3xl font-extrabold leading-none ${attentionNeededCount > 0 ? 'text-amber-300' : 'text-white'}`}>{attentionNeededCount}</p>
+                    <p className={`text-[11px] font-medium ${attentionNeededCount > 0 ? 'text-amber-400' : 'text-slate-400'}`}>
+                      {underMaintenanceCount > 0 ? `${underMaintenanceCount} in servicing` : 'No units in servicing'}
+                    </p>
+                  </div>
+                  <div className={`w-11 h-11 shrink-0 rounded-2xl flex items-center justify-center border ${attentionNeededCount > 0 ? 'bg-amber-500/15 border-amber-500/35 text-amber-300' : 'bg-slate-800 border-slate-700 text-slate-400'}`}>
+                    <Wrench className="w-5 h-5" />
+                  </div>
                 </div>
-                <div className="w-14 h-14 rounded-2xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-purple-400">
-                  <Wifi className="w-7 h-7" />
+                {attentionNeededCount > 0 && (
+                  <Button onClick={() => setActiveTab('hardware')} variant="outline" size="sm" className="w-full rounded-xl border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 font-bold text-xs">
+                    Review devices needing attention
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Computer Labs */}
+            <Card className="bg-slate-900/80 border-slate-800 rounded-2xl shadow-xl min-w-0">
+              <CardContent className="p-5 sm:p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider leading-tight">Computer Labs</p>
+                    <p className="text-3xl font-extrabold text-white leading-none">{computerLabsCount}</p>
+                    <p className="text-[11px] text-cyan-400 font-medium truncate" title={labsSubtitle}>{labsSubtitle}</p>
+                  </div>
+                  <div className="w-11 h-11 shrink-0 rounded-2xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400">
+                    <Monitor className="w-5 h-5" />
+                  </div>
                 </div>
+                <p className="text-[11px] font-medium text-slate-500 leading-relaxed">
+                  {digitalSkillsGradedCount} learners assessed · Firestore sync active
+                </p>
               </CardContent>
             </Card>
           </div>
