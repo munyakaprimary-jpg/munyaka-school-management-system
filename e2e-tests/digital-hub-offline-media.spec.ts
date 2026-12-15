@@ -101,6 +101,38 @@ test.describe("Digital Hub offline media library", () => {
     await expect(page.getByText("lesson-clip")).toBeVisible();
   });
 
+  test("opening a saved offline video resolves its IndexedDB blob in the modal (no empty-source error)", async ({ page }) => {
+    await gotoHashRoute(page, "/digital-literacy-videos");
+    await page.getByTestId("literacy-upload-input").setInputFiles({
+      name: "saved-lesson.mp4",
+      mimeType: "video/mp4",
+      buffer: Buffer.from("fake-mp4-bytes-for-offline-test"),
+    });
+    await expect(page.getByText("saved-lesson")).toBeVisible();
+
+    // Reload first: the card must still open after a full reload,
+    // resolving the Blob from IndexedDB at modal-open time.
+    await page.reload();
+    await expect(page.getByText("saved-lesson")).toBeVisible();
+    await page.getByRole("button", { name: /Watch Video/i }).first().click();
+
+    // The modal waits for the IndexedDB lookup, then renders the
+    // player with a fresh blob: URL — never the empty-sources error.
+    const player = page.getByTestId("safe-video-player");
+    await expect(player).toBeVisible();
+    await expect(player).toHaveAttribute("data-stage", "native");
+    await expect(page.getByText(/Unable to Play Video/i)).toHaveCount(0);
+    await expect(page.getByText(/No playable video sources/i)).toHaveCount(0);
+
+    const videoSrc = await player.locator("video source").first().getAttribute("src");
+    expect(videoSrc).toMatch(/^blob:/);
+
+    // Closing the modal revokes the object URL (no leak, no stale URL
+    // left behind for the next open).
+    await page.keyboard.press("Escape");
+    await expect(player).toHaveCount(0);
+  });
+
   test("media player ships no hardcoded sample presets", async ({ page }) => {
     await gotoHashRoute(page, "/media-player");
     await page.getByRole("tab", { name: /Library/i }).click();

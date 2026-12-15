@@ -200,11 +200,11 @@ const SafeVideoPlayer: React.FC<SafeVideoPlayerProps> = ({
           break;
         case 3: // MEDIA_ERR_DECODE
           reason =
-            "The video could not be decoded. The file may use a codec this device does not support.";
+            "The video could not be decoded. The file may use a codec this device does not support (for example HEVC/H.265 or AV1). For reliable playback, use an H.264 MP4 (MP4 container, H.264 video + AAC audio) — it plays on virtually every device.";
           break;
         case 4: // MEDIA_ERR_SRC_NOT_SUPPORTED
           reason =
-            "The video format is not supported on this device, or the server returned an incompatible response (CORS / MIME / 404).";
+            "The video format is not supported on this device, or the server returned an incompatible response (CORS / MIME / 404). If this is a locally saved file, re-upload it as an H.264 MP4 for maximum compatibility.";
           break;
         default:
           reason = err.message || reason;
@@ -325,7 +325,9 @@ const SafeVideoPlayer: React.FC<SafeVideoPlayerProps> = ({
           >)}
           poster={poster}
           preload="metadata"
-          crossOrigin="anonymous"
+          // NOTE: no crossOrigin attribute — blob: URLs (offline
+          // IndexedDB playback) must not be fetched in CORS mode,
+          // and same-origin media doesn't need it either.
           className="w-full h-full object-contain bg-black"
           title={title}
           onLoadedMetadata={handleLoadedMetadata}

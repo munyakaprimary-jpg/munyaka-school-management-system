@@ -61,6 +61,51 @@ export function mediaTypeForMime(mimeType: string): DigitalHubMediaType {
   return 'document';
 }
 
+/** Extension → MIME fallback for files whose browser-reported type is empty/generic. */
+const EXT_TO_MIME: Record<string, string> = {
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.ogv': 'video/ogg',
+  '.ogg': 'video/ogg',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.pdf': 'application/pdf',
+};
+
+/**
+ * Resolve a usable MIME type for a file/blob: prefer the real type,
+ * fall back to the filename extension, and finally to `video/mp4`
+ * for video items (some browsers report an empty type for .mp4
+ * uploads, which would otherwise make the <video> element reject
+ * the source before it even tries to decode).
+ */
+export function resolveMediaMimeType(
+  mimeType: string | undefined,
+  fileName: string | undefined,
+  type?: DigitalHubMediaType,
+): string {
+  const mime = String(mimeType || '').trim().toLowerCase();
+  if (mime && mime !== 'application/octet-stream') return mime;
+  const name = String(fileName || '').toLowerCase();
+  const dot = name.lastIndexOf('.');
+  if (dot >= 0) {
+    const byExt = EXT_TO_MIME[name.slice(dot)];
+    if (byExt) return byExt;
+  }
+  if (type === 'video') return 'video/mp4';
+  if (type === 'audio') return 'audio/mpeg';
+  return mime || 'application/octet-stream';
+}
+
 export function newDigitalHubMediaId(): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `dhmedia-${Date.now()}-${rand}`;
@@ -133,11 +178,12 @@ export function fireDigitalHubMediaChanged(): void {
  */
 export async function saveDigitalHubMediaFile(file: File | Blob, title?: string): Promise<DigitalHubMediaMeta> {
   const name = (file as File).name || '';
+  const type = mediaTypeForMime(file.type);
   const meta: DigitalHubMediaMeta = {
     id: newDigitalHubMediaId(),
     title: String(title || '').trim() || name.replace(/\.[^/.]+$/, '') || 'Untitled',
-    type: mediaTypeForMime(file.type),
-    mimeType: file.type || 'application/octet-stream',
+    type,
+    mimeType: resolveMediaMimeType(file.type, name, type),
     size: file.size || 0,
     createdAt: new Date().toISOString(),
   };
@@ -169,6 +215,25 @@ export async function createDigitalHubMediaObjectUrl(id: string): Promise<string
   const blob = await getDigitalHubMediaBlob(id);
   if (!blob) return null;
   return URL.createObjectURL(blob);
+}
+
+/**
+ * Resolve a stored media item into a playable object URL with a
+ * guaranteed-valid MIME type. The Blob is re-typed when its stored
+ * type is empty/generic (e.g. `video/mp4` fallback for videos) so
+ * the player never rejects the source on type grounds. Returns
+ * `{ url, mimeType }`, or null when no Blob exists on this device.
+ * The caller owns the URL and MUST revoke it on close/unmount.
+ */
+export async function resolveDigitalHubMediaPlayback(
+  id: string,
+  fallbackMimeType?: string,
+): Promise<{ url: string; mimeType: string } | null> {
+  const blob = await getDigitalHubMediaBlob(id);
+  if (!blob) return null;
+  const mimeType = resolveMediaMimeType(blob.type || fallbackMimeType, undefined, mediaTypeForMime(blob.type || fallbackMimeType || ''));
+  const typedBlob = blob.type === mimeType ? blob : new Blob([blob], { type: mimeType });
+  return { url: URL.createObjectURL(typedBlob), mimeType };
 }
 
 /** Delete a media item: IndexedDB blob + metadata mirror entry. */

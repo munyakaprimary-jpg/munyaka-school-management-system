@@ -53,7 +53,7 @@ import {
 import {
   readDigitalHubMediaMeta,
   saveDigitalHubMediaFile,
-  createDigitalHubMediaObjectUrl,
+  resolveDigitalHubMediaPlayback,
   formatMediaSize,
   DIGITAL_HUB_MEDIA_CHANGED_EVENT,
   type DigitalHubMediaMeta,
@@ -85,8 +85,10 @@ const YOUTUBE_API_KEY: string | undefined = undefined;
 
 /**
  * Teacher uploads from the offline Digital Hub library, mapped into
- * the VideoResource shape. Blobs stay in IndexedDB; each card's
- * `videoUrl` is minted fresh on demand when the teacher presses play.
+ * the VideoResource shape. Cards carry METADATA ONLY (no object URL):
+ * the Blob is resolved from IndexedDB and a fresh object URL minted
+ * when the teacher actually opens the video — never eagerly, so no
+ * URL can be revoked out from under a rendered card or modal.
  */
 function useTeacherUploads() {
   const [uploads, setUploads] = useState<DigitalHubMediaMeta[]>(() => readDigitalHubMediaMeta());
@@ -109,7 +111,6 @@ const DigitalLiteracyVideos = () => {
   const teacherUploads = useTeacherUploads();
   const [isUploading, setIsUploading] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
-  const [resolvedSources, setResolvedSources] = useState<VideoResource[]>([]);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -130,33 +131,25 @@ const DigitalLiteracyVideos = () => {
     }
   };
 
-  // Resolve fresh object URLs for uploaded videos (revoked on unmount).
-  useEffect(() => {
-    let cancelled = false;
-    const minted: string[] = [];
-    void (async () => {
-      const videos = teacherUploads.filter((m) => m.type === "video");
-      const resolved: VideoResource[] = [];
-      for (const m of videos) {
-        const url = await createDigitalHubMediaObjectUrl(m.id);
-        if (url) minted.push(url);
-        resolved.push({
+  // Metadata-only cards for uploaded videos. The playable object URL
+  // is resolved from IndexedDB at modal-open time (see below) — cards
+  // never hold (and can never lose) a blob: URL.
+  const uploadResources = useMemo<VideoResource[]>(
+    () =>
+      teacherUploads
+        .filter((m) => m.type === "video")
+        .map((m) => ({
           id: m.id,
           title: m.title,
           description: `${formatMediaSize(m.size)} • Saved on this device (offline)`,
           duration: "",
           category: "Basics",
           thumbnail: "",
-          videoUrl: url ?? "",
-        });
-      }
-      if (!cancelled) setResolvedSources(resolved);
-    })();
-    return () => {
-      cancelled = true;
-      minted.forEach((u) => URL.revokeObjectURL(u));
-    };
-  }, [teacherUploads]);
+          videoUrl: "",
+          mimeType: m.mimeType,
+        })),
+    [teacherUploads],
+  );
   const {
     filteredLibrary,
     youtubeResults,
@@ -173,7 +166,7 @@ const DigitalLiteracyVideos = () => {
     noResults,
     youtubeDisabled,
   } = useVideoSearch({
-    library: [...videoResources, ...resolvedSources],
+    library: [...videoResources, ...uploadResources],
     categories: CATEGORIES,
     youtubeApiKey: YOUTUBE_API_KEY,
   });
@@ -201,10 +194,69 @@ const DigitalLiteracyVideos = () => {
     setActiveCategory("All");
   }, [setSearchQuery, setActiveCategory]);
 
-  const sources = useMemo(
-    () => buildSourcesFromUrl(selectedVideo?.videoUrl ?? ""),
-    [selectedVideo?.videoUrl],
+  // ── Offline playback resolution ───────────────────────────────────
+  // When a locally saved video is opened, look its Blob up in
+  // IndexedDB and mint a FRESH object URL — and only render the
+  // player once that lookup settles. The "no playable sources"
+  // error state is never shown while resolution is still pending,
+  // and the URL is revoked when the modal closes or the video
+  // changes. A missing Blob (metadata synced from another device)
+  // surfaces a clear, honest message instead of a dead player.
+  const isLocalVideo = Boolean(
+    selectedVideo && "mimeType" in selectedVideo && selectedVideo.mimeType,
   );
+  const [localPlayback, setLocalPlayback] = useState<{
+    url: string;
+    mimeType: string;
+  } | null>(null);
+  const [localResolving, setLocalResolving] = useState(false);
+  const [localMissing, setLocalMissing] = useState(false);
+  const [codecError, setCodecError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isModalOpen || !selectedVideo || !isLocalVideo) {
+      setLocalPlayback(null);
+      setLocalMissing(false);
+      setCodecError(null);
+      setLocalResolving(false);
+      return;
+    }
+    let cancelled = false;
+    let mintedUrl: string | null = null;
+    setLocalResolving(true);
+    setLocalMissing(false);
+    setCodecError(null);
+    setLocalPlayback(null);
+    void resolveDigitalHubMediaPlayback(
+      selectedVideo.id,
+      "mimeType" in selectedVideo ? selectedVideo.mimeType : undefined,
+    ).then((resolved) => {
+      if (cancelled) {
+        if (resolved) URL.revokeObjectURL(resolved.url);
+        return;
+      }
+      if (resolved) {
+        mintedUrl = resolved.url;
+        setLocalPlayback(resolved);
+      } else {
+        setLocalMissing(true);
+      }
+      setLocalResolving(false);
+    });
+    return () => {
+      cancelled = true;
+      if (mintedUrl) URL.revokeObjectURL(mintedUrl);
+    };
+  }, [isModalOpen, selectedVideo?.id, isLocalVideo]);
+
+  const sources = useMemo(() => {
+    if (isLocalVideo) {
+      return localPlayback
+        ? [{ url: localPlayback.url, mime: localPlayback.mimeType || "video/mp4" }]
+        : [];
+    }
+    return buildSourcesFromUrl(selectedVideo?.videoUrl ?? "");
+  }, [isLocalVideo, localPlayback, selectedVideo?.videoUrl]);
 
   const visibleVideos: Array<VideoResource | YouTubeVideo> =
     sourceTab === "library" ? filteredLibrary : youtubeResults;
@@ -501,7 +553,32 @@ const DigitalLiteracyVideos = () => {
           </DialogHeader>
 
           <div className="relative aspect-video bg-black">
-            {selectedVideo && (
+            {selectedVideo && isLocalVideo && localResolving && (
+              <div
+                className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-white/90"
+                data-testid="literacy-video-loading"
+              >
+                <Loader2 size={36} className="animate-spin" />
+                <span className="text-xs font-semibold uppercase tracking-widest">
+                  Loading saved video…
+                </span>
+              </div>
+            )}
+            {selectedVideo && isLocalVideo && !localResolving && localMissing && (
+              <div
+                className="absolute inset-0 flex flex-col items-center justify-center text-center p-8"
+                role="alert"
+                data-testid="literacy-video-missing"
+              >
+                <p className="text-white font-black text-lg">Video file not on this device</p>
+                <p className="text-slate-400 text-sm max-w-md mt-2 leading-relaxed">
+                  Only this video's title and details were synced — the file itself stays on
+                  the device where it was uploaded. Open it on that device, or re-upload it
+                  here to watch offline.
+                </p>
+              </div>
+            )}
+            {selectedVideo && (!isLocalVideo || localPlayback) && (
               <SafeVideoPlayer
                 sources={sources}
                 youtubeId={selectedVideo.youtubeId}
@@ -510,9 +587,28 @@ const DigitalLiteracyVideos = () => {
                 autoPlay
                 muted
                 loop={false}
+                onNativeError={(reason) => {
+                  if (/decode|codec|not supported|format/i.test(reason)) {
+                    setCodecError(reason);
+                  }
+                }}
               />
             )}
           </div>
+
+          {codecError && (
+            <div
+              className="px-8 py-4 bg-amber-500/10 border-t border-amber-500/20 text-amber-200 text-sm leading-relaxed"
+              role="alert"
+              data-testid="literacy-codec-error"
+            >
+              <strong className="font-bold">This device couldn't decode the video.</strong>{" "}
+              The file may use a codec this browser doesn't support (for example HEVC/H.265
+              or AV1). For reliable offline playback, re-upload the lesson as an{" "}
+              <strong className="font-bold">H.264 MP4</strong> (MP4 container, H.264 video +
+              AAC audio) — that format plays on every phone, tablet, and computer.
+            </div>
+          )}
 
           <div className="p-8 bg-slate-900">
             <div className="flex items-center gap-2 mb-4 flex-wrap">

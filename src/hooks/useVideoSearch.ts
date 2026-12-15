@@ -39,6 +39,12 @@ export interface VideoResource {
   thumbnail: string;
   videoUrl: string;
   youtubeId?: string;
+  /**
+   * MIME type of a locally stored file (offline uploads). When set,
+   * the player resolves the IndexedDB Blob on demand instead of
+   * treating `videoUrl` as a network URL.
+   */
+  mimeType?: string;
 }
 
 /** What we expose from the live YouTube API call. */
