@@ -337,6 +337,18 @@ const ICTLabManagement = () => {
     showSuccess(`Added ${newAsset?.name ?? 'Unknown'} to inventory.`);
   };
 
+  const handleAddBatchAssets = (newAssets: ICTAsset[]) => {
+    if (!Array.isArray(newAssets) || newAssets.length === 0) return;
+
+    // One local state update → the persistence effect below writes the
+    // full batch to localStorage immediately, so TOTAL DEVICES /
+    // OPERATIONAL / TOTAL ICT ASSETS refresh with no network reads.
+    // IDs are already unique per unit (generated in the modal), which
+    // also keeps React keys stable for every row.
+    setAssets(prev => [...newAssets, ...prev]);
+    showSuccess(`Added ${newAssets.length} device${newAssets.length === 1 ? '' : 's'} to inventory.`);
+  };
+
   const openLogModal = (mode: 'issue' | 'return') => {
     setLogMode(mode);
     // Reset form
@@ -962,7 +974,7 @@ const ICTLabManagement = () => {
       </Tabs>
 
       {/* --- Modals --- */}
-      <AddICTAssetModal isOpen={isAddAssetOpen} onClose={() => setIsAddAssetOpen(false)} onAdd={handleAddAsset} />
+      <AddICTAssetModal isOpen={isAddAssetOpen} onClose={() => setIsAddAssetOpen(false)} onAdd={handleAddAsset} onAddBatch={handleAddBatchAssets} />
 
       {/* Unified Issue / Return Modal */}
       <Modal

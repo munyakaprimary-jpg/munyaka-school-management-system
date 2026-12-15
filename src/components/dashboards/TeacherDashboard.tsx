@@ -193,19 +193,30 @@ export default function TeacherDashboard() {
     const [devices, setDevices] = React.useState<any[]>([]);
 
     const fetchIctInventory = () => {
-      // Strict ICT-only sources first. The general store key
-      // (`munyaka_inventory`) is only consulted as a last resort and its
-      // contents are always passed through the strict ICT hardware filter,
-      // so stationery / lab glassware / generators / paper consumables can
-      // never leak into the ICT assets list or counters.
-      const keys = ['munyaka_ict_devices', 'munyaka_devices', 'ict_inventory', 'devices_list', 'munyaka_inventory'];
+      // Canonical ICT Lab Management store first (`munyaka_ict_assets`) —
+      // this is where single and batch-added devices are saved locally,
+      // so TOTAL ICT ASSETS / OPERATIONAL update instantly. Legacy
+      // seeded sample devices are stripped on read. The general store
+      // key (`munyaka_inventory`) is only consulted as a last resort and
+      // its contents are always passed through the strict ICT hardware
+      // filter, so stationery / lab glassware / generators / paper
+      // consumables can never leak into the ICT assets list or counters.
+      // No inventory yet → empty list (0 counts), never sample devices.
+      const keys = ['munyaka_ict_assets', 'munyaka_ict_devices', 'munyaka_devices', 'ict_inventory', 'devices_list', 'munyaka_inventory'];
       for (const key of keys) {
         const raw = localStorage.getItem(key);
         if (raw) {
           try {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed) && parsed.length > 0) {
-              const ictOnly = filterIctHardwareItems(parsed);
+              const cleaned = key === 'munyaka_ict_assets'
+                ? parsed.filter((a: any) => !(
+                    a &&
+                    ['1|ICT-LP-01|CND12345XYZ', '2|ICT-TB-05|RF8S123456', '3|ICT-PJ-01|V11H843040', '4|ICT-NW-02|220C123456', '5|ICT-LP-02|DL5420-001', '6|ICT-TB-10|IPAD9-010']
+                      .includes(`${a.id}|${a.assetTag}|${a.serialNumber}`)
+                  ))
+                : parsed;
+              const ictOnly = filterIctHardwareItems(cleaned);
               if (ictOnly.length > 0) {
                 return ictOnly;
               }
@@ -217,12 +228,7 @@ export default function TeacherDashboard() {
           }
         }
       }
-      return [
-        { id: 'DEV-001', name: 'Student Chromebook 01', category: 'Laptop', status: 'Active', condition: 'Good', location: 'ICT Lab A' },
-        { id: 'DEV-002', name: 'Student Chromebook 02', category: 'Laptop', status: 'Active', condition: 'Good', location: 'ICT Lab A' },
-        { id: 'DEV-003', name: 'Teacher Projector Unit', category: 'Projector', status: 'In Repair', condition: 'Fair', location: 'Main Hall' },
-        { id: 'DEV-004', name: 'Computer Lab Desktop 01', category: 'Desktop', status: 'Active', condition: 'Excellent', location: 'Computer Lab 1' },
-      ];
+      return [];
     };
 
     const loadIctData = () => {
