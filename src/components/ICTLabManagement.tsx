@@ -41,11 +41,26 @@ import {
   Download,
   FileSpreadsheet,
   Database,
-  HardDrive
+  HardDrive,
+  Eraser
 } from 'lucide-react';
 import { showSuccess, showError } from '@/utils/toast';
 import { notifyDataChanged } from '@/utils/storage';
 import { deleteEntity } from '@/services/cascadeDelete';
+import { addTombstones, collectRecordIdentifiers } from '@/utils/deletedTombstones';
+import { forgetSyncedHash, markDirty } from '@/services/incrementalSyncEngine';
+import { idbStore } from '@/services/idbStore';
+import { LAB_SCHEDULE_STORAGE_KEY } from '@/utils/labSchedule';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { cn } from '@/lib/utils';
 import AddICTAssetModal from '@/components/ict/AddICTAssetModal';
 import { ICTAsset, ICTCategory, ICTStatus } from '@/types/ict';
@@ -146,6 +161,57 @@ const readLocalArray = <T,>(key: string, fallback: T[]): T[] => {
   }
 };
 
+// --- Scoped ICT local-data reset -------------------------------------------
+// Every localStorage key that mirrors the ICT module (devices/assets,
+// issue/return logs, accessories, maintenance, station allocations, lab
+// reservations and the dedicated lab-schedule slots). This list is the
+// ONLY thing the "Clear ICT Local Data" action touches — session/auth
+// keys, the tombstone registry itself, sync queues/hashes for other
+// modules, and every non-ICT portal key are left exactly as they are.
+const ICT_LOCAL_STORAGE_KEYS = [
+  'munyaka_ict_assets',
+  'munyaka_ict_logs',
+  'munyaka_ict_lab',
+  'ict_hardware_inventory',
+  'munyaka_lab_accessories',
+  'ict_accessories',
+  'munyaka_ict_maintenance',
+  'ict_maintenance_logs',
+  'munyaka_station_allocations',
+  'ict_student_stations',
+  'munyaka_lab_reservations',
+  'munyaka_system_devices',
+  LAB_SCHEDULE_STORAGE_KEY,
+] as const;
+
+// Firestore collections the ICT module syncs to (both the canonical
+// `ict_assets` pull target and the `ict_lab_records` manual-sync target).
+const ICT_SYNC_COLLECTIONS = ['ict_lab_records', 'ict_assets'] as const;
+
+// Sync outboxes that may hold queued ICT mutations. Cleared records are
+// scrubbed from these queues (never the whole queue) so a pending
+// upsert cannot re-create a device the user just cleared.
+const ICT_SYNC_QUEUE_KEYS = [
+  'jamlyan_universal_sync_queue_v1',
+  'munyaka_offline_pending_mutations',
+  'munyaka_sync_queue',
+  'jamlyan_firestore_sync_queue_v1',
+  'jamlyan_granular_firestore_sync_queue_v3',
+] as const;
+
+const UNIVERSAL_HASH_KEY = 'jamlyan_universal_sync_hashes_v1';
+
+/** Parse a localStorage value as a JSON array (null when not an array). */
+const parseLocalArray = (raw: string | null): any[] | null => {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
 const ICTLabManagement = () => {
   // --- States ---
   const [activeTab, setActiveTab] = useState("inventory");
@@ -163,6 +229,8 @@ const ICTLabManagement = () => {
   const [isAddAssetOpen, setIsAddAssetOpen] = useState(false);
   const [isLogModalOpen, setIsLogModalOpen] = useState(false);
   const [logMode, setLogMode] = useState<'issue' | 'return'>('issue');
+  const [isClearIctOpen, setIsClearIctOpen] = useState(false);
+  const [isClearingIct, setIsClearingIct] = useState(false);
 
   // --- Unified Log Form State ---
   const [logForm, setLogForm] = useState({
@@ -567,6 +635,190 @@ const ICTLabManagement = () => {
     showSuccess("Asset record removed.");
   };
 
+  /**
+   * Scoped ICT local-data reset ("Clear ICT Local Data").
+   *
+   * Clears ONLY the ICT module's local mirrors — device/asset keys,
+   * issue/return logs, accessories/maintenance/station allocations, lab
+   * reservations and the dedicated lab-schedule slots — plus the ICT
+   * IndexedDB mirrors. Session/auth data, the tombstone registry, sync
+   * queues/hashes for other modules and every non-ICT key are untouched.
+   *
+   * Resurrection guard: before anything is removed, every cleared
+   * record's identifiers are tombstoned in BOTH ICT collections
+   * (`ict_lab_records` + `ict_assets`). The universal pull filters
+   * tombstoned records out of every snapshot (`filterTombstoned`), so a
+   * cloud copy still sitting in Firestore can never merge back in.
+   * Queued ICT upserts are scrubbed from the sync outboxes, the ICT
+   * `lastSyncedHashes` entries are forgotten (both engines) and the
+   * records are marked dirty so the delta engines converge instead of
+   * echoing stale state. This is a LOCAL reset only — no Firestore
+   * documents are deleted here; cloud copies stay tombstone-filtered
+   * until a normal sync/delete removes them.
+   */
+  const handleClearIctLocalData = async () => {
+    if (isClearingIct) return;
+    setIsClearingIct(true);
+    try {
+      // 1. Snapshot every ICT record currently held locally (canonical
+      //    state + legacy mirrors) so each one can be tombstoned.
+      const recordsByCollection = new Map<string, any[]>();
+      const collectFrom = (collection: string, key: string) => {
+        const list = parseLocalArray(localStorage.getItem(key));
+        if (!list) return;
+        const bucket = recordsByCollection.get(collection) || [];
+        bucket.push(...list);
+        recordsByCollection.set(collection, bucket);
+      };
+      ICT_SYNC_COLLECTIONS.forEach((collection) => {
+        ICT_LOCAL_STORAGE_KEYS.forEach((key) => collectFrom(collection, key));
+      });
+      // In-memory state is authoritative for the two canonical keys.
+      recordsByCollection.set('ict_lab_records', [
+        ...(recordsByCollection.get('ict_lab_records') || []),
+        ...assets,
+        ...logs,
+      ]);
+
+      // 2. Tombstone every cleared record in both ICT collections.
+      const docIds = new Set<string>();
+      for (const [collection, records] of recordsByCollection) {
+        const identifiers = new Set<string>();
+        for (const rec of records) {
+          if (!rec || typeof rec !== 'object') continue;
+          collectRecordIdentifiers(collection, rec).forEach((cid) => identifiers.add(cid));
+          const rawId = String((rec as any).id ?? '').trim();
+          if (rawId) {
+            identifiers.add(rawId);
+            docIds.add(rawId);
+          }
+        }
+        if (identifiers.size > 0) {
+          addTombstones(collection, Array.from(identifiers));
+        }
+      }
+
+      // 3. Scrub queued ICT upserts from the sync outboxes so a pending
+      //    mutation cannot re-create a cleared record. Other modules'
+      //    queued items are preserved untouched.
+      const isIctQueueItem = (item: any): boolean => {
+        if (!item || typeof item !== 'object') return false;
+        const collectionPath = String(item.collectionPath || '');
+        const moduleKey = String(item.moduleKey || '');
+        const docId = String(item.docId || '');
+        const payload = item.payload && typeof item.payload === 'object' ? item.payload : null;
+        const isIctCollection =
+          ICT_SYNC_COLLECTIONS.some(
+            (c) => collectionPath.endsWith(`/${c}`) || collectionPath === c,
+          ) || moduleKey === 'ictLab' || moduleKey === 'ictAssets';
+        if (!isIctCollection) return false;
+        if (item.action === 'delete') return false; // keep queued deletes
+        if (docId && docIds.has(docId)) return true;
+        if (payload) {
+          const payloadId = String(payload.id ?? '').trim();
+          if (payloadId && docIds.has(payloadId)) return true;
+          return collectRecordIdentifiers('ict_lab_records', payload).some((cid) =>
+            docIds.has(cid),
+          );
+        }
+        return true;
+      };
+      for (const queueKey of ICT_SYNC_QUEUE_KEYS) {
+        try {
+          const raw = localStorage.getItem(queueKey);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed)) continue;
+          const kept = parsed.filter((item) => !isIctQueueItem(item));
+          if (kept.length !== parsed.length) {
+            localStorage.setItem(queueKey, JSON.stringify(kept));
+          }
+        } catch {
+          /* ignore malformed queues */
+        }
+      }
+
+      // 4. Forget ICT `lastSyncedHashes` entries (both engines) and mark
+      //    the records dirty so delta sync converges on the empty state
+      //    instead of treating stale hashes as already-synced.
+      for (const collection of ICT_SYNC_COLLECTIONS) {
+        docIds.forEach((docId) => {
+          try {
+            forgetSyncedHash(`${collection}/${docId}`);
+          } catch {
+            /* ignore */
+          }
+          try {
+            markDirty(`${collection}/${docId}`);
+          } catch {
+            /* ignore */
+          }
+        });
+      }
+      try {
+        const rawHashes = localStorage.getItem(UNIVERSAL_HASH_KEY);
+        if (rawHashes) {
+          const hashes = JSON.parse(rawHashes);
+          if (hashes && typeof hashes === 'object' && !Array.isArray(hashes)) {
+            let changed = false;
+            for (const collection of ICT_SYNC_COLLECTIONS) {
+              docIds.forEach((docId) => {
+                const hashKey = `schools/munyaka-primary-js/${collection}/${docId}`;
+                if (hashKey in hashes) {
+                  delete hashes[hashKey];
+                  changed = true;
+                }
+              });
+            }
+            if (changed) localStorage.setItem(UNIVERSAL_HASH_KEY, JSON.stringify(hashes));
+          }
+        }
+      } catch {
+        /* hashes are an optimisation only */
+      }
+
+      // 5. Clear ONLY the ICT localStorage mirrors. Canonical keys are
+      //    rewritten as `[]` by the persistence effect once state resets
+      //    below; legacy mirrors and the lab schedule are removed so no
+      //    stale copy can re-hydrate the module.
+      for (const key of ICT_LOCAL_STORAGE_KEYS) {
+        try {
+          localStorage.removeItem(key);
+        } catch {
+          /* ignore */
+        }
+      }
+
+      // 6. Clear the ICT IndexedDB mirrors (best-effort, ICT stores only).
+      try {
+        await idbStore.clearStore('ict_assets');
+      } catch {
+        /* IDB unavailable — localStorage purge already applied */
+      }
+      try {
+        await idbStore.clearStore('asset_logs');
+      } catch {
+        /* ignore */
+      }
+
+      // 7. Reset in-memory state — the persistence effect writes `[]`
+      //    back to the canonical keys and notifies every listener
+      //    (Teacher Dashboard, ICT Portal, Digital Hub) instantly.
+      setAssets([]);
+      setLogs([]);
+      setSearchQuery("");
+      setStatusFilter("all");
+      setCategoryFilter("all");
+      setIsClearIctOpen(false);
+      showSuccess("ICT local data cleared. Devices, issue/return logs and lab schedule slots were removed from this device only — your sign-in and other modules are untouched.");
+    } catch (err) {
+      console.error('[ICTLabManagement] Clear ICT local data failed:', err);
+      showError("Could not clear ICT local data completely. Please try again.");
+    } finally {
+      setIsClearingIct(false);
+    }
+  };
+
   const getCategoryIcon = (cat: ICTCategory) => {
     switch(cat) {
       case 'Laptops': return <Laptop size={18} />;
@@ -663,8 +915,15 @@ const ICTLabManagement = () => {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() => setIsClearIctOpen(true)}
+            className="rounded-2xl gap-2 h-12 px-5 border-rose-200 bg-white text-rose-600 hover:bg-rose-50 hover:text-rose-700 font-black shadow-sm"
+          >
+            <Eraser size={18} /> Clear ICT Local Data
+          </Button>
           {activeTab === 'inventory' ? (
-            <Button 
+            <Button
               className="rounded-2xl gap-2 h-12 px-6 shadow-lg shadow-indigo-100 bg-indigo-600 hover:bg-indigo-700 font-black"
               onClick={() => setIsAddAssetOpen(true)}
             >
@@ -1260,6 +1519,42 @@ const ICTLabManagement = () => {
           </TabsContent>
         )}
       </Modal>
+
+      {/* Clear ICT Local Data — scoped confirmation */}
+      <AlertDialog open={isClearIctOpen} onOpenChange={(open) => { if (!isClearingIct) setIsClearIctOpen(open); }}>
+        <AlertDialogContent className="rounded-3xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-xl font-black text-slate-900">Clear ICT Local Data?</AlertDialogTitle>
+            <AlertDialogDescription className="text-sm text-slate-500">
+              This removes <span className="font-bold text-slate-700">only this device&apos;s ICT data</span>: the
+              device/asset inventory, issue &amp; return logs, accessories, maintenance and station
+              allocations, lab reservations, and dedicated lab schedule slots
+              ({assets.length} device{assets.length === 1 ? '' : 's'} and {logs.length} log
+              {logs.length === 1 ? '' : 's'} currently loaded).
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="rounded-2xl bg-rose-50 border border-rose-100 px-4 py-3 text-xs text-rose-700 font-medium space-y-1">
+            <p>• Your sign-in/session and all other school modules (learners, staff, fees, timetable, library…) are <span className="font-bold">not</span> touched.</p>
+            <p>• Cleared records are tombstoned, so cloud copies cannot silently reappear on the next sync.</p>
+            <p>• This only clears local data on this device — it does not delete anything from Firestore. Export a JSON backup first if you need a copy.</p>
+          </div>
+          <AlertDialogFooter className="gap-2">
+            <AlertDialogCancel disabled={isClearingIct} className="rounded-xl font-bold border-slate-200 dark:border-slate-700">
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isClearingIct}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleClearIctLocalData();
+              }}
+              className="rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white gap-2"
+            >
+              <Eraser size={16} /> {isClearingIct ? 'Clearing…' : 'Clear ICT Local Data'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };
