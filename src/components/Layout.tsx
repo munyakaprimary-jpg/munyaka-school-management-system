@@ -1004,8 +1004,14 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: FileSpreadsheet, label: 'Enter Marks', path: '/assessments' },
     { icon: BarChart3, label: 'Results Analysis', path: '/analysis' },
     { icon: FileText, label: 'Report Cards', path: '/reports' },
+    // --- Section Header: ASSESSMENTS & EXAMS (teachers, same as admin) ---
+    { icon: ClipboardList, label: 'ASSESSMENTS & EXAMS', path: '', section: true },
+    { icon: ClipboardCheck, label: 'Grading Review', path: '/grading' },
     { icon: ClipboardList, label: 'Create Exam / Quiz', path: '/assessments/create' },
+    { icon: ClipboardList, label: 'Question Bank & Import', path: '/assessments/import' },
+    { icon: ClipboardList, label: 'Grading & Marks', path: '/assessments/grading' },
     { icon: BookOpenCheck, label: 'All Set Exams', path: '/assessments/list' },
+    // ---
     { icon: Calendar, label: 'Timetable', path: '/timetable' },
     { icon: MessageSquare, label: 'Teacher Communication', path: '/teacher-communication' },
     { icon: Megaphone, label: 'Events & Notices', path: '/notices' },
