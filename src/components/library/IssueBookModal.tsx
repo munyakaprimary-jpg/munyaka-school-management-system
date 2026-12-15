@@ -40,8 +40,10 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
 
   const [borrowerName, setBorrowerName] = useState('');
   const [borrowerType, setBorrowerType] = useState<'Student' | 'Staff'>('Student');
-  const [grade, setGrade] = useState('Grade 4');
-  const [stream, setStream] = useState('Blue');
+  // Grade/Stream start empty and are bound dynamically to the configured
+  // "Grades & Streams" store below (no hardcoded grade/stream defaults).
+  const [grade, setGrade] = useState('');
+  const [stream, setStream] = useState('');
   const [dueDate, setDueDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 14);
@@ -144,6 +146,107 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
     setBorrowerSearchQuery('');
     setIsBorrowerDropdownOpen(false);
   }, [grade, stream]);
+
+  // ── Dynamic Grades & Streams binding ─────────────────────────────────────
+  // Reads the school's configured grades/streams directly from the existing
+  // "Grades & Streams" localStorage store (`configured_streams`, legacy
+  // mirror `munyaka_grades`) — the same store GradesStreams.tsx writes.
+  // Zero hardcoded grade/stream arrays; empty [] when nothing is configured.
+  // (The shared readGradesAndStreams() helper is intentionally NOT used here
+  // because it seeds hardcoded defaults when the store is empty.)
+  const [gradesStreamsVersion, setGradesStreamsVersion] = useState(0);
+  useEffect(() => {
+    if (!isOpen) return;
+    const refresh = () => setGradesStreamsVersion((v) => v + 1);
+    window.addEventListener('storage', refresh);
+    window.addEventListener('munyaka_grades_updated', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('munyaka_grades_updated', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [isOpen]);
+
+  const configuredGradesStreams = useMemo(() => {
+    const keys = ['configured_streams', 'munyaka_grades', 'munyaka_grades_streams', 'munyaka_grades_streams_data', 'gradeStreamSettings', 'school_grades_streams_data'];
+    let raw: any = null;
+    for (const k of keys) {
+      try {
+        const val = localStorage.getItem(k);
+        if (val) {
+          const parsed = JSON.parse(val);
+          if (Array.isArray(parsed) && parsed.length > 0) { raw = parsed; break; }
+        }
+      } catch {}
+    }
+    const grades: string[] = [];
+    const streamsByGrade: Record<string, string[]> = {};
+    if (Array.isArray(raw)) {
+      const seenGrades = new Set<string>();
+      raw.forEach((item: any) => {
+        if (!item || typeof item !== 'object') return;
+        const gName = String(item.name || item.grade || item.label || '').trim();
+        if (!gName) return;
+        const gKey = gName.toLowerCase();
+        if (!seenGrades.has(gKey)) { seenGrades.add(gKey); grades.push(gName); }
+        const rawStreams: any[] = item.streams || item.classes || [];
+        const list = streamsByGrade[gName] || (streamsByGrade[gName] = []);
+        const seenStreams = new Set(list.map((s) => s.toLowerCase()));
+        rawStreams.forEach((s: any) => {
+          const sName = String(typeof s === 'string' ? s : (s?.name ?? s?.label ?? '')).trim();
+          if (sName && !seenStreams.has(sName.toLowerCase())) {
+            seenStreams.add(sName.toLowerCase());
+            list.push(sName);
+          }
+        });
+      });
+    }
+    return { grades, streamsByGrade };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gradesStreamsVersion, isOpen]);
+
+  const configuredGrades = configuredGradesStreams.grades;
+  // Streams configured under the currently selected Grade / Class only.
+  const configuredStreams = useMemo(() => {
+    if (!grade) return [];
+    const key = Object.keys(configuredGradesStreams.streamsByGrade).find(
+      (k) => k.trim().toLowerCase() === grade.trim().toLowerCase()
+    );
+    return key ? configuredGradesStreams.streamsByGrade[key] : [];
+  }, [configuredGradesStreams, grade]);
+
+  // Keep selections valid against the configured store: default to the
+  // first configured grade, and whenever Grade / Class changes reset Stream
+  // to a valid configured stream for that grade (or empty if none). The
+  // borrower reset effect above then clears "Borrower Full Name *".
+  useEffect(() => {
+    if (configuredGrades.length === 0) {
+      if (grade) setGrade('');
+      return;
+    }
+    const gradeStillValid = configuredGrades.some(
+      (g) => g.trim().toLowerCase() === grade.trim().toLowerCase()
+    );
+    if (!gradeStillValid) {
+      setGrade(configuredGrades[0]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [configuredGrades]);
+
+  useEffect(() => {
+    if (configuredStreams.length === 0) {
+      if (stream) setStream('');
+      return;
+    }
+    const streamStillValid = configuredStreams.some(
+      (s) => s.trim().toLowerCase() === stream.trim().toLowerCase()
+    );
+    if (!streamStillValid) {
+      setStream(configuredStreams[0]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [configuredStreams]);
 
   const getMasterInventory = (): any[] => {
     try {
@@ -484,32 +587,34 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
                 <Label className="text-xs font-semibold text-slate-600 mb-1">Grade / Class</Label>
                 <select
                   value={grade}
+                  disabled={configuredGrades.length === 0}
                   onChange={(e) => setGrade(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-xl py-2 px-3 text-sm text-slate-700 focus:outline-none"
+                  className="w-full bg-white border border-slate-200 rounded-xl py-2 px-3 text-sm text-slate-700 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
                 >
-                  <option value="Grade 1">Grade 1</option>
-                  <option value="Grade 2">Grade 2</option>
-                  <option value="Grade 3">Grade 3</option>
-                  <option value="Grade 4">Grade 4</option>
-                  <option value="Grade 5">Grade 5</option>
-                  <option value="Grade 6">Grade 6</option>
-                  <option value="Grade 7">Grade 7</option>
-                  <option value="Grade 8">Grade 8</option>
-                  <option value="Grade 9">Grade 9</option>
+                  {configuredGrades.length === 0 ? (
+                    <option value="" disabled>No grades/streams configured</option>
+                  ) : (
+                    configuredGrades.map((g) => (
+                      <option key={g} value={g}>{g}</option>
+                    ))
+                  )}
                 </select>
               </div>
               <div>
                 <Label className="text-xs font-semibold text-slate-600 mb-1">Stream</Label>
                 <select
                   value={stream}
+                  disabled={configuredStreams.length === 0}
                   onChange={(e) => setStream(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-xl py-2 px-3 text-sm text-slate-700 focus:outline-none"
+                  className="w-full bg-white border border-slate-200 rounded-xl py-2 px-3 text-sm text-slate-700 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
                 >
-                  <option value="Blue">Blue</option>
-                  <option value="Red">Red</option>
-                  <option value="Green">Green</option>
-                  <option value="Gold">Gold</option>
-                  <option value="Mercury">Mercury</option>
+                  {configuredStreams.length === 0 ? (
+                    <option value="" disabled>No grades/streams configured</option>
+                  ) : (
+                    configuredStreams.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))
+                  )}
                 </select>
               </div>
             </div>
@@ -551,7 +656,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
             </Button>
             <Button
               type="submit"
-              disabled={isSubmitting || availableCopies <= 0 || !selectedBook || (borrowerType === 'Student' && matchingLearners.length === 0)}
+              disabled={isSubmitting || availableCopies <= 0 || !selectedBook || (borrowerType === 'Student' && (configuredGrades.length === 0 || configuredStreams.length === 0 || matchingLearners.length === 0))}
               className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm"
             >
               {isSubmitting ? 'Issuing...' : consumableItem ? 'Confirm Dispense Item' : 'Confirm Book Issue'}
