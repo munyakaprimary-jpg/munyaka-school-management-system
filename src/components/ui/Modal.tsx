@@ -34,18 +34,34 @@ const Modal: React.FC<ModalProps> = ({
     };
   }, [isOpen]);
 
+  // Escape always closes — unconditionally, never blocked by loading
+  // flags or other overlays. Capture phase so it wins over any
+  // competing handler; stopPropagation keeps it from leaking to
+  // underlying modals.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div 
-        className="fixed inset-0" 
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 pointer-events-auto">
+      <div
+        className="fixed inset-0 pointer-events-auto"
         onClick={onClose}
         aria-hidden="true"
       />
-      <div 
+      <div
         className={cn(
-          "relative w-full bg-white dark:bg-slate-900 rounded-[2rem] shadow-2xl border border-slate-100 dark:border-slate-800 flex flex-col max-h-[90vh] z-10 animate-in zoom-in-95 duration-200 overflow-hidden",
+          "relative w-full bg-white dark:bg-slate-900 rounded-[2rem] shadow-2xl border border-slate-100 dark:border-slate-800 flex flex-col max-h-[90vh] z-10 animate-in zoom-in-95 duration-200 overflow-hidden pointer-events-auto",
           maxWidth
         )}
       >

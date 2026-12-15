@@ -30,6 +30,7 @@ import {
 } from "firebase/firestore";
 import { subscribeSharedExamTypes, readLocalExamTypes } from "@/services/sharedFirestoreListeners";
 import { deleteEntity, useLiveRecords } from "@/services/cascadeDelete";
+import { addTombstones } from "@/utils/deletedTombstones";
 import { normalizeTermValue } from "@/utils/schoolSettings";
 
 interface ExamType {
@@ -90,7 +91,17 @@ const ExamTypes = () => {
   // Modal states
   const [isOpen, setIsOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
-  const [examToDelete, setExamToDelete] = useState<{ id: string; title: string } | null>(null);
+  // Full exam-type record targeted for deletion (id + name/title) —
+  // saved BEFORE the modal opens so the confirmation always shows the
+  // real name. `name` mirrors `title` for records that carry either.
+  const [examTypeToDelete, setExamTypeToDelete] = useState<{
+    id: string;
+    title: string;
+    name: string;
+  } | null>(null);
+  // Guards against double-clicks on "Yes, Delete" only — never blocks
+  // Cancel / X / backdrop / Escape (those always close immediately).
+  const [isDeleting, setIsDeleting] = useState(false);
 
   // Admin password gate state
   const [adminAuthOpen, setAdminAuthOpen] = useState(false);
@@ -231,33 +242,70 @@ const ExamTypes = () => {
     }
   };
 
+  // Close the delete confirmation and clear the target — used by
+  // Cancel, the X button, backdrop click, and Escape. Always runs
+  // immediately; never gated on loading/deleting flags.
+  const closeDeleteModal = () => {
+    setIsDeleteOpen(false);
+    setExamTypeToDelete(null);
+  };
+
   const confirmDeleteExamType = async () => {
-    if (!examToDelete) return;
+    const target = examTypeToDelete;
+    // Validate the target id before doing anything.
+    if (!target?.id) {
+      closeDeleteModal();
+      return;
+    }
+    if (isDeleting) return;
 
     if (!isAdmin) {
       showError("Only administrators can delete exam types.");
-      setIsDeleteOpen(false);
-      setExamToDelete(null);
+      closeDeleteModal();
       return;
     }
 
+    const targetId = target.id;
+    const targetName = target.title || target.name || "exam type";
+    setIsDeleting(true);
     try {
-      // Unified cascading delete: tombstones the exam type, scrubs local
-      // mirrors, queues the 4-segment Firestore delete
-      // (`schools/munyaka-primary-js/exam_types/<id>`), cleans hashes.
-      await deleteEntity("exam_types", examToDelete.id, {
-        record: examToDelete,
-        includeTopLevel: true,
-      });
-      const next = examTypesRaw.filter((e) => e.id !== examToDelete.id);
+      // 1. Tombstone FIRST (local-first): every future sync/pull
+      //    filters this id out, so the record can never resurrect.
+      try {
+        addTombstones("exam_types", [targetId, target.title, target.name]);
+      } catch { /* tombstone store is best-effort */ }
+
+      // 2. Remove from local state + localStorage mirror immediately —
+      //    the row disappears instantly, no cloud round-trip needed.
+      const next = examTypesRaw.filter((e) => e.id !== targetId);
       examTypesCountRef.current = next.length;
       setExamTypes(next);
-      setIsDeleteOpen(false);
-      showSuccess(`Removed "${examToDelete.title}" successfully.`);
-      setExamToDelete(null);
+      try {
+        localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
+      } catch { /* quota — best effort */ }
+
+      // 3. Queue the cascading Firestore deletion asynchronously
+      //    (queueOnly): tombstones, scrubs IndexedDB + local mirrors,
+      //    queues the 4-segment delete
+      //    (`schools/munyaka-primary-js/exam_types/<id>`), cleans
+      //    hashes. Fire-and-forget so quota (`resource-exhausted`) or
+      //    offline status can never freeze the UI.
+      void deleteEntity("exam_types", targetId, {
+        record: target,
+        includeTopLevel: true,
+        queueOnly: true,
+      }).catch((err) => {
+        console.error("Background exam type delete failed:", err);
+      });
+
+      showSuccess(`Removed "${targetName}" successfully.`);
     } catch (err) {
       console.error("Error deleting exam type:", err);
       showError("Failed to delete exam type. Please try again.");
+    } finally {
+      // Always close cleanly — success, failure, or offline.
+      setIsDeleting(false);
+      closeDeleteModal();
     }
   };
 
@@ -277,23 +325,44 @@ const ExamTypes = () => {
     navigate("/assessments");
   };
 
-  // Admin password gate: intercept add/edit/delete actions
-  const requireAdminAuth = (action: "add" | "edit" | "delete", payload?: { id: string; title: string }) => {
+  // Admin password gate: intercept add/edit/delete actions.
+  // For delete, the FULL exam-type record (id + name/title) is saved
+  // into `examTypeToDelete` BEFORE the auth modal opens, so the
+  // confirmation dialog always displays the actual exam type name.
+  const requireAdminAuth = (
+    action: "add" | "edit" | "delete",
+    payload?: { id: string; title?: string; name?: string }
+  ) => {
     if (!isAdmin) {
       showError("Only administrators can manage exam types.");
       return;
     }
     setPendingAction(action);
-    if (action === "delete" && payload) {
-      setExamToDelete(payload);
+    if (action === "delete" && payload?.id) {
+      const displayName = payload.title || payload.name || "";
+      setExamTypeToDelete({
+        id: payload.id,
+        title: displayName,
+        name: payload.name || displayName,
+      });
     }
     setAdminAuthOpen(true);
   };
 
+  // AdminAuthModal calls onSuccess() and THEN onClose() on a successful
+  // verification. Without this flag, handleAdminAuthClose would wipe
+  // `examTypeToDelete` immediately after success — leaving the delete
+  // confirmation showing "" and "Yes, Delete" with no target. The ref
+  // (mutated synchronously) tells the close handler to keep the target
+  // on the success path only; a genuine Cancel/X/backdrop/Escape still
+  // clears it.
+  const keepDeleteTargetRef = useRef(false);
+
   const handleAdminAuthSuccess = () => {
     if (pendingAction === "add") {
       setIsOpen(true);
-    } else if (pendingAction === "delete" && examToDelete) {
+    } else if (pendingAction === "delete" && examTypeToDelete?.id) {
+      keepDeleteTargetRef.current = true;
       setIsDeleteOpen(true);
     }
     setPendingAction(null);
@@ -302,7 +371,11 @@ const ExamTypes = () => {
   const handleAdminAuthClose = () => {
     setAdminAuthOpen(false);
     setPendingAction(null);
-    setExamToDelete(null);
+    if (keepDeleteTargetRef.current) {
+      keepDeleteTargetRef.current = false;
+    } else {
+      setExamTypeToDelete(null);
+    }
   };
 
   const clearFilters = () => {
@@ -471,7 +544,13 @@ const ExamTypes = () => {
                           variant="ghost"
                           size="icon"
                           className="rounded-full text-slate-400 hover:text-red-600 hover:bg-red-50 h-9 w-9"
-                          onClick={() => requireAdminAuth("delete", { id: exam.id, title: exam.title })}
+                          onClick={() =>
+                            requireAdminAuth("delete", {
+                              id: exam.id,
+                              title: exam.title,
+                              name: exam.title,
+                            })
+                          }
                           title="Delete exam type"
                         >
                           <Trash2 size={16} />
@@ -596,21 +675,24 @@ const ExamTypes = () => {
         </div>
       </Modal>
 
-      {/* Delete Confirmation Modal */}
+      {/* Delete Confirmation Modal — Cancel / X / backdrop / Escape all
+          route through closeDeleteModal (reset target + close, never
+          blocked by loading flags). */}
       <Modal
         isOpen={isDeleteOpen}
-        onClose={() => setIsDeleteOpen(false)}
+        onClose={closeDeleteModal}
         title="Delete Exam Type?"
         footer={
           <>
-            <Button variant="ghost" className="rounded-xl font-bold flex-1" onClick={() => setIsDeleteOpen(false)}>
+            <Button variant="ghost" className="rounded-xl font-bold flex-1" onClick={closeDeleteModal}>
               Cancel
             </Button>
             <Button
               className="rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold flex-1"
               onClick={confirmDeleteExamType}
+              disabled={isDeleting}
             >
-              Yes, Delete
+              {isDeleting ? "Deleting…" : "Yes, Delete"}
             </Button>
           </>
         }
@@ -620,7 +702,11 @@ const ExamTypes = () => {
             <AlertTriangle size={32} />
           </div>
           <p className="text-slate-500">
-            Are you sure you want to delete <strong className="text-slate-800">"{examToDelete?.title}"</strong>? This action cannot be undone.
+            Are you sure you want to delete{" "}
+            <strong className="text-slate-800">
+              "{examTypeToDelete?.title || examTypeToDelete?.name || "this exam type"}"
+            </strong>
+            ? This action cannot be undone.
           </p>
         </div>
       </Modal>
