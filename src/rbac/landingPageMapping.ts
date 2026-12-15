@@ -1,59 +1,33 @@
+/**
+ * Role → post-login landing page.
+ *
+ * Every return value MUST be a real route registered in App.tsx.
+ * The previous mapping returned legacy paths (`/teacher-dashboard`,
+ * `/library-dashboard`, `/finance-dashboard`, …) that no longer exist,
+ * so staff/teacher logins landed on the catch-all "Page not found"
+ * screen. All staff roles now land on the active dashboard (`/dashboard`
+ * — the same destination as the NotFound "Go to Dashboard" button and
+ * the `/` route), students on `/student-dashboard`, and parents on
+ * `/portal`. Legacy dashboard paths are aliased to `/dashboard` in
+ * App.tsx so old bookmarks/fallbacks can never hit NotFound either.
+ */
 export function getRoleLandingPage(role: string | undefined | null, _unused?: any, _user?: any): string {
   if (!role) return '/dashboard';
   const cleanRole = role.toLowerCase().trim();
-  if (cleanRole.includes('admin') || cleanRole.includes('principal') || cleanRole.includes('head')) {
-    return '/dashboard';
-  }
-  if (cleanRole.includes('teacher') || cleanRole.includes('educator')) {
-    return '/teacher-dashboard';
-  }
+
+  // Students / learners → their dedicated dashboard (real route).
   if (cleanRole.includes('student') || cleanRole.includes('pupil') || cleanRole.includes('learner')) {
-    return '/student-portal';
+    return '/student-dashboard';
   }
+
+  // Parents / guardians → parent portal (real route: /portal).
   if (cleanRole.includes('parent') || cleanRole.includes('guardian')) {
-    return '/parent-portal';
+    return '/portal';
   }
-  if (cleanRole.includes('librarian') || cleanRole.includes('library')) {
-    return '/library-dashboard';
-  }
-  if (cleanRole.includes('accountant') || cleanRole.includes('finance') || cleanRole.includes('bursar')) {
-    return '/finance-dashboard';
-  }
-  if (cleanRole.includes('nurse') || cleanRole.includes('health') || cleanRole.includes('clinic')) {
-    return '/clinic-dashboard';
-  }
-  if (cleanRole.includes('hostel') || cleanRole.includes('dorm') || cleanRole.includes('boarding')) {
-    return '/hostel-dashboard';
-  }
-  if (cleanRole.includes('transport') || cleanRole.includes('driver')) {
-    return '/transport-dashboard';
-  }
-  if (cleanRole.includes('inventory') || cleanRole.includes('store')) {
-    return '/inventory-dashboard';
-  }
-  if (cleanRole.includes('cafeteria') || cleanRole.includes('canteen') || cleanRole.includes('kitchen')) {
-    return '/cafeteria-dashboard';
-  }
-  if (cleanRole.includes('security') || cleanRole.includes('gate')) {
-    return '/security-dashboard';
-  }
-  if (cleanRole.includes('hr') || cleanRole.includes('human')) {
-    return '/hr-dashboard';
-  }
-  if (cleanRole.includes('exam') || cleanRole.includes('assessment')) {
-    return '/exam-dashboard';
-  }
-  if (cleanRole.includes('counselor') || cleanRole.includes('guidance')) {
-    return '/counselor-dashboard';
-  }
-  if (cleanRole.includes('extracurricular') || cleanRole.includes('club') || cleanRole.includes('sports')) {
-    return '/extracurricular-dashboard';
-  }
-  if (cleanRole.includes('alumni')) {
-    return '/alumni-dashboard';
-  }
-  if (cleanRole.includes('reception') || cleanRole.includes('front') || cleanRole.includes('desk')) {
-    return '/reception-dashboard';
-  }
+
+  // Everyone else — admin, owner, HOI/DHOI, head/senior teacher, all
+  // teacher & teaching-staff roles, bursar/accountant, librarian,
+  // ICT/lab/store/support staff — lands directly on the active
+  // dashboard. Dashboard.tsx renders the role-appropriate view.
   return '/dashboard';
 }

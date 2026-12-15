@@ -657,6 +657,29 @@ const App = () => {
                       <Route path="/teacher-lan-config" element={<Navigate to="/teacher/export" replace />} />
                       <Route path="/server" element={<Navigate to="/settings" replace />} />
                       <Route path="/media-player" element={<ProtectedRoute><AppUnlock><Layout><MediaPlayerPage /></Layout></AppUnlock></ProtectedRoute>} />
+                      {/* Legacy dashboard aliases — old role-landing paths,
+                          bookmarks, and fallback redirects must never hit
+                          the catch-all NotFound screen. All staff roles
+                          land on the active dashboard (/dashboard). */}
+                      <Route path="/teacher-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/staff-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/teaching-staff-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/library-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/finance-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/clinic-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/hostel-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/transport-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/inventory-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/cafeteria-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/security-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/hr-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/exam-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/counselor-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/extracurricular-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/alumni-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/reception-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/student-portal" element={<Navigate to="/student-dashboard" replace />} />
+                      <Route path="/parent-portal" element={<Navigate to="/portal" replace />} />
                       <Route path="*" element={<NotFound />} />
                     </Routes>
                     <MiniPlayer />
