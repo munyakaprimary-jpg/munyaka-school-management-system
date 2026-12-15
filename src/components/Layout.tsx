@@ -1020,6 +1020,11 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: BookOpenCheck, label: 'All Set Exams', path: '/assessments/list' },
     // ---
     { icon: Calendar, label: 'Timetable', path: '/timetable' },
+    // Digital Hub is shared by the standard Teachers Portal and the ICT
+    // Teacher Portal (same Laptop entry as the admin menu). The ICT-only
+    // "ICT Lab Management" / "Lab Timetable & Schedules" items are injected
+    // below for ICT roles only — never here.
+    { icon: Laptop, label: 'Digital Hub', path: '/digital-hub' },
     { icon: MessageSquare, label: 'Teacher Communication', path: '/teacher-communication' },
     { icon: Megaphone, label: 'Events & Notices', path: '/notices' },
     { icon: Images, label: 'Noticeboard & Advertisement Corner', path: '/posters' },
@@ -1055,7 +1060,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   // ICT staff never see the menu entry (ICT device work lives in
   // ICT Lab Management / /ict-lab instead).
   //
-  // ICT teacher portal ONLY (isIctRole): three dedicated sidebar items are
+  // ICT teacher portal ONLY (isIctRole): two dedicated sidebar items are
   // injected here and are NEVER shown in non-ICT portals/roles:
   //   1. "ICT Lab Management" (Monitor icon) → /ict-lab — the ICT Lab
   //      Management view ("+ Add New Asset", Asset Inventory / Issues &
@@ -1064,12 +1069,14 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   //   2. "Lab Timetable & Schedules" (Calendar icon) → /lab-timetable —
   //      the local-first lab schedule view, kept separate from the
   //      general Class Timetable (/timetable).
-  //   3. "Digital Hub" (Laptop icon) → /digital-hub — the Digital Hub
-  //      view (ICT infrastructure + e-learning resources), rendered
-  //      local-first from localStorage with zero extra cloud reads.
-  // All three sit right after "Timetable" (the admin menu's old "ICT Lab &
-  // Devices" entry is replaced by "ICT Lab Management" so there are no
-  // duplicates), so every ICT portal menu carries each item exactly
+  // "Digital Hub" (Laptop icon) → /digital-hub is NOT ICT-only: it lives in
+  // the base teacher/admin menus, so the standard Teachers Portal and the
+  // ICT Teacher Portal both carry it. For ICT roles it is re-anchored with
+  // the two ICT-only items below (deduped first, so it still appears
+  // exactly once).
+  // The ICT-only items sit right after "Timetable" (the admin menu's old
+  // "ICT Lab & Devices" entry is replaced by "ICT Lab Management" so there
+  // are no duplicates), so every ICT portal menu carries each item exactly
   // once. Non-ICT menus are returned untouched.
   const ICT_LAB_MANAGEMENT_MENU_ITEM = { icon: Monitor, label: 'ICT Lab Management', path: '/ict-lab' };
   const LAB_TIMETABLE_MENU_ITEM = { icon: Calendar, label: 'Lab Timetable & Schedules', path: '/lab-timetable' };
