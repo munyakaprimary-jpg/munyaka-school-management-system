@@ -1,12 +1,17 @@
 import { useState, useEffect, useRef } from 'react';
 import { db } from '@/config/firebase';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc } from 'firebase/firestore';
+import { subscribeSingletonDoc } from '@/services/singletonListener';
 
 /**
  * Unified Teacher Portal Lock State Hook
  *
  * Single source of truth: `isTeacherAppLocked` from localStorage.
  * The Teacher Portal Locked screen ONLY triggers when this flag is explicitly true.
+ *
+ * Uses the module-level singleton guard (`singletonListener.ts`) so at
+ * most ONE underlying `onSnapshot` listener exists for
+ * `system_settings/global_lock` per tab, with guaranteed cleanup.
  *
  * Debug: console.debug `[LockGuard] isTeacherAppLocked:` and its source
  *   (`localStorage` vs `Firestore`) when evaluating the Teacher Portal route.
@@ -34,9 +39,10 @@ export function useTeacherPortalLockState() {
     try {
       if (db) {
         const docRef = doc(db, 'system_settings', 'global_lock');
-        unsubscribe = onSnapshot(
+        // Singleton-guarded subscription: at most 1 listener per tab.
+        unsubscribe = subscribeSingletonDoc(
           docRef,
-          (docSnap) => {
+          (data) => {
             try {
               const storedLocal = localStorage.getItem('isTeacherAppLocked');
 
@@ -53,8 +59,7 @@ export function useTeacherPortalLockState() {
                 return;
               }
 
-              if (docSnap.exists()) {
-                const data = docSnap.data();
+              if (data) {
                 const firestoreLocked = Boolean(
                   data?.isTeacherAppLocked ??
                   data?.teacherAppLocked ??

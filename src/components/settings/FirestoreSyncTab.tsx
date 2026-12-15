@@ -48,6 +48,7 @@ import {
   TRANSFERRED_ARCHIVE_COLLECTIONS,
   pullAndHydrateTransferredArchive,
 } from '@/utils/transferredArchiveCloud';
+import { pullCollections, getLastPullTimestamp, clearCooldown } from '@/services/centralizedPull';
 
 /**
  * Returns true when the learners directory is empty across all known localStorage keys.
@@ -187,6 +188,9 @@ export default function FirestoreSyncTab() {
   const [isClearingAllCloudModules, setIsClearingAllCloudModules] = useState(false);
   const [allModulesStatusMessage, setAllModulesStatusMessage] = useState<string | null>(null);
   const [lastSyncInfo, setLastSyncInfo] = useState<{ count: number; time: string } | null>(null);
+  // Centralized pull "Sync Now" state (5-minute cooldown bypass)
+  const [isSyncingNow, setIsSyncingNow] = useState(false);
+  const [lastPullTime, setLastPullTime] = useState<number>(() => getLastPullTimestamp());
 
   // ── System Messages log (Universal Sync diagnostics) ────────────────────
   // Every module outcome is recorded here with the module name, the exact
@@ -937,6 +941,46 @@ export default function FirestoreSyncTab() {
     setToastsSuppressed(false);
     showError(`Firestore connection check failed (${probe.code}). ${hint}`);
     return false;
+  };
+
+  /**
+   * Manual "Sync Now" — bypasses the 5-minute cooldown and pulls fresh
+   * cloud data via the centralized pull service (getDocs/getDoc).
+   * This is the staff-facing way to get fresh cloud data on demand
+   * without continuous onSnapshot listeners burning the read budget.
+   */
+  const handleSyncNow = async () => {
+    if (isSyncingNow) return;
+    setIsSyncingNow(true);
+    try {
+      clearCooldown();
+      const schoolId = getActiveSchoolId();
+      const collections = [
+        `schools/${schoolId}/learners`,
+        `schools/${schoolId}/staff`,
+        `schools/${schoolId}/marks`,
+        `schools/${schoolId}/attendance`,
+        `schools/${schoolId}/fees`,
+        `schools/${schoolId}/settings`,
+        `schools/${schoolId}/exam_types`,
+        `schools/${schoolId}/library`,
+        `schools/${schoolId}/timetables`,
+        `schools/${schoolId}/posters`,
+      ];
+      let totalDocs = 0;
+      await pullCollections(collections, {
+        force: true,
+        onCollection: (_path, docs) => {
+          if (docs) totalDocs += docs.length;
+        },
+      });
+      setLastPullTime(getLastPullTimestamp());
+      showSuccess(`Sync Now complete — pulled ${totalDocs} document(s) from Firestore.`);
+    } catch (err: any) {
+      showError(`Sync Now failed: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setIsSyncingNow(false);
+    }
   };
 
   const handleSyncAllModulesToFirestore = async () => {
@@ -5222,6 +5266,36 @@ export default function FirestoreSyncTab() {
                   </>
                 )}
               </Button>
+
+              <Button
+                onClick={handleSyncNow}
+                disabled={isSyncingNow || isSyncingAllModules || isClearingAllCloudModules}
+                className={`flex-1 sm:flex-initial px-6 py-3 rounded-xl font-bold text-sm text-white transition-all shadow-md flex items-center justify-center space-x-2 ${
+                  isSyncingNow ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700 active:scale-95'
+                }`}
+                data-testid="sync-now-button"
+              >
+                {isSyncingNow ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
+                    <span>Syncing Now...</span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="w-4 h-4 mr-2" />
+                    <span>Sync Now</span>
+                  </>
+                )}
+              </Button>
+            </div>
+
+            {/* Centralized pull status — 5-minute cooldown info */}
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-800">
+              <span className="font-bold">Read-budget protection:</span> Cloud data is pulled on demand (5-minute cooldown) instead of continuous listeners.
+              {lastPullTime > 0 && (
+                <span> Last pull: {new Date(lastPullTime).toLocaleTimeString()}.</span>
+              )}
+              {' '}Use <span className="font-bold">Sync Now</span> to fetch fresh cloud data immediately.
             </div>
 
             {allModulesStatusMessage && (

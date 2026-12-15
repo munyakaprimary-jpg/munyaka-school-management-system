@@ -1,26 +1,30 @@
 /**
- * sharedFirestoreListeners.ts — single-flight hubs for the Firestore
- * listeners that several pages need at once.
+ * sharedFirestoreListeners.ts — centralized-pull-backed hubs for the
+ * Firestore data that several pages need at once.
  *
- * Why this exists (read budget): Firestore bills one read per document
- * per listener delivery. Five pages each attaching their own
- * `onSnapshot` to `exam_types` (Assessments, ExamTypes, ReportCards,
- * ResultAnalysis, ResultsAnalysis) meant every exam-type change was
- * delivered — and billed — five times, and every mount re-read the
- * whole collection. The universal sync engine already mirrors
- * `exam_types` into localStorage (`munyaka_exam_types`); these hubs
- * keep ONE underlying listener per collection and fan its snapshots
- * out to every subscriber, so N pages cost exactly one listener.
+ * MIGRATION NOTE (read-budget fix): These hubs previously held
+ * continuous `onSnapshot` listeners (exam_types, events_notices, and a
+ * generic single-document hub). That contributed to 386 peak snapshot
+ * listeners across 10 connections, exhausting the 50K daily Spark
+ * read limit. They now use the centralized pull service
+ * (`centralizedPull.ts`) — `getDocs`/`getDoc` governed by a strict
+ * 5-minute cooldown — so N pages cost at most one governed pull per
+ * 5 minutes instead of one continuous listener each.
  *
- * The hubs are reference-counted: the underlying `onSnapshot` attaches
- * on the first subscriber and detaches when the last one leaves.
- * Callbacks receive the same plain shapes the pages already consume,
- * so page code only swaps its direct `onSnapshot` for a hub subscribe.
+ * The single-document hub (`subscribeSharedDoc`) now delegates to the
+ * module-level singleton guard (`singletonListener.ts`), which
+ * enforces at most ONE underlying listener per path per tab with
+ * guaranteed cleanup — the only sanctioned continuous listener.
+ *
+ * API compatibility: exported function signatures are unchanged, so
+ * page code needs no modifications.
  */
 
 import { db } from '@/config/firebase';
-import { collection, doc, onSnapshot, query, orderBy } from 'firebase/firestore';
+import { collection, doc, query, orderBy } from 'firebase/firestore';
 import type { DocumentReference } from 'firebase/firestore';
+import { pullCollection, pullDocument, canPull, isQuotaError } from '@/services/centralizedPull';
+import { subscribeSingletonDoc } from '@/services/singletonListener';
 
 // ─── exam_types hub ─────────────────────────────────────────────────────────
 
@@ -43,61 +47,59 @@ interface ExamTypesSubscriber {
 }
 
 const examTypesSubscribers = new Set<ExamTypesSubscriber>();
-let examTypesUnsubscribe: (() => void) | null = null;
 let examTypesLastSnapshot: SharedExamTypeDoc[] | null = null;
+let examTypesPullInFlight = false;
 
-function attachExamTypesListener(): void {
-  if (examTypesUnsubscribe) return;
+async function pullExamTypes(): Promise<void> {
+  if (examTypesPullInFlight) return;
+  if (!canPull()) {
+    // Cooldown active — replay cached snapshot if available.
+    if (examTypesLastSnapshot) {
+      for (const sub of Array.from(examTypesSubscribers)) {
+        try { sub.onUpdate(examTypesLastSnapshot); } catch { /* ignore */ }
+      }
+    }
+    return;
+  }
+  examTypesPullInFlight = true;
   try {
-    const q = query(collection(db, 'exam_types'), orderBy('createdAt', 'desc'));
-    examTypesUnsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const types: SharedExamTypeDoc[] = snapshot.docs.map((docSnap) => {
-          const data = docSnap.data() as Record<string, any>;
-          const title = data.title || data.name || data.code || docSnap.id;
-          return {
-            ...data,
-            id: docSnap.id,
-            title,
-            name: data.name || title,
-            code: data.code || title,
-            term: data.term || 'Term 1',
-            academicYear: data.academicYear || data.year || new Date().getFullYear(),
-            status: data.status || 'Active',
-            createdAt: data.createdAt,
-            updatedAt: data.updatedAt,
-          };
-        });
-        examTypesLastSnapshot = types;
-        for (const sub of Array.from(examTypesSubscribers)) {
-          try {
-            sub.onUpdate(types);
-          } catch {
-            /* one bad subscriber must not starve the others */
-          }
-        }
-      },
-      (err) => {
-        for (const sub of Array.from(examTypesSubscribers)) {
-          try {
-            sub.onError?.(err);
-          } catch {
-            /* ignore */
-          }
-        }
-      },
-    );
-  } catch {
-    examTypesUnsubscribe = null;
+    const docs = await pullCollection('exam_types');
+    if (!docs) return;
+    const types: SharedExamTypeDoc[] = docs.map((d) => {
+      const data = d.data;
+      const title = data.title || data.name || data.code || d.id;
+      return {
+        ...data,
+        id: d.id,
+        title,
+        name: data.name || title,
+        code: data.code || title,
+        term: data.term || 'Term 1',
+        academicYear: data.academicYear || data.year || new Date().getFullYear(),
+        status: data.status || 'Active',
+        createdAt: data.createdAt,
+        updatedAt: data.updatedAt,
+      };
+    });
+    examTypesLastSnapshot = types;
+    for (const sub of Array.from(examTypesSubscribers)) {
+      try { sub.onUpdate(types); } catch { /* ignore */ }
+    }
+  } catch (err: any) {
+    if (!isQuotaError(err)) {
+      for (const sub of Array.from(examTypesSubscribers)) {
+        try { sub.onError?.(err); } catch { /* ignore */ }
+      }
+    }
+  } finally {
+    examTypesPullInFlight = false;
   }
 }
 
 /**
- * Subscribe to the shared `exam_types` listener. The callback fires
- * immediately with the last snapshot when one is already cached.
- * Returns an unsubscribe function; the underlying listener detaches
- * when the last subscriber leaves.
+ * Subscribe to exam types via the centralized pull (5-minute cooldown).
+ * The callback fires immediately with the last snapshot when cached,
+ * otherwise triggers a governed pull. Returns an unsubscribe function.
  */
 export function subscribeSharedExamTypes(
   onUpdate: (types: SharedExamTypeDoc[]) => void,
@@ -105,23 +107,14 @@ export function subscribeSharedExamTypes(
 ): () => void {
   const subscriber: ExamTypesSubscriber = { onUpdate, onError };
   examTypesSubscribers.add(subscriber);
-  attachExamTypesListener();
   if (examTypesLastSnapshot) {
-    try {
-      onUpdate(examTypesLastSnapshot);
-    } catch {
-      /* ignore */
-    }
+    try { onUpdate(examTypesLastSnapshot); } catch { /* ignore */ }
+  } else {
+    void pullExamTypes();
   }
   return () => {
     examTypesSubscribers.delete(subscriber);
-    if (examTypesSubscribers.size === 0 && examTypesUnsubscribe) {
-      try {
-        examTypesUnsubscribe();
-      } catch {
-        /* ignore */
-      }
-      examTypesUnsubscribe = null;
+    if (examTypesSubscribers.size === 0) {
       examTypesLastSnapshot = null;
     }
   };
@@ -135,177 +128,75 @@ export interface SharedEventNoticeDoc {
 }
 
 const eventsNoticesSubscribers = new Set<(docs: SharedEventNoticeDoc[]) => void>();
-let eventsNoticesUnsubscribe: (() => void) | null = null;
 let eventsNoticesLastSnapshot: SharedEventNoticeDoc[] | null = null;
+let eventsNoticesPullInFlight = false;
 
-function attachEventsNoticesListener(): void {
-  if (eventsNoticesUnsubscribe) return;
+async function pullEventsNotices(): Promise<void> {
+  if (eventsNoticesPullInFlight) return;
+  if (!canPull()) {
+    if (eventsNoticesLastSnapshot) {
+      for (const cb of Array.from(eventsNoticesSubscribers)) {
+        try { cb(eventsNoticesLastSnapshot); } catch { /* ignore */ }
+      }
+    }
+    return;
+  }
+  eventsNoticesPullInFlight = true;
   try {
-    const q = query(collection(db, 'events_notices'));
-    eventsNoticesUnsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const docs: SharedEventNoticeDoc[] = snapshot.docs.map((docSnap) => ({
-          id: docSnap.id,
-          ...(docSnap.data() as Record<string, any>),
-        }));
-        eventsNoticesLastSnapshot = docs;
-        for (const cb of Array.from(eventsNoticesSubscribers)) {
-          try {
-            cb(docs);
-          } catch {
-            /* one bad subscriber must not starve the others */
-          }
-        }
-      },
-      () => {
-        /* listener errors are non-fatal — local state still drives the page */
-      },
-    );
+    const docs = await pullCollection('events_notices');
+    if (!docs) return;
+    const plain: SharedEventNoticeDoc[] = docs.map((d) => ({ id: d.id, ...d.data }));
+    eventsNoticesLastSnapshot = plain;
+    for (const cb of Array.from(eventsNoticesSubscribers)) {
+      try { cb(plain); } catch { /* ignore */ }
+    }
   } catch {
-    eventsNoticesUnsubscribe = null;
+    /* pull errors are non-fatal — local state still drives the page */
+  } finally {
+    eventsNoticesPullInFlight = false;
   }
 }
 
 /**
- * Subscribe to the shared `events_notices` listener (one underlying
- * listener for every mounted subscriber). Returns an unsubscribe
- * function; the listener detaches when the last subscriber leaves.
+ * Subscribe to events & notices via the centralized pull (5-minute
+ * cooldown). Returns an unsubscribe function.
  */
 export function subscribeSharedEventsNotices(
   onUpdate: (docs: SharedEventNoticeDoc[]) => void,
 ): () => void {
   eventsNoticesSubscribers.add(onUpdate);
-  attachEventsNoticesListener();
   if (eventsNoticesLastSnapshot) {
-    try {
-      onUpdate(eventsNoticesLastSnapshot);
-    } catch {
-      /* ignore */
-    }
+    try { onUpdate(eventsNoticesLastSnapshot); } catch { /* ignore */ }
+  } else {
+    void pullEventsNotices();
   }
   return () => {
     eventsNoticesSubscribers.delete(onUpdate);
-    if (eventsNoticesSubscribers.size === 0 && eventsNoticesUnsubscribe) {
-      try {
-        eventsNoticesUnsubscribe();
-      } catch {
-        /* ignore */
-      }
-      eventsNoticesUnsubscribe = null;
+    if (eventsNoticesSubscribers.size === 0) {
       eventsNoticesLastSnapshot = null;
     }
   };
 }
 
-// ─── single-document hub ──────────────────────────────────────────────────────
+// ─── single-document hub (singleton-guarded) ────────────────────────────────
 //
-// Generic reference-counted hub for one-document `onSnapshot` listeners
-// (active license, app access locks, public branding/quote docs). Each
-// distinct document path gets exactly ONE underlying listener no matter
-// how many components subscribe; snapshots are fanned out to every
-// subscriber and the last snapshot per path is replayed to late
-// subscribers so a freshly mounted page renders instantly without a
-// fresh server read. The listener detaches when the last subscriber
-// for a path leaves.
-
-interface DocHubEntry {
-  unsubscribe: (() => void) | null;
-  subscribers: Set<(data: Record<string, any> | null) => void>;
-  errorSubscribers: Set<(err: any) => void>;
-  lastData: Record<string, any> | null;
-  hasSnapshot: boolean;
-}
-
-const docHub = new Map<string, DocHubEntry>();
-
-function getDocHubEntry(path: string): DocHubEntry {
-  let entry = docHub.get(path);
-  if (!entry) {
-    entry = {
-      unsubscribe: null,
-      subscribers: new Set(),
-      errorSubscribers: new Set(),
-      lastData: null,
-      hasSnapshot: false,
-    };
-    docHub.set(path, entry);
-  }
-  return entry;
-}
+// Delegates to the module-level singleton guard (`singletonListener.ts`):
+// at most ONE underlying `onSnapshot` listener per document path per tab,
+// reference-counted with guaranteed `unsubscribe()` cleanup. This is the
+// ONLY sanctioned continuous listener after the read-budget migration.
 
 /**
- * Subscribe to a single Firestore document through the shared hub.
+ * Subscribe to a single Firestore document through the singleton guard.
  * `onUpdate` receives the document data (or `null` when the document
  * does not exist) and fires immediately with the cached snapshot when
- * one is already available for this path. Returns an unsubscribe
- * function; the underlying listener detaches when the last subscriber
- * for the path leaves.
+ * one is already available. Returns an unsubscribe function.
  */
 export function subscribeSharedDoc(
   ref: DocumentReference,
   onUpdate: (data: Record<string, any> | null) => void,
   onError?: (err: any) => void,
 ): () => void {
-  const path = ref.path;
-  const entry = getDocHubEntry(path);
-  entry.subscribers.add(onUpdate);
-  if (onError) entry.errorSubscribers.add(onError);
-
-  if (!entry.unsubscribe) {
-    try {
-      entry.unsubscribe = onSnapshot(
-        ref,
-        (snap) => {
-          const data = snap.exists() ? (snap.data() as Record<string, any>) : null;
-          entry.lastData = data;
-          entry.hasSnapshot = true;
-          for (const cb of Array.from(entry.subscribers)) {
-            try {
-              cb(data);
-            } catch {
-              /* one bad subscriber must not starve the others */
-            }
-          }
-        },
-        (err) => {
-          for (const cb of Array.from(entry.errorSubscribers)) {
-            try {
-              cb(err);
-            } catch {
-              /* ignore */
-            }
-          }
-        },
-      );
-    } catch {
-      entry.unsubscribe = null;
-    }
-  }
-
-  if (entry.hasSnapshot) {
-    try {
-      onUpdate(entry.lastData);
-    } catch {
-      /* ignore */
-    }
-  }
-
-  return () => {
-    entry.subscribers.delete(onUpdate);
-    if (onError) entry.errorSubscribers.delete(onError);
-    if (entry.subscribers.size === 0 && entry.unsubscribe) {
-      try {
-        entry.unsubscribe();
-      } catch {
-        /* ignore */
-      }
-      entry.unsubscribe = null;
-      entry.lastData = null;
-      entry.hasSnapshot = false;
-      docHub.delete(path);
-    }
-  };
+  return subscribeSingletonDoc(ref, onUpdate, onError);
 }
 
 /** Convenience wrapper: subscribe to a document by its Firestore path. */

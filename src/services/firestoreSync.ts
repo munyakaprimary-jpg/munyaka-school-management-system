@@ -4,11 +4,11 @@ import {
   doc,
   setDoc,
   getDocs,
-  onSnapshot,
   getDoc,
   Timestamp,
 } from 'firebase/firestore';
 import { firestoreErrorHint } from '@/services/firestoreTransport';
+import { pullCollection, pullDocument, canPull, isQuotaError } from '@/services/centralizedPull';
 import {
   getActiveSchoolId,
   saveGranularAttendance,
@@ -442,82 +442,77 @@ export function subscribeSchoolAttendance(
     }
   } catch (e) {}
 
-  // For backward compatibility, we subscribe to the first grade/stream found
-  // In practice, the Attendance page will call subscribeGranularAttendance directly
-  try {
-    const ref = doc(db, 'schools', schoolId, 'attendance', date);
-    const unsubscribe = onSnapshot(
-      ref,
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          if (data && data.records) {
-            // Tombstone guard: never merge a deleted learner's attendance
-            // back into local state from a stale remote snapshot.
-            const liveRecords = (data.records || []).filter((r: any) => {
-              const adm = String(r.learnerId || r.studentId || r.admissionNo || r.id || '');
-              return !adm || !(isTombstoned('learners', adm) || isRecordTombstoned('learners', r));
-            });
-            const records = liveRecords;
-            const locks = data.locks || { morning: false, afternoon: false };
+  // Centralized pull (getDoc) instead of continuous onSnapshot listener.
+  // Governed by the 5-minute cooldown — no re-read storms on reload/focus.
+  let cancelled = false;
+  (async () => {
+    if (!canPull()) return;
+    try {
+      const data = await pullDocument(`schools/${schoolId}/attendance/${date}`);
+      if (cancelled || !data || !data.records) return;
 
-            // NON-DESTRUCTIVE GUARD: an empty cloud attendance record must
-            // never wipe non-empty local roll-call data for this date.
-            if (records.length === 0) {
-              const hasLocalData = (() => {
-                try {
-                  const allRollCallStr = localStorage.getItem(ROLL_CALL_KEY);
-                  if (!allRollCallStr) return false;
-                  const allRollCall = JSON.parse(allRollCallStr);
-                  return Array.isArray(allRollCall[date]) && allRollCall[date].length > 0;
-                } catch {
-                  return false;
-                }
-              })();
-              if (hasLocalData) {
-                console.warn(
-                  `[firestoreSync] BLOCKED empty remote attendance snapshot for ${date} — local roll-call data preserved.`,
-                );
-                const allRollCallStr = localStorage.getItem(ROLL_CALL_KEY);
-                const allRollCall = allRollCallStr ? JSON.parse(allRollCallStr) : {};
-                const locksStr = localStorage.getItem(`submitted_${date}`);
-                const locks = locksStr ? JSON.parse(locksStr) : { morning: false, afternoon: false };
-                onUpdate({ records: allRollCall[date] || [], locks });
-                return;
-              }
-            }
+      // Tombstone guard: never merge a deleted learner's attendance
+      // back into local state from a stale remote snapshot.
+      const liveRecords = (data.records || []).filter((r: any) => {
+        const adm = String(r.learnerId || r.studentId || r.admissionNo || r.id || '');
+        return !adm || !(isTombstoned('learners', adm) || isRecordTombstoned('learners', r));
+      });
+      const records = liveRecords;
+      const locks = data.locks || { morning: false, afternoon: false };
 
-            // Update localStorage cache
-            try {
-              const allRollCallStr = localStorage.getItem(ROLL_CALL_KEY);
-              const allRollCall = allRollCallStr ? JSON.parse(allRollCallStr) : {};
-              allRollCall[date] = records;
-              localStorage.setItem(ROLL_CALL_KEY, JSON.stringify(allRollCall));
-              localStorage.setItem(`submitted_${date}`, JSON.stringify(locks));
-              window.dispatchEvent(new CustomEvent('jamlyan:firestore-updated', { detail: { type: 'attendance', date, records } }));
-              window.dispatchEvent(new Event('munyaka_learners_updated'));
-            } catch (e) {}
-
-            onUpdate({ records, locks });
+      // NON-DESTRUCTIVE GUARD: an empty cloud attendance record must
+      // never wipe non-empty local roll-call data for this date.
+      if (records.length === 0) {
+        const hasLocalData = (() => {
+          try {
+            const allRollCallStr = localStorage.getItem(ROLL_CALL_KEY);
+            if (!allRollCallStr) return false;
+            const allRollCall = JSON.parse(allRollCallStr);
+            return Array.isArray(allRollCall[date]) && allRollCall[date].length > 0;
+          } catch {
+            return false;
           }
+        })();
+        if (hasLocalData) {
+          console.warn(
+            `[firestoreSync] BLOCKED empty remote attendance snapshot for ${date} — local roll-call data preserved.`,
+          );
+          const allRollCallStr = localStorage.getItem(ROLL_CALL_KEY);
+          const allRollCall = allRollCallStr ? JSON.parse(allRollCallStr) : {};
+          const locksStr = localStorage.getItem(`submitted_${date}`);
+          const locks = locksStr ? JSON.parse(locksStr) : { morning: false, afternoon: false };
+          onUpdate({ records: allRollCall[date] || [], locks });
+          return;
         }
-      },
-      (err: any) => {
-        const code = String(err?.code || err?.message || 'unknown');
-        console.error(
-          `Firestore attendance snapshot error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
-          err,
-        );
-        setSyncState({
-          state: !navigator.onLine ? 'offline' : 'error',
-          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
-        });
       }
-    );
-    return () => unsubscribe();
-  } catch (e) {
-    return () => {};
-  }
+
+      // Update localStorage cache
+      try {
+        const allRollCallStr = localStorage.getItem(ROLL_CALL_KEY);
+        const allRollCall = allRollCallStr ? JSON.parse(allRollCallStr) : {};
+        allRollCall[date] = records;
+        localStorage.setItem(ROLL_CALL_KEY, JSON.stringify(allRollCall));
+        localStorage.setItem(`submitted_${date}`, JSON.stringify(locks));
+        window.dispatchEvent(new CustomEvent('jamlyan:firestore-updated', { detail: { type: 'attendance', date, records } }));
+        window.dispatchEvent(new Event('munyaka_learners_updated'));
+      } catch (e) {}
+
+      onUpdate({ records, locks });
+    } catch (err: any) {
+      if (isQuotaError(err)) return; // silent fallback to local storage
+      const code = String(err?.code || err?.message || 'unknown');
+      console.error(
+        `Firestore attendance pull error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+        err,
+      );
+      setSyncState({
+        state: !navigator.onLine ? 'offline' : 'error',
+        errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Pull error'),
+      });
+    }
+  })();
+
+  return () => { cancelled = true; };
 }
 
 // Assessment Submissions sync
@@ -598,92 +593,93 @@ export function subscribeAssessmentSubmissions(onUpdate: (subs: any[]) => void):
     }
   } catch (e) {}
 
-  try {
-    const colRef = collection(db, 'schools', schoolId, 'submissions');
-    const unsubscribe = onSnapshot(
-      colRef,
-      (snapshot) => {
-        const subs: any[] = [];
-        snapshot.forEach((doc) => {
-          const data = doc.data();
-          // Tombstone guard: never merge a deleted learner's submission
-          // back into local state from a stale remote snapshot.
-          const learnerId = String(data.learnerId || data.studentId || data.id || '');
-          if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
-            return;
-          }
-          subs.push(data);
-        });
+  // Centralized pull (getDocs) instead of continuous onSnapshot listener.
+  let cancelled = false;
+  (async () => {
+    if (!canPull()) return;
+    try {
+      const docs = await pullCollection(`schools/${schoolId}/submissions`);
+      if (cancelled || !docs) return;
 
-        // NON-DESTRUCTIVE GUARD: an empty cloud collection must never wipe
-        // non-empty local assessment submissions data.
-        if (subs.length === 0) {
-          const hasLocalData = (() => {
-            try {
-              const raw = localStorage.getItem(ASSESSMENT_SUBMISSIONS_KEY);
-              if (!raw) return false;
-              const parsed = JSON.parse(raw);
-              return Array.isArray(parsed) && parsed.length > 0;
-            } catch {
-              return false;
-            }
-          })();
-          if (hasLocalData) {
-            console.warn(
-              '[firestoreSync] BLOCKED empty remote assessment_submissions snapshot — local data preserved.',
-            );
-            onUpdate(JSON.parse(localStorage.getItem(ASSESSMENT_SUBMISSIONS_KEY) || '[]'));
-            return;
-          }
+      const subs: any[] = [];
+      for (const d of docs) {
+        const data = d.data;
+        // Tombstone guard: never merge a deleted learner's submission
+        // back into local state from a stale remote snapshot.
+        const learnerId = String(data.learnerId || data.studentId || data.id || '');
+        if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
+          continue;
         }
-
-        // Merge with any unsynced local queue items (offline entries)
-        try {
-          const queue = getOfflineQueue();
-          const offlineSubs = queue
-            .filter((item) => item.type === 'assessment_submission')
-            .map((item) => item.data);
-
-          // Merge: offline entries take precedence (they're newer)
-          const merged = [...subs];
-          for (const offline of offlineSubs) {
-            const idx = merged.findIndex((s) => s.id === offline.id || (s.learnerId === offline.learnerId && s.assessmentId === offline.assessmentId));
-            if (idx >= 0) {
-              merged[idx] = offline;
-            } else {
-              merged.push(offline);
-            }
-          }
-
-          // Update localStorage cache with merged data
-          localStorage.setItem(ASSESSMENT_SUBMISSIONS_KEY, JSON.stringify(merged));
-          onUpdate(merged);
-          try {
-            window.dispatchEvent(new CustomEvent('jamlyan:firestore-updated', { detail: { type: 'assessment_submissions', count: merged.length } }));
-            window.dispatchEvent(new Event('munyaka_learners_updated'));
-          } catch (e) {}
-        } catch (e) {
-          // Fallback to cloud-only
-          localStorage.setItem(ASSESSMENT_SUBMISSIONS_KEY, JSON.stringify(subs));
-          onUpdate(subs);
-        }
-      },
-      (err: any) => {
-        const code = String(err?.code || err?.message || 'unknown');
-        console.error(
-          `Firestore submissions snapshot error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
-          err,
-        );
-        setSyncState({
-          state: !navigator.onLine ? 'offline' : 'error',
-          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
-        });
+        subs.push(data);
       }
-    );
-    return () => unsubscribe();
-  } catch (e) {
-    return () => {};
-  }
+
+      // NON-DESTRUCTIVE GUARD: an empty cloud collection must never wipe
+      // non-empty local assessment submissions data.
+      if (subs.length === 0) {
+        const hasLocalData = (() => {
+          try {
+            const raw = localStorage.getItem(ASSESSMENT_SUBMISSIONS_KEY);
+            if (!raw) return false;
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed) && parsed.length > 0;
+          } catch {
+            return false;
+          }
+        })();
+        if (hasLocalData) {
+          console.warn(
+            '[firestoreSync] BLOCKED empty remote assessment_submissions snapshot — local data preserved.',
+          );
+          onUpdate(JSON.parse(localStorage.getItem(ASSESSMENT_SUBMISSIONS_KEY) || '[]'));
+          return;
+        }
+      }
+
+      // Merge with any unsynced local queue items (offline entries)
+      try {
+        const queue = getOfflineQueue();
+        const offlineSubs = queue
+          .filter((item) => item.type === 'assessment_submission')
+          .map((item) => item.data);
+
+        // Merge: offline entries take precedence (they're newer)
+        const merged = [...subs];
+        for (const offline of offlineSubs) {
+          const idx = merged.findIndex((s) => s.id === offline.id || (s.learnerId === offline.learnerId && s.assessmentId === offline.assessmentId));
+          if (idx >= 0) {
+            merged[idx] = offline;
+          } else {
+            merged.push(offline);
+          }
+        }
+
+        // Update localStorage cache with merged data
+        localStorage.setItem(ASSESSMENT_SUBMISSIONS_KEY, JSON.stringify(merged));
+        onUpdate(merged);
+        try {
+          window.dispatchEvent(new CustomEvent('jamlyan:firestore-updated', { detail: { type: 'assessment_submissions', count: merged.length } }));
+          window.dispatchEvent(new Event('munyaka_learners_updated'));
+        } catch (e) {}
+      } catch (e) {
+        // Fallback to cloud-only
+        localStorage.setItem(ASSESSMENT_SUBMISSIONS_KEY, JSON.stringify(subs));
+        onUpdate(subs);
+      }
+    } catch (err: any) {
+      if (isQuotaError(err)) return;
+      const code = String(err?.code || err?.message || 'unknown');
+      console.error(
+        `Firestore submissions pull error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+        err,
+      );
+      setSyncState({
+        state: !navigator.onLine ? 'offline' : 'error',
+        errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Pull error'),
+      });
+    }
+  })();
+
+  return () => { cancelled = true; };
 }
 
 // Learner Profiles sync
@@ -763,102 +759,103 @@ export function subscribeLearnerProfiles(onUpdate: (learners: any[]) => void): (
     }
   } catch (e) {}
 
-  try {
-    const colRef = collection(db, 'schools', schoolId, 'learners');
-    const unsubscribe = onSnapshot(
-      colRef,
-      (snapshot) => {
-        const learners: any[] = [];
-        snapshot.forEach((doc) => {
-          const data = doc.data();
-          // Tombstone guard: never merge a purged learner back into local
-          // state from a stale remote snapshot.
-          const learnerId = String(data.id || data.admissionNumber || '');
-          if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
-            return;
-          }
-          learners.push(data);
-        });
+  // Centralized pull (getDocs) instead of continuous onSnapshot listener.
+  let cancelled = false;
+  (async () => {
+    if (!canPull()) return;
+    try {
+      const docs = await pullCollection(`schools/${schoolId}/learners`);
+      if (cancelled || !docs) return;
 
-        // NON-DESTRUCTIVE GUARD: an empty cloud collection must never wipe
-        // non-empty local learner data (e.g. a misconfigured schoolId or a
-        // transient read error returning 0 docs). Local-only records are
-        // preserved; the next successful pull reconciles them.
-        if (learners.length === 0) {
-          const hasLocalData = (() => {
-            try {
-              const raw = localStorage.getItem(LEARNER_PROFILES_KEY);
-              if (!raw) return false;
-              const parsed = JSON.parse(raw);
-              return Array.isArray(parsed) && parsed.length > 0;
-            } catch {
-              return false;
-            }
-          })();
-          if (hasLocalData) {
-            console.warn(
-              '[firestoreSync] BLOCKED empty remote learners snapshot — local learner data preserved.',
-            );
-            onUpdate(JSON.parse(localStorage.getItem(LEARNER_PROFILES_KEY) || '[]'));
-            return;
-          }
+      const learners: any[] = [];
+      for (const d of docs) {
+        const data = d.data;
+        // Tombstone guard: never merge a purged learner back into local
+        // state from a stale remote snapshot.
+        const learnerId = String(data.id || data.admissionNumber || '');
+        if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
+          continue;
         }
-
-        // Merge with any unsynced local queue items (offline entries)
-        try {
-          const queue = getOfflineQueue();
-          const offlineLearners = queue
-            .filter((item) => item.type === 'learner_profile')
-            .map((item) => item.data);
-
-          // Reconcile: authoritative Firestore learners list vs local localStorage cache
-          // Remove local-only phantom/deleted learner entries that no longer exist in Firestore
-          // (unless they are actively queued in jamlyan_firestore_sync_queue_v1 awaiting upload)
-          const queuedIds = new Set(offlineLearners.map(l => l.id || l.admissionNumber));
-
-          const merged = [...learners];
-          for (const offline of offlineLearners) {
-            const idx = merged.findIndex((l) => l.id === offline.id || l.admissionNumber === offline.admissionNumber);
-            if (idx >= 0) {
-              merged[idx] = offline;
-            } else {
-              merged.push(offline);
-            }
-          }
-
-          // Update localStorage cache with authoritative merged data
-          localStorage.setItem(LEARNER_PROFILES_KEY, JSON.stringify(merged));
-          localStorage.setItem('munyaka_learners', JSON.stringify(merged));
-          localStorage.setItem('munyaka_learners_directory', JSON.stringify(merged));
-          try {
-            window.dispatchEvent(new CustomEvent('jamlyan:firestore-updated', { detail: { type: 'learners', count: merged.length } }));
-            window.dispatchEvent(new Event('munyaka_learners_updated'));
-          } catch (e) {}
-          onUpdate(merged);
-        } catch (e) {
-          // Fallback to cloud-only
-          localStorage.setItem(LEARNER_PROFILES_KEY, JSON.stringify(learners));
-          localStorage.setItem('munyaka_learners', JSON.stringify(learners));
-          localStorage.setItem('munyaka_learners_directory', JSON.stringify(learners));
-          onUpdate(learners);
-        }
-      },
-      (err: any) => {
-        const code = String(err?.code || err?.message || 'unknown');
-        console.error(
-          `Firestore learners snapshot error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
-          err,
-        );
-        setSyncState({
-          state: !navigator.onLine ? 'offline' : 'error',
-          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
-        });
+        learners.push(data);
       }
-    );
-    return () => unsubscribe();
-  } catch (e) {
-    return () => {};
-  }
+
+      // NON-DESTRUCTIVE GUARD: an empty cloud collection must never wipe
+      // non-empty local learner data (e.g. a misconfigured schoolId or a
+      // transient read error returning 0 docs). Local-only records are
+      // preserved; the next successful pull reconciles them.
+      if (learners.length === 0) {
+        const hasLocalData = (() => {
+          try {
+            const raw = localStorage.getItem(LEARNER_PROFILES_KEY);
+            if (!raw) return false;
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed) && parsed.length > 0;
+          } catch {
+            return false;
+          }
+        })();
+        if (hasLocalData) {
+          console.warn(
+            '[firestoreSync] BLOCKED empty remote learners snapshot — local learner data preserved.',
+          );
+          onUpdate(JSON.parse(localStorage.getItem(LEARNER_PROFILES_KEY) || '[]'));
+          return;
+        }
+      }
+
+      // Merge with any unsynced local queue items (offline entries)
+      try {
+        const queue = getOfflineQueue();
+        const offlineLearners = queue
+          .filter((item) => item.type === 'learner_profile')
+          .map((item) => item.data);
+
+        // Reconcile: authoritative Firestore learners list vs local localStorage cache
+        // Remove local-only phantom/deleted learner entries that no longer exist in Firestore
+        // (unless they are actively queued in jamlyan_firestore_sync_queue_v1 awaiting upload)
+        const queuedIds = new Set(offlineLearners.map(l => l.id || l.admissionNumber));
+
+        const merged = [...learners];
+        for (const offline of offlineLearners) {
+          const idx = merged.findIndex((l) => l.id === offline.id || l.admissionNumber === offline.admissionNumber);
+          if (idx >= 0) {
+            merged[idx] = offline;
+          } else {
+            merged.push(offline);
+          }
+        }
+
+        // Update localStorage cache with authoritative merged data
+        localStorage.setItem(LEARNER_PROFILES_KEY, JSON.stringify(merged));
+        localStorage.setItem('munyaka_learners', JSON.stringify(merged));
+        localStorage.setItem('munyaka_learners_directory', JSON.stringify(merged));
+        try {
+          window.dispatchEvent(new CustomEvent('jamlyan:firestore-updated', { detail: { type: 'learners', count: merged.length } }));
+          window.dispatchEvent(new Event('munyaka_learners_updated'));
+        } catch (e) {}
+        onUpdate(merged);
+      } catch (e) {
+        // Fallback to cloud-only
+        localStorage.setItem(LEARNER_PROFILES_KEY, JSON.stringify(learners));
+        localStorage.setItem('munyaka_learners', JSON.stringify(learners));
+        localStorage.setItem('munyaka_learners_directory', JSON.stringify(learners));
+        onUpdate(learners);
+      }
+    } catch (err: any) {
+      if (isQuotaError(err)) return;
+      const code = String(err?.code || err?.message || 'unknown');
+      console.error(
+        `Firestore learners pull error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+        err,
+      );
+      setSyncState({
+        state: !navigator.onLine ? 'offline' : 'error',
+        errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Pull error'),
+      });
+    }
+  })();
+
+  return () => { cancelled = true; };
 }
 
 // Marks sync - delegates to granularFirestoreSync
@@ -939,92 +936,93 @@ export function subscribeMarks(onUpdate: (marks: any[]) => void): () => void {
     }
   } catch (e) {}
 
-  try {
-    const colRef = collection(db, 'schools', schoolId, 'marks');
-    const unsubscribe = onSnapshot(
-      colRef,
-      (snapshot) => {
-        const marks: any[] = [];
-        snapshot.forEach((doc) => {
-          const data = doc.data();
-          // Tombstone guard: never merge a deleted learner's marks back
-          // into local state from a stale remote snapshot.
-          const learnerId = String(data.learnerId || data.studentId || data.id || '');
-          if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
-            return;
-          }
-          marks.push(data);
-        });
+  // Centralized pull (getDocs) instead of continuous onSnapshot listener.
+  let cancelled = false;
+  (async () => {
+    if (!canPull()) return;
+    try {
+      const docs = await pullCollection(`schools/${schoolId}/marks`);
+      if (cancelled || !docs) return;
 
-        // NON-DESTRUCTIVE GUARD: an empty cloud collection must never wipe
-        // non-empty local marks data.
-        if (marks.length === 0) {
-          const hasLocalData = (() => {
-            try {
-              const raw = localStorage.getItem(MARKS_KEY);
-              if (!raw) return false;
-              const parsed = JSON.parse(raw);
-              return Array.isArray(parsed) && parsed.length > 0;
-            } catch {
-              return false;
-            }
-          })();
-          if (hasLocalData) {
-            console.warn(
-              '[firestoreSync] BLOCKED empty remote marks snapshot — local marks data preserved.',
-            );
-            onUpdate(JSON.parse(localStorage.getItem(MARKS_KEY) || '[]'));
-            return;
-          }
+      const marks: any[] = [];
+      for (const d of docs) {
+        const data = d.data;
+        // Tombstone guard: never merge a deleted learner's marks back
+        // into local state from a stale remote snapshot.
+        const learnerId = String(data.learnerId || data.studentId || data.id || '');
+        if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
+          continue;
         }
-
-        // Merge with any unsynced local queue items (offline entries)
-        try {
-          const queue = getOfflineQueue();
-          const offlineMarks = queue
-            .filter((item) => item.type === 'marks')
-            .map((item) => item.data);
-
-          // Merge: offline entries take precedence (they're newer)
-          const merged = [...marks];
-          for (const offline of offlineMarks) {
-            const idx = merged.findIndex((m) => m.id === offline.id || (m.learnerId === offline.learnerId && m.examId === offline.examId && m.subject === offline.subject));
-            if (idx >= 0) {
-              merged[idx] = offline;
-            } else {
-              merged.push(offline);
-            }
-          }
-
-          // Update localStorage cache with merged data
-          localStorage.setItem(MARKS_KEY, JSON.stringify(merged));
-          try {
-            window.dispatchEvent(new CustomEvent('jamlyan:firestore-updated', { detail: { type: 'marks', count: merged.length } }));
-            window.dispatchEvent(new Event('munyaka_learners_updated'));
-          } catch (e) {}
-          onUpdate(merged);
-        } catch (e) {
-          // Fallback to cloud-only
-          localStorage.setItem(MARKS_KEY, JSON.stringify(marks));
-          onUpdate(marks);
-        }
-      },
-      (err: any) => {
-        const code = String(err?.code || err?.message || 'unknown');
-        console.error(
-          `Firestore marks snapshot error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
-          err,
-        );
-        setSyncState({
-          state: !navigator.onLine ? 'offline' : 'error',
-          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
-        });
+        marks.push(data);
       }
-    );
-    return () => unsubscribe();
-  } catch (e) {
-    return () => {};
-  }
+
+      // NON-DESTRUCTIVE GUARD: an empty cloud collection must never wipe
+      // non-empty local marks data.
+      if (marks.length === 0) {
+        const hasLocalData = (() => {
+          try {
+            const raw = localStorage.getItem(MARKS_KEY);
+            if (!raw) return false;
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed) && parsed.length > 0;
+          } catch {
+            return false;
+          }
+        })();
+        if (hasLocalData) {
+          console.warn(
+            '[firestoreSync] BLOCKED empty remote marks snapshot — local marks data preserved.',
+          );
+          onUpdate(JSON.parse(localStorage.getItem(MARKS_KEY) || '[]'));
+          return;
+        }
+      }
+
+      // Merge with any unsynced local queue items (offline entries)
+      try {
+        const queue = getOfflineQueue();
+        const offlineMarks = queue
+          .filter((item) => item.type === 'marks')
+          .map((item) => item.data);
+
+        // Merge: offline entries take precedence (they're newer)
+        const merged = [...marks];
+        for (const offline of offlineMarks) {
+          const idx = merged.findIndex((m) => m.id === offline.id || (m.learnerId === offline.learnerId && m.examId === offline.examId && m.subject === offline.subject));
+          if (idx >= 0) {
+            merged[idx] = offline;
+          } else {
+            merged.push(offline);
+          }
+        }
+
+        // Update localStorage cache with merged data
+        localStorage.setItem(MARKS_KEY, JSON.stringify(merged));
+        try {
+          window.dispatchEvent(new CustomEvent('jamlyan:firestore-updated', { detail: { type: 'marks', count: merged.length } }));
+          window.dispatchEvent(new Event('munyaka_learners_updated'));
+        } catch (e) {}
+        onUpdate(merged);
+      } catch (e) {
+        // Fallback to cloud-only
+        localStorage.setItem(MARKS_KEY, JSON.stringify(marks));
+        onUpdate(marks);
+      }
+    } catch (err: any) {
+      if (isQuotaError(err)) return;
+      const code = String(err?.code || err?.message || 'unknown');
+      console.error(
+        `Firestore marks pull error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+        err,
+      );
+      setSyncState({
+        state: !navigator.onLine ? 'offline' : 'error',
+        errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Pull error'),
+      });
+    }
+  })();
+
+  return () => { cancelled = true; };
 }
 
 export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<void> {
@@ -1270,42 +1268,38 @@ export function subscribeQuoteSettings(onUpdate: (payload: QuoteSettingsPayload)
     }
   } catch (e) {}
 
-  try {
-    const ref = doc(db, 'schools', schoolId, 'settings', 'login_quote');
-    const unsubscribe = onSnapshot(
-      ref,
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          if (data) {
-            // Route through the shared helpers so the config object key
-            // (read by the Login banner) is updated too — previously only
-            // the scalar keys were written, leaving other devices showing
-            // their stale cached quote indefinitely.
-            const extracted = extractLiveQuoteSettings(data);
-            if (Object.keys(extracted).length > 0) {
-              applyLiveQuoteSettings(extracted);
-            }
-            onUpdate(data);
-          }
-        }
-      },
-      (err: any) => {
-        const code = String(err?.code || err?.message || 'unknown');
-        console.error(
-          `Firestore quote settings snapshot error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
-          err,
-        );
-        setSyncState({
-          state: !navigator.onLine ? 'offline' : 'error',
-          errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
-        });
+  // Centralized pull (getDoc) instead of continuous onSnapshot listener.
+  let cancelled = false;
+  (async () => {
+    if (!canPull()) return;
+    try {
+      const data = await pullDocument(`schools/${schoolId}/settings/login_quote`);
+      if (cancelled || !data) return;
+
+      // Route through the shared helpers so the config object key
+      // (read by the Login banner) is updated too — previously only
+      // the scalar keys were written, leaving other devices showing
+      // their stale cached quote indefinitely.
+      const extracted = extractLiveQuoteSettings(data);
+      if (Object.keys(extracted).length > 0) {
+        applyLiveQuoteSettings(extracted);
       }
-    );
-    return () => unsubscribe();
-  } catch (e) {
-    return () => {};
-  }
+      onUpdate(data);
+    } catch (err: any) {
+      if (isQuotaError(err)) return;
+      const code = String(err?.code || err?.message || 'unknown');
+      console.error(
+        `Firestore quote settings pull error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+        err,
+      );
+      setSyncState({
+        state: !navigator.onLine ? 'offline' : 'error',
+        errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Pull error'),
+      });
+    }
+  })();
+
+  return () => { cancelled = true; };
 }
 
 // Sync status helpers

@@ -4,10 +4,10 @@ import {
   doc,
   setDoc,
   getDocs,
-  onSnapshot,
   getDoc,
   Timestamp,
 } from 'firebase/firestore';
+import { pullCollection, pullDocument, canPull, isQuotaError } from '@/services/centralizedPull';
 import {
   normalizeGrade,
   normalizeStream,
@@ -236,41 +236,41 @@ export function subscribeGranularAttendance(
     }
   } catch (e) {}
 
-  try {
-    const ref = doc(db, 'schools', schoolId, 'attendance', docKey);
-    const unsubscribe = onSnapshot(ref, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        if (data && data.records) {
-          // Tombstone guard: never merge a deleted learner's attendance
-          // back into local state from a stale remote snapshot.
-          const liveRecords: Record<string, any> = {};
-          for (const [adm, rec] of Object.entries(data.records)) {
-            if (!isTombstoned('learners', adm) && !isRecordTombstoned('learners', rec)) {
-              liveRecords[adm] = rec;
-            }
-          }
-          try {
-            localStorage.setItem(`roll_call_${date}_${grade}_${stream}`, JSON.stringify(liveRecords));
-            if (data.locks) {
-              localStorage.setItem(`submitted_${date}_${grade}_${stream}`, JSON.stringify(data.locks));
-            }
-          } catch (e) {}
+  // Centralized pull (getDoc) instead of continuous onSnapshot listener.
+  let cancelled = false;
+  (async () => {
+    if (!canPull()) return;
+    try {
+      const data = await pullDocument(`schools/${schoolId}/attendance/${docKey}`);
+      if (cancelled || !data || !data.records) return;
 
-          onUpdate({
-            records: liveRecords,
-            locks: data.locks || { morning: false, afternoon: false },
-          });
+      // Tombstone guard: never merge a deleted learner's attendance
+      // back into local state from a stale remote snapshot.
+      const liveRecords: Record<string, any> = {};
+      for (const [adm, rec] of Object.entries(data.records)) {
+        if (!isTombstoned('learners', adm) && !isRecordTombstoned('learners', rec)) {
+          liveRecords[adm] = rec;
         }
       }
-    }, (err) => {
-      console.warn('Attendance snapshot warning:', err);
-    });
+      try {
+        localStorage.setItem(`roll_call_${date}_${grade}_${stream}`, JSON.stringify(liveRecords));
+        if (data.locks) {
+          localStorage.setItem(`submitted_${date}_${grade}_${stream}`, JSON.stringify(data.locks));
+        }
+      } catch (e) {}
 
-    return () => unsubscribe();
-  } catch (e) {
-    return () => {};
-  }
+      onUpdate({
+        records: liveRecords,
+        locks: data.locks || { morning: false, afternoon: false },
+      });
+    } catch (err: any) {
+      if (!isQuotaError(err)) {
+        console.warn('Attendance pull warning:', err);
+      }
+    }
+  })();
+
+  return () => { cancelled = true; };
 }
 
 /*──────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -368,32 +368,32 @@ export function subscribeGranularMarks(
     if (local) onUpdate(JSON.parse(local));
   } catch (e) {}
 
-  try {
-    const ref = doc(db, 'schools', schoolId, 'marks', docKey);
-    const unsubscribe = onSnapshot(ref, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        if (data && data.scores) {
-          // Tombstone guard: never merge a deleted learner's marks back
-          // into local state from a stale remote snapshot.
-          const liveScores: Record<string, any> = {};
-          for (const [adm, score] of Object.entries(data.scores)) {
-            if (!isTombstoned('learners', adm) && !isRecordTombstoned('learners', score)) {
-              liveScores[adm] = score;
-            }
-          }
-          try {
-            localStorage.setItem(`munyaka_marks_${docKey}`, JSON.stringify(liveScores));
-          } catch (e) {}
-          onUpdate(liveScores);
+  // Centralized pull (getDoc) instead of continuous onSnapshot listener.
+  let cancelled = false;
+  (async () => {
+    if (!canPull()) return;
+    try {
+      const data = await pullDocument(`schools/${schoolId}/marks/${docKey}`);
+      if (cancelled || !data || !data.scores) return;
+
+      // Tombstone guard: never merge a deleted learner's marks back
+      // into local state from a stale remote snapshot.
+      const liveScores: Record<string, any> = {};
+      for (const [adm, score] of Object.entries(data.scores)) {
+        if (!isTombstoned('learners', adm) && !isRecordTombstoned('learners', score)) {
+          liveScores[adm] = score;
         }
       }
-    }, () => {});
+      try {
+        localStorage.setItem(`munyaka_marks_${docKey}`, JSON.stringify(liveScores));
+      } catch (e) {}
+      onUpdate(liveScores);
+    } catch {
+      /* pull errors are non-fatal — local state still drives the page */
+    }
+  })();
 
-    return () => unsubscribe();
-  } catch (e) {
-    return () => {};
-  }
+  return () => { cancelled = true; };
 }
 
 /*──────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -564,103 +564,84 @@ interface CheckInsSubscriber {
 }
 
 const checkInsSubscribers = new Set<CheckInsSubscriber>();
-let checkInsUnsubscribe: (() => void) | null = null;
 let checkInsLastItems: StaffCheckInItem[] | null = null;
+let checkInsPullInFlight = false;
 
-function attachCheckInsListener(schoolId: string): void {
-  if (checkInsUnsubscribe) return;
-  try {
-    const colRef = collection(db, 'schools', schoolId, 'checkins');
-    checkInsUnsubscribe = onSnapshot(colRef, (snap) => {
-      const items: StaffCheckInItem[] = [];
-      snap.forEach(d => {
-        const data = d.data();
-        // Tombstone guard: a purged staff member's check-in must never
-        // reappear in the Register/Monitor from a stale snapshot.
-        // Also covers the canonical id form (staff_tsc_… / staff_email_…)
-        // under which the staff record itself is tombstoned.
-        if (
-          isTombstoned('staff', data.staffId) ||
-          isTombstoned('staff', data.staffName) ||
-          isRecordTombstoned('staff', data)
-        ) {
-          return;
-        }
-        // Remote-echo guard (isApplyingRemoteRef analogue): a document
-        // whose fingerprint matches the last confirmed-synced hash for
-        // its key is the echo of OUR OWN write coming back through
-        // onSnapshot — skip re-applying it locally (the local mirror
-        // already holds it). Genuine remote changes (other devices)
-        // fingerprint differently and are applied + mirrored below.
-        // `hasPendingWrites` marks snapshots that include our own
-        // not-yet-server-confirmed writes — those are echoes by
-        // definition, so the guard applies even before the hash lands.
-        const isEcho =
-          d.metadata?.hasPendingWrites === true ||
-          !shouldApplyRemoteCheckIn(schoolId, d.id, data);
-        items.push({
-          date: data.date,
-          staffId: data.staffId,
-          staffName: data.staffName,
-          checkInTime: data.checkInTime,
-          checkOutTime: data.checkOutTime,
-          departureTime: data.departureTime,
-          updatedAt: data.updatedAt,
-          isEarlyDeparture: data.isEarlyDeparture === true,
-          departureStatus: data.departureStatus,
-          earlyDepartureReason: data.earlyDepartureReason,
-          earlyDepartureTime: data.earlyDepartureTime,
-          status: data.status,
-        });
-        // Mirror genuine remote check-ins into the local granular store
-        // (the same `munyaka_checkin_<date>_<slug>` keys the unified
-        // snapshot scans) so the Register/Monitor see them even when
-        // the live subscription is not mounted on this screen. Echoes
-        // are skipped — the local mirror already holds our write.
-        // Written with raw localStorage.setItem (NOT lsSet) so the
-        // mirror never re-triggers the universal-sync interceptor or
-        // a data-changed storm; the snapshot rebuild is driven by the
-        // onUpdate callback above.
-        // NOTE: the mirror key is `munyaka_checkin_<docId>` where docId
-        // is `{YYYYMMDD}_{slug}` — exactly the key shape the snapshot
-        // builder's prefix scan + extractDateKey expect.
-        if (!isEcho) {
-          try {
-            const mirrorKey = `munyaka_checkin_${d.id}`;
-            const serialized = JSON.stringify(data);
-            if (localStorage.getItem(mirrorKey) !== serialized) {
-              localStorage.setItem(mirrorKey, serialized);
-            }
-            // Remember this fingerprint so the NEXT echo of this same
-            // remote document is recognized and skipped.
-            const { hash } = fingerprintCheckIn(data);
-            recordCheckInSynced(schoolId, d.id, hash);
-          } catch {
-            /* mirror is best-effort — onUpdate above still delivers it */
-          }
-        } else if (d.metadata?.hasPendingWrites !== true) {
-          // Server-confirmed echo of our own write: the hash was
-          // recorded at write time, but re-recording here also covers
-          // writes confirmed through the offline-queue flush path.
-          try {
-            const { hash } = fingerprintCheckIn(data);
-            recordCheckInSynced(schoolId, d.id, hash);
-          } catch {
-            /* hashes are an optimisation only */
-          }
-        }
-      });
-      checkInsLastItems = items;
+async function pullCheckIns(schoolId: string): Promise<void> {
+  if (checkInsPullInFlight) return;
+  if (!canPull()) {
+    // Cooldown active — replay cached snapshot if available.
+    if (checkInsLastItems) {
       for (const sub of Array.from(checkInsSubscribers)) {
         try {
-          sub.onUpdate(sub.date ? items.filter((i) => i.date === sub.date) : items);
+          sub.onUpdate(sub.date ? checkInsLastItems.filter((i) => i.date === sub.date) : checkInsLastItems);
+        } catch { /* ignore */ }
+      }
+    }
+    return;
+  }
+  checkInsPullInFlight = true;
+  try {
+    const docs = await pullCollection(`schools/${schoolId}/checkins`);
+    if (!docs) return;
+
+    const items: StaffCheckInItem[] = [];
+    for (const d of docs) {
+      const data = d.data;
+      // Tombstone guard: a purged staff member's check-in must never
+      // reappear in the Register/Monitor from a stale snapshot.
+      if (
+        isTombstoned('staff', data.staffId) ||
+        isTombstoned('staff', data.staffName) ||
+        isRecordTombstoned('staff', data)
+      ) {
+        continue;
+      }
+      // Remote-echo guard: skip re-applying our own writes (fingerprint match).
+      const isEcho = !shouldApplyRemoteCheckIn(schoolId, d.id, data);
+      items.push({
+        date: data.date,
+        staffId: data.staffId,
+        staffName: data.staffName,
+        checkInTime: data.checkInTime,
+        checkOutTime: data.checkOutTime,
+        departureTime: data.departureTime,
+        updatedAt: data.updatedAt,
+        isEarlyDeparture: data.isEarlyDeparture === true,
+        departureStatus: data.departureStatus,
+        earlyDepartureReason: data.earlyDepartureReason,
+        earlyDepartureTime: data.earlyDepartureTime,
+        status: data.status,
+      });
+      // Mirror genuine remote check-ins into the local granular store.
+      if (!isEcho) {
+        try {
+          const mirrorKey = `munyaka_checkin_${d.id}`;
+          const serialized = JSON.stringify(data);
+          if (localStorage.getItem(mirrorKey) !== serialized) {
+            localStorage.setItem(mirrorKey, serialized);
+          }
+          const { hash } = fingerprintCheckIn(data);
+          recordCheckInSynced(schoolId, d.id, hash);
         } catch {
-          /* one bad subscriber must not starve the others */
+          /* mirror is best-effort */
         }
       }
-    }, () => {});
-  } catch (e) {
-    checkInsUnsubscribe = null;
+    }
+    checkInsLastItems = items;
+    for (const sub of Array.from(checkInsSubscribers)) {
+      try {
+        sub.onUpdate(sub.date ? items.filter((i) => i.date === sub.date) : items);
+      } catch {
+        /* one bad subscriber must not starve the others */
+      }
+    }
+  } catch (err: any) {
+    if (!isQuotaError(err)) {
+      console.warn('Check-ins pull warning:', err);
+    }
+  } finally {
+    checkInsPullInFlight = false;
   }
 }
 
@@ -671,25 +652,19 @@ export function subscribeStaffCheckIns(
   const schoolId = getActiveSchoolId();
   const subscriber: CheckInsSubscriber = { onUpdate, date };
   checkInsSubscribers.add(subscriber);
-  attachCheckInsListener(schoolId);
-  // Replay the cached snapshot so a late-mounted page renders instantly
-  // without waiting for (or re-reading) the next server delivery.
+  // Centralized pull (getDocs) instead of continuous onSnapshot listener.
   if (checkInsLastItems) {
     try {
       onUpdate(date ? checkInsLastItems.filter((i) => i.date === date) : checkInsLastItems);
     } catch {
       /* ignore */
     }
+  } else {
+    void pullCheckIns(schoolId);
   }
   return () => {
     checkInsSubscribers.delete(subscriber);
-    if (checkInsSubscribers.size === 0 && checkInsUnsubscribe) {
-      try {
-        checkInsUnsubscribe();
-      } catch {
-        /* ignore */
-      }
-      checkInsUnsubscribe = null;
+    if (checkInsSubscribers.size === 0) {
       checkInsLastItems = null;
     }
   };

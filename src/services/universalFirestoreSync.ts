@@ -56,7 +56,6 @@ import {
   doc,
   setDoc,
   deleteDoc,
-  onSnapshot,
   serverTimestamp,
   Timestamp,
   writeBatch,
@@ -3298,65 +3297,26 @@ async function pushTombstoneRegistry(): Promise<void> {
   }
 }
 
-// ─── Listeners ──────────────────────────────────────────────────────────────
+// ─── Listeners (REMOVED — replaced by centralized pull) ─────────────────────
+// Continuous `onSnapshot` collection listeners caused 386 peak listeners
+// across 10 connections, exhausting the 50K daily Spark read limit.
+// All remote data now flows through the centralized `pullFromFirestore`
+// engine (getDocs/getDoc with 5-minute cooldown) plus the manual
+// "Sync Now" button. The functions below are kept as no-ops for API
+// compatibility — `pullFromFirestore` is the single pull path.
 
-const unsubscribers: Array<() => void> = [];
-let listenersAttached = false;
 let interceptorInstalled = false;
 
-function attachModuleListener(mod: SyncModule): void {
-  const collectionPath = collectionPathFor(mod);
-  const segments = collectionPath.split('/');
-  let colRef: any;
-  try {
-    colRef = collection(db, ...(segments as [string, ...string[]]));
-  } catch (err) {
-    reportSyncError(`Subscribe ${mod.key}`, err);
-    return;
-  }
-  const unsubscribe = onSnapshot(
-    colRef,
-    (snapshot: any) => {
-      const docs: Array<{ id: string; data: Record<string, any> }> = [];
-      snapshot.forEach((d: any) => {
-        docs.push({ id: d.id, data: (d.data() || {}) as Record<string, any> });
-      });
-      try {
-        mergeRemoteSnapshot(mod, docs);
-      } catch (err) {
-        reportSyncError(`Merge ${mod.key}`, err);
-      }
-    },
-    (err: any) => {
-      reportSyncError(`Listener ${mod.key}`, err);
-    },
-  );
-  unsubscribers.push(unsubscribe);
-}
-
-/** Attach onSnapshot listeners for every shared collection (idempotent). */
+/** @deprecated No-op — listeners replaced by centralized pull. Kept for API compatibility. */
 export function startUniversalSyncListeners(): void {
-  if (listenersAttached || typeof window === 'undefined') return;
-  listenersAttached = true;
-  for (const mod of UNIVERSAL_SYNC_MODULES) {
-    // The tombstone registry is a single document pulled explicitly at
-    // the head of every pull (see pullTombstoneRegistry) — a collection
-    // listener would only re-merge the same document.
-    if (mod.key === 'deletedTombstones') continue;
-    attachModuleListener(mod);
-  }
+  // Intentionally empty: continuous onSnapshot listeners removed.
+  // Remote data flows through pullFromFirestore (5-min cooldown) and
+  // the manual Sync Now button. See centralizedPull.ts.
 }
 
+/** @deprecated No-op — listeners replaced by centralized pull. Kept for API compatibility. */
 export function stopUniversalSyncListeners(): void {
-  for (const unsub of unsubscribers) {
-    try {
-      unsub();
-    } catch {
-      /* ignore */
-    }
-  }
-  unsubscribers.length = 0;
-  listenersAttached = false;
+  // Intentionally empty: no listeners to detach.
 }
 
 // ─── Storage interceptor (the central persistence wrapper) ──────────────────
