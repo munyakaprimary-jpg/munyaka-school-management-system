@@ -626,7 +626,7 @@ export default function TeacherDashboard() {
               <Button onClick={() => navigate('/ict-lab')} className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl justify-start">
                 <BookOpen className="w-4 h-4 mr-2" /> Open Device Inventory
               </Button>
-              <Button onClick={() => navigate('/timetable')} variant="outline" className="w-full bg-white/10 hover:bg-white/20 text-white border-white/20 font-bold text-xs rounded-xl justify-start">
+              <Button type="button" onClick={() => navigate('/timetable?view=ict-lab')} variant="outline" className="w-full bg-white/10 hover:bg-white/20 text-white border-white/20 font-bold text-xs rounded-xl justify-start">
                 <Calendar className="w-4 h-4 mr-2" /> Lab Timetable & Schedules
               </Button>
             </div>

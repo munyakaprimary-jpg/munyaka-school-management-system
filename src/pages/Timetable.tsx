@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Calendar as CalendarIcon,
   Printer,
@@ -55,6 +56,11 @@ const minutesToTime = (totalMinutes: number): string => {
 };
 
 export default function Timetable() {
+  // Lab-scoped mode: ?view=ict-lab (from the ICT Teacher Dashboard "Lab
+  // Timetable & Schedules" quick link) opens the dedicated ICT Lab
+  // Timetable & Schedules view instead of the general Class Timetable.
+  const [searchParams] = useSearchParams();
+  const isLabView = (searchParams.get('view') || '').toLowerCase() === 'ict-lab';
   const storeUser = useSchoolStore(state => (state as any).currentUser);
   const currentUser = useMemo(() => {
     if (storeUser && (storeUser.role || storeUser.email || storeUser.name)) {
@@ -418,6 +424,56 @@ export default function Timetable() {
     return map;
   }, [allocations, selectedClassKey]);
 
+  // ── ICT Lab Timetable & Schedules (lab-scoped view) ──────────────────────
+  // Derived entirely from the locally cached timetable allocations
+  // (`munyaka_timetable_allocations`) — no network calls, renders instantly.
+  // A lesson counts as an ICT lab session when its subject/learning area is
+  // ICT/computer-related or its teacher is the signed-in ICT teacher.
+  const isIctLabAllocation = (alloc: Allocation) => {
+    const subject = String(alloc.subject || '').toLowerCase();
+    const isIctSubject =
+      subject.includes('ict') ||
+      subject.includes('computer') ||
+      subject.includes('digital') ||
+      subject.includes('coding');
+    const teacherName = String(currentUser?.name || currentUser?.fullName || '').trim().toLowerCase();
+    const isIctTeacher =
+      teacherName.length > 0 &&
+      String(alloc.teacher || '').trim().toLowerCase() === teacherName &&
+      (role.includes('ict') || String(currentUser?.title || currentUser?.designation || currentUser?.department || '').toLowerCase().includes('ict'));
+    return isIctSubject || isIctTeacher;
+  };
+
+  const labAllocations = useMemo(
+    () => allocations.filter(isIctLabAllocation),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allocations, currentUser, role]
+  );
+
+  const labSessionsByDay = useMemo(() => {
+    const grouped: Record<string, Allocation[]> = {};
+    for (const day of DAYS) grouped[day] = [];
+    for (const alloc of labAllocations) {
+      if (!grouped[alloc.day]) grouped[alloc.day] = [];
+      grouped[alloc.day].push(alloc);
+    }
+    const slotOrder = (slotId: string) => {
+      const idx = LESSON_SLOTS.findIndex(s => s.id === slotId);
+      return idx === -1 ? 999 : idx;
+    };
+    for (const day of Object.keys(grouped)) {
+      grouped[day].sort((a, b) => slotOrder(a.slotId) - slotOrder(b.slotId));
+    }
+    return grouped;
+  }, [labAllocations, LESSON_SLOTS]);
+
+  const labSlotTime = (slotId: string) => LESSON_SLOTS.find(s => s.id === slotId)?.time || slotId;
+  const labSessionCount = labAllocations.length;
+  const labClassCount = useMemo(
+    () => new Set(labAllocations.map(a => a.classKey)).size,
+    [labAllocations]
+  );
+
   const [selectedSlot, setSelectedSlot] = useState<{ day: string; slotId: string; time: string; slotName: string } | null>(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
@@ -514,6 +570,88 @@ export default function Timetable() {
     } catch {}
     setIsSettingsOpen(false);
   };
+
+  // ── Dedicated ICT Lab Timetable & Schedules view ─────────────────────────
+  // Opened via ?view=ict-lab from the ICT Teacher Dashboard quick link.
+  // Renders lab sessions straight from the locally cached allocations —
+  // no network requests, no loading state.
+  if (isLabView) {
+    return (
+      <div className="p-4 md:p-8 space-y-6 max-w-7xl mx-auto w-full font-sans">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-gradient-to-r from-blue-700 via-indigo-700 to-purple-800 p-4 sm:p-6 rounded-3xl shadow-sm text-white">
+          <div className="space-y-1 min-w-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/20 text-white text-xs font-bold uppercase tracking-wider border border-white/25">
+              <CalendarIcon size={14} /> ICT Lab &amp; Devices Management Hub
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-black tracking-tight break-words">
+              ICT Lab Timetable &amp; Schedules
+            </h1>
+            <p className="text-blue-100 text-sm">
+              Computer lab sessions only — ICT / computer lessons across all classes, rendered instantly from local data.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 shrink-0" aria-label="Lab schedule summary">
+            <span className="inline-flex items-center rounded-full bg-white/15 border border-white/25 px-3 py-1.5 text-xs font-bold whitespace-nowrap">
+              {labSessionCount} {labSessionCount === 1 ? 'Lab Session' : 'Lab Sessions'}
+            </span>
+            <span className="inline-flex items-center rounded-full bg-white/15 border border-white/25 px-3 py-1.5 text-xs font-bold whitespace-nowrap">
+              {labClassCount} {labClassCount === 1 ? 'Class' : 'Classes'} Scheduled
+            </span>
+          </div>
+        </div>
+
+        <Card className="rounded-3xl border-slate-200 bg-white shadow-sm p-4 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 sm:justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              Weekly ICT Lab Schedule
+            </span>
+            <span className="text-xs text-slate-500 font-medium">
+              {selectedYear} • {selectedTerm} • sourced from the local timetable allocations
+            </span>
+          </div>
+
+          {labSessionCount === 0 ? (
+            <div className="p-8 text-center text-sm text-slate-500 bg-slate-50 rounded-2xl border border-slate-100">
+              No ICT lab sessions are scheduled yet. ICT / computer lessons added to the class timetable will appear here automatically.
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {DAYS.map(day => {
+                const sessions = labSessionsByDay[day] || [];
+                if (sessions.length === 0) return null;
+                return (
+                  <div key={day} className="space-y-2">
+                    <h2 className="text-sm font-black text-slate-900">{day}</h2>
+                    <div className="space-y-1.5">
+                      {sessions.map(alloc => (
+                        <div
+                          key={alloc.id}
+                          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-blue-50/70 border border-blue-100 px-3 py-2.5 min-w-0"
+                        >
+                          <span className="shrink-0 inline-flex items-center rounded-full bg-blue-700 text-white px-2 py-0.5 text-[11px] font-bold whitespace-nowrap">
+                            {labSlotTime(alloc.slotId)}
+                          </span>
+                          <span className="flex-1 min-w-0 truncate text-sm font-bold text-slate-900" title={alloc.subject}>
+                            {alloc.subject}
+                          </span>
+                          <span className="shrink-0 text-xs font-semibold text-slate-600 whitespace-nowrap">
+                            {alloc.classKey}
+                          </span>
+                          <span className="shrink-0 text-xs text-slate-500 whitespace-nowrap">
+                            {alloc.teacher}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 md:p-8 space-y-6 max-w-7xl mx-auto w-full font-sans">
