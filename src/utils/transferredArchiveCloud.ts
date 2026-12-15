@@ -20,11 +20,10 @@
  * `archiveStorage` so the archive view refreshes immediately.
  */
 
-import { db } from '@/config/firebase';
-import { collection, getDocs } from 'firebase/firestore';
 import type { TransferredLearnerArchive } from '@/types/archive';
 import { ARCHIVE_UPDATED_EVENT } from '@/utils/archiveStorage';
 import { normalizeKey } from '@/utils/caseNormalize';
+import { pullCollectionGoverned } from '@/services/centralizedPull';
 
 /** Firestore collections holding transferred learner archive records. */
 export const TRANSFERRED_ARCHIVE_COLLECTIONS = [
@@ -70,19 +69,23 @@ export function stripArchiveCloudMetadata(
  * primary and mirror collections, de-duplicated by learner id) and
  * returns them as clean local archive records.
  */
-export async function pullTransferredArchiveFromCloud(): Promise<
-  TransferredLearnerArchive[]
-> {
+export async function pullTransferredArchiveFromCloud(
+  options?: { force?: boolean },
+): Promise<TransferredLearnerArchive[]> {
   // Keyed by the case-insensitive learner id so the same learner synced
   // under "ADM-001" in one collection and "adm-001" in the mirror merges
   // into ONE record — while two distinct learners (different ids) are
   // never merged together.
+  // Governed centralized pull (strict 5-minute cooldown): automatic
+  // mount hydration never re-reads within the window; manual
+  // "Sync Now" passes force. Quota errors fail silently to [].
   const byId = new Map<string, TransferredLearnerArchive>();
   for (const collectionName of TRANSFERRED_ARCHIVE_COLLECTIONS) {
     try {
-      const snap = await getDocs(collection(db, collectionName));
-      snap.docs.forEach((d) => {
-        const data = (d.data() || {}) as Record<string, any>;
+      const docs = await pullCollectionGoverned(collectionName, { force: options?.force });
+      if (!docs) continue;
+      docs.forEach((d) => {
+        const data = (d.data || {}) as Record<string, any>;
         const id = String(data.id || d.id || '').trim();
         if (!id) return;
         const key = normalizeKey(id);
@@ -173,11 +176,13 @@ export function hydrateLocalTransferredArchive(
  * response (fresh tenant, permission error, transient failure) must never
  * wipe the transferred learners archive.
  */
-export async function pullAndHydrateTransferredArchive(): Promise<{
+export async function pullAndHydrateTransferredArchive(
+  options?: { force?: boolean },
+): Promise<{
   pulled: number;
   total: number;
 }> {
-  const cloudRecords = await pullTransferredArchiveFromCloud();
+  const cloudRecords = await pullTransferredArchiveFromCloud(options);
   const localCount = readLocalArchive().length;
 
   if (cloudRecords.length === 0 && localCount > 0) {

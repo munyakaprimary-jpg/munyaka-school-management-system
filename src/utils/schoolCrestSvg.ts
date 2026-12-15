@@ -15,15 +15,16 @@
  *     uncluttered (no matchstick/torch shapes on the lower sides).
  *   - Curved white bold uppercase <textPath> lettering along the bottom arc
  *     of the ring: "P.O. BOX 5239-30100, ELDORET", reading upright.
- *   - A gold-nibbed fountain pen frames the lower-left side (nib pointing
- *     up-left beside the ring, barrel sweeping down behind the ribbon) and
- *     a sharpened gold/amber pencil frames the lower-right side (eraser up
- *     beside the ring, graphite point down behind the ribbon) — the pair
- *     crosses behind the ribbon so their ends emerge below it, tucked
- *     cleanly into the ribbon/laurel base.
- *   - Symmetric curved gold wheat/laurel branches (#D9A726 family) sweep
- *     from the lower sides of the ring down into the ribbon ends, behind
- *     the pen/pencil, never covering the bottom-arc postal address.
+ *   - A larger gold-nibbed fountain pen frames the lower-left side (nib
+ *     pointing up-left beside the ring, barrel sweeping down behind the
+ *     ribbon) and a larger sharpened gold/amber pencil frames the
+ *     lower-right side (eraser up beside the ring, graphite point down
+ *     behind the ribbon) — the pair crosses behind the ribbon so their
+ *     ends emerge below it, tucked cleanly into the ribbon/laurel base.
+ *   - Symmetric broader, fuller curved gold wheat branches (#D9A726
+ *     family) curve up the outer sides of the ring and sweep down into
+ *     the ribbon ends, behind the pen/pencil, never covering the
+ *     bottom-arc postal address.
  *   - Royal-blue motto ribbon ("KNOWLEDGE IS POWER", #1B3687 with #D9A726
  *     trim) drawn as ONE cohesive gently curved scroll with layered depth:
  *     a top highlight band, soft fold shading where it bends back at the
@@ -50,16 +51,18 @@
  *     ELDORET" reads upright left-to-right — glyph tops point toward the
  *     centre, never inverted, and the arc is fully separated from the top
  *     arc (no collision at the top of the ring).
- *   - Pen & pencil: the pen nib tip sits at (44,196) just outside the ring
- *     (r≈118 from centre); its barrel sweeps down-right behind the ribbon
- *     and ends at y≈284. The pencil mirrors it — eraser at the upper right,
- *     graphite tip at (191,289) below the ribbon. Both stay inside the
- *     280×300 viewBox, so the full emblem renders without clipping.
- *   - Wheat/laurel branches: stems start on the ring's lower sides at
- *     ±128° (r=120, just outside the gold trim) and sweep down/outward to
- *     the ribbon ends at (52,272) / (228,272), tucking BEHIND the ribbon
- *     tails. Every leaf base sits at r≥122 from the ring centre so they
- *     never cover the bottom-arc postal lettering.
+ *   - Pen & pencil (enlarged): the pen nib tip sits at (38,188) just
+ *     outside the ring (r≈118 from centre); its wider barrel sweeps
+ *     down-right behind the ribbon and ends at y≈286. The pencil mirrors
+ *     it — eraser at the upper right, graphite tip at (188,292) below the
+ *     ribbon. Both stay inside the 280×300 viewBox, so the full emblem
+ *     renders without clipping.
+ *   - Wheat branches (broader/fuller): stems start on the ring's lower
+ *     sides at ±128° (r=120, just outside the gold trim) and curve up the
+ *     outer sides before sweeping down/outward to the ribbon ends at
+ *     (52,272) / (228,272), tucking BEHIND the ribbon tails. Every leaf
+ *     base sits at r≥122 from the ring centre so they never cover the
+ *     bottom-arc postal lettering, and every tip stays in the viewBox.
  *   - The motto scroll hangs below the ring: its gently curved top edge
  *     (corners y=236, centre y≈240.5) follows the ring's bottom curve and
  *     overlaps the ring's bottom gold border (y=246) at the centre, so the
@@ -234,20 +237,21 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     ? `<line x1="140" y1="124" x2="140" y2="84" stroke="${C.red}" stroke-width="1.6" stroke-linecap="round" transform="rotate(${round2(secondDeg)} 140 124)"/>`
     : '';
 
-  // ── Curved gold wheat/laurel branches (crest → ribbon connectors) ───────
+  // ── Broader, fuller curved gold wheat branches (crest → ribbon) ────────
   // One branch is built for the LEFT side and mirrored for the right with
   // `translate(280 0) scale(-1 1)`, so the pair is perfectly symmetric.
   // The stem starts on the ring's lower-left at −128° (r=120, just outside
-  // the gold trim ring) and sweeps down/outward to the ribbon end at
-  // (52,272), where it tucks BEHIND the ribbon tail (the ribbon is drawn
-  // after the branches). Along the stem, fuller plumper grain kernels /
-  // laurel leaves are arranged in overlapping PAIRS (one sweeping outward,
-  // one sweeping inward/upward) plus a terminal tip kernel, tapering
-  // smoothly from lush at the ribbon end to smaller at the upper tip so
-  // the clusters read clearly at full size and in small UI sizes. Every
-  // leaf base sits at r≥122 from the ring centre, so the clusters frame
-  // the ring without ever covering the bottom-arc "P.O. BOX 5239-30100,
-  // ELDORET" lettering (baseline r=101), and all tips stay in the viewBox.
+  // the gold trim ring), curves UP the outer side of the ring, then sweeps
+  // down/outward to the ribbon end at (52,272), where it tucks BEHIND the
+  // ribbon tail (the ribbon is drawn after the branches). Along the stem,
+  // broader plumper grain kernels are arranged in overlapping PAIRS (one
+  // sweeping outward, one sweeping inward/upward) plus a terminal tip
+  // kernel, tapering smoothly from lush at the ribbon end to smaller at
+  // the upper tip so the clusters read clearly at full size and in small
+  // UI sizes. Every leaf base sits at r≥122 from the ring centre, so the
+  // clusters frame the ring without ever covering the bottom-arc
+  // "P.O. BOX 5239-30100, ELDORET" lettering (baseline r=101), and all
+  // tips stay in the viewBox.
   const laurelLeaf = (
     cxLeaf: number,
     cyLeaf: number,
@@ -284,29 +288,31 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     );
   };
 
-  const laurelStem = `M 45.4 201.9 C 30 224, 32 248, 52 272`;
+  const laurelStem = `M 45.4 201.9 C 28 214, 26 232, 32 248 C 36 258, 43 266, 52 272`;
   // Paired clusters along the stem, lushest at the ribbon end (bottom) and
   // tapering toward the upper tip (top). Outward leaves sweep away from
   // the ring; inward leaves sweep up along the stem — together they form
-  // the full wheat-ear / laurel look instead of a thin twig.
+  // the full wheat-ear look instead of a thin twig. Kernels are broader
+  // and fuller than before (longer + wider) so the stalks read as lush
+  // wheat curving up the outer sides of the ring.
   const laurelClusters = [
     // Terminal tip kernel at the upper end of the stem.
-    laurelLeaf(45.4, 201.9, -128, 11, 4.6, C.goldBright),
+    laurelLeaf(45.4, 201.9, -128, 14, 5.8, C.goldBright),
     // Node 1 (upper): small pair.
-    laurelLeaf(43, 208, -150, 12, 4.8, C.gold),
-    laurelLeaf(43, 208, -96, 12, 4.8, C.goldBright),
+    laurelLeaf(40, 210, -152, 15, 6.2, C.gold),
+    laurelLeaf(40, 210, -98, 15, 6.2, C.goldBright),
     // Node 2: growing pair.
-    laurelLeaf(37, 222, -132, 15, 5.6, C.goldBright),
-    laurelLeaf(37, 222, -78, 15, 5.6, C.gold),
+    laurelLeaf(33, 224, -134, 19, 7.2, C.goldBright),
+    laurelLeaf(33, 224, -80, 19, 7.2, C.gold),
     // Node 3 (middle): fullest pair.
-    laurelLeaf(36, 237, -114, 17, 6.2, C.gold),
-    laurelLeaf(36, 237, -62, 17, 6.2, C.goldBright),
+    laurelLeaf(32, 238, -116, 21, 7.8, C.gold),
+    laurelLeaf(32, 238, -64, 21, 7.8, C.goldBright),
     // Node 4: full pair sweeping toward the ribbon.
-    laurelLeaf(39, 251, -96, 18, 6.4, C.goldBright),
-    laurelLeaf(39, 251, -44, 18, 6.4, C.gold),
+    laurelLeaf(36, 251, -98, 22, 8.2, C.goldBright),
+    laurelLeaf(36, 251, -46, 22, 8.2, C.gold),
     // Node 5 (lower, lushest): largest pair feeding into the ribbon end.
-    laurelLeaf(45, 262, -78, 19, 6.4, C.gold),
-    laurelLeaf(45, 262, -24, 19, 6.4, C.goldBright),
+    laurelLeaf(44, 262, -80, 23, 8.2, C.gold),
+    laurelLeaf(44, 262, -26, 23, 8.2, C.goldBright),
   ].join('');
   const laurelBranch =
     `<g data-laurel-branch="left">` +
@@ -319,49 +325,49 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     laurelBranch +
     `<g data-laurel-branch="right" transform="translate(280 0) scale(-1 1)">${laurelBranch}</g>`;
 
-  // ── Fountain pen (left) & sharpened pencil (right) framing ──────────────
-  // The pen nib points UP-LEFT beside the ring (tip at (44,196), r≈118 from
-  // the ring centre — just outside the gold trim) and its royal-blue barrel
-  // sweeps down-right BEHIND the ribbon, ending at y≈284 below the scroll.
-  // The pencil mirrors it: eraser up beside the ring on the right, amber
-  // body sweeping down-left behind the ribbon, graphite tip at (191,289)
-  // below the scroll — so the pair crosses behind the ribbon and reads as
-  // one with the emblem. Both instruments are drawn AFTER the ribbon tails
-  // (so nib/eraser and the emerging ends stay visible) but BEFORE the
-  // ribbon body (so they tuck cleanly behind the scroll). The pencil is
-  // built in left-side coordinates and mirrored with
+  // ── Larger fountain pen (left) & sharpened pencil (right) framing ──────
+  // The pen nib points UP-LEFT beside the ring (tip at (38,188), r≈118 from
+  // the ring centre — just outside the gold trim) and its wider royal-blue
+  // barrel sweeps down-right BEHIND the ribbon, ending at y≈286 below the
+  // scroll. The pencil mirrors it: eraser up beside the ring on the right,
+  // amber body sweeping down-left behind the ribbon, graphite tip at
+  // (188,292) below the scroll — so the pair crosses behind the ribbon and
+  // reads as one with the emblem. Both instruments are drawn AFTER the
+  // ribbon tails (so nib/eraser and the emerging ends stay visible) but
+  // BEFORE the ribbon body (so they tuck cleanly behind the scroll). The
+  // pencil is built in left-side coordinates and mirrored with
   // `translate(280 0) scale(-1 1)` so the pair is perfectly symmetric.
   const fountainPen =
     `<g data-crest-pen="left">` +
     // Barrel (royal blue with gold outline), nib base → lower end.
-    `<polygon points="48.1,214 55.7,210.4 89.8,280.2 82.2,283.8" fill="${C.royalBlue}" stroke="${C.goldDeep}" stroke-width="0.8" stroke-linejoin="round"/>` +
+    `<polygon points="44.6,206 56.2,200.6 92.3,282.2 80.7,287.6" fill="${C.royalBlue}" stroke="${C.goldDeep}" stroke-width="0.8" stroke-linejoin="round"/>` +
     // Cap band near the top of the barrel.
-    `<polygon points="50.2,218.2 57.7,214.6 60.4,220.1 52.9,223.8" fill="${C.gold}" stroke="${C.goldDeep}" stroke-width="0.7" stroke-linejoin="round"/>` +
+    `<polygon points="47.8,210.8 59.4,205.4 63.5,214.2 51.9,219.6" fill="${C.gold}" stroke="${C.goldDeep}" stroke-width="0.7" stroke-linejoin="round"/>` +
     // Grip band above the lower end.
-    `<polygon points="76.8,272.7 84.3,269 87.1,274.6 79.5,278.3" fill="${C.gold}" stroke="${C.goldDeep}" stroke-width="0.7" stroke-linejoin="round"/>` +
+    `<polygon points="78.4,274.7 90,269.3 94.2,278.3 82.6,283.7" fill="${C.gold}" stroke="${C.goldDeep}" stroke-width="0.7" stroke-linejoin="round"/>` +
     // End band finishing the barrel below the ribbon.
-    `<polygon points="80.5,280.3 88.1,276.7 89.8,280.2 82.2,283.8" fill="${C.goldBright}" stroke="${C.goldDeep}" stroke-width="0.7" stroke-linejoin="round"/>` +
+    `<polygon points="84.1,282.3 95.7,276.9 92.3,282.2 80.7,287.6" fill="${C.goldBright}" stroke="${C.goldDeep}" stroke-width="0.7" stroke-linejoin="round"/>` +
     // Barrel highlight.
-    `<line x1="50.5" y1="213.5" x2="84.5" y2="283.5" stroke="${C.white}" stroke-width="1.4" stroke-linecap="round" opacity="0.35"/>` +
+    `<line x1="47.5" y1="205.5" x2="86.5" y2="285.5" stroke="${C.white}" stroke-width="1.6" stroke-linecap="round" opacity="0.35"/>` +
     // Gold nib pointing up-left, with slit and breather hole.
-    `<path d="M48.1 214 L55.7 210.4 L44 196 Z" fill="${C.goldBright}" stroke="${C.goldDeep}" stroke-width="0.8" stroke-linejoin="round"/>` +
-    `<line x1="44" y1="196" x2="50.1" y2="208.6" stroke="${C.goldDeep}" stroke-width="1" stroke-linecap="round"/>` +
-    `<circle cx="48.4" cy="205" r="1.1" fill="${C.goldDeep}"/>` +
+    `<path d="M44.6 206 L56.2 200.6 L38 188 Z" fill="${C.goldBright}" stroke="${C.goldDeep}" stroke-width="0.8" stroke-linejoin="round"/>` +
+    `<line x1="38" y1="188" x2="47.3" y2="201.2" stroke="${C.goldDeep}" stroke-width="1" stroke-linecap="round"/>` +
+    `<circle cx="45.6" cy="198.5" r="1.3" fill="${C.goldDeep}"/>` +
     `</g>`;
 
   const pencil =
     `<g data-crest-pencil="left">` +
     // Eraser at the top.
-    `<polygon points="48.2,205.7 55.9,202.3 57.6,206.2 49.9,209.6" fill="${C.eraser}" stroke="${C.goldDeep}" stroke-width="0.7" stroke-linejoin="round"/>` +
+    `<polygon points="44.8,197.7 56.6,192.5 59.2,198.4 47.4,203.6" fill="${C.eraser}" stroke="${C.goldDeep}" stroke-width="0.7" stroke-linejoin="round"/>` +
     // Ferrule band below the eraser.
-    `<polygon points="49.9,209.6 57.6,206.2 59.3,210.1 51.6,213.5" fill="${C.gold}" stroke="${C.goldDeep}" stroke-width="0.7" stroke-linejoin="round"/>` +
+    `<polygon points="47.4,203.6 59.2,198.4 61.8,204.3 50,209.5" fill="${C.gold}" stroke="${C.goldDeep}" stroke-width="0.7" stroke-linejoin="round"/>` +
     // Amber hexagonal body with facet lines.
-    `<polygon points="51.6,213.5 59.3,210.1 87.8,275.6 80.1,279" fill="${C.pencilBody}" stroke="${C.goldDeep}" stroke-width="0.8" stroke-linejoin="round"/>` +
-    `<line x1="54.5" y1="216.8" x2="82.5" y2="278.4" stroke="${C.goldDeep}" stroke-width="0.8" opacity="0.45"/>` +
-    `<line x1="57.3" y1="215.6" x2="85.3" y2="277.2" stroke="${C.goldDeep}" stroke-width="0.8" opacity="0.45"/>` +
+    `<polygon points="50,209.5 61.8,204.3 90.3,277.6 78.5,282.8" fill="${C.pencilBody}" stroke="${C.goldDeep}" stroke-width="0.8" stroke-linejoin="round"/>` +
+    `<line x1="53.9" y1="213.3" x2="82.4" y2="280.4" stroke="${C.goldDeep}" stroke-width="0.8" opacity="0.45"/>` +
+    `<line x1="58.2" y1="211.4" x2="86.7" y2="278.5" stroke="${C.goldDeep}" stroke-width="0.8" opacity="0.45"/>` +
     // Sharpened wood cone and graphite point.
-    `<polygon points="80.1,279 87.8,275.6 87.9,281.2 84.1,282.8" fill="${C.pencilWood}" stroke="${C.goldDeep}" stroke-width="0.7" stroke-linejoin="round"/>` +
-    `<polygon points="84.1,282.8 87.9,281.2 89.2,289.3" fill="${C.graphite}"/>` +
+    `<polygon points="78.5,282.8 90.3,277.6 90.4,284.2 86.6,285.8" fill="${C.pencilWood}" stroke="${C.goldDeep}" stroke-width="0.7" stroke-linejoin="round"/>` +
+    `<polygon points="86.6,285.8 90.4,284.2 92,292.3" fill="${C.graphite}"/>` +
     `</g>`;
   const pencilRight = `<g data-crest-pencil="right" transform="translate(280 0) scale(-1 1)">${pencil}</g>`;
 
@@ -433,9 +439,9 @@ export function buildSchoolCrestSvg(options: SchoolCrestSvgOptions): string {
     secondHand +
     `<circle cx="140" cy="124" r="4" fill="#F59E0B" stroke="${C.goldDeep}" stroke-width="1"/>` +
 
-    // ── Curved gold wheat/laurel branches: ring → ribbon connectors ──
+    // ── Broader, fuller curved gold wheat branches: ring → ribbon ──
     // Drawn BEFORE the ribbon so the branch tips tuck behind the ribbon
-    // ends, reading as one unified emblem. The fuller paired grain/laurel
+    // ends, reading as one unified emblem. The fuller paired grain
     // clusters stay outside the ring's gold trim and never cover the
     // bottom-arc postal address.
     laurelBranches +

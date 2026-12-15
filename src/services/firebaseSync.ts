@@ -1,6 +1,7 @@
 import { db } from '@/config/firebase';
 import { doc, setDoc } from 'firebase/firestore';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
+import { pullCollectionGoverned } from '@/services/centralizedPull';
 
 /**
  * Sanitizes a learner object to ensure single field names instead of duplicated aliases
@@ -89,16 +90,16 @@ export const syncLearnersToFirestore = async (learners: any[]): Promise<number> 
  * 
  * @returns Promise that resolves with array of learner objects
  */
-export const fetchLearnersFromFirestore = async (): Promise<any[]> => {
+export const fetchLearnersFromFirestore = async (options?: { force?: boolean }): Promise<any[]> => {
   try {
-    const { collection, getDocs } = await import('firebase/firestore');
-    const querySnapshot = await getDocs(collection(db, 'learners'));
-    const learners: any[] = [];
-    
-    querySnapshot.forEach((docSnap) => {
-      learners.push({ id: docSnap.id, ...docSnap.data() });
-    });
-    
+    // Governed centralized pull (strict 5-minute cooldown) — automatic
+    // callers never re-read the full learners collection within the
+    // window; manual "Sync Now" passes force. Quota errors fail
+    // silently to [] (offline fallback) inside the pull service.
+    const docs = await pullCollectionGoverned('learners', { force: options?.force });
+    if (!docs) return [];
+    const learners: any[] = docs.map((docSnap) => ({ id: docSnap.id, ...docSnap.data }));
+
     console.log(`[firebaseSync] Fetched ${learners.length} learners from Firestore`);
     return learners;
   } catch (error) {

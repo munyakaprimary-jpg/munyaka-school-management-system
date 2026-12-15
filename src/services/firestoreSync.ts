@@ -1,14 +1,11 @@
 import { db, firebaseConfig } from '@/config/firebase';
 import {
-  collection,
   doc,
   setDoc,
-  getDocs,
-  getDoc,
   Timestamp,
 } from 'firebase/firestore';
 import { firestoreErrorHint } from '@/services/firestoreTransport';
-import { pullCollection, pullDocument, canPull, isQuotaError } from '@/services/centralizedPull';
+import { pullCollection, pullDocument, pullCollectionGoverned, pullDocumentGoverned, canPull, isQuotaError } from '@/services/centralizedPull';
 import {
   getActiveSchoolId,
   saveGranularAttendance,
@@ -1025,17 +1022,22 @@ export function subscribeMarks(onUpdate: (marks: any[]) => void): () => void {
   return () => { cancelled = true; };
 }
 
-export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<void> {
+export async function pullOnceAttendanceAndSubmissions(date?: string, options?: { force?: boolean }): Promise<void> {
   await flushOfflineQueue();
   const schoolId = getActiveSchoolId();
   const targetDate = date || new Date().toISOString().split('T')[0];
 
   try {
+    // Governed pulls (strict 5-minute cooldown): automatic callers
+    // never re-read within the window; manual "Sync Now" passes force.
+    // Quota errors fail silently to the local copy inside the service.
     // Pull attendance for targetDate
-    const attRef = doc(db, 'schools', schoolId, 'attendance', targetDate);
-    const attSnap = await getDoc(attRef);
-    if (attSnap.exists()) {
-      const data = attSnap.data();
+    const attData = await pullDocumentGoverned(
+      `schools/${schoolId}/attendance/${targetDate}`,
+      { force: options?.force },
+    );
+    if (attData) {
+      const data = attData;
       if (data && data.records) {
         // Tombstone guard: never pull a deleted learner's attendance into
         // localStorage.
@@ -1054,11 +1056,10 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
     }
 
     // Pull all submissions
-    const subColRef = collection(db, 'schools', schoolId, 'submissions');
-    const subSnap = await getDocs(subColRef);
+    const subDocs = await pullCollectionGoverned(`schools/${schoolId}/submissions`, { force: options?.force });
     const subs: any[] = [];
-    subSnap.forEach((d) => {
-      const data = d.data();
+    (subDocs || []).forEach((d) => {
+      const data = d.data;
       // Tombstone guard: never pull a deleted learner's submission.
       const learnerId = String(data.learnerId || data.studentId || data.id || '');
       if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
@@ -1071,11 +1072,10 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
     }
 
     // Pull all learners
-    const learnerColRef = collection(db, 'schools', schoolId, 'learners');
-    const learnerSnap = await getDocs(learnerColRef);
+    const learnerDocs = await pullCollectionGoverned(`schools/${schoolId}/learners`, { force: options?.force });
     const learners: any[] = [];
-    learnerSnap.forEach((d) => {
-      const data = d.data();
+    (learnerDocs || []).forEach((d) => {
+      const data = d.data;
       // Tombstone guard: never pull a purged learner into localStorage.
       const learnerId = String(data.id || data.admissionNumber || '');
       if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
@@ -1094,11 +1094,10 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
     }
 
     // Pull all marks
-    const marksColRef = collection(db, 'schools', schoolId, 'marks');
-    const marksSnap = await getDocs(marksColRef);
+    const marksDocs = await pullCollectionGoverned(`schools/${schoolId}/marks`, { force: options?.force });
     const marks: any[] = [];
-    marksSnap.forEach((d) => {
-      const data = d.data();
+    (marksDocs || []).forEach((d) => {
+      const data = d.data;
       // Tombstone guard: never pull a deleted learner's marks.
       const learnerId = String(data.learnerId || data.studentId || data.id || '');
       if (learnerId && (isTombstoned('learners', learnerId) || isRecordTombstoned('learners', data))) {
@@ -1113,15 +1112,14 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
     // Pull quote / styling settings — routed through the shared live-quote
     // helpers so EVERY quote key (config object + scalar fallbacks) stays
     // consistent and the Login banner updates immediately.
-    const quoteRef = doc(db, 'schools', schoolId, 'settings', 'login_quote');
-    const quoteSnap = await getDoc(quoteRef);
-    if (quoteSnap.exists()) {
-      const qData = quoteSnap.data();
-      if (qData) {
-        const extracted = extractLiveQuoteSettings(qData);
-        if (Object.keys(extracted).length > 0) {
-          applyLiveQuoteSettings(extracted);
-        }
+    const qData = await pullDocumentGoverned(
+      `schools/${schoolId}/settings/login_quote`,
+      { force: options?.force },
+    );
+    if (qData) {
+      const extracted = extractLiveQuoteSettings(qData);
+      if (Object.keys(extracted).length > 0) {
+        applyLiveQuoteSettings(extracted);
       }
     }
   } catch (e: any) {

@@ -1,5 +1,4 @@
-import { collection, getDocs } from 'firebase/firestore';
-import { db } from '@/config/firebase';
+import { pullCollectionGoverned } from '@/services/centralizedPull';
 
 /**
  * Ensures LocalStorage has default state initialized on first boot and hydrates from Firestore root collections if empty.
@@ -33,9 +32,11 @@ export const hydrateFromFirestoreIfEmpty = async () => {
 
     if (needsLearners) {
       try {
-        const snap = await getDocs(collection(db, 'learners'));
-        if (!snap.empty) {
-          const cloudLearners = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        // Governed pull (5-minute cooldown) — never re-reads within the
+        // window; quota errors fail silently to the local copy.
+        const docs = await pullCollectionGoverned('learners');
+        if (docs && docs.length > 0) {
+          const cloudLearners = docs.map(d => ({ id: d.id, ...d.data }));
           localStorage.setItem('munyaka_learners', JSON.stringify(cloudLearners));
           localStorage.setItem('munyaka_learners_v2', JSON.stringify(cloudLearners));
         }
@@ -46,9 +47,9 @@ export const hydrateFromFirestoreIfEmpty = async () => {
 
     if (needsStaff) {
       try {
-        const snap = await getDocs(collection(db, 'staff'));
-        if (!snap.empty) {
-          const cloudStaff = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        const docs = await pullCollectionGoverned('staff');
+        if (docs && docs.length > 0) {
+          const cloudStaff = docs.map(d => ({ id: d.id, ...d.data }));
           localStorage.setItem('munyaka_staff', JSON.stringify(cloudStaff));
         }
       } catch (err) {

@@ -160,10 +160,13 @@ export async function pullCollection(
     return docs;
   } catch (err: any) {
     // Quota errors: silent fallback to local storage — no retry, no toast.
+    // Stamp the cooldown so automatic triggers (reload/focus/login) do
+    // not keep hammering an exhausted quota; manual "Sync Now" bypasses.
     if (isQuotaError(err)) {
       console.warn(
         `[CentralizedPull] Quota exhausted for ${collectionPath} — falling back to local storage silently.`,
       );
+      recordPull();
       return null;
     }
     // Transport errors: REST fallback is appropriate here (SDK failed).
@@ -215,6 +218,7 @@ export async function pullDocument(
       console.warn(
         `[CentralizedPull] Quota exhausted for ${docPath} — falling back to local storage silently.`,
       );
+      recordPull();
       return null;
     }
     if (isTransportError(err)) {
@@ -408,8 +412,12 @@ export async function pullCollections(
       // across page reloads (memoryLocalCache clears on reload).
       recordPull();
     } catch (err: any) {
-      // Quota errors are silent — local data is the fallback.
-      if (!isQuotaError(err)) {
+      // Quota errors are silent — local data is the fallback. Stamp the
+      // cooldown so automatic triggers stop hammering the exhausted
+      // quota until the window passes (manual "Sync Now" still bypasses).
+      if (isQuotaError(err)) {
+        recordPull();
+      } else {
         console.warn('[CentralizedPull] Pull failed:', err?.code || err?.message || err);
       }
     } finally {
@@ -441,6 +449,28 @@ export async function pullDocumentGoverned(
     recordPull();
   }
   return data;
+}
+
+/**
+ * Governed collection pull for automatic (non-manual) callers: returns
+ * `null` WITHOUT touching Firestore when the strict 5-minute cooldown
+ * is active, so mount/login/focus paths never re-read full collections
+ * within the window. Manual "Sync Now" callers pass `{ force: true }`
+ * to bypass. Quota errors fail silently to `null` (offline fallback)
+ * and stamp the cooldown via `pullCollection`.
+ */
+export async function pullCollectionGoverned(
+  collectionPath: string,
+  options?: { force?: boolean },
+): Promise<Array<{ id: string; data: Record<string, any> }> | null> {
+  if (!options?.force && !canPull()) {
+    return null;
+  }
+  const docs = await pullCollection(collectionPath);
+  if (docs !== null) {
+    recordPull();
+  }
+  return docs;
 }
 
 /**

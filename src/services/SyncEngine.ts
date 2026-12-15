@@ -2,7 +2,8 @@
  * SyncEngine for Firestore cloud synchronization with debounced auto-sync, offline queueing, and reconnect listeners.
  */
 import { db } from '@/lib/firebaseClient';
-import { collection, doc, setDoc, getDocs, writeBatch, deleteDoc } from 'firebase/firestore';
+import { collection, doc, setDoc, writeBatch, deleteDoc } from 'firebase/firestore';
+import { pullCollectionGoverned } from '@/services/centralizedPull';
 import {
   isEmptyValue,
 } from '@/utils/dataBackup';
@@ -536,11 +537,13 @@ export const syncTimetablesToCloud = async (): Promise<{ success: boolean; count
   }
 };
 
-export const fetchTimetablesFromCloud = async (): Promise<{ success: boolean; count: number; data?: any[]; error?: string }> => {
+export const fetchTimetablesFromCloud = async (options?: { force?: boolean }): Promise<{ success: boolean; count: number; data?: any[]; error?: string }> => {
   try {
-    const dbInstance = db;
-    const snap = await getDocs(collection(dbInstance, 'timetables')).catch(() => ({ docs: [] }));
-    const docs = (snap?.docs || []).map((doc: any) => ({ id: doc.id, ...doc.data() }));
+    // Governed centralized pull (strict 5-minute cooldown) — automatic
+    // callers never re-read within the window; manual "Sync Now"
+    // passes force. Quota errors fail silently to an empty result.
+    const pulled = await pullCollectionGoverned('timetables', { force: options?.force });
+    const docs = (pulled || []).map((d) => ({ id: d.id, ...d.data }));
     return { success: true, count: docs.length, data: docs };
   } catch (err: any) {
     return { success: false, count: 0, error: err?.message || 'Fetch timetables failed' };

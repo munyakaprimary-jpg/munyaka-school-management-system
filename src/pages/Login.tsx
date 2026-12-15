@@ -148,6 +148,7 @@ import type { LoginFailure, LoginSuccess } from '@/services/mobileAuthService';
 import ForgotPasswordModal from '@/components/ForgotPasswordModal';
 import CoverPage from './CoverPage';
 import { stampSession, readValidStoredSession } from '@/utils/sessionExpiry';
+import { pullCollectionGoverned } from '@/services/centralizedPull';
 import { LiveDigitalClock } from '@/components/LiveDigitalClock';
 import { SchoolShieldClock } from '@/components/SchoolShieldClock';
 import { useLiveSchoolSettings } from '@/utils/schoolSettings';
@@ -438,15 +439,15 @@ const Login: React.FC = () => {
         }
       }
 
-      // 2. If not found locally, try querying Firestore if available
-      if (!matchedStudent && typeof window !== 'undefined' && (window as any).db) {
+      // 2. If not found locally, try the governed centralized pull
+      //    (strict 5-minute cooldown — a login within the window never
+      //    re-reads the learners collection; quota errors fail silently
+      //    to the local match above).
+      if (!matchedStudent) {
         try {
-          const { collection, getDocs, query, limit } = await import('firebase/firestore');
-          const db = (window as any).db;
-          const q = query(collection(db, 'learners'), limit(200));
-          const snapshot = await getDocs(q);
-          for (const docSnap of snapshot.docs) {
-            const data = docSnap.data();
+          const docs = await pullCollectionGoverned('learners');
+          for (const docSnap of docs || []) {
+            const data = docSnap.data;
             const admNo = String(data.admissionNumber || data.admissionNo || data.admNo || '').trim().toUpperCase();
             const assessNo = String(data.assessmentNumber || data.assessmentNo || data.upi || '').trim().toUpperCase();
             const id = docSnap.id.trim().toUpperCase();

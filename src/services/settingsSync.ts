@@ -41,7 +41,8 @@
  */
 
 import { db } from '@/config/firebase';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, setDoc } from 'firebase/firestore';
+import { pullDocumentGoverned, isQuotaError } from '@/services/centralizedPull';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { writeStorage } from '@/services/persistentStore';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
@@ -457,18 +458,25 @@ export interface HydratedSettings {
  * React state — it must NOT overwrite fields the user is mid-typing
  * (guarded there via a dirty-field ref).
  */
-export async function hydrateSettingsFromFirestore(): Promise<HydratedSettings | null> {
+export async function hydrateSettingsFromFirestore(options?: { force?: boolean }): Promise<HydratedSettings | null> {
   if (typeof window === 'undefined' || !isOnline()) return null;
   const schoolId = getActiveSchoolId();
 
+  // Governed centralized pull (strict 5-minute cooldown): automatic
+  // mount hydration never re-reads the settings docs within the
+  // window; manual "Sync Now" passes force. Quota errors fail
+  // silently to null (offline fallback) inside the pull service.
   const readDoc = async (docId: string): Promise<Record<string, any> | null> => {
     try {
-      const snap = await getDoc(settingsDocRef(schoolId, docId));
-      if (!snap.exists()) return null;
-      const data = snap.data() as Record<string, any> | undefined;
+      const data = await pullDocumentGoverned(
+        `schools/${schoolId}/settings/${docId}`,
+        { force: options?.force },
+      );
       return data && typeof data === 'object' ? data : null;
     } catch (err: any) {
-      console.warn('[SettingsSync] Hydration read skipped:', docId, err?.code, err?.message);
+      if (!isQuotaError(err)) {
+        console.warn('[SettingsSync] Hydration read skipped:', docId, err?.code, err?.message);
+      }
       return null;
     }
   };

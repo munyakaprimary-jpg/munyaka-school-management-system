@@ -48,7 +48,35 @@ import {
   TRANSFERRED_ARCHIVE_COLLECTIONS,
   pullAndHydrateTransferredArchive,
 } from '@/utils/transferredArchiveCloud';
-import { pullCollections, getLastPullTimestamp, clearCooldown } from '@/services/centralizedPull';
+import { pullCollections, pullCollectionGoverned, getLastPullTimestamp, clearCooldown, canPull } from '@/services/centralizedPull';
+
+/**
+ * Governed cloud-collection read (centralized pull, strict 5-minute
+ * cooldown). Automatic callers (mount effects) pass `force: false` and
+ * never re-read within the window; manual buttons (Sync / Refresh /
+ * Clear / Pull) pass `force: true`. Returns a QuerySnapshot-shaped
+ * shim ({ size, empty, docs[{id,data(),ref}], forEach }) so existing
+ * call sites keep working. Quota errors fail silently to an empty
+ * result (offline fallback) inside the pull service.
+ */
+async function readCloudCollection(path: string, force = false) {
+  const docs = await pullCollectionGoverned(path, { force });
+  const list = docs ?? [];
+  const segments = path.split('/').filter(Boolean);
+  const shimDocs = list.map((d) => ({
+    id: d.id,
+    data: () => d.data,
+    ref: doc(db, ...([...segments, d.id] as [string, ...string[]])),
+  }));
+  return {
+    size: shimDocs.length,
+    empty: shimDocs.length === 0,
+    docs: shimDocs,
+    forEach: (cb: (d: (typeof shimDocs)[number]) => void) => {
+      shimDocs.forEach(cb);
+    },
+  };
+}
 
 /**
  * Returns true when the learners directory is empty across all known localStorage keys.
@@ -771,11 +799,8 @@ export default function FirestoreSyncTab() {
    * and school-scoped subcollections. Returns the number of docs deleted.
    */
   const deleteAllInCollectionPath = async (path: string, preserveDocIds?: string[]): Promise<number> => {
-    const segments = path.split('/');
-    const colRef = segments.length > 1
-      ? collection(db, ...(segments as [string, ...string[]]))
-      : collection(db, path);
-    const snap = await getDocs(colRef);
+    // Manual clear action — governed pull with force (fresh read).
+    const snap = await readCloudCollection(path, true);
     const preserve = new Set((preserveDocIds || []).map((id) => id.toLowerCase()));
     const docs = snap.docs.filter((d) => !preserve.has(d.id.toLowerCase()));
     for (let i = 0; i < docs.length; i += CLEAR_BATCH_SIZE) {
@@ -1191,9 +1216,8 @@ export default function FirestoreSyncTab() {
   const handleClearCloudLibrary = async () => {
     if (!confirm(`Are you sure you want to delete all ${validCloudLibraryList.length} cloud library records from Firestore?`)) return;
     try {
-      const { collection, getDocs } = await import('firebase/firestore');
       const { deleteEntity } = await import('@/services/cascadeDelete');
-      const snap = await getDocs(collection(db, 'library_records'));
+      const snap = await readCloudCollection('library_records', true);
       let deleted = 0;
       for (const d of snap.docs) {
         // Unified cascading delete: tombstone + local scrub + queued
@@ -1234,13 +1258,9 @@ export default function FirestoreSyncTab() {
     if (!confirm(`⚠️ Are you sure you want to delete all ${count} cloud ${displayName} document(s) from the '${collectionName}' Firestore collection?\n\nThis only clears the cloud copy for ${displayName}. Local workstation data will NOT be deleted.`)) return;
     setClearingModule(key);
     try {
-      const { collection, getDocs, writeBatch } = await import('firebase/firestore');
+      const { writeBatch } = await import('firebase/firestore');
       const deleteAllInCollection = async (path: string): Promise<number> => {
-        const segments = path.split('/');
-        const colRef = segments.length > 1
-          ? collection(db, ...(segments as [string, ...string[]]))
-          : collection(db, path);
-        const snap = await getDocs(colRef);
+        const snap = await readCloudCollection(path, true);
         const docs = snap.docs;
         const BATCH_SIZE = 400;
         for (let i = 0; i < docs.length; i += BATCH_SIZE) {
@@ -1396,12 +1416,12 @@ export default function FirestoreSyncTab() {
   const [cloudArchiveCount, setCloudArchiveCount] = useState(0);
   const [cloudArchiveList, setCloudArchiveList] = useState<any[]>([]);
 
-  // Function to fetch marks records from cloud
-  const fetchCloudMarks = async () => {
+  // Function to fetch marks records from cloud (governed pull;
+  // manual refreshes pass force, mount-time loads respect cooldown)
+  const fetchCloudMarks = async (force = false) => {
     try {
       // 1. Fetch from schools/munyaka-primary-js/marks
-      const q1 = query(collection(db, "schools", "munyaka-primary-js", "marks"));
-      const snap1 = await getDocs(q1);
+      const snap1 = await readCloudCollection("schools/munyaka-primary-js/marks", force);
       const list: any[] = [];
       snap1.forEach(docSnap => {
         list.push({ id: docSnap.id, ...(docSnap.data() as any) });
@@ -1409,8 +1429,7 @@ export default function FirestoreSyncTab() {
 
       // 2. Also check top-level marks collection if exists
       try {
-        const q2 = query(collection(db, "marks"));
-        const snap2 = await getDocs(q2);
+        const snap2 = await readCloudCollection("marks", force);
         snap2.forEach(docSnap => {
           if (!list.some(item => item.id === docSnap.id)) {
             list.push({ id: docSnap.id, ...(docSnap.data() as any) });
@@ -1602,7 +1621,7 @@ export default function FirestoreSyncTab() {
       }
       setCloudTimetablesCount(res.count);
       setLastSynced(new Date());
-      const snap = await getDocs(collection(db, 'timetables'));
+      const snap = await readCloudCollection('timetables', true);
       setCloudTimetablesList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
       showSuccess(`Successfully synchronized ${res.count} Timetable schedules to 'timetables' Firestore collection!`);
       return res.count;
@@ -2029,7 +2048,7 @@ export default function FirestoreSyncTab() {
         else gamesSummary.updated++;
       }
 
-      const snapshot = await getDocs(collection(db, "games_hub")).catch(() => ({ size: 0, docs: [] }));
+      const snapshot = await readCloudCollection("games_hub", true).catch(() => ({ size: 0, docs: [] }));
       setCloudGamesCount(snapshot?.size || gamesArray.length);
       setCloudGamesList((snapshot?.docs || []).map((d: any) => ({ id: d.id, ...(d.data() || {}) })));
 
@@ -2185,7 +2204,7 @@ export default function FirestoreSyncTab() {
     }
   })();
 
-  const handleTestCloudTables = async () => {
+  const handleTestCloudTables = async (force = false) => {
     setIsCheckingCollections(true);
     setErrorMessage(null);
     try {
@@ -2194,8 +2213,9 @@ export default function FirestoreSyncTab() {
         await signInAnonymously(authInstance).catch(() => {});
       }
 
-      // Learners Collection
-      const learnersSnap = await getDocs(collection(db, 'learners')).catch((err) => {
+      // Learners Collection (governed pull — mount respects the
+      // 5-minute cooldown; manual Refresh passes force)
+      const learnersSnap = await readCloudCollection('learners', force).catch((err) => {
         console.warn('Learners collection fetch error:', err);
         return { size: 0, docs: [] };
       });
@@ -2206,24 +2226,24 @@ export default function FirestoreSyncTab() {
       setCloudCount(learnersSnap?.size || 0);
 
       // Fees Collection (dedicated 'fees' Firestore collection)
-      const feesSnap = await getDocs(collection(db, 'fees')).catch(() => ({ size: 0, docs: [] }));
+      const feesSnap = await readCloudCollection('fees', force).catch(() => ({ size: 0, docs: [] }));
       setCloudFeesCount(feesSnap?.size || 0);
       const feesDocs = (feesSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudFeesList(feesDocs);
 
       // Library Records Collection (dedicated 'library_records' Firestore collection)
-      const librarySnap = await getDocs(collection(db, 'library_records')).catch(() => ({ size: 0, docs: [] }));
+      const librarySnap = await readCloudCollection('library_records', force).catch(() => ({ size: 0, docs: [] }));
       setCloudLibraryCount(librarySnap?.size || 0);
       const libraryDocs = (librarySnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudLibraryList(libraryDocs);
 
       // Assessment Marks Collection
-      const assessmentSnap = await getDocs(collection(db, 'assessment_marks')).catch(() => ({ size: 0, docs: [] }));
-      
+      const assessmentSnap = await readCloudCollection('assessment_marks', force).catch(() => ({ size: 0, docs: [] }));
+
       // Also fetch learners to ensure accurate name lookup — merge Firestore + localStorage (deduplicated)
       const cloudLearners: any[] = [];
       try {
-        const learnersSnap = await getDocs(collection(db, 'learners')).catch(() => ({ docs: [] }));
+        const learnersSnap = await readCloudCollection('learners', force).catch(() => ({ docs: [] }));
         cloudLearners.push(...learnersSnap.docs.map(d => ({ id: d.id, ...d.data() })));
       } catch {}
       const localLearnersArr = gatherAllLocalLearners();
@@ -2360,62 +2380,62 @@ export default function FirestoreSyncTab() {
       setCloudAssessmentMarks(assessmentDocs);
 
       // Grades Collection (11 main grade levels: PP1 through Grade 9)
-      const gradesSnap = await getDocs(collection(db, 'grades')).catch(() => ({ size: 0, docs: [] }));
+      const gradesSnap = await readCloudCollection('grades', force).catch(() => ({ size: 0, docs: [] }));
       setCloudGradesCount(gradesSnap?.size || 0);
       const gradesDocs = (gradesSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudGradesList(gradesDocs);
 
       // Streams Collection (37 active classroom streams)
-      const streamsSnap = await getDocs(collection(db, 'streams')).catch(() => ({ size: 0, docs: [] }));
+      const streamsSnap = await readCloudCollection('streams', force).catch(() => ({ size: 0, docs: [] }));
       setCloudStreamsCount(streamsSnap?.size || 0);
       const streamsDocs = (streamsSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudStreamsList(streamsDocs);
 
       // Attendance Collection
-      const attendanceSnap = await getDocs(collection(db, 'attendance_records')).catch(() => ({ size: 0, docs: [] }));
+      const attendanceSnap = await readCloudCollection('attendance_records', force).catch(() => ({ size: 0, docs: [] }));
       setCloudAttendanceCount(attendanceSnap?.size || 0);
       const attendanceDocs = (attendanceSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudAttendanceList(attendanceDocs);
 
   // Exam Creator Records Collection
-      const examsSnap = await getDocs(collection(db, 'exam_creator_records')).catch(() => ({ size: 0, docs: [] }));
+      const examsSnap = await readCloudCollection('exam_creator_records', force).catch(() => ({ size: 0, docs: [] }));
       setCloudExamsCount(examsSnap?.size || 0);
       const examsDocs = (examsSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudExamsList(examsDocs);
       setCloudExamsList(examsDocs);
 
       // Games Hub Collection
-      const gamesSnap = await getDocs(collection(db, 'games_hub')).catch(() => ({ size: 0, docs: [] }));
+      const gamesSnap = await readCloudCollection('games_hub', force).catch(() => ({ size: 0, docs: [] }));
       setCloudGamesCount(gamesSnap?.size || 0);
       const gamesDocs = (gamesSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudGamesList(gamesDocs);
 
       // ICT Lab Records Collection
-      const ictSnap = await getDocs(collection(db, 'ict_lab_records')).catch(() => ({ size: 0, docs: [] }));
+      const ictSnap = await readCloudCollection('ict_lab_records', force).catch(() => ({ size: 0, docs: [] }));
       setCloudIctLabCount(ictSnap?.size || 0);
       const ictDocs = (ictSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudIctLabList(ictDocs);
 
       // Store & Inventory Collection
-      const storeSnap = await getDocs(collection(db, 'store_records')).catch(() => ({ size: 0, docs: [] }));
+      const storeSnap = await readCloudCollection('store_records', force).catch(() => ({ size: 0, docs: [] }));
       setCloudStoreCount(storeSnap?.size || 0);
       const storeDocs = (storeSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudStoreList(storeDocs);
 
       // Staff Registry Collection
-      const staffSnap = await getDocs(collection(db, 'staff')).catch(() => ({ size: 0, docs: [] }));
+      const staffSnap = await readCloudCollection('staff', force).catch(() => ({ size: 0, docs: [] }));
       setCloudStaffCount(staffSnap?.size || 0);
       const staffDocs = (staffSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudStaffList(staffDocs);
 
       // Report Cards Collection
-      const reportCardsSnap = await getDocs(collection(db, 'report_cards')).catch(() => ({ size: 0, docs: [] }));
+      const reportCardsSnap = await readCloudCollection('report_cards', force).catch(() => ({ size: 0, docs: [] }));
       setCloudReportCardsCount(reportCardsSnap?.size || 0);
       const reportCardsDocs = (reportCardsSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudReportCardsList(reportCardsDocs);
 
       // Learning Areas Collection
-      const learningAreasSnap = await getDocs(collection(db, 'learning_areas')).catch(() => ({ size: 0, docs: [] }));
+      const learningAreasSnap = await readCloudCollection('learning_areas', force).catch(() => ({ size: 0, docs: [] }));
       setCloudLearningAreasCount(learningAreasSnap?.size || 0);
       const learningAreasDocs = (learningAreasSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudLearningAreasList(learningAreasDocs);

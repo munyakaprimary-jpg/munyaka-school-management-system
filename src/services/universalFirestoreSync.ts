@@ -3888,10 +3888,13 @@ export async function pullFromFirestore(options?: { force?: boolean; preLogin?: 
       lastAutoPullAt = Date.now();
       // Persist the shared 5-minute cooldown timestamp so automatic
       // pulls stay blocked across page reloads (memoryLocalCache
-      // clears on reload). Only stamp when at least one collection
-      // actually read — a fully failed/offline pull must not block
-      // the next automatic retry for 5 minutes.
-      if (collectionsRead > 0) {
+      // clears on reload). Stamp when at least one collection actually
+      // read — a fully failed/offline pull must not block the next
+      // automatic retry for 5 minutes — OR when every collection
+      // failed (quota exhausted): automatic triggers then fail
+      // silently to offline mode instead of hammering the exhausted
+      // quota (manual "Sync Now" still bypasses).
+      if (collectionsRead > 0 || (collectionsFailed > 0 && collectionsRead === 0)) {
         try {
           recordPull();
         } catch {

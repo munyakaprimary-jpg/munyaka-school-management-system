@@ -1,16 +1,15 @@
-import { db } from '../config/firebase';
-import { collection, getDocs } from 'firebase/firestore';
 import { deleteEntity } from '@/services/cascadeDelete';
+import { pullCollectionGoverned } from '@/services/centralizedPull';
 
 export const migrateLegacyLearnerIds = async () => {
   try {
     console.log('[Firestore Purge] Scanning learners collection for legacy non-prefixed IDs...');
-    const learnersRef = collection(db, 'learners');
-    const snapshot = await getDocs(learnersRef);
+    // Governed pull (manual admin action — force bypasses the cooldown).
+    const docs = await pullCollectionGoverned('learners', { force: true });
 
     let purgedCount = 0;
 
-    for (const docSnap of snapshot.docs) {
+    for (const docSnap of docs || []) {
       const docId = docSnap.id;
       // Identify all documents whose Document ID does NOT start with 'learner-'
       if (!docId.startsWith('learner-')) {
@@ -18,7 +17,7 @@ export const migrateLegacyLearnerIds = async () => {
         // `learner-` alias), scrubs local mirrors, queues the 4-segment
         // Firestore delete, and cleans `lastSyncedHashes`.
         await deleteEntity('learners', docId, {
-          record: docSnap.data(),
+          record: docSnap.data,
           docIds: [docId],
           includeTopLevel: true,
         });

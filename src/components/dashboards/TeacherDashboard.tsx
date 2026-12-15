@@ -32,7 +32,8 @@ import { getCanonicalStaffId } from '@/utils/staffCanonicalUtils';
 import { matchesBoundClass, getStaffAllocationPairs, getStaffAllocationClassOptions, getStaffAllocatedSubjects, formatClassLabel } from '@/utils/classLockUtils';
 import { extractSubjectLabels } from '@/utils/subjectLabels';
 import { db } from '@/config/firebase';
-import { doc, setDoc, getDoc } from 'firebase/firestore';
+import { doc, setDoc } from 'firebase/firestore';
+import { pullDocumentGoverned } from '@/services/centralizedPull';
 import { useTeacherPortalLockState } from '@/hooks/useTeacherPortalLockState';
 import TeacherPortalLockedScreen from '@/components/teacher/TeacherPortalLockedScreen';
 import { sanitizeDocument } from '@/utils/firestoreSanitize';
@@ -973,10 +974,10 @@ export default function TeacherDashboard() {
         const staffDocId = getCanonicalStaffId(matchedStaffRecord || currentUserObj || user || {});
         if (staffDocId && db) {
           const schoolId = getActiveSchoolId();
-          const docRef = doc(db, 'schools', schoolId, 'staff', staffDocId);
-          const docSnap = await getDoc(docRef);
-          if (docSnap.exists()) {
-            const data = docSnap.data();
+          // Governed pull (5-minute cooldown) — mount never re-reads
+          // within the window; quota errors fail silently to local state.
+          const data = await pullDocumentGoverned(`schools/${schoolId}/staff/${staffDocId}`);
+          if (data) {
             const fsGrade = String(data.homeroomGrade || '').trim();
             const fsStream = String(data.homeroomStream || '').trim();
             const fsIsLocked = Boolean(data.isClassLocked);

@@ -1,6 +1,5 @@
 import { CentralDataService } from './centralDataService';
-import { db } from '@/config/firebase';
-import { collection, getDocs } from 'firebase/firestore';
+import { pullCollectionGoverned, isQuotaError } from '@/services/centralizedPull';
 import { getCanonicalStaffId, toFlatStaffSchema, deduplicateStaffRecords, normalizeStaffCredential, normalizeStaffSubjectLabels, resolveStaffAccessCode, matchesStaffAccessCode } from '@/utils/staffCanonicalUtils';
 import { withDerivedAllocations } from '@/utils/staffAllocationRules';
 import { extractSubjectLabels } from '@/utils/subjectLabels';
@@ -157,24 +156,30 @@ const migrateLegacyStaffCredential = (record: any): any => {
   return normalizeStaffCredential(record);
 };
 
-export const fetchStaffFromFirestore = async (): Promise<any[]> => {
+export const fetchStaffFromFirestore = async (options?: { force?: boolean }): Promise<any[]> => {
   try {
+    // Governed centralized pull (strict 5-minute cooldown): automatic
+    // callers (login verification) never re-read the full staff
+    // collection within the window — the pre-login pull + localStorage
+    // directory already cover them. Manual "Sync Now" passes force.
     // Canonical school-scoped collection first (the universal sync
     // engine's `staff` module); fall back to the legacy top-level
     // `staff` collection for documents written before school scoping.
-    let snapshot: any = null;
+    let docs: Array<{ id: string; data: Record<string, any> }> | null = null;
     try {
       const { getActiveSchoolId } = await import('@/services/granularFirestoreSync');
-      snapshot = await getDocs(collection(db, 'schools', getActiveSchoolId(), 'staff'));
-      if (!snapshot || snapshot.empty) {
-        const legacy = await getDocs(collection(db, 'staff'));
-        if (legacy && !legacy.empty) snapshot = legacy;
+      docs = await pullCollectionGoverned(`schools/${getActiveSchoolId()}/staff`, { force: options?.force });
+      if (!docs || docs.length === 0) {
+        const legacy = await pullCollectionGoverned('staff', { force: options?.force });
+        if (legacy && legacy.length > 0) docs = legacy;
       }
-    } catch {
-      snapshot = await getDocs(collection(db, 'staff'));
+    } catch (err: any) {
+      if (isQuotaError(err)) return [];
+      docs = await pullCollectionGoverned('staff', { force: options?.force });
     }
-    return snapshot.docs.map(docSnap => {
-      const d = docSnap.data() || {};
+    if (!docs) return [];
+    return docs.map(docSnap => {
+      const d = docSnap.data || {};
       // Use flat schema - all core fields at root level
       const flat = toFlatStaffSchema(d);
       const exactRole = flat.role || flat.category || flat.designation || flat.assignedRole || 'Subject Teacher';

@@ -876,7 +876,7 @@ const Fees = () => {
    * dismissed and the per-row spinner always clears.
    */
   const handleDownloadFeeReceipt = async (fee: FeeRecord) => {
-    const rowId = fee.id || fee.admNo;
+    const rowId = fee?.id || fee?.admNo;
     let loadingToastId: string | number | undefined;
     try {
       if (!fee) throw new Error('No fee record selected for download.');
@@ -892,7 +892,23 @@ const Fees = () => {
         errorMessage: 'Download failed. Please try again.',
       });
       if (!result.success) {
-        throw result.error ?? new Error('Download failed. Please try again.');
+        // Last-resort web fallback: save the statement directly as a blob
+        // download so the click ALWAYS produces a file on web, even if the
+        // shared helper (native share sheet / toast plumbing) failed.
+        if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+          const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = filename;
+          link.style.display = 'none';
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+        } else {
+          throw result.error ?? new Error('Download failed. Please try again.');
+        }
       }
     } catch (error) {
       console.error('[Fees] Failed to download fee statement:', error);

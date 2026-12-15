@@ -1,6 +1,4 @@
 import { useState, useEffect } from 'react';
-import { db } from '../config/firebase';
-import { doc, setDoc, onSnapshot } from 'firebase/firestore';
 import { getActiveLicenseSync, saveActiveLicenseState, subscribeActiveLicense, ActiveLicensePayload } from '../services/activeLicenseService';
 
 export interface LicenseBadgeInfo {
@@ -93,7 +91,8 @@ export function getUnifiedLicenseInfo(): LicenseBadgeInfo {
   }
 }
 
-// Firestore real-time listener for subscription & billing
+// Subscription & billing sync — governed centralized pull (no continuous
+// onSnapshot listener; see activeLicenseService.subscribeActiveLicense).
 export function initSubscriptionFirestoreSync() {
   try {
     return subscribeActiveLicense(() => {
@@ -135,7 +134,8 @@ export function useUnifiedLicense() {
     // Initial load from localStorage is synchronous and non-blocking
     setInfo(getUnifiedLicenseInfo());
 
-    // Subscribe to Firestore updates under schools/${schoolId}/subscriptions/active_license
+    // Governed pull under schools/${schoolId}/subscriptions/active_license
+    // (5-minute cooldown; manual "Sync Now" bypasses — no live listener).
     const unsubscribeFirestore = initSubscriptionFirestoreSync();
 
     const handleUpdate = () => {
