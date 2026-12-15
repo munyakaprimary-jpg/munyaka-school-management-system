@@ -41,6 +41,7 @@ import { markStaffDirty } from '@/services/incrementalSyncEngine';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { useLiveRecords, useTombstoneVersion } from '@/services/cascadeDelete';
 import { PinnedPosterCard } from '@/components/posters/PinnedPosterCard';
+import { filterIctHardwareItems, isIctItemOperational, isIctItemUnderMaintenance } from '@/utils/ictAssetFilter';
 
 export default function TeacherDashboard() {
   const isLocked = useTeacherPortalLockState();
@@ -189,6 +190,11 @@ export default function TeacherDashboard() {
     const [devices, setDevices] = React.useState<any[]>([]);
 
     const fetchIctInventory = () => {
+      // Strict ICT-only sources first. The general store key
+      // (`munyaka_inventory`) is only consulted as a last resort and its
+      // contents are always passed through the strict ICT hardware filter,
+      // so stationery / lab glassware / generators / paper consumables can
+      // never leak into the ICT assets list or counters.
       const keys = ['munyaka_ict_devices', 'munyaka_devices', 'ict_inventory', 'devices_list', 'munyaka_inventory'];
       for (const key of keys) {
         const raw = localStorage.getItem(key);
@@ -196,7 +202,12 @@ export default function TeacherDashboard() {
           try {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed) && parsed.length > 0) {
-              return parsed;
+              const ictOnly = filterIctHardwareItems(parsed);
+              if (ictOnly.length > 0) {
+                return ictOnly;
+              }
+              // This source held no genuine ICT hardware — keep looking
+              // through the remaining keys instead of showing store stock.
             }
           } catch {
             // ignore
@@ -230,9 +241,13 @@ export default function TeacherDashboard() {
       };
     }, []);
 
-    const totalDevices = devices.length;
-    const activeDevices = devices.filter(d => String(d.status || '').toLowerCase() === 'active' || String(d.status || '').toLowerCase() === 'operational').length;
-    const underMaintenance = devices.filter(d => String(d.status || '').toLowerCase().includes('repair') || String(d.status || '').toLowerCase().includes('maintenance') || String(d.status || '').toLowerCase().includes('damaged')).length;
+    // Defence in depth: `devices` is already ICT-filtered at load time, but
+    // re-filter here so the badge, operational summary, maintenance count
+    // and rendered list always derive from the exact same ICT-only set.
+    const ictDevices = React.useMemo(() => filterIctHardwareItems(devices), [devices]);
+    const totalDevices = ictDevices.length;
+    const activeDevices = ictDevices.filter(isIctItemOperational).length;
+    const underMaintenance = ictDevices.filter(isIctItemUnderMaintenance).length;
 
     // Unified learners list (combining localStorage cache and central DB)
     // Reactive tombstone filtering: deleted learners drop out instantly.
@@ -395,10 +410,10 @@ export default function TeacherDashboard() {
               </h3>
 
               <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                {devices.length === 0 ? (
+                {ictDevices.length === 0 ? (
                   <p className="text-xs text-gray-400 italic">No ICT devices registered.</p>
                 ) : (
-                  devices.map((dev: any, idx: number) => {
+                  ictDevices.map((dev: any, idx: number) => {
                     const devName = dev.name || dev.itemName || dev.model || 'Device';
                     const devStatus = dev.status || 'Active';
                     return (
@@ -467,8 +482,8 @@ export default function TeacherDashboard() {
               </Button>
             </div>
             <div className="space-y-2">
-              {devices.length > 0 ? (
-                devices.slice(0, 5).map((d: any, idx: number) => (
+              {ictDevices.length > 0 ? (
+                ictDevices.slice(0, 5).map((d: any, idx: number) => (
                   <div key={idx} className="p-3 bg-slate-50 rounded-xl flex items-center justify-between text-xs border border-slate-100">
                     <div>
                       <p className="font-bold text-slate-900">{d.name || d.itemName || 'Device'}</p>

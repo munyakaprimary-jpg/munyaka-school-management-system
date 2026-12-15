@@ -15,6 +15,7 @@ import ICTLabManagement from '@/components/ICTLabManagement';
 import DigitalSkillsAssessment from '@/pages/DigitalSkillsAssessment';
 import PracticalCompetencies from '@/pages/PracticalCompetencies';
 import { SCHOOL_HEADER_LINES, getSchoolHeaderCsv } from '@/utils/schoolHeader';
+import { filterIctHardwareItems, isIctItemOperational } from '@/utils/ictAssetFilter';
 import { toast } from 'sonner';
 
 export default function ICTPortalDashboard() {
@@ -68,22 +69,23 @@ export default function ICTPortalDashboard() {
     };
   }, []);
 
-  const totalAssetsCount = assetList.length;
-  const activeAssetsCount = assetList.filter((a: any) => {
-    const st = String(a.status || a.condition || 'active').toLowerCase();
-    return st.includes('active') || st.includes('good') || st.includes('working') || st.includes('operational');
-  }).length;
+  // Strict ICT-only view: stationery, lab glassware, generators and paper
+  // consumables that may share storage keys are never counted as ICT assets.
+  const ictAssetList = React.useMemo(() => filterIctHardwareItems(assetList), [assetList]);
+
+  const totalAssetsCount = ictAssetList.length;
+  const activeAssetsCount = ictAssetList.filter(isIctItemOperational).length;
   const servicingAssetsCount = totalAssetsCount - activeAssetsCount;
 
   // Derive computer labs dynamically from asset location/lab fields or fallback to 0
   const uniqueLabs = React.useMemo(() => {
     const labsSet = new Set<string>();
-    assetList.forEach((a: any) => {
+    ictAssetList.forEach((a: any) => {
       const labName = String(a.lab || a.location || a.room || '').trim();
       if (labName) labsSet.add(labName);
     });
     return Array.from(labsSet);
-  }, [assetList]);
+  }, [ictAssetList]);
 
   const computerLabsCount = uniqueLabs.length;
   const labsSubtitle = uniqueLabs.length > 0 ? uniqueLabs.slice(0, 3).join(', ') : 'No labs registered';
@@ -338,7 +340,7 @@ export default function ICTPortalDashboard() {
                 <span className="text-xs text-slate-400">Ready for export</span>
                 <Button onClick={() => {
                   try {
-                    const assets = assetList;
+                    const assets = ictAssetList;
                     const competencies = competencyList;
 
                     let csvContent = "\uFEFF"; // UTF-8 BOM
