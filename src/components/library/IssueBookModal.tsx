@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/components/ui/use-toast';
+import { isTombstonedStaff } from '@/utils/staffTombstones';
 
 export interface IssueBookModalProps {
   isOpen: boolean;
@@ -146,6 +147,91 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
     setBorrowerSearchQuery('');
     setIsBorrowerDropdownOpen(false);
   }, [grade, stream]);
+
+  // Reset the selected borrower whenever Borrower Type changes so student
+  // and staff selections never bleed into each other.
+  useEffect(() => {
+    setBorrowerName('');
+    setBorrowerSearchQuery('');
+    setIsBorrowerDropdownOpen(false);
+  }, [borrowerType]);
+
+  // ── Dynamic Staff Registry binding ───────────────────────────────────────
+  // Loads real staff records from the existing Staff Registry localStorage
+  // data (the keys StaffRegistry.tsx writes: munyaka_staff /
+  // munyaka_staff_directory / munyaka_staff_db / munyaka_staff_registry,
+  // plus central-DB staff). Never hardcoded mock staff; empty [] when none
+  // are registered. Tombstoned (deleted) and inactive records are excluded.
+  const [staffRegistryVersion, setStaffRegistryVersion] = useState(0);
+  useEffect(() => {
+    if (!isOpen) return;
+    const refresh = () => setStaffRegistryVersion((v) => v + 1);
+    window.addEventListener('storage', refresh);
+    window.addEventListener('munyaka_staff_updated', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('munyaka_staff_updated', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [isOpen]);
+
+  const staffRegistryMembers = useMemo(() => {
+    if (borrowerType !== 'Staff') return [];
+    const list: any[] = [];
+    try {
+      const centralDbRaw = localStorage.getItem('munyaka_central_db');
+      if (centralDbRaw) {
+        const parsedDb = JSON.parse(centralDbRaw);
+        if (Array.isArray(parsedDb?.staff)) list.push(...parsedDb.staff);
+        else if (Array.isArray(parsedDb?.teachers)) list.push(...parsedDb.teachers);
+        else if (Array.isArray(parsedDb?.data?.staff)) list.push(...parsedDb.data.staff);
+      }
+    } catch {}
+    for (const key of ['munyaka_staff', 'munyaka_staff_directory', 'munyaka_staff_db', 'munyaka_staff_registry', 'munyaka_staff_v2', 'munyaka_staff_master_v2', 'munyaka_master_staff_list', 'staff_registry', 'staff_list']) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) list.push(...parsed);
+        }
+      } catch {}
+    }
+    const seen = new Set<string>();
+    return list
+      .filter((s: any) => {
+        if (!s || typeof s !== 'object') return false;
+        const name = String(s?.name || s?.fullName || `${s?.firstName || ''} ${s?.lastName || ''}`.trim() || '').trim();
+        if (!name || name.toLowerCase() === 'unnamed staff') return false;
+        const st = String(s?.status || '').toLowerCase().trim();
+        if (st === 'inactive' || st === 'transferred' || st === 'archived' || s?.archived) return false;
+        if (isTombstonedStaff(s)) return false;
+        const dedupeKey = String(s?.id || s?.staffId || s?.tscNumber || s?.email || name).trim().toLowerCase();
+        if (seen.has(dedupeKey)) return false;
+        seen.add(dedupeKey);
+        return true;
+      })
+      .map((s: any) => {
+        const displayName = String(s?.name || s?.fullName || `${s?.firstName || ''} ${s?.lastName || ''}`.trim() || '').trim();
+        const roleLabel = String(s?.category || s?.title || s?.role || s?.designation || s?.assignedRole || '').trim();
+        const tscId = String(s?.tscNumber || s?.staffId || s?.id || '').trim();
+        const metaParts = [roleLabel, tscId ? `TSC: ${tscId}` : ''].filter(Boolean);
+        return { ...s, displayName, metaLabel: metaParts.join(' • ') };
+      })
+      .sort((a: any, b: any) => a.displayName.localeCompare(b.displayName));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [borrowerType, staffRegistryVersion, isOpen]);
+
+  // Searchable subset of the Staff Registry members.
+  const staffSearchMatches = useMemo(() => {
+    const q = borrowerSearchQuery.trim().toLowerCase();
+    if (!q) return staffRegistryMembers;
+    return staffRegistryMembers.filter((s: any) =>
+      s.displayName.toLowerCase().includes(q) ||
+      String(s?.metaLabel || '').toLowerCase().includes(q) ||
+      String(s?.tscNumber || s?.staffId || s?.id || s?.email || '').toLowerCase().includes(q)
+    );
+  }, [staffRegistryMembers, borrowerSearchQuery]);
 
   // ── Dynamic Grades & Streams binding ─────────────────────────────────────
   // Reads the school's configured grades/streams directly from the existing
@@ -318,11 +404,15 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!borrowerName.trim()) {
-      toast({ title: 'Error', description: borrowerType === 'Student' ? 'Please select a learner from the selected grade and stream.' : 'Please enter the borrower name.', variant: 'destructive' });
+      toast({ title: 'Error', description: borrowerType === 'Student' ? 'Please select a learner from the selected grade and stream.' : 'Please select a staff member from the Staff Registry.', variant: 'destructive' });
       return;
     }
     if (borrowerType === 'Student' && !matchingLearners.some((l: any) => l.displayName === borrowerName.trim())) {
       toast({ title: 'Error', description: 'Selected borrower is not a learner in the selected grade and stream.', variant: 'destructive' });
+      return;
+    }
+    if (borrowerType === 'Staff' && !staffRegistryMembers.some((s: any) => s.displayName === borrowerName.trim())) {
+      toast({ title: 'Error', description: 'Selected borrower is not a staff member in the Staff Registry.', variant: 'destructive' });
       return;
     }
     if (!selectedBook) {
@@ -572,11 +662,46 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
                 <Input
                   type="text"
                   required
-                  placeholder="e.g. Mr. Omwamba"
-                  value={borrowerName}
-                  onChange={(e) => setBorrowerName(e.target.value)}
-                  className="pl-9 border-slate-200 rounded-xl text-sm"
+                  disabled={staffRegistryMembers.length === 0}
+                  placeholder={staffRegistryMembers.length === 0 ? 'No staff members in Staff Registry' : 'Search staff member in Staff Registry...'}
+                  value={borrowerName || borrowerSearchQuery}
+                  onChange={(e) => {
+                    setBorrowerSearchQuery(e.target.value);
+                    setBorrowerName('');
+                    setIsBorrowerDropdownOpen(true);
+                  }}
+                  onFocus={() => setIsBorrowerDropdownOpen(true)}
+                  className="pl-9 border-slate-200 rounded-xl text-sm disabled:bg-slate-50 disabled:text-slate-400"
                 />
+                {isBorrowerDropdownOpen && staffRegistryMembers.length > 0 && (
+                  <div className="absolute z-50 mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-2xl max-h-60 overflow-y-auto custom-scrollbar">
+                    {staffSearchMatches.length === 0 ? (
+                      <div className="px-4 py-3 text-sm text-gray-500 italic">No staff members match your search in the Staff Registry.</div>
+                    ) : (
+                      staffSearchMatches.map((member: any, idx: number) => (
+                        <div
+                          key={member?.id || member?.staffId || idx}
+                          onClick={() => {
+                            setBorrowerName(member.displayName);
+                            setBorrowerSearchQuery('');
+                            setIsBorrowerDropdownOpen(false);
+                          }}
+                          className="px-4 py-2.5 hover:bg-emerald-50 cursor-pointer text-sm border-b border-gray-100 last:border-0 flex items-center justify-between"
+                        >
+                          <p className="font-semibold text-gray-800">{member.displayName}</p>
+                          {member.metaLabel && (
+                            <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                              {member.metaLabel}
+                            </span>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+                {staffRegistryMembers.length === 0 && (
+                  <p className="text-[11px] text-slate-400 mt-1 italic">No staff members in Staff Registry</p>
+                )}
               </div>
             )}
           </div>
@@ -656,7 +781,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
             </Button>
             <Button
               type="submit"
-              disabled={isSubmitting || availableCopies <= 0 || !selectedBook || (borrowerType === 'Student' && (configuredGrades.length === 0 || configuredStreams.length === 0 || matchingLearners.length === 0))}
+              disabled={isSubmitting || availableCopies <= 0 || !selectedBook || (borrowerType === 'Student' && (configuredGrades.length === 0 || configuredStreams.length === 0 || matchingLearners.length === 0)) || (borrowerType === 'Staff' && staffRegistryMembers.length === 0)}
               className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm"
             >
               {isSubmitting ? 'Issuing...' : consumableItem ? 'Confirm Dispense Item' : 'Confirm Book Issue'}
