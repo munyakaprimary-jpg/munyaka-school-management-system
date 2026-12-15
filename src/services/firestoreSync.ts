@@ -1,4 +1,4 @@
-import { db } from '@/config/firebase';
+import { db, firebaseConfig } from '@/config/firebase';
 import {
   collection,
   doc,
@@ -8,6 +8,7 @@ import {
   getDoc,
   Timestamp,
 } from 'firebase/firestore';
+import { firestoreErrorHint } from '@/services/firestoreTransport';
 import {
   getActiveSchoolId,
   saveGranularAttendance,
@@ -32,6 +33,100 @@ import {
 } from '@/utils/deletedTombstones';
 
 export { getActiveSchoolId };
+
+/** REST write budget — a direct fetch either answers fast or the network is unreachable. */
+const FIRESTORE_REST_WRITE_TIMEOUT_MS = 8000;
+
+/**
+ * Write a single sanitized document through `setDoc` with a short timeout;
+ * if the SDK transport stalls (`deadline-exceeded` / `unavailable`) fall
+ * back to a direct Firestore REST PATCH of the same document, bypassing
+ * the SDK's WebChannel transport and offline queue entirely. Permanent
+ * errors (`invalid-argument`, `permission-denied`, …) are re-thrown so
+ * the caller can dead-letter them instead of retrying forever.
+ */
+async function setDocWithRestFallback(
+  ref: any,
+  data: Record<string, any>,
+  collectionPath: string,
+  docId: string,
+): Promise<void> {
+  const projectId = String(firebaseConfig?.projectId || '').trim();
+  const apiKey = String(firebaseConfig?.apiKey || '').trim();
+  if (!projectId || !apiKey) {
+    throw new Error('Firebase config incomplete — cannot fall back to REST write.');
+  }
+
+  const timeoutMs = FIRESTORE_REST_WRITE_TIMEOUT_MS;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const err: any = new Error(`Firestore setDoc timed out after ${Math.round(timeoutMs / 1000)}s`);
+        err.code = 'deadline-exceeded';
+        reject(err);
+      }, timeoutMs);
+      setDoc(ref, data, { merge: true }).then(
+        () => { clearTimeout(timer); resolve(); },
+        (err) => { clearTimeout(timer); reject(err); },
+      );
+    });
+  } catch (sdkErr: any) {
+    const raw = String(sdkErr?.code || sdkErr?.message || '');
+    const bare = raw.includes('/') ? raw.split('/').pop() || raw : raw;
+    const code = bare.toLowerCase();
+    // Only fall back on transport stalls / timeouts — never on permanent
+    // errors (those would just fail again via REST and waste time).
+    if (code !== 'deadline-exceeded' && code !== 'unavailable' && code !== 'aborted') {
+      throw sdkErr;
+    }
+    console.warn(
+      `[firestoreSync] SDK setDoc stalled (${code}) — falling back to Firestore REST write for ${collectionPath}/${docId}`,
+    );
+    const url =
+      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
+      `/databases/(default)/documents/${encodeURIComponent(collectionPath)}/${encodeURIComponent(docId)}` +
+      `?key=${encodeURIComponent(apiKey)}`;
+
+    const fields: Record<string, any> = {};
+    for (const k of Object.keys(data)) {
+      const v = data[k];
+      if (v === null || v === undefined) fields[k] = { nullValue: null };
+      else if (typeof v === 'string') fields[k] = { stringValue: v };
+      else if (typeof v === 'number') {
+        fields[k] = Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+      } else if (typeof v === 'boolean') fields[k] = { booleanValue: v };
+      else if (Array.isArray(v)) fields[k] = { arrayValue: { values: v.map((x: any) => ({ stringValue: String(x) })) } };
+      else if (typeof v === 'object') {
+        const subFields: Record<string, any> = {};
+        for (const sk of Object.keys(v)) subFields[sk] = { stringValue: String(v[sk]) };
+        fields[k] = { mapValue: { fields: subFields } };
+      } else fields[k] = { nullValue: null };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const body = await res.json();
+          detail = String(body?.error?.message || res.statusText);
+        } catch {}
+        throw new Error(`REST write failed: HTTP ${res.status} ${detail}`);
+      }
+    } catch (err: any) {
+      clearTimeout(timer);
+      throw err;
+    }
+  }
+}
 
 const OFFLINE_QUEUE_KEY = 'jamlyan_firestore_sync_queue_v1';
 const ROLL_CALL_KEY = 'roll_call';
@@ -201,25 +296,56 @@ export async function flushOfflineQueue(): Promise<void> {
       // write queue with undefined/NaN/nested-array values.
       if (item.type === 'attendance') {
         const ref = doc(db, 'schools', schoolId, 'attendance', item.date);
-        await setDoc(ref, sanitizeDocument(item.data || {}, `schools/${schoolId}/attendance/${item.date}`), { merge: true });
+        await setDocWithRestFallback(
+          ref,
+          sanitizeDocument(item.data || {}, `schools/${schoolId}/attendance/${item.date}`),
+          `schools/${schoolId}/attendance`,
+          item.date,
+        );
       } else if (item.type === 'assessment_submission') {
         const subId = item.data.id || `${item.data.learnerId || item.data.studentId || 'std'}_${Date.now()}`;
         const ref = doc(db, 'schools', schoolId, 'submissions', subId);
-        await setDoc(ref, sanitizeDocument(item.data || {}, `schools/${schoolId}/submissions/${subId}`), { merge: true });
+        await setDocWithRestFallback(
+          ref,
+          sanitizeDocument(item.data || {}, `schools/${schoolId}/submissions/${subId}`),
+          `schools/${schoolId}/submissions`,
+          subId,
+        );
       } else if (item.type === 'learner_profile') {
         const learnerId = item.data.id || item.data.admissionNumber || `learner_${Date.now()}`;
         const ref = doc(db, 'schools', schoolId, 'learners', learnerId);
-        await setDoc(ref, sanitizeDocument(item.data || {}, `schools/${schoolId}/learners/${learnerId}`), { merge: true });
+        await setDocWithRestFallback(
+          ref,
+          sanitizeDocument(item.data || {}, `schools/${schoolId}/learners/${learnerId}`),
+          `schools/${schoolId}/learners`,
+          learnerId,
+        );
       } else if (item.type === 'marks') {
         const marksId = item.data.id || `${item.data.learnerId || item.data.studentId || 'std'}_${item.data.examId || 'exam'}_${Date.now()}`;
         const ref = doc(db, 'schools', schoolId, 'marks', marksId);
-        await setDoc(ref, sanitizeDocument(item.data || {}, `schools/${schoolId}/marks/${marksId}`), { merge: true });
+        await setDocWithRestFallback(
+          ref,
+          sanitizeDocument(item.data || {}, `schools/${schoolId}/marks/${marksId}`),
+          `schools/${schoolId}/marks`,
+          marksId,
+        );
       } else if (item.type === 'quote_settings') {
         const ref = doc(db, 'schools', schoolId, 'settings', 'login_quote');
-        await setDoc(ref, sanitizeDocument(item.data || {}, `schools/${schoolId}/settings/login_quote`), { merge: true });
+        await setDocWithRestFallback(
+          ref,
+          sanitizeDocument(item.data || {}, `schools/${schoolId}/settings/login_quote`),
+          `schools/${schoolId}/settings`,
+          'login_quote',
+        );
       }
     } catch (e: any) {
-      console.error('Failed to flush queue item:', e);
+      const code = String(e?.code || e?.message || 'unknown').includes('/')
+        ? String(e?.code || e?.message || 'unknown').split('/').pop() || 'unknown'
+        : String(e?.code || e?.message || 'unknown');
+      console.error(
+        `Failed to flush queue item (${code}): ${firestoreErrorHint(code.toLowerCase())}`,
+        e,
+      );
       lastError = e?.code || e?.message || 'Sync failed';
       remaining.push(item);
     }
@@ -282,6 +408,11 @@ export async function saveAttendanceRecordsAndLocks({ date, records, locks }: At
       locks,
     });
   } catch (e: any) {
+    const code = String(e?.code || e?.message || 'unknown');
+    console.error(
+      `[firestoreSync] saveAttendanceRecordsAndLocks failed (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+      e,
+    );
     const queue = getOfflineQueue();
     queue.push({ type: 'attendance', date, data: { date, records: normalizedRecords, locks }, timestamp: Date.now() });
     saveOfflineQueue(queue);
@@ -330,6 +461,32 @@ export function subscribeSchoolAttendance(
             const records = liveRecords;
             const locks = data.locks || { morning: false, afternoon: false };
 
+            // NON-DESTRUCTIVE GUARD: an empty cloud attendance record must
+            // never wipe non-empty local roll-call data for this date.
+            if (records.length === 0) {
+              const hasLocalData = (() => {
+                try {
+                  const allRollCallStr = localStorage.getItem(ROLL_CALL_KEY);
+                  if (!allRollCallStr) return false;
+                  const allRollCall = JSON.parse(allRollCallStr);
+                  return Array.isArray(allRollCall[date]) && allRollCall[date].length > 0;
+                } catch {
+                  return false;
+                }
+              })();
+              if (hasLocalData) {
+                console.warn(
+                  `[firestoreSync] BLOCKED empty remote attendance snapshot for ${date} — local roll-call data preserved.`,
+                );
+                const allRollCallStr = localStorage.getItem(ROLL_CALL_KEY);
+                const allRollCall = allRollCallStr ? JSON.parse(allRollCallStr) : {};
+                const locksStr = localStorage.getItem(`submitted_${date}`);
+                const locks = locksStr ? JSON.parse(locksStr) : { morning: false, afternoon: false };
+                onUpdate({ records: allRollCall[date] || [], locks });
+                return;
+              }
+            }
+
             // Update localStorage cache
             try {
               const allRollCallStr = localStorage.getItem(ROLL_CALL_KEY);
@@ -346,7 +503,11 @@ export function subscribeSchoolAttendance(
         }
       },
       (err: any) => {
-        console.error('Firestore attendance snapshot error:', err);
+        const code = String(err?.code || err?.message || 'unknown');
+        console.error(
+          `Firestore attendance snapshot error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+          err,
+        );
         setSyncState({
           state: !navigator.onLine ? 'offline' : 'error',
           errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
@@ -403,9 +564,19 @@ export async function saveAssessmentSubmission(sub: AssessmentSubmissionPayload)
     }
     setSyncState({ state: 'syncing', errorMessage: null });
     const ref = doc(db, 'schools', schoolId, 'submissions', subId);
-    await setDoc(ref, sanitizeDocument(enhancedSub, `schools/${schoolId}/submissions/${subId}`), { merge: true });
+    await setDocWithRestFallback(
+      ref,
+      sanitizeDocument(enhancedSub, `schools/${schoolId}/submissions/${subId}`),
+      `schools/${schoolId}/submissions`,
+      subId,
+    );
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } catch (e: any) {
+    const code = String(e?.code || e?.message || 'unknown');
+    console.error(
+      `[firestoreSync] saveAssessmentSubmission failed (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+      e,
+    );
     const queue = getOfflineQueue();
     queue.push({ type: 'assessment_submission', data: enhancedSub, timestamp: Date.now() });
     saveOfflineQueue(queue);
@@ -444,6 +615,28 @@ export function subscribeAssessmentSubmissions(onUpdate: (subs: any[]) => void):
           subs.push(data);
         });
 
+        // NON-DESTRUCTIVE GUARD: an empty cloud collection must never wipe
+        // non-empty local assessment submissions data.
+        if (subs.length === 0) {
+          const hasLocalData = (() => {
+            try {
+              const raw = localStorage.getItem(ASSESSMENT_SUBMISSIONS_KEY);
+              if (!raw) return false;
+              const parsed = JSON.parse(raw);
+              return Array.isArray(parsed) && parsed.length > 0;
+            } catch {
+              return false;
+            }
+          })();
+          if (hasLocalData) {
+            console.warn(
+              '[firestoreSync] BLOCKED empty remote assessment_submissions snapshot — local data preserved.',
+            );
+            onUpdate(JSON.parse(localStorage.getItem(ASSESSMENT_SUBMISSIONS_KEY) || '[]'));
+            return;
+          }
+        }
+
         // Merge with any unsynced local queue items (offline entries)
         try {
           const queue = getOfflineQueue();
@@ -476,7 +669,11 @@ export function subscribeAssessmentSubmissions(onUpdate: (subs: any[]) => void):
         }
       },
       (err: any) => {
-        console.error('Firestore submissions snapshot error:', err);
+        const code = String(err?.code || err?.message || 'unknown');
+        console.error(
+          `Firestore submissions snapshot error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+          err,
+        );
         setSyncState({
           state: !navigator.onLine ? 'offline' : 'error',
           errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
@@ -532,9 +729,19 @@ export async function saveLearnerProfile(learner: LearnerProfilePayload): Promis
     }
     setSyncState({ state: 'syncing', errorMessage: null });
     const ref = doc(db, 'schools', schoolId, 'learners', learnerId);
-    await setDoc(ref, sanitizeDocument(enhancedLearner, `schools/${schoolId}/learners/${learnerId}`), { merge: true });
+    await setDocWithRestFallback(
+      ref,
+      sanitizeDocument(enhancedLearner, `schools/${schoolId}/learners/${learnerId}`),
+      `schools/${schoolId}/learners`,
+      learnerId,
+    );
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } catch (e: any) {
+    const code = String(e?.code || e?.message || 'unknown');
+    console.error(
+      `[firestoreSync] saveLearnerProfile failed (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+      e,
+    );
     const queue = getOfflineQueue();
     queue.push({ type: 'learner_profile', data: enhancedLearner, timestamp: Date.now() });
     saveOfflineQueue(queue);
@@ -572,6 +779,30 @@ export function subscribeLearnerProfiles(onUpdate: (learners: any[]) => void): (
           }
           learners.push(data);
         });
+
+        // NON-DESTRUCTIVE GUARD: an empty cloud collection must never wipe
+        // non-empty local learner data (e.g. a misconfigured schoolId or a
+        // transient read error returning 0 docs). Local-only records are
+        // preserved; the next successful pull reconciles them.
+        if (learners.length === 0) {
+          const hasLocalData = (() => {
+            try {
+              const raw = localStorage.getItem(LEARNER_PROFILES_KEY);
+              if (!raw) return false;
+              const parsed = JSON.parse(raw);
+              return Array.isArray(parsed) && parsed.length > 0;
+            } catch {
+              return false;
+            }
+          })();
+          if (hasLocalData) {
+            console.warn(
+              '[firestoreSync] BLOCKED empty remote learners snapshot — local learner data preserved.',
+            );
+            onUpdate(JSON.parse(localStorage.getItem(LEARNER_PROFILES_KEY) || '[]'));
+            return;
+          }
+        }
 
         // Merge with any unsynced local queue items (offline entries)
         try {
@@ -613,7 +844,11 @@ export function subscribeLearnerProfiles(onUpdate: (learners: any[]) => void): (
         }
       },
       (err: any) => {
-        console.error('Firestore learners snapshot error:', err);
+        const code = String(err?.code || err?.message || 'unknown');
+        console.error(
+          `Firestore learners snapshot error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+          err,
+        );
         setSyncState({
           state: !navigator.onLine ? 'offline' : 'error',
           errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
@@ -670,9 +905,19 @@ export async function saveMarks(marks: MarksPayload): Promise<void> {
     }
     setSyncState({ state: 'syncing', errorMessage: null });
     const ref = doc(db, 'schools', schoolId, 'marks', marksId);
-    await setDoc(ref, sanitizeDocument(enhancedMarks, `schools/${schoolId}/marks/${marksId}`), { merge: true });
+    await setDocWithRestFallback(
+      ref,
+      sanitizeDocument(enhancedMarks, `schools/${schoolId}/marks/${marksId}`),
+      `schools/${schoolId}/marks`,
+      marksId,
+    );
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } catch (e: any) {
+    const code = String(e?.code || e?.message || 'unknown');
+    console.error(
+      `[firestoreSync] saveMarks failed (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+      e,
+    );
     const queue = getOfflineQueue();
     queue.push({ type: 'marks', data: enhancedMarks, timestamp: Date.now() });
     saveOfflineQueue(queue);
@@ -711,6 +956,28 @@ export function subscribeMarks(onUpdate: (marks: any[]) => void): () => void {
           marks.push(data);
         });
 
+        // NON-DESTRUCTIVE GUARD: an empty cloud collection must never wipe
+        // non-empty local marks data.
+        if (marks.length === 0) {
+          const hasLocalData = (() => {
+            try {
+              const raw = localStorage.getItem(MARKS_KEY);
+              if (!raw) return false;
+              const parsed = JSON.parse(raw);
+              return Array.isArray(parsed) && parsed.length > 0;
+            } catch {
+              return false;
+            }
+          })();
+          if (hasLocalData) {
+            console.warn(
+              '[firestoreSync] BLOCKED empty remote marks snapshot — local marks data preserved.',
+            );
+            onUpdate(JSON.parse(localStorage.getItem(MARKS_KEY) || '[]'));
+            return;
+          }
+        }
+
         // Merge with any unsynced local queue items (offline entries)
         try {
           const queue = getOfflineQueue();
@@ -743,7 +1010,11 @@ export function subscribeMarks(onUpdate: (marks: any[]) => void): () => void {
         }
       },
       (err: any) => {
-        console.error('Firestore marks snapshot error:', err);
+        const code = String(err?.code || err?.message || 'unknown');
+        console.error(
+          `Firestore marks snapshot error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+          err,
+        );
         setSyncState({
           state: !navigator.onLine ? 'offline' : 'error',
           errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),
@@ -855,8 +1126,12 @@ export async function pullOnceAttendanceAndSubmissions(date?: string): Promise<v
         }
       }
     }
-  } catch (e) {
-    console.error('Error pulling attendance, submissions, learners, marks & quote from Firestore:', e);
+  } catch (e: any) {
+    const code = String(e?.code || e?.message || 'unknown');
+    console.error(
+      `Error pulling attendance, submissions, learners, marks & quote from Firestore (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+      e,
+    );
   }
 }
 
@@ -916,7 +1191,12 @@ export async function saveQuoteSettings(payload: QuoteSettingsPayload): Promise<
     }
     setSyncState({ state: 'syncing', errorMessage: null });
     const ref = doc(db, 'schools', schoolId, 'settings', 'login_quote');
-    await setDoc(ref, cleanPayload, { merge: true });
+    await setDocWithRestFallback(
+      ref,
+      cleanPayload,
+      `schools/${schoolId}/settings`,
+      'login_quote',
+    );
     console.log(
       '[SettingsSync] Saved public branding to Firestore:',
       `schools/${schoolId}/settings/login_quote`,
@@ -924,7 +1204,11 @@ export async function saveQuoteSettings(payload: QuoteSettingsPayload): Promise<
     );
     setSyncState({ state: 'synced', errorMessage: null, lastSync: new Date().toISOString() });
   } catch (e: any) {
-    console.error('[SettingsSync] Save failed:', e?.code, e?.message);
+    const code = String(e?.code || e?.message || 'unknown');
+    console.error(
+      `[SettingsSync] Save failed (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+      e,
+    );
     const queue = getOfflineQueue();
     queue.push({ type: 'quote_settings', data: cleanPayload, timestamp: Date.now() });
     saveOfflineQueue(queue);
@@ -1007,7 +1291,11 @@ export function subscribeQuoteSettings(onUpdate: (payload: QuoteSettingsPayload)
         }
       },
       (err: any) => {
-        console.error('Firestore quote settings snapshot error:', err);
+        const code = String(err?.code || err?.message || 'unknown');
+        console.error(
+          `Firestore quote settings snapshot error (${code}): ${firestoreErrorHint(code.toLowerCase().includes('/') ? code.toLowerCase().split('/').pop() || code.toLowerCase() : code.toLowerCase())}`,
+          err,
+        );
         setSyncState({
           state: !navigator.onLine ? 'offline' : 'error',
           errorMessage: !navigator.onLine ? null : (err?.code || err?.message || 'Snapshot error'),

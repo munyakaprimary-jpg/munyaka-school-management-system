@@ -15,6 +15,7 @@ import {
   clearDirty,
 } from '@/services/incrementalSyncEngine';
 import { isRecordTombstoned } from '@/utils/deletedTombstones';
+import { firestoreErrorHint } from '@/services/firestoreTransport';
 
 export interface ConnectionStatus {
   isOnline: boolean;
@@ -31,10 +32,30 @@ interface PendingMutation {
   docId: string;
   data?: any;
   timestamp: number;
+  attempts?: number;
 }
 
 const PENDING_MUTATIONS_KEY = 'munyaka_offline_pending_mutations';
 const LAST_SYNC_STATUS_KEY = 'munyaka_last_sync_status';
+const DEAD_LETTER_KEY = 'munyaka_sync_engine_dead_letter_v1';
+
+/** Firestore codes that will never succeed on retry with the same payload. */
+const SYNC_ENGINE_NON_TRANSIENT_CODES = new Set([
+  'invalid-argument',
+  'permission-denied',
+  'not-found',
+  'already-exists',
+  'failed-precondition',
+  'out-of-range',
+  'unimplemented',
+  'data-loss',
+]);
+
+/** Max push attempts per queued mutation before it is dead-lettered. */
+const SYNC_ENGINE_MAX_ATTEMPTS = 3;
+
+/** In-flight flush promise — overlapping callers coalesce onto one round. */
+let flushInFlight: Promise<{ successCount: number; failedCount: number }> | null = null;
 
 export const getPendingMutations = (): PendingMutation[] => {
   try {
@@ -86,6 +107,23 @@ export const flushOfflineQueue = async (): Promise<{ successCount: number; faile
     return { successCount: 0, failedCount: 0 };
   }
 
+  // Single-flight: overlapping callers (online/focus/visibility bursts +
+  // the debounced auto-sync) coalesce onto the same in-flight round.
+  if (flushInFlight) return flushInFlight;
+  const run = flushOfflineQueueOnce();
+  flushInFlight = run;
+  try {
+    return await run;
+  } finally {
+    if (flushInFlight === run) flushInFlight = null;
+  }
+};
+
+async function flushOfflineQueueOnce(): Promise<{ successCount: number; failedCount: number }> {
+  if (!navigator.onLine) {
+    return { successCount: 0, failedCount: 0 };
+  }
+
   const mutations = getPendingMutations();
   if (mutations.length === 0) {
     return { successCount: 0, failedCount: 0 };
@@ -94,6 +132,7 @@ export const flushOfflineQueue = async (): Promise<{ successCount: number; faile
   let successCount = 0;
   let failedCount = 0;
   const remainingMutations: PendingMutation[] = [];
+  const deadLetter: Array<{ module: string; docId: string; action: string; code: string; message: string; attempts: number }> = [];
 
   // Single configured Firestore instance (long-polling + persistence).
   // Never fall back to getFirestore() — that would initialize Firestore
@@ -101,6 +140,7 @@ export const flushOfflineQueue = async (): Promise<{ successCount: number; faile
   const dbInstance = db;
 
   for (const mut of mutations) {
+    const attempts = (mut.attempts || 0) + 1;
     try {
       let colName = mut.module;
       if (mut.module === 'learners') colName = 'learners' as any;
@@ -142,17 +182,59 @@ export const flushOfflineQueue = async (): Promise<{ successCount: number; faile
             `[SyncEngine] BLOCKED empty payload push to ${mut.module}/${mut.docId}. Data preserved.`,
           );
           failedCount++;
-          remainingMutations.push(mut);
+          remainingMutations.push({ ...mut, attempts });
           continue;
         }
         await setDoc(docRef, sanitizeDocument({ ...mut.data, lastSyncedAt: new Date().toISOString() }, `${colName}/${mut.docId}`), { merge: true });
       }
       successCount++;
-    } catch (err) {
-      console.error(`Failed to flush mutation for ${mut.module} (${mut.docId}):`, err);
-      failedCount++;
-      remainingMutations.push(mut);
+    } catch (err: any) {
+      const raw = String(err?.code || err?.message || 'unknown');
+      const bare = raw.includes('/') ? raw.split('/').pop() || raw : raw;
+      const code = bare.toLowerCase();
+      const nonTransient = SYNC_ENGINE_NON_TRANSIENT_CODES.has(code);
+
+      console.error(
+        `[SyncEngine] Failed to flush mutation for ${mut.module} (${mut.docId}) (${code}): ${firestoreErrorHint(code)}`,
+        err,
+      );
+
+      if (nonTransient || attempts >= SYNC_ENGINE_MAX_ATTEMPTS) {
+        // Permanent failure (or retries exhausted): dead-letter instead of
+        // looping forever. The mutation stays visible for inspection but
+        // is removed from the active retry queue.
+        deadLetter.push({
+          module: mut.module,
+          docId: mut.docId,
+          action: mut.action,
+          code,
+          message: String(err?.message || err),
+          attempts,
+        });
+        failedCount++;
+      } else {
+        // Transient failure: keep in queue with incremented attempts for
+        // the next flush round (online/focus/visibility or debounced auto-sync).
+        remainingMutations.push({ ...mut, attempts });
+        failedCount++;
+      }
     }
+  }
+
+  // Persist dead-lettered mutations (best-effort) so they can be
+  // inspected/retried manually via the Sync UI.
+  try {
+    const raw = localStorage.getItem(DEAD_LETTER_KEY);
+    const list: any[] = raw ? JSON.parse(raw) : [];
+    const arr = Array.isArray(list) ? list : [];
+    for (const d of deadLetter) {
+      arr.push({ ...d, deadLetteredAt: new Date().toISOString() });
+    }
+    // Cap the dead-letter store.
+    while (arr.length > 50) arr.shift();
+    localStorage.setItem(DEAD_LETTER_KEY, JSON.stringify(arr));
+  } catch {
+    /* best-effort */
   }
 
   savePendingMutations(remainingMutations);

@@ -7,7 +7,6 @@ import {
   onSnapshot,
   getDoc,
   Timestamp,
-  enableIndexedDbPersistence,
 } from 'firebase/firestore';
 import {
   normalizeGrade,
@@ -87,17 +86,12 @@ function coalesceGranularQueue(queue: any[]): any[] {
   return Array.from(latestByKey.values());
 }
 
-// Enable offline persistence for Firestore if supported
-try {
-  enableIndexedDbPersistence(db).catch((err) => {
-    if (err.code === 'failed-precondition') {
-      console.warn('Firestore persistence failed: Multiple tabs open');
-    } else if (err.code === 'unimplemented') {
-      console.warn('Firestore persistence not available in this browser');
-    }
-  });
-} catch (e) {}
-
+// NOTE: offline persistence is intentionally NOT enabled here.
+// `src/config/firebase.ts` initializes Firestore with `memoryLocalCache()`
+// (RAM-only write queue + document cache) — IndexedDB persistence and
+// memoryLocalCache are mutually exclusive, and the RAM-only cache is the
+// correct choice for this app: no poisoned offline mutations survive a
+// reload, and localStorage remains the durable offline source of truth.
 /**
  * Get the active school ID from localStorage.
  * Always returns 'munyaka-primary-js' as the canonical school prefix.
