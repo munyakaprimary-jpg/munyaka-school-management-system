@@ -8,7 +8,7 @@ import { showSuccess, showError, setToastsSuppressed } from "@/utils/toast";
 import { Database, Cloud, RefreshCw, CheckCircle2, ShieldCheck, Server, Table as TableIcon, Wallet } from 'lucide-react';
 import { db } from '@/config/firebase';
 import { getAuth, signInAnonymously } from 'firebase/auth';
-import { collection, doc, setDoc, getDocs, writeBatch, query, deleteDoc } from 'firebase/firestore';
+import { doc, setDoc, writeBatch, deleteDoc } from 'firebase/firestore';
 import { sanitizeDocument as sanitizeDocumentShared, sanitizeForFirestore as sanitizeForFirestoreShared } from '@/utils/firestoreSanitize';
 import {
   probeFirestoreConnection,
@@ -48,7 +48,7 @@ import {
   TRANSFERRED_ARCHIVE_COLLECTIONS,
   pullAndHydrateTransferredArchive,
 } from '@/utils/transferredArchiveCloud';
-import { pullCollections, pullCollectionGoverned, getLastPullTimestamp, clearCooldown, canPull } from '@/services/centralizedPull';
+import { pullCollections, pullCollectionGoverned, getLastPullTimestamp, clearCooldown } from '@/services/centralizedPull';
 
 /**
  * Governed cloud-collection read (centralized pull, strict 5-minute
@@ -1228,7 +1228,7 @@ export default function FirestoreSyncTab() {
       showSuccess(`Successfully cleared ${deleted} library record(s) from Firestore.`);
       setCloudLibraryList([]);
       setCloudLibraryCount(0);
-      handleTestCloudTables();
+      handleTestCloudTables(true);
     } catch (e: any) {
       console.error("Error clearing cloud library records:", e);
       showError("Failed to clear cloud library records: " + e.message);
@@ -1280,7 +1280,7 @@ export default function FirestoreSyncTab() {
       // Instant badge/preview reset — no need to wait for a full re-fetch.
       if (resetListFn) resetListFn();
       if (resetCountFn) resetCountFn(0);
-      handleTestCloudTables();
+      handleTestCloudTables(true);
     } catch (e: any) {
       console.error(`Error clearing cloud ${displayName}:`, e);
       showError(`Failed to clear cloud ${displayName}: ` + e.message);
@@ -1598,7 +1598,7 @@ export default function FirestoreSyncTab() {
       }
       setCloudEventsNoticesCount(res.count);
       setLastSynced(new Date());
-      const snap = await getDocs(collection(db, 'events_notices'));
+      const snap = await readCloudCollection('events_notices', true);
       setCloudEventsNoticesList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
       showSuccess(`Successfully synchronized ${res.count} Events & Notices records to 'events_notices' Firestore collection!`);
       return res.count;
@@ -2441,49 +2441,49 @@ export default function FirestoreSyncTab() {
       setCloudLearningAreasList(learningAreasDocs);
 
       // Exam Types Collection
-      const examTypesSnap = await getDocs(collection(db, 'exam_types')).catch(() => ({ size: 0, docs: [] }));
+      const examTypesSnap = await readCloudCollection('exam_types', force).catch(() => ({ size: 0, docs: [] }));
       setCloudExamTypesCount(examTypesSnap?.size || 0);
       const examTypesDocs = (examTypesSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudExamTypesList(examTypesDocs);
 
       // Communication Collection
-      const commSnap = await getDocs(collection(db, 'communications')).catch(() => ({ size: 0, docs: [] }));
+      const commSnap = await readCloudCollection('communications', force).catch(() => ({ size: 0, docs: [] }));
       setCloudCommunicationCount(commSnap?.size || 0);
       const commDocs = (commSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudCommunicationList(commDocs);
 
       // Events & Notices Collection
-      const eventsNoticesSnap = await getDocs(collection(db, 'events_notices')).catch(() => ({ size: 0, docs: [] }));
+      const eventsNoticesSnap = await readCloudCollection('events_notices', force).catch(() => ({ size: 0, docs: [] }));
       setCloudEventsNoticesCount(eventsNoticesSnap?.size || 0);
       const eventsNoticesDocs = (eventsNoticesSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudEventsNoticesList(eventsNoticesDocs);
 
       // Timetable Collection (per-grade timetable schedules)
-      const timetablesSnap = await getDocs(collection(db, 'timetables')).catch(() => ({ size: 0, docs: [] }));
+      const timetablesSnap = await readCloudCollection('timetables', force).catch(() => ({ size: 0, docs: [] }));
       setCloudTimetablesCount(timetablesSnap?.size || 0);
       const timetablesDocs = (timetablesSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudTimetablesList(timetablesDocs);
 
       // Promote Learners Collection (promotion logs + promoted/graduated records)
-      const promoteSnap = await getDocs(collection(db, 'learner_promotions')).catch(() => ({ size: 0, docs: [] }));
+      const promoteSnap = await readCloudCollection('learner_promotions', force).catch(() => ({ size: 0, docs: [] }));
       setCloudPromoteCount(promoteSnap?.size || 0);
       const promoteDocs = (promoteSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudPromoteList(promoteDocs);
 
       // Settings Collection (school settings/preferences)
-      const settingsSnap = await getDocs(collection(db, 'settings')).catch(() => ({ size: 0, docs: [] }));
+      const settingsSnap = await readCloudCollection('settings', force).catch(() => ({ size: 0, docs: [] }));
       setCloudSettingsCount(settingsSnap?.size || 0);
       const settingsDocs = (settingsSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudSettingsList(settingsDocs);
 
       // Transferred Archive Collection (transferred learner & clearance records)
-      const archiveSnap = await getDocs(collection(db, 'transferred_learners')).catch(() => ({ size: 0, docs: [] }));
+      const archiveSnap = await readCloudCollection('transferred_learners', force).catch(() => ({ size: 0, docs: [] }));
       setCloudArchiveCount(archiveSnap?.size || 0);
       const archiveDocs = (archiveSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       setCloudArchiveList(archiveDocs);
 
       // Users Collection (User Management / Auth)
-      const usersSnap = await getDocs(collection(db, 'users')).catch(() => ({ size: 0, docs: [] }));
+      const usersSnap = await readCloudCollection('users', force).catch(() => ({ size: 0, docs: [] }));
       const usersDocs = (usersSnap?.docs || []).map((doc: any) => ({ id: doc.id, ...(doc.data() || {}) }));
       
       // Also combine local registered staff as user accounts directly if cloud collection is empty or to ensure direct mapping
@@ -2580,7 +2580,7 @@ export default function FirestoreSyncTab() {
       const res = await migrateLegacyLearnerIds();
       if (res.success) {
         showSuccess(`Learner ID migration complete! Standardized ${res.purgedCount || 0} document IDs.`);
-        await handleTestCloudTables();
+        await handleTestCloudTables(true);
       } else {
         throw new Error('Migration failed');
       }
@@ -2615,10 +2615,10 @@ export default function FirestoreSyncTab() {
     });
   };
 
-  const refreshAllCloudCounters = async () => {
+  const refreshAllCloudCounters = async (force = false) => {
     try {
-      await handleTestCloudTables();
-      await fetchCloudMarks();
+      await handleTestCloudTables(force);
+      await fetchCloudMarks(force);
     } catch (e) {
       console.error('Error refreshing cloud counters:', e);
     }
@@ -2879,7 +2879,7 @@ export default function FirestoreSyncTab() {
       setCloudCommunicationCount(countSynced);
       setLastSynced(new Date());
 
-      const snap = await getDocs(collection(db, 'communications'));
+      const snap = await readCloudCollection('communications', true);
       setCloudCommunicationList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
 
       showSuccess(formatSyncSummary('Communications', commSummary));
@@ -2906,7 +2906,7 @@ export default function FirestoreSyncTab() {
       setCloudUsersCount(res.count);
       setLastSynced(new Date());
 
-      const snap = await getDocs(collection(db, 'users'));
+      const snap = await readCloudCollection('users', true);
       setCloudUsersList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
 
       showSuccess(`Successfully synchronized ${res.count} User Management & Auth records to 'users' Firestore collection!`);
@@ -3044,7 +3044,7 @@ export default function FirestoreSyncTab() {
       setCloudExamTypesCount(countSynced);
       setLastSynced(new Date());
 
-      const snap = await getDocs(collection(db, 'exam_types'));
+      const snap = await readCloudCollection('exam_types', true);
       setCloudExamTypesList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
 
       showSuccess(formatSyncSummary('Exam Types', examTypeSummary));
@@ -3204,7 +3204,7 @@ export default function FirestoreSyncTab() {
       setLastSynced(new Date());
 
       // Refresh cloud list
-      const snap = await getDocs(collection(db, 'learning_areas'));
+      const snap = await readCloudCollection('learning_areas', true);
       const refreshedDocs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       setCloudLearningAreasList(refreshedDocs);
 
@@ -4507,7 +4507,7 @@ export default function FirestoreSyncTab() {
         else gradeSummary.updated++;
       }
 
-      const gradesSnap = await getDocs(collection(db, 'grades'));
+      const gradesSnap = await readCloudCollection('grades', true);
       const countToReport = gradesSnap.size || gradesList.length;
 
       showSuccess(formatSyncSummary('Grades', gradeSummary));
@@ -4572,8 +4572,7 @@ export default function FirestoreSyncTab() {
       })) : []));
 
       // Fetch existing streams in Firestore so we can purge stale/mock directional streams if needed, or overwrite in a batch.
-      const streamsCollectionRef = collection(db, 'streams');
-      const existingStreamsSnap = await getDocs(streamsCollectionRef);
+      const existingStreamsSnap = await readCloudCollection('streams', true);
 
       // Optionally delete old docs if they are not in our 37 actual streams
       const validDocIds = new Set<string>();
@@ -4631,7 +4630,7 @@ export default function FirestoreSyncTab() {
         }
       });
 
-      const streamsSnap = await getDocs(collection(db, 'streams'));
+      const streamsSnap = await readCloudCollection('streams', true);
       const countToReport = streamsSnap.size || validDocIds.size;
 
       showSuccess(formatSyncSummary('Streams', streamSummary));
@@ -4764,7 +4763,7 @@ export default function FirestoreSyncTab() {
   const handleResetAndPullFromCloud = async () => {
     try {
       // 1. Fetch real documents from Firestore
-      const snapshot = await getDocs(collection(db, "learners"));
+      const snapshot = await readCloudCollection("learners", true);
       const trueLearners = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
       // 2. Overwrite local storage with TRUE learners only
@@ -4778,7 +4777,7 @@ export default function FirestoreSyncTab() {
       //    Page reflects cloud values immediately (no reload needed).
       let pulledSettingsCount = 0;
       try {
-        const settingsSnap = await getDocs(collection(db, 'settings'));
+        const settingsSnap = await readCloudCollection('settings', true);
         const settingsDocs = settingsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
         const merged: Record<string, any> = {};
         settingsDocs.forEach((docData: any) => {
@@ -4899,7 +4898,7 @@ export default function FirestoreSyncTab() {
       localStorage.setItem('munyaka_learners_directory', JSON.stringify(normalizedRecords));
 
       // Fetch updated clean snapshot back from Cloud
-      const snapshot = await getDocs(collection(db, "learners"));
+      const snapshot = await readCloudCollection("learners", true);
       const freshCloudRecords = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
 
       setCloudLearnersCount(freshCloudRecords.length);
@@ -5012,7 +5011,7 @@ export default function FirestoreSyncTab() {
       setLastSynced(new Date());
 
       // Refresh cloud count and list from Firestore (no artificial limits or filters)
-      const snapshot = await getDocs(collection(db, "learners"));
+      const snapshot = await readCloudCollection("learners", true);
       setCloudLearnersCount(snapshot.size);
       setCloudLearnersList(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
       setCloudCount(snapshot.size);
@@ -5470,7 +5469,7 @@ export default function FirestoreSyncTab() {
               <div>
                 <span className="font-bold">Firestore Notice:</span> {errorMessage}
               </div>
-              <Button size="sm" variant="outline" className="border-red-300 text-red-700 hover:bg-red-100" onClick={handleTestCloudTables}>
+              <Button size="sm" variant="outline" className="border-red-300 text-red-700 hover:bg-red-100" onClick={() => handleTestCloudTables(true)}>
                 Retry Connection
               </Button>
             </div>
@@ -5533,7 +5532,7 @@ export default function FirestoreSyncTab() {
                 <Database className="text-amber-400 shrink-0 inline-block align-middle mr-1" size={18} /> Firestore Cloud Collections Status
               </h2>
               <button
-                onClick={handleTestCloudTables}
+                onClick={() => handleTestCloudTables(true)}
                 disabled={isCheckingCollections}
                 className="w-full sm:w-auto px-4 py-2 text-xs sm:text-sm font-medium bg-slate-800 hover:bg-slate-700 text-white rounded-lg flex items-center justify-center gap-2 border border-slate-700 disabled:opacity-50"
               >
@@ -5820,7 +5819,7 @@ export default function FirestoreSyncTab() {
                   <span>Synced Fees &amp; Finance Preview ({cloudFeesList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={handleTestCloudTables}
+                      onClick={() => handleTestCloudTables(true)}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
                       <RefreshCw size={12} /> Refresh Fees
@@ -5911,7 +5910,7 @@ export default function FirestoreSyncTab() {
                   <span>Synced Promote Learners Preview ({cloudPromoteList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={handleTestCloudTables}
+                      onClick={() => handleTestCloudTables(true)}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
                       <RefreshCw size={12} /> Refresh Promotions
@@ -6001,7 +6000,7 @@ export default function FirestoreSyncTab() {
                 variant="outline"
                 onClick={async () => {
                   try {
-                    const settingsSnap = await getDocs(collection(db, 'settings'));
+                    const settingsSnap = await readCloudCollection('settings', true);
                     const settingsDocs = settingsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
                     const merged: Record<string, any> = {};
                     settingsDocs.forEach((docData: any) => {
@@ -6041,7 +6040,7 @@ export default function FirestoreSyncTab() {
                   <span>Synced Settings Preview ({cloudSettingsList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={handleTestCloudTables}
+                      onClick={() => handleTestCloudTables(true)}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
                       <RefreshCw size={12} /> Refresh Settings
@@ -6127,7 +6126,7 @@ export default function FirestoreSyncTab() {
                   <span>Synced Transferred Archive Preview ({cloudArchiveList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={handleTestCloudTables}
+                      onClick={() => handleTestCloudTables(true)}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
                       <RefreshCw size={12} /> Refresh Archive
@@ -6208,7 +6207,7 @@ export default function FirestoreSyncTab() {
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Attendance Records Preview ({cloudAttendanceList.length})</span>
                   <button
-                    onClick={handleTestCloudTables}
+                    onClick={() => handleTestCloudTables(true)}
                     className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                   >
                     <RefreshCw size={12} /> Refresh Attendance
@@ -6288,7 +6287,7 @@ export default function FirestoreSyncTab() {
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Exam Creator Preview ({cloudExamsList.length})</span>
                   <button
-                    onClick={handleTestCloudTables}
+                    onClick={() => handleTestCloudTables(true)}
                     className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                   >
                     <RefreshCw size={12} /> Refresh Exams
@@ -6364,7 +6363,7 @@ export default function FirestoreSyncTab() {
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Grades Preview ({cloudGradesList.length})</span>
                   <button
-                    onClick={handleTestCloudTables}
+                    onClick={() => handleTestCloudTables(true)}
                     className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                   >
                     <RefreshCw size={12} /> Refresh Grades
@@ -6434,8 +6433,8 @@ export default function FirestoreSyncTab() {
               <div className="mt-6 border-t border-border pt-4">
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Streams & Classes Preview ({cloudStreamsList.length})</span>
-                  <button 
-                    onClick={handleTestCloudTables}
+                  <button
+                    onClick={() => handleTestCloudTables(true)}
                     className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                   >
                     <RefreshCw size={12} /> Refresh Streams
@@ -6693,10 +6692,8 @@ export default function FirestoreSyncTab() {
                           const schoolId = "munyaka-primary-js";
                           if (!confirm(`Are you sure you want to purge ${unregisteredMarkIds.size} orphaned learner mark(s) and ${malformedSubjectDocs.length} legacy subject document(s) from Firestore?`)) return;
                           try {
-                            const { collection, getDocs } = await import('firebase/firestore');
                             const { deleteEntity } = await import('@/services/cascadeDelete');
-                            const marksColRef = collection(db, "schools", schoolId, "marks");
-                            const snap = await getDocs(marksColRef);
+                            const snap = await readCloudCollection(`schools/${schoolId}/marks`, true);
                             let deletedCount = 0;
                             for (const dSnap of snap.docs) {
                               const data = dSnap.data();
@@ -6708,7 +6705,7 @@ export default function FirestoreSyncTab() {
                               }
                             }
                             showSuccess(`Successfully purged ${deletedCount} orphaned/legacy mark document(s) from Firestore.`);
-                            handleTestCloudTables();
+                            handleTestCloudTables(true);
                           } catch (e: any) {
                             console.error("Error purging orphaned marks:", e);
                             showError("Failed to purge orphaned marks: " + e.message);
@@ -6720,7 +6717,7 @@ export default function FirestoreSyncTab() {
                       </button>
                     )}
                     <button
-                      onClick={handleTestCloudTables}
+                      onClick={() => handleTestCloudTables(true)}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
                       <RefreshCw size={12} /> Refresh Marks
@@ -6800,7 +6797,7 @@ export default function FirestoreSyncTab() {
                   <span>Synced Library &amp; E-Resources Preview ({validCloudLibraryList.length} books / {cloudLibraryList.length} total records)</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={handleTestCloudTables}
+                      onClick={() => handleTestCloudTables(true)}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
                       <RefreshCw size={12} /> Refresh Library
@@ -6883,7 +6880,7 @@ export default function FirestoreSyncTab() {
                   <span>Synced Staff Registry Preview ({cloudStaffList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={handleTestCloudTables}
+                      onClick={() => handleTestCloudTables(true)}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
                       <RefreshCw size={12} /> Refresh Staff
@@ -6958,7 +6955,7 @@ export default function FirestoreSyncTab() {
                   <span>Synced Report Cards Preview ({cloudReportCardsList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={handleTestCloudTables}
+                      onClick={() => handleTestCloudTables(true)}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
                       <RefreshCw size={12} /> Refresh Report Cards
@@ -7039,7 +7036,7 @@ export default function FirestoreSyncTab() {
                   <span>Synced Events &amp; Notices Preview ({cloudEventsNoticesList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={handleTestCloudTables}
+                      onClick={() => handleTestCloudTables(true)}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
                       <RefreshCw size={12} /> Refresh Events &amp; Notices
@@ -7123,7 +7120,7 @@ export default function FirestoreSyncTab() {
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Timetable Schedules Preview ({cloudTimetablesList.length})</span>
                   <button
-                    onClick={handleTestCloudTables}
+                    onClick={() => handleTestCloudTables(true)}
                     className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                   >
                     <RefreshCw size={12} /> Refresh Timetables
@@ -7199,7 +7196,7 @@ export default function FirestoreSyncTab() {
                   <span>Synced Exam Types Preview ({cloudExamTypesList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={handleTestCloudTables}
+                      onClick={() => handleTestCloudTables(true)}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
                       <RefreshCw size={12} /> Refresh Exam Types
@@ -7282,7 +7279,7 @@ export default function FirestoreSyncTab() {
                   <span>Synced Communication Preview ({cloudCommunicationList.length})</span>
                   <div className="flex items-center gap-3">
                     <button
-                      onClick={handleTestCloudTables}
+                      onClick={() => handleTestCloudTables(true)}
                       className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                     >
                       <RefreshCw size={12} /> Refresh Communications
@@ -7363,7 +7360,7 @@ export default function FirestoreSyncTab() {
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Learning Areas Preview ({cloudLearningAreasList.length})</span>
                   <button
-                    onClick={handleTestCloudTables}
+                    onClick={() => handleTestCloudTables(true)}
                     className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                   >
                     <RefreshCw size={12} /> Refresh Learning Areas
@@ -7441,7 +7438,7 @@ export default function FirestoreSyncTab() {
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Store &amp; Inventory Preview ({cloudStoreList.length})</span>
                   <button
-                    onClick={handleTestCloudTables}
+                    onClick={() => handleTestCloudTables(true)}
                     className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                   >
                     <RefreshCw size={12} /> Refresh Store
@@ -7518,7 +7515,7 @@ export default function FirestoreSyncTab() {
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced ICT Lab Records Preview ({cloudIctLabList.length})</span>
                   <button
-                    onClick={handleTestCloudTables}
+                    onClick={() => handleTestCloudTables(true)}
                     className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                   >
                     <RefreshCw size={12} /> Refresh ICT Lab
@@ -7593,7 +7590,7 @@ export default function FirestoreSyncTab() {
                           <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                             <span>Synced Users &amp; Auth Preview ({cloudUsersList.length})</span>
                             <button
-                              onClick={handleTestCloudTables}
+                              onClick={() => handleTestCloudTables(true)}
                               className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                             >
                               <RefreshCw size={12} /> Refresh Users
@@ -7670,7 +7667,7 @@ export default function FirestoreSyncTab() {
                 <h4 className="text-sm font-semibold mb-3 flex items-center justify-between">
                   <span>Synced Games Hub Preview ({cloudGamesList.length})</span>
                   <button
-                    onClick={handleTestCloudTables}
+                    onClick={() => handleTestCloudTables(true)}
                     className="text-xs text-primary hover:underline flex items-center gap-1 font-medium"
                   >
                     <RefreshCw size={12} /> Refresh Games
@@ -7721,7 +7718,7 @@ export default function FirestoreSyncTab() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={handleTestCloudTables}
+                  onClick={() => handleTestCloudTables(true)}
                   disabled={isCheckingCollections}
                   className="text-amber-700 border-amber-300 bg-amber-50/50 hover:bg-amber-100 font-semibold"
                 >

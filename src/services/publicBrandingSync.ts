@@ -12,9 +12,11 @@
  *     and quote automatically. localStorage remains the instant offline
  *     fallback, so the pages always render immediately.
  *
- *  2. LIVE SUBSCRIPTION — `onSnapshot` listeners on the same public
- *     documents keep the Cover/Login branding current while the page is
- *     open, without requiring a reload or a manual sync.
+ *  2. GOVERNED SUBSCRIPTION — the same public documents are read
+ *     through the centralized pull (strict 5-minute cooldown) via the
+ *     shared single-document hub, so the Cover/Login branding stays
+ *     current without continuous `onSnapshot` listeners burning the
+ *     read budget. A manual "Sync Now" re-reads immediately.
  *
  *  3. AUTO-PUSH ON SAVE — whenever branding or the quote is saved in
  *     Settings, the sanitized settings document is written straight to
@@ -54,7 +56,6 @@ import { sanitizeDocument } from '@/utils/firestoreSanitize';
 import { subscribeSharedDoc } from '@/services/sharedFirestoreListeners';
 import {
   canAutoPull,
-  getLastPullTimestamp,
   recordPull,
   isQuotaError,
 } from '@/services/centralizedPull';
@@ -229,8 +230,8 @@ const HYDRATION_FRESH_MS = 5 * 60 * 1000;
  * bursts). `force: true` used to bypass the freshness window entirely,
  * so every focus/online/visibility burst re-read the branding docs
  * from the server. Forced hydrations now coalesce to at most one per
- * gap AND respect the shared 5-minute cooldown; the live
- * `onSnapshot` hub remains the realtime path.
+ * gap AND respect the shared 5-minute cooldown; the governed
+ * centralized-pull hub remains the realtime path.
  */
 const HYDRATION_FORCE_MIN_GAP_MS = 30_000;
 
@@ -363,9 +364,11 @@ export function isMalformedBrandingDocument(data: unknown): boolean {
  * stale snapshot from the persistent IndexedDB cache without ever
  * hitting the network — exactly how an old login quote stays pinned on
  * a browser while another device shows the newly saved one. Prefer
- * `getDocFromServer`; fall back to the cached `getDoc` only when the
+ * `getDocFromServer`; fall back to the cached read only when the
  * server is unreachable (`unavailable`) or the device is offline.
  * Permission errors propagate so callers keep their existing handling.
+ * Quota errors stamp the shared cooldown and fail silently to local
+ * storage — never a parallel cached read, never an error toast.
  */
 async function getDocServerFresh(
   ref: DocumentReference,
@@ -374,12 +377,18 @@ async function getDocServerFresh(
   try {
     return await getDocFromServer(ref);
   } catch (err: any) {
-    // Quota exhausted: fail silently to offline mode — never fall
-    // through to a parallel cached read and never surface an error.
+    // Quota exhausted: stamp the shared 5-minute cooldown so automatic
+    // triggers (reload/focus/login) stop hammering the exhausted
+    // quota, then fail silently to local storage.
     if (isQuotaError(err)) {
       console.warn(
         `[PublicBranding] Quota exhausted reading ${ref.path} — falling back to local storage silently.`,
       );
+      try {
+        recordPull();
+      } catch {
+        /* cooldown persistence is best-effort */
+      }
       throw err;
     }
     if (err?.code === 'unavailable' || !isOnline()) {
@@ -608,10 +617,12 @@ export async function hydratePublicBranding(
 }
 
 /**
- * Subscribe to live public branding/quote documents so the Cover/Login
- * pages update in place when Settings is saved on another device.
- * Returns an unsubscribe function. Safe to call while offline — the
- * listeners simply stay quiet until connectivity returns.
+ * Subscribe to public branding/quote documents through the governed
+ * centralized pull (strict 5-minute cooldown) so the Cover/Login pages
+ * update in place when Settings is saved on another device — without
+ * continuous `onSnapshot` listeners. Returns an unsubscribe function.
+ * Safe to call while offline — the pull simply stays quiet until
+ * connectivity returns.
  */
 export function subscribePublicBranding(
   onBranding?: (settings: Partial<LiveSchoolSettings>) => void,
@@ -661,7 +672,7 @@ export function subscribePublicBranding(
         (err) => {
           if (isPermissionDenied(err)) {
             logPublicBrandingPermissionDenied(
-              `onSnapshot ${ref.path}`,
+              `governed pull ${ref.path}`,
             );
           } else {
             console.warn('[PublicBranding] Snapshot listener warning:', err);
@@ -809,9 +820,9 @@ export async function pushPublicQuoteToFirestore(
 
 /**
  * React hook for the public Cover/Login pages: hydrates branding + quote
- * from Firestore on mount (when online), keeps live subscriptions while
- * mounted, and re-hydrates when connectivity returns. localStorage is
- * the instant fallback, so first paint is never blocked.
+ * from Firestore on mount (when online), keeps governed subscriptions
+ * while mounted, and re-hydrates when connectivity returns. localStorage
+ * is the instant fallback, so first paint is never blocked.
  */
 export function usePublicBrandingHydration(): void {
   useEffect(() => {

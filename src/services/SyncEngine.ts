@@ -2,7 +2,7 @@
  * SyncEngine for Firestore cloud synchronization with debounced auto-sync, offline queueing, and reconnect listeners.
  */
 import { db } from '@/lib/firebaseClient';
-import { collection, doc, setDoc, writeBatch, deleteDoc } from 'firebase/firestore';
+import { doc, setDoc, writeBatch, deleteDoc } from 'firebase/firestore';
 import { pullCollectionGoverned } from '@/services/centralizedPull';
 import {
   isEmptyValue,

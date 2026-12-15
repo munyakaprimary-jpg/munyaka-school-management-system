@@ -16,9 +16,10 @@
  *    again (`visibilitychange`). The top-bar `Sync (N)` counter reads the
  *    live queue length.
  *
- * 2. LIVE PULL: On app init (and on every login) `onSnapshot` listeners are
- *    attached to every shared collection under the SAME institutional
- *    tenant path used by the Settings → Cloud DB tab
+ * 2. GOVERNED PULL: On app init (and on every login) the shared
+ *    collections are pulled through the centralized pull service
+ *    (`centralizedPull.ts`) under the SAME institutional tenant path
+ *    used by the Settings → Cloud DB tab
  *    (`schools/munyaka-primary-js/...` plus the top-level collections that
  *    tab already writes to), so ADMIN and STAFF read/write the exact same
  *    documents. Remote changes are merged by record `id` (cloud wins,
@@ -26,14 +27,14 @@
  *    localStorage under a suppression flag (no infinite write loop), and
  *    the active screens re-render via the same events the app already
  *    listens to (`munyaka:data-changed`, `storage`, `archive_updated`, …).
- *    Because the SDK stream can stall silently in Electron (Dyad), a
- *    REST cloud pull (`pullCloudUpdatesViaRest`) ALSO runs on startup /
- *    login, on window focus / tab-visible / `online` (debounced), and
- *    as a slow background safety poll while online — feeding the same
- *    merge path, so entries made on the live browser/Vercel app appear
- *    here automatically. Automatic hydration runs at most ONCE per app
- *    session (`hasPulledSessionRef`); later automatic triggers are
- *    throttled, while manual Pull / Sync always bypass the throttle.
+ *    Continuous `onSnapshot` listeners were removed (386 peak listeners
+ *    exhausted the 50K daily Spark read limit); the governed pull runs
+ *    on startup / login, on window focus / tab-visible / `online`
+ *    (debounced), and as a slow background safety poll while online —
+ *    feeding the same merge path, so entries made on the live
+ *    browser/Vercel app appear here automatically. Automatic pulls
+ *    respect the strict 5-minute cooldown (persisted across reloads);
+ *    only a manual "Sync Now" bypasses it.
  *
  * 3. ERROR SURFACING: Every outgoing payload is deep-sanitized
  *    (`@/utils/firestoreSanitize`) before queueing AND again immediately
@@ -276,11 +277,12 @@ function purgeLegacySettingsQueueItems(): void {
  * every document in every shared collection (~1–3K reads for a typical
  * school). The previous 20s poll therefore burned ~2–4K reads/minute
  * per open device — 96K+ reads/day with only a handful of devices.
- * The poll is now a 5-minute safety net (live `onSnapshot` listeners
- * remain the primary realtime path), automatic pulls are throttled to
- * at most one per `AUTO_PULL_MIN_GAP_MS`, and the automatic initial
- * hydration runs at most once per app session. Manual Pull / Sync
- * (`manual: true`) always bypass the throttle.
+ * The poll is now a 5-minute safety net (the governed centralized
+ * pull remains the primary realtime path), automatic pulls are
+ * throttled to at most one per `AUTO_PULL_MIN_GAP_MS` and respect the
+ * strict 5-minute cooldown, and the automatic initial hydration runs
+ * at most once per app session. Manual Pull / Sync (`manual: true`)
+ * always bypass the throttle.
  */
 const REST_POLL_INTERVAL_MS = 5 * 60 * 1000;
 /** Per-collection REST read budget — a stalled read must never block the poll loop. */
@@ -1126,9 +1128,9 @@ export const UNIVERSAL_SYNC_MODULES: SyncModule[] = [
  * Canonical ACTIVE pull list — the only collections a pull reads.
  *
  * The full registry above (42 modules) also drives the storage
- * interceptor (local → cloud pushes), the live `onSnapshot`
- * listeners, and the Settings → Cloud DB manual sync, so it stays
- * intact. But a pull only needs the canonical collections that hold
+ * interceptor (local → cloud pushes), the governed centralized pull,
+ * and the Settings → Cloud DB manual sync, so it stays intact. But a
+ * pull only needs the canonical collections that hold
  * live school data: reading every legacy/duplicate collection
  * (`library_records` next to `library`, `ict_lab_records` next to
  * `ict_assets`, the five `settings`-collection scalar modules, …)
@@ -3381,14 +3383,14 @@ function installStorageInterceptor(): void {
 // ─── REST cloud pull (SDK-stall-proof live sync) ────────────────────────────
 //
 // The Firestore SDK transport (WebChannel / long-polling) can stall
-// silently — most notably inside Electron (Dyad) — after which
-// `onSnapshot` listeners never fire again and entries made on the live
-// browser/Vercel app never reach this device. The REST pull below is
-// the safety net: a direct `fetch` against the Firestore REST API
-// (bypassing the SDK entirely) reads every shared collection and feeds
-// the results through the SAME `mergeRemoteSnapshot` used by the live
-// listeners, so `updatedAt` arbitration, pending-mutation protection
-// and every anti-wipe guard apply identically. It runs:
+// silently — most notably inside Electron (Dyad) — after which SDK
+// reads never complete and entries made on the live browser/Vercel
+// app never reach this device. The REST pull below is the safety net:
+// a direct `fetch` against the Firestore REST API (bypassing the SDK
+// entirely) reads every shared collection and feeds the results
+// through the SAME `mergeRemoteSnapshot` used by the governed pull,
+// so `updatedAt` arbitration, pending-mutation protection and every
+// anti-wipe guard apply identically. It runs:
 //   • on activation (app startup with a restored session / login),
 //   • every 5 minutes while online and signed in (safety poll),
 //   • on window focus / tab visible / `online` (debounced + throttled).
@@ -3689,7 +3691,7 @@ function recordPulledHashes(mod: SyncModule, docs: Array<{ id: string; data: Rec
  *     merge runs.
  *  2. Every module collection is read (SDK server-fresh first, REST
  *     fallback per collection) and merged through the SAME
- *     `mergeRemoteSnapshot` path as the live listeners: canonical-id
+ *     `mergeRemoteSnapshot` path as the governed pull: canonical-id
  *     merge preferring newer `updatedAt`, queued local mutations win,
  *     tombstoned records stripped, non-destructive normalization
  *     applied, and an empty remote snapshot NEVER wipes non-empty
@@ -4093,8 +4095,8 @@ export function startUniversalSync(): void {
 
 /**
  * Activate background sync after authentication succeeds (login or a
- * restored session). Attaches live listeners, marks sync active, and
- * flushes anything queued while signed out. Idempotent.
+ * restored session). Marks sync active and flushes anything queued
+ * while signed out. Idempotent.
  */
 let tombstonePushListenerInstalled = false;
 
@@ -4166,9 +4168,9 @@ export function ensureUniversalSyncStarted(): void {
 }
 
 /**
- * Deactivate background sync on logout: listeners detach and queued
- * writes stop flushing (they remain persisted and flush on next login).
- * The storage interceptor stays installed so writes keep queueing.
+ * Deactivate background sync on logout: queued writes stop flushing
+ * (they remain persisted and flush on next login). The storage
+ * interceptor stays installed so writes keep queueing.
  */
 export function deactivateUniversalSync(): void {
   syncActivated = false;

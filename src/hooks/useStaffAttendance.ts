@@ -207,7 +207,8 @@ export const useStaffAttendance = (currentLocation: { lat: number; lng: number }
     // Firestore schools/{schoolId}/checkins/{date}_{staffSlug}) so the
     // unified snapshot — and therefore both the Staff Attendance
     // Register and the Attendance Monitor — sees this check-in
-    // immediately, and remote devices receive it via onSnapshot.
+    // immediately, and remote devices receive it via the governed
+    // centralized pull.
     try {
       // Single slug rule (firestoreKeys.normalizeStaffSlug via
       // checkInKey) — the local mirror key and the Firestore doc id
