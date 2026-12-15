@@ -1055,7 +1055,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   // ICT staff never see the menu entry (ICT device work lives in
   // ICT Lab Management / /ict-lab instead).
   //
-  // ICT teacher portal ONLY (isIctRole): two dedicated sidebar items are
+  // ICT teacher portal ONLY (isIctRole): three dedicated sidebar items are
   // injected here and are NEVER shown in non-ICT portals/roles:
   //   1. "ICT Lab Management" (Monitor icon) → /ict-lab — the ICT Lab
   //      Management view ("+ Add New Asset", Asset Inventory / Issues &
@@ -1064,23 +1064,27 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   //   2. "Lab Timetable & Schedules" (Calendar icon) → /lab-timetable —
   //      the local-first lab schedule view, kept separate from the
   //      general Class Timetable (/timetable).
-  // Both sit right after "Timetable" (the admin menu's old "ICT Lab &
+  //   3. "Digital Hub" (Laptop icon) → /digital-hub — the Digital Hub
+  //      view (ICT infrastructure + e-learning resources), rendered
+  //      local-first from localStorage with zero extra cloud reads.
+  // All three sit right after "Timetable" (the admin menu's old "ICT Lab &
   // Devices" entry is replaced by "ICT Lab Management" so there are no
   // duplicates), so every ICT portal menu carries each item exactly
   // once. Non-ICT menus are returned untouched.
   const ICT_LAB_MANAGEMENT_MENU_ITEM = { icon: Monitor, label: 'ICT Lab Management', path: '/ict-lab' };
   const LAB_TIMETABLE_MENU_ITEM = { icon: Calendar, label: 'Lab Timetable & Schedules', path: '/lab-timetable' };
+  const DIGITAL_HUB_MENU_ITEM = { icon: Laptop, label: 'Digital Hub', path: '/digital-hub' };
   const activeMenu = (() => {
     const withoutInventory = isIctRole
       ? baseActiveMenu.filter((item: any) => item.path !== '/inventory')
       : baseActiveMenu;
     if (!isIctRole) return withoutInventory;
 
-    // ICT portal: drop any pre-existing ICT Lab & Devices entry so the
-    // dedicated "ICT Lab Management" item replaces it (no duplicates),
-    // then insert both ICT items at the anchor position.
-    const next = withoutInventory.filter((item: any) => item.path !== '/ict-lab' && item.path !== '/lab-timetable');
-    const ictItems = [ICT_LAB_MANAGEMENT_MENU_ITEM, LAB_TIMETABLE_MENU_ITEM];
+    // ICT portal: drop any pre-existing ICT Lab & Devices / Digital Hub
+    // entries so the dedicated items replace them (no duplicates), then
+    // insert all three ICT items at the anchor position.
+    const next = withoutInventory.filter((item: any) => item.path !== '/ict-lab' && item.path !== '/lab-timetable' && item.path !== '/digital-hub');
+    const ictItems = [ICT_LAB_MANAGEMENT_MENU_ITEM, LAB_TIMETABLE_MENU_ITEM, DIGITAL_HUB_MENU_ITEM];
     const anchorIndex = next.findIndex((item: any) => item.path === '/timetable');
     if (anchorIndex !== -1) {
       next.splice(anchorIndex + 1, 0, ...ictItems);
@@ -1176,6 +1180,8 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
             //   /timetable?view=ict-lab, so the Lab Timetable & Schedules
             //   item stays highlighted there too (while the plain Class
             //   Timetable item only highlights on the bare /timetable).
+            // - "Digital Hub" (/digital-hub) highlights on the Digital Hub
+            //   view itself via the exact-path fallback below.
             const isLabTimetableItem = item.path === '/lab-timetable';
             const isLabTimetableView =
               location.pathname === '/lab-timetable' ||

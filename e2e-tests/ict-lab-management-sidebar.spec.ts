@@ -68,6 +68,30 @@ test.describe("ICT Lab Management sidebar item (ICT portal only)", () => {
     await expect(labNav).toHaveClass(/bg-indigo-600/);
   });
 
+  test("Digital Hub item is restored in the ICT portal sidebar and opens the Digital Hub view", async ({ page }) => {
+    await gotoHashRoute(page, "/dashboard");
+
+    const digitalHubNav = page.getByRole("link", { name: /Digital Hub/i });
+    await expect(digitalHubNav).toBeVisible();
+    await digitalHubNav.click();
+
+    await expect(page).toHaveURL(/#\/digital-hub$/);
+    await expect(page.getByRole("heading", { name: "Digital Hub" })).toBeVisible();
+
+    // Local-first hydration: counts derive immediately from the seeded
+    // local ICT assets (3 registered / 2 operational / 3 labs) with no
+    // blocking spinner and no 404.
+    await expect(page.getByText("2 Units")).toBeVisible();
+    await expect(page.getByText("3 Units")).toBeVisible();
+    await expect(page.getByText("3 Labs")).toBeVisible();
+
+    // Active sidebar highlighting on the Digital Hub view.
+    await expect(digitalHubNav).toHaveClass(/bg-indigo-600/);
+
+    // Tools & Resources stays removed from the ICT portal sidebar.
+    await expect(page.getByRole("link", { name: /Tools & Inventory/i })).toHaveCount(0);
+  });
+
   test("Lab Timetable & Schedules item remains in the ICT portal sidebar", async ({ page }) => {
     await gotoHashRoute(page, "/dashboard");
 
