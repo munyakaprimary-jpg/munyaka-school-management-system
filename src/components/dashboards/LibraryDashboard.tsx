@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import { useAuth } from '@/context/AuthContext';
+import { useLocation } from 'react-router-dom';
 import {
   BookOpen,
   BookmarkCheck,
@@ -30,7 +29,6 @@ import {
   BarChart2,
   Settings,
   Calendar,
-  Package,
   BookCheck,
   BookX,
   Loader2,
@@ -49,11 +47,7 @@ import { SCHOOL_HEADER_LINES, getSchoolHeaderCsv, renderSchoolHeaderHtml } from 
 import { Book, BorrowLog, BookAllocation, getLogStatusInfo } from '@/types/library';
 
 export default function LibraryDashboard() {
-  const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
-
-  const displayName = user?.name || (user as any)?.username || '';
 
   // State loaded from localStorage
   const [books, setBooks] = useState<Book[]>([]);
@@ -318,42 +312,6 @@ export default function LibraryDashboard() {
 
   return (
     <div className="space-y-8 pb-12 max-w-7xl mx-auto px-4">
-      {/* Header Banner matching ICT Workstation style */}
-      <div className="bg-gradient-to-r from-emerald-700 via-teal-700 to-cyan-800 rounded-3xl p-8 text-white shadow-xl relative overflow-hidden">
-        <div className="absolute right-0 top-0 bottom-0 w-1/3 opacity-10 bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:16px_16px] pointer-events-none" />
-        <div className="space-y-3 relative z-10 max-w-2xl">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Badge className="bg-white/20 text-white font-bold uppercase text-[10px]">LIBRARIAN DASHBOARD & WORKSTATION</Badge>
-            <span className="text-xs text-emerald-200 font-medium">• {displayName}</span>
-          </div>
-          <h1 className="text-2xl md:text-3xl font-black">Library & Learning Resource Center</h1>
-          <p className="text-emerald-100 text-sm md:text-base font-medium leading-relaxed">
-            Manage textbook catalogs, student book loans, overdue returns, learner borrowing records, and digital CBC learning materials.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-3 mt-6 relative z-10">
-          <Button
-            onClick={() => navigate('/library')}
-            className="bg-white text-emerald-950 hover:bg-emerald-50 font-black px-5 py-2.5 rounded-xl shadow-lg flex items-center gap-2 cursor-pointer"
-          >
-            <BookCheck className="w-4 h-4" /> Issue Book Loan
-          </Button>
-          <Button
-            onClick={() => navigate('/library')}
-            className="bg-emerald-600 text-white hover:bg-emerald-500 font-bold px-5 py-2.5 rounded-xl border border-emerald-400 shadow-sm flex items-center gap-2 cursor-pointer"
-          >
-            <BookX className="w-4 h-4" /> Process Return
-          </Button>
-          <Button
-            onClick={() => navigate('/library')}
-            variant="outline"
-            className="bg-white/10 text-white hover:bg-white/20 border-white/30 font-bold px-5 py-2.5 rounded-xl flex items-center gap-2 cursor-pointer"
-          >
-            <Package className="w-4 h-4" /> Open Library Workstation
-          </Button>
-        </div>
-      </div>
-
       {/* Tab Navigation */}
       <div className="flex flex-wrap gap-2 bg-slate-100 dark:bg-slate-800/50 p-1 rounded-2xl border border-slate-200/50 dark:border-slate-700/50">
         <button

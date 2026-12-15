@@ -19,9 +19,12 @@ test('Janet Gathoni Kungu logs in with correct library teacher session role and 
   await page.waitForURL('**/dashboard', { timeout: 10_000 });
 
   // Dedicated Library Teacher Dashboard must render (not the homeroom
-  // Teacher Dashboard), even though Janet may be linked to a class.
-  await expect(page.getByText(/LIBRARIAN DASHBOARD & WORKSTATION/i)).toBeVisible();
-  await expect(page.getByText(/Library & Learning Resource Center/i)).toBeVisible();
+  // Teacher Dashboard), even though Janet may be linked to a class. The
+  // green hero banner card is removed, so the overview content renders
+  // directly at the top of the workspace.
+  await expect(page.getByText(/LIBRARIAN DASHBOARD & WORKSTATION/i)).toHaveCount(0);
+  await expect(page.getByText(/Library & Learning Resource Center/i)).toHaveCount(0);
+  await expect(page.getByText(/Total Catalog Books/i)).toBeVisible();
 
   // Homeroom-only UI must never appear for a library teacher.
   await expect(page.getByText(/Assigned Homeroom Lock/i)).toBeHidden();
@@ -43,6 +46,9 @@ test('Janet Gathoni Kungu logs in with correct library teacher session role and 
   await page.waitForURL('**/library?tab=inventory', { timeout: 10_000 });
   expect(page.url()).toContain('/library?tab=inventory');
 
-  // Verify workstation banner reads Librarian & Asset Portal or has librarian control buttons
-  await expect(page.getByText(/Librarian & Asset Portal/i)).toBeVisible();
+  // Verify the workstation opens directly on the Inventory section with
+  // the librarian control buttons in the section header (no hero banner).
+  await expect(page.getByText(/Librarian & Asset Portal/i)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Register New Book/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Issue Book Loan/i })).toBeVisible();
 });

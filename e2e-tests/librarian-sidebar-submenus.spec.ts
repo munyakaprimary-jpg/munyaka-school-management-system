@@ -121,10 +121,13 @@ test.describe("Librarian collapsible Library sidebar submenus", () => {
     await expect(page.getByRole("heading", { name: "Library Reports" })).toBeVisible();
     await expect(page.getByTestId("library-submenu-reports")).toHaveClass(/bg-indigo-600/);
 
-    // Overview submenu → Librarian Dashboard overview section.
+    // Overview submenu → Librarian Dashboard overview section, rendered
+    // directly at the top of the workspace (no hero banner card).
     await page.getByTestId("library-submenu-overview").click();
     await expect(page).toHaveURL(/#\/dashboard\?tab=overview$/);
-    await expect(page.getByText(/LIBRARIAN DASHBOARD & WORKSTATION/i)).toBeVisible();
+    await expect(page.getByText(/LIBRARIAN DASHBOARD & WORKSTATION/i)).toHaveCount(0);
+    await expect(page.getByText(/Library & Learning Resource Center/i)).toHaveCount(0);
+    await expect(page.getByText(/Total Catalog Books/i)).toBeVisible();
     await expect(page.getByTestId("library-submenu-overview")).toHaveClass(/bg-indigo-600/);
   });
 

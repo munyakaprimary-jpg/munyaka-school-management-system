@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { deleteEntity } from '@/services/cascadeDelete';
 import {
@@ -44,20 +44,7 @@ const isViewOnly = (role?: string) => {
   return VIEW_ONLY_ROLES.includes(norm) || norm.includes('teacher');
 };
 
-const formatRole = (role?: string) => {
-  const norm = String(role || '').toLowerCase().trim();
-  if (norm === 'library_teacher' || norm === 'librarian') return 'Librarian & Asset Manager';
-  if (norm === 'class_teacher') return 'Class Teacher';
-  if (norm === 'subject_teacher') return 'Subject Teacher';
-  if (norm === 'senior_teacher') return 'Senior Teacher';
-  if (norm === 'head_teacher') return 'Head Teacher';
-  if (norm === 'dhoi') return 'Deputy Head of Institution';
-  if (norm === 'admin') return 'System Administrator';
-  return 'Staff Member';
-};
-
 export default function LibraryResourcesView() {
-  const navigate = useNavigate();
   const location = useLocation();
   const { user } = useAuth();
   const currentUserRole = user?.role || (user as any)?.rbacRole || 'subject_teacher';
@@ -191,45 +178,6 @@ export default function LibraryResourcesView() {
 
   return (
     <div className="space-y-6 pb-12 max-w-7xl mx-auto px-4">
-      {/* Header Banner */}
-      <div className="bg-gradient-to-r from-emerald-700 via-teal-700 to-cyan-800 rounded-3xl p-8 text-white shadow-xl relative overflow-hidden">
-        <div className="absolute right-0 top-0 bottom-0 w-1/3 opacity-10 bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:16px_16px] pointer-events-none" />
-        <div className="space-y-3 relative z-10">
-          <div className="flex items-center gap-2">
-            <Badge className="bg-white/20 text-white font-bold uppercase text-[10px]">Librarian & Asset Portal</Badge>
-            <span className="text-xs text-emerald-200 font-medium">• Role: {formatRole(currentUserRole)}</span>
-          </div>
-          <h1 className="text-2xl md:text-3xl font-black">Library & E-Resources Workstation</h1>
-          <p className="text-emerald-100 text-sm md:text-base max-w-2xl font-medium leading-relaxed">
-            Manage school textbook inventory, track student book loans, and upload CBC digital reading materials.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-3 mt-6 relative z-10">
-          {hasFullAccess(currentUserRole) && (
-            <>
-              <Button
-                onClick={() => setIsRegisterOpen(true)}
-                className="bg-white text-emerald-800 hover:bg-emerald-50 font-bold rounded-xl shadow-sm flex items-center gap-2"
-              >
-                <Plus className="w-4 h-4" /> Register New Book
-              </Button>
-              <Button
-                onClick={() => { setSelectedBookForAction(books[0] || null); setIsIssueOpen(true); }}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl shadow-sm flex items-center gap-2 border border-emerald-500"
-              >
-                <BookmarkCheck className="w-4 h-4" /> Issue Book Loan
-              </Button>
-              <Button
-                onClick={() => setIsAddMaterialOpen(true)}
-                className="bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl shadow-sm flex items-center gap-2 border border-teal-500"
-              >
-                <FileText className="w-4 h-4" /> Upload E-Resource PDF
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
-
       {/* Tabs / Filter Navigation */}
       <div className="flex items-center justify-between border-b pb-4">
         <div className="flex flex-wrap gap-2 bg-slate-100 p-1 rounded-2xl">
@@ -328,7 +276,21 @@ export default function LibraryResourcesView() {
 
       {/* Tab Content: INVENTORY */}
       {activeTab === 'inventory' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="font-bold text-slate-900 text-base">Textbook Inventory</h3>
+            {hasFullAccess(currentUserRole) && (
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => setIsRegisterOpen(true)} size="sm" className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl flex items-center gap-2">
+                  <Plus className="w-4 h-4" /> Register New Book
+                </Button>
+                <Button onClick={() => { setSelectedBookForAction(books[0] || null); setIsIssueOpen(true); }} size="sm" variant="outline" className="text-xs font-bold rounded-xl flex items-center gap-2">
+                  <BookmarkCheck className="w-4 h-4" /> Issue Book Loan
+                </Button>
+              </div>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredBooks.length === 0 ? (
             <div className="col-span-full py-16 text-center bg-slate-50 rounded-3xl border border-dashed border-slate-200">
               <BookOpen className="w-12 h-12 text-slate-300 mx-auto mb-3" />
@@ -374,6 +336,7 @@ export default function LibraryResourcesView() {
               );
             })
           )}
+          </div>
         </div>
       )}
 
@@ -451,7 +414,16 @@ export default function LibraryResourcesView() {
 
       {/* Tab Content: E-RESOURCES */}
       {activeTab === 'eresources' && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="font-bold text-slate-900 text-base">Digital E-Resources</h3>
+            {hasFullAccess(currentUserRole) && (
+              <Button onClick={() => setIsAddMaterialOpen(true)} size="sm" className="bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl flex items-center gap-2">
+                <FileText className="w-4 h-4" /> Upload E-Resource PDF
+              </Button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {eResources.length === 0 ? (
             <div className="col-span-full py-16 text-center bg-slate-50 rounded-3xl border border-dashed border-slate-200">
               <FileText className="w-12 h-12 text-slate-300 mx-auto mb-3" />
@@ -475,6 +447,7 @@ export default function LibraryResourcesView() {
               </Card>
             ))
           )}
+          </div>
         </div>
       )}
 
