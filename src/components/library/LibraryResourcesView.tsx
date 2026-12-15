@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { deleteEntity } from '@/services/cascadeDelete';
 import {
@@ -58,10 +58,11 @@ const formatRole = (role?: string) => {
 
 export default function LibraryResourcesView() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useAuth();
   const currentUserRole = user?.role || (user as any)?.rbacRole || 'subject_teacher';
 
-  const [activeTab, setActiveTab] = useState<'inventory' | 'circulation' | 'eresources'>('inventory');
+  const [activeTab, setActiveTab] = useState<'overview' | 'inventory' | 'circulation' | 'borrowers' | 'eresources' | 'reports'>('inventory');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
 
@@ -109,6 +110,24 @@ export default function LibraryResourcesView() {
       console.error(e);
     }
   };
+
+  // Sidebar deep-link sync: the librarian sidebar's collapsible Library
+  // submenus navigate here with ?tab= (e.g. /library?tab=circulation).
+  // "overview" is owned by the Librarian Dashboard (/dashboard?tab=overview),
+  // so it is ignored here; unknown params leave the tab untouched.
+  useEffect(() => {
+    const tabParam = new URLSearchParams(location.search).get('tab');
+    if (!tabParam || tabParam === 'overview') return;
+    if (
+      tabParam === 'inventory' ||
+      tabParam === 'circulation' ||
+      tabParam === 'borrowers' ||
+      tabParam === 'eresources' ||
+      tabParam === 'reports'
+    ) {
+      setActiveTab(tabParam);
+    }
+  }, [location.search]);
 
   useEffect(() => {
     loadData();
@@ -213,7 +232,13 @@ export default function LibraryResourcesView() {
 
       {/* Tabs / Filter Navigation */}
       <div className="flex items-center justify-between border-b pb-4">
-        <div className="flex gap-2 bg-slate-100 p-1 rounded-2xl">
+        <div className="flex flex-wrap gap-2 bg-slate-100 p-1 rounded-2xl">
+          <button
+            onClick={() => setActiveTab('overview')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'overview' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            📊 Overview
+          </button>
           <button
             onClick={() => setActiveTab('inventory')}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'inventory' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
@@ -227,10 +252,22 @@ export default function LibraryResourcesView() {
             🔄 Circulation & Loans ({circulation.length})
           </button>
           <button
+            onClick={() => setActiveTab('borrowers')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'borrowers' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            👥 Borrower Records ({circulation.length})
+          </button>
+          <button
             onClick={() => setActiveTab('eresources')}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'eresources' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
           >
             💻 Digital E-Resources ({eResources.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('reports')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${activeTab === 'reports' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            📄 Reports
           </button>
         </div>
 
@@ -246,6 +283,48 @@ export default function LibraryResourcesView() {
           </div>
         </div>
       </div>
+
+      {/* Tab Content: OVERVIEW */}
+      {activeTab === 'overview' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6">
+              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Catalog Titles</p>
+              <h3 className="text-3xl font-black text-slate-900 mt-1">{books.length}</h3>
+              <p className="text-xs text-emerald-600 font-bold mt-1">Textbook Inventory</p>
+            </Card>
+            <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6">
+              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Active Loans</p>
+              <h3 className="text-3xl font-black text-slate-900 mt-1">{circulation.length}</h3>
+              <p className="text-xs text-blue-600 font-bold mt-1">Circulation & Loans</p>
+            </Card>
+            <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6">
+              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Borrower Records</p>
+              <h3 className="text-3xl font-black text-slate-900 mt-1">{circulation.length}</h3>
+              <p className="text-xs text-indigo-600 font-bold mt-1">Issued to Learners & Staff</p>
+            </Card>
+            <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6">
+              <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">E-Resources</p>
+              <h3 className="text-3xl font-black text-slate-900 mt-1">{eResources.length}</h3>
+              <p className="text-xs text-teal-600 font-bold mt-1">Digital Materials</p>
+            </Card>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Button onClick={() => setActiveTab('inventory')} size="sm" className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl">
+              Open Inventory
+            </Button>
+            <Button onClick={() => setActiveTab('circulation')} size="sm" variant="outline" className="text-xs font-bold rounded-xl">
+              Open Circulation
+            </Button>
+            <Button onClick={() => setActiveTab('borrowers')} size="sm" variant="outline" className="text-xs font-bold rounded-xl">
+              Open Borrower Records
+            </Button>
+            <Button onClick={() => setActiveTab('reports')} size="sm" variant="outline" className="text-xs font-bold rounded-xl">
+              Open Reports
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Tab Content: INVENTORY */}
       {activeTab === 'inventory' && (
@@ -336,6 +415,40 @@ export default function LibraryResourcesView() {
         </div>
       )}
 
+      {/* Tab Content: BORROWER RECORDS */}
+      {activeTab === 'borrowers' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-slate-900 text-base">Borrower Records</h3>
+            <p className="text-xs text-slate-500 font-medium">{circulation.length} record(s)</p>
+          </div>
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+            {circulation.length === 0 ? (
+              <div className="p-12 text-center text-xs text-slate-500">
+                No borrower records found.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {circulation.map((c: any, idx: number) => (
+                  <div key={idx} className="p-4 flex items-center justify-between text-xs">
+                    <div>
+                      <p className="font-bold text-slate-900 text-sm">{c.borrowerName || c.learnerName || 'Student'}</p>
+                      <p className="text-slate-500">{c.bookTitle || c.title || 'Textbook Loan'} ({c.grade || 'Grade'})</p>
+                    </div>
+                    <div className="text-right">
+                      <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${c.status === 'ISSUED' || c.status === 'active' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                        {c.status || 'Active'}
+                      </span>
+                      <p className="text-[10px] text-slate-400 mt-1">Due: {c.dueDate || c.returnDate || 'N/A'}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Tab Content: E-RESOURCES */}
       {activeTab === 'eresources' && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -362,6 +475,90 @@ export default function LibraryResourcesView() {
               </Card>
             ))
           )}
+        </div>
+      )}
+
+      {/* Tab Content: REPORTS */}
+      {activeTab === 'reports' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-slate-900 text-base">Library Reports</h3>
+            <p className="text-xs text-slate-500 font-medium">Generated from local workstation data</p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6">
+              <h4 className="font-bold text-slate-900 text-sm">Inventory Report</h4>
+              <p className="text-xs text-slate-500 mt-1">{books.length} catalog title(s) currently recorded.</p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-4 text-xs h-8 rounded-xl font-bold"
+                onClick={() => {
+                  const rows = [
+                    'Title,Author,Category,ISBN,Stock',
+                    ...books.map((b: any) => `"${String(b.title || b.name || '').replace(/"/g, '""')}","${String(b.author || '').replace(/"/g, '""')}","${String(b.category || '').replace(/"/g, '""')}","${String(b.isbn || '').replace(/"/g, '""')}",${Number(b.quantity || b.copies || b.stock || 1)}`),
+                  ];
+                  const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `Munyaka_Library_Inventory_${new Date().toISOString().slice(0, 10)}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                <Download className="w-3.5 h-3.5 mr-1.5" /> Export CSV
+              </Button>
+            </Card>
+            <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6">
+              <h4 className="font-bold text-slate-900 text-sm">Circulation Report</h4>
+              <p className="text-xs text-slate-500 mt-1">{circulation.length} circulation record(s) currently recorded.</p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-4 text-xs h-8 rounded-xl font-bold"
+                onClick={() => {
+                  const rows = [
+                    'Book Title,Borrower,Grade,Due Date,Status',
+                    ...circulation.map((c: any) => `"${String(c.bookTitle || c.title || '').replace(/"/g, '""')}","${String(c.borrowerName || c.learnerName || '').replace(/"/g, '""')}","${String(c.grade || '').replace(/"/g, '""')}","${String(c.dueDate || c.returnDate || '').replace(/"/g, '""')}","${String(c.status || '').replace(/"/g, '""')}"`),
+                  ];
+                  const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `Munyaka_Library_Circulation_${new Date().toISOString().slice(0, 10)}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                <Download className="w-3.5 h-3.5 mr-1.5" /> Export CSV
+              </Button>
+            </Card>
+            <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6">
+              <h4 className="font-bold text-slate-900 text-sm">Borrower Records Report</h4>
+              <p className="text-xs text-slate-500 mt-1">{circulation.length} borrower record(s) currently recorded.</p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-4 text-xs h-8 rounded-xl font-bold"
+                onClick={() => {
+                  const rows = [
+                    'Borrower,Book Title,Grade,Due Date,Status',
+                    ...circulation.map((c: any) => `"${String(c.borrowerName || c.learnerName || '').replace(/"/g, '""')}","${String(c.bookTitle || c.title || '').replace(/"/g, '""')}","${String(c.grade || '').replace(/"/g, '""')}","${String(c.dueDate || c.returnDate || '').replace(/"/g, '""')}","${String(c.status || '').replace(/"/g, '""')}"`),
+                  ];
+                  const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `Munyaka_Library_Borrowers_${new Date().toISOString().slice(0, 10)}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                <Download className="w-3.5 h-3.5 mr-1.5" /> Export CSV
+              </Button>
+            </Card>
+          </div>
         </div>
       )}
 

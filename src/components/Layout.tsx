@@ -20,6 +20,7 @@ import {
   BarChart3,
   FolderHeart,
   Library,
+  History as HistoryIcon,
   Box,
   Wallet,
   FileText,
@@ -32,6 +33,7 @@ import {
   Activity,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Sun,
   RefreshCw,
   Moon,
@@ -900,6 +902,10 @@ export const SyncButton: React.FC = () => {
 const Layout = ({ children }: { children: React.ReactNode }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
+  // Librarian-only collapsible "Library" sidebar group. Defaults open so
+  // the six workstation submenus are visible immediately for librarians;
+  // the parent toggles it closed/open on click.
+  const [isLibraryMenuOpen, setIsLibraryMenuOpen] = useState(true);
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [showBottomNav, setShowBottomNav] = useState(true);
   const lastScrollY = useRef(0);
@@ -1007,9 +1013,27 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: Play, label: 'Media & Player', path: '/media-player' },
   ];
 
+  // Librarian-only collapsible Library group (rendered in the sidebar nav
+  // below, in place of the plain "Library & E-Resources" link). Each
+  // submenu deep-links to the Library Workstation (/library) with a
+  // ?tab= param that activates the matching section there; "Overview"
+  // deep-links to the Librarian Dashboard (/dashboard?tab=overview).
+  // Gated strictly by isLibrarianRole — never by staff name — so it can
+  // never leak into the standard Teacher, ICT Teacher, or other portals.
+  const LIBRARY_SUBMENU_ITEMS = [
+    { icon: LayoutDashboard, label: 'Overview', tab: 'overview', path: '/dashboard?tab=overview' },
+    { icon: BookOpen, label: 'Inventory', tab: 'inventory', path: '/library?tab=inventory' },
+    { icon: HistoryIcon, label: 'Circulation', tab: 'circulation', path: '/library?tab=circulation' },
+    { icon: Users, label: 'Borrower Records', tab: 'borrowers', path: '/library?tab=borrowers' },
+    { icon: Laptop, label: 'E-Resources', tab: 'eresources', path: '/library?tab=eresources' },
+    { icon: FileSpreadsheet, label: 'Reports', tab: 'reports', path: '/library?tab=reports' },
+  ];
+
   const librarianMenuItems = [
     { icon: LayoutDashboard, label: 'Librarian Dashboard', path: '/dashboard' },
-    { icon: Library, label: 'Library & E-Resources', path: '/library' },
+    // Collapsible parent — rendered specially in the nav (see below) for
+    // librarian roles only; the plain link is kept for non-librarian menus.
+    { icon: Library, label: 'Library & E-Resources', path: '/library', libraryGroup: true },
     { icon: BookOpen, label: 'Study Corner', path: '/study-corner' },
     { icon: Box, label: 'Tools & Inventory', path: '/inventory' },
     // Digital Hub is shared across portals (standard Teachers, ICT, and
@@ -1193,6 +1217,102 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
                   <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400">
                     {item.label}
                   </span>
+                </div>
+              );
+            }
+
+            // ── Librarian-only collapsible Library group ──────────────────
+            // Parent toggles the six workstation submenus open/closed.
+            // Submenus deep-link to the Library Workstation (/library) or
+            // the Librarian Dashboard (Overview) with a ?tab= param; the
+            // active submenu is derived from the current URL so it stays
+            // highlighted after navigation/reload. Rendered ONLY when the
+            // session is a librarian role (isLibrarianRole) — the flag is
+            // set solely on librarianMenuItems, and this branch additionally
+            // requires isLibrarianRole so it can never leak into the
+            // standard Teacher, ICT Teacher, or other portals.
+            if ((item as any).libraryGroup && isLibrarianRole) {
+              const libraryTabParam = new URLSearchParams(location.search).get('tab');
+              const isLibraryView =
+                location.pathname === '/library' || location.pathname === '/librarian/portal';
+              const activeLibraryTab = isLibraryView
+                ? (libraryTabParam || 'inventory')
+                : location.pathname === '/dashboard'
+                  ? (libraryTabParam || 'overview')
+                  : null;
+              const isLibraryGroupActive = activeLibraryTab !== null;
+
+              const handleToggleLibraryMenu = () => {
+                // In the icon-collapsed sidebar, expand the sidebar first
+                // so the submenu labels become visible.
+                if (isCollapsed) {
+                  setIsCollapsed(false);
+                  setIsLibraryMenuOpen(true);
+                  return;
+                }
+                setIsLibraryMenuOpen((open) => !open);
+              };
+
+              return (
+                <div key={item.path + '-' + index} data-testid="library-sidebar-group">
+                  <button
+                    type="button"
+                    onClick={handleToggleLibraryMenu}
+                    aria-expanded={isLibraryMenuOpen}
+                    aria-label="Library & E-Resources"
+                    data-testid="library-sidebar-parent"
+                    className={cn(
+                      "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-sm font-bold transition-all duration-200 min-h-[46px] group",
+                      isLibraryGroupActive
+                        ? "bg-indigo-600 text-white shadow-lg shadow-indigo-200/50 dark:bg-indigo-600 dark:shadow-none"
+                        : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-indigo-600 dark:hover:text-indigo-400"
+                    )}
+                  >
+                    <item.icon size={20} className={cn(
+                      "shrink-0",
+                      isLibraryGroupActive ? "text-white" : "text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400"
+                    )} />
+                    {!isCollapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
+                    {!isCollapsed && (
+                      <ChevronDown
+                        size={16}
+                        className={cn(
+                          "shrink-0 transition-transform duration-200",
+                          isLibraryMenuOpen ? "rotate-180" : "rotate-0",
+                          isLibraryGroupActive ? "text-white" : "text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400"
+                        )}
+                      />
+                    )}
+                  </button>
+
+                  {isLibraryMenuOpen && !isCollapsed && (
+                    <div className="ml-4 mt-1 space-y-1 border-l-2 border-slate-200 dark:border-slate-800 pl-2" data-testid="library-sidebar-submenus">
+                      {LIBRARY_SUBMENU_ITEMS.map((sub) => {
+                        const isSubActive = activeLibraryTab === sub.tab;
+                        return (
+                          <Link
+                            key={sub.tab}
+                            to={sub.path}
+                            onClick={() => setIsOpen(false)}
+                            aria-current={isSubActive ? 'page' : undefined}
+                            data-testid={`library-submenu-${sub.tab}`}
+                            className={cn(
+                              "flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] font-bold transition-all duration-200 min-h-[40px] group",
+                              isSubActive
+                                ? "bg-indigo-600 text-white shadow-md shadow-indigo-200/50 dark:bg-indigo-600 dark:shadow-none"
+                                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-indigo-600 dark:hover:text-indigo-400"
+                            )}
+                          >
+                            <sub.icon size={16} className={cn(
+                              "shrink-0",
+                              isSubActive ? "text-white" : "text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400"
+                            )} />
+                            <span className="truncate">{sub.label}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             }

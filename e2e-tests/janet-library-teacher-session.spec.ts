@@ -29,13 +29,19 @@ test('Janet Gathoni Kungu logs in with correct library teacher session role and 
   await expect(page.getByRole('button', { name: /Mark Attendance \(/i })).toBeHidden();
   await expect(page.getByRole('button', { name: /Enter Exam Marks \(/i })).toBeHidden();
 
-  // Navigate to Librarian / Library portal
-  const libraryNav = page.getByRole('link', { name: /Library & E-Resources/i });
-  await expect(libraryNav).toBeVisible();
-  await libraryNav.click();
+  // Navigate to Librarian / Library portal via the collapsible Library
+  // sidebar group (librarian roles only): expand the parent, then open
+  // the Inventory submenu, which deep-links to the workstation.
+  const libraryParent = page.getByTestId('library-sidebar-parent');
+  await expect(libraryParent).toBeVisible();
+  await libraryParent.click();
 
-  await page.waitForURL('**/library', { timeout: 10_000 });
-  expect(page.url()).toContain('/library');
+  const inventorySubmenu = page.getByTestId('library-submenu-inventory');
+  await expect(inventorySubmenu).toBeVisible();
+  await inventorySubmenu.click();
+
+  await page.waitForURL('**/library?tab=inventory', { timeout: 10_000 });
+  expect(page.url()).toContain('/library?tab=inventory');
 
   // Verify workstation banner reads Librarian & Asset Portal or has librarian control buttons
   await expect(page.getByText(/Librarian & Asset Portal/i)).toBeVisible();

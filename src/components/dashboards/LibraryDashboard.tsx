@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import {
   BookOpen,
@@ -50,6 +50,7 @@ import { Book, BorrowLog, BookAllocation, getLogStatusInfo } from '@/types/libra
 
 export default function LibraryDashboard() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useAuth();
 
   const displayName = user?.name || (user as any)?.username || '';
@@ -294,6 +295,26 @@ export default function LibraryDashboard() {
   };
 
   const [activeTab, setActiveTab] = useState<'overview' | 'inventory' | 'circulation' | 'allocations' | 'eresources' | 'reports'>('overview');
+
+  // Sidebar deep-link sync: the librarian sidebar's collapsible Library
+  // submenus navigate here with ?tab= (e.g. /dashboard?tab=reports).
+  // "borrowers" is the sidebar label for the existing allocations tab
+  // (Borrower Records). Unknown/absent params leave the tab untouched.
+  useEffect(() => {
+    const tabParam = new URLSearchParams(location.search).get('tab');
+    if (!tabParam) return;
+    const normalized = tabParam === 'borrowers' ? 'allocations' : tabParam;
+    if (
+      normalized === 'overview' ||
+      normalized === 'inventory' ||
+      normalized === 'circulation' ||
+      normalized === 'allocations' ||
+      normalized === 'eresources' ||
+      normalized === 'reports'
+    ) {
+      setActiveTab(normalized);
+    }
+  }, [location.search]);
 
   return (
     <div className="space-y-8 pb-12 max-w-7xl mx-auto px-4">
