@@ -78,27 +78,43 @@ interface ICTLog {
   quantityReturned: number;
 }
 
-// --- Mock Data ---
-const INITIAL_ASSETS: ICTAsset[] = [
-  { id: "1", assetTag: "ICT-LP-01", name: "HP ProBook 450", category: "Laptops", serialNumber: "CND12345XYZ", status: "Active", location: "Computer Lab 1", assignedTo: "Jane Mwangi" },
-  { id: "2", assetTag: "ICT-TB-05", name: "Samsung Galaxy Tab A8", category: "Tablets", serialNumber: "RF8S123456", status: "Active", location: "Mobile Cart A", assignedTo: "Grade 4 Blue" },
-  { id: "3", assetTag: "ICT-PJ-01", name: "Epson EB-X41", category: "Projectors", serialNumber: "V11H843040", status: "In Maintenance", location: "Staff Room", assignedTo: "John Kamau" },
-  { id: "4", assetTag: "ICT-NW-02", name: "TP-Link AX1800 Router", category: "Networking", serialNumber: "220C123456", status: "Active", location: "Server Room" },
-  { id: "5", assetTag: "ICT-LP-02", name: "Dell Latitude 5420", category: "Laptops", serialNumber: "DL5420-001", status: "Active", location: "Computer Lab 1" },
-  { id: "6", assetTag: "ICT-TB-10", name: "iPad 9th Gen", category: "Tablets", serialNumber: "IPAD9-010", status: "Active", location: "Mobile Cart B" },
-];
+// --- Legacy mock purge ---
+// Earlier builds seeded six sample devices and three sample issue/return
+// logs into localStorage on first run. Those exact records are stripped
+// on every read so the portal starts clean for real data entry — a
+// teacher who genuinely registers a device with the same tag/serial
+// keeps it (the match requires the full legacy id + tag + serial set).
+const LEGACY_MOCK_ASSET_KEYS = new Set([
+  '1|ICT-LP-01|CND12345XYZ',
+  '2|ICT-TB-05|RF8S123456',
+  '3|ICT-PJ-01|V11H843040',
+  '4|ICT-NW-02|220C123456',
+  '5|ICT-LP-02|DL5420-001',
+  '6|ICT-TB-10|IPAD9-010',
+]);
 
-const INITIAL_LOGS: ICTLog[] = [
-  { id: "ISS-101", assetId: "1", assetTag: "ICT-LP-01", deviceName: "HP ProBook 450", category: "Laptops", borrower: "Jane Mwangi", description: "Classroom presentation", dateIssued: "2024-05-10", expectedReturn: "2024-05-12", status: "Returned", actualReturn: "2024-05-12", conditionOnReturn: "Good", quantityIssued: 1, quantityReturned: 1 },
-  { id: "ISS-102", assetId: "3", assetTag: "ICT-PJ-01", deviceName: "Epson EB-X41", category: "Projectors", borrower: "John Kamau", description: "HDMI port loose", dateIssued: "2024-05-15", expectedReturn: "2024-05-20", status: "Under Repair", quantityIssued: 1, quantityReturned: 0 },
-  { id: "ISS-103", assetId: "2", assetTag: "ICT-TB-05", deviceName: "Samsung Galaxy Tab A8", category: "Tablets", borrower: "Grade 4 Blue", description: "CBC Practical", dateIssued: "2024-05-22", expectedReturn: "2024-05-23", status: "Overdue", quantityIssued: 30, quantityReturned: 0 },
-];
+const LEGACY_MOCK_LOG_IDS = new Set(['ISS-101', 'ISS-102', 'ISS-103']);
+
+export const isLegacyMockIctAsset = (a: any): boolean =>
+  !!a &&
+  LEGACY_MOCK_ASSET_KEYS.has(`${a.id}|${a.assetTag}|${a.serialNumber}`);
+
+export const isLegacyMockIctLog = (l: any): boolean =>
+  !!l &&
+  LEGACY_MOCK_LOG_IDS.has(String(l.id)) &&
+  ['1', '2', '3'].includes(String(l.assetId));
+
+export const stripLegacyMockIctAssets = <T,>(items: T[]): T[] =>
+  Array.isArray(items) ? items.filter((a) => !isLegacyMockIctAsset(a)) : [];
+
+export const stripLegacyMockIctLogs = <T,>(items: T[]): T[] =>
+  Array.isArray(items) ? items.filter((l) => !isLegacyMockIctLog(l)) : [];
 
 // --- Local-first hydration helpers ---
 // Synchronous localStorage reads only — the ICT Lab Management view
 // renders device counts and records immediately on mount with zero
-// spinner delay and zero extra Firestore read calls. Malformed or
-// non-array payloads fall back to the bundled seed data.
+// spinner delay and zero extra Firestore read calls. Missing, cleared,
+// or malformed records default to an empty array (never mock data).
 const readLocalArray = <T,>(key: string, fallback: T[]): T[] => {
   try {
     const saved = localStorage.getItem(key);
@@ -113,8 +129,12 @@ const readLocalArray = <T,>(key: string, fallback: T[]): T[] => {
 const ICTLabManagement = () => {
   // --- States ---
   const [activeTab, setActiveTab] = useState("inventory");
-  const [assets, setAssets] = useState<ICTAsset[]>(() => readLocalArray<ICTAsset>('munyaka_ict_assets', INITIAL_ASSETS));
-  const [logs, setLogs] = useState<ICTLog[]>(() => readLocalArray<ICTLog>('munyaka_ict_logs', INITIAL_LOGS));
+  const [assets, setAssets] = useState<ICTAsset[]>(() =>
+    stripLegacyMockIctAssets(readLocalArray<ICTAsset>('munyaka_ict_assets', []))
+  );
+  const [logs, setLogs] = useState<ICTLog[]>(() =>
+    stripLegacyMockIctLogs(readLocalArray<ICTLog>('munyaka_ict_logs', []))
+  );
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -159,11 +179,11 @@ const ICTLabManagement = () => {
   useEffect(() => {
     const refreshFromLocal = () => {
       setAssets(prev => {
-        const next = readLocalArray<ICTAsset>('munyaka_ict_assets', prev);
+        const next = stripLegacyMockIctAssets(readLocalArray<ICTAsset>('munyaka_ict_assets', prev));
         return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
       });
       setLogs(prev => {
-        const next = readLocalArray<ICTLog>('munyaka_ict_logs', prev);
+        const next = stripLegacyMockIctLogs(readLocalArray<ICTLog>('munyaka_ict_logs', prev));
         return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
       });
     };
@@ -733,6 +753,33 @@ const ICTLabManagement = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
+                    {filteredAssets.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="px-8 py-16 text-center">
+                          <div className="flex flex-col items-center gap-3">
+                            <div className="w-16 h-16 bg-slate-50 rounded-3xl flex items-center justify-center text-slate-300">
+                              <Laptop size={32} />
+                            </div>
+                            <p className="text-slate-700 font-bold">
+                              {assets.length === 0 ? 'No ICT devices registered yet' : 'No devices match the current filters'}
+                            </p>
+                            <p className="text-slate-400 text-sm max-w-sm">
+                              {assets.length === 0
+                                ? 'Add your first real ICT device to start building the lab inventory. It saves locally right away and persists across reloads.'
+                                : 'Try a different search term, status, or category.'}
+                            </p>
+                            {assets.length === 0 && (
+                              <Button
+                                onClick={() => setIsAddAssetOpen(true)}
+                                className="rounded-2xl bg-indigo-600 hover:bg-indigo-700 font-bold shadow-lg shadow-indigo-100 gap-2"
+                              >
+                                <Plus size={18} /> Add New Asset
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
                     {filteredAssets.map((asset) => (
                       <tr key={asset.id} className="hover:bg-slate-50/50 transition-colors group">
                         <td className="px-8 py-5">
@@ -820,6 +867,41 @@ const ICTLabManagement = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
+                    {filteredLogs.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="px-8 py-16 text-center">
+                          <div className="flex flex-col items-center gap-3">
+                            <div className="w-16 h-16 bg-slate-50 rounded-3xl flex items-center justify-center text-slate-300">
+                              <ClipboardList size={32} />
+                            </div>
+                            <p className="text-slate-700 font-bold">
+                              {logs.length === 0 ? 'No issue or return records yet' : 'No records match the current search'}
+                            </p>
+                            <p className="text-slate-400 text-sm max-w-sm">
+                              {logs.length === 0
+                                ? 'Issue a registered device to a borrower and the checkout will appear here immediately.'
+                                : 'Try a different borrower or device search term.'}
+                            </p>
+                            {logs.length === 0 && assets.length > 0 && (
+                              <Button
+                                onClick={() => openLogModal('issue')}
+                                className="rounded-2xl bg-indigo-600 hover:bg-indigo-700 font-bold shadow-lg shadow-indigo-100 gap-2"
+                              >
+                                <ArrowUpRight size={18} /> Log Device Issue
+                              </Button>
+                            )}
+                            {logs.length === 0 && assets.length === 0 && (
+                              <Button
+                                onClick={() => setIsAddAssetOpen(true)}
+                                className="rounded-2xl bg-indigo-600 hover:bg-indigo-700 font-bold shadow-lg shadow-indigo-100 gap-2"
+                              >
+                                <Plus size={18} /> Add New Asset
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
                     {filteredLogs.map((log, logIdx) => (
                       <tr key={`${log.id ?? 'log'}-${logIdx}`} className="hover:bg-slate-50/50 transition-colors group">
                         <td className="px-8 py-5 font-black text-slate-400 text-[10px]">{log.id}</td>

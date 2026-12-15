@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useNavigate } from 'react-router-dom';
-import ICTLabManagement from '@/components/ICTLabManagement';
+import ICTLabManagement, { stripLegacyMockIctAssets } from '@/components/ICTLabManagement';
 import DigitalSkillsAssessment from '@/pages/DigitalSkillsAssessment';
 import PracticalCompetencies from '@/pages/PracticalCompetencies';
 import { SCHOOL_HEADER_LINES, getSchoolHeaderCsv } from '@/utils/schoolHeader';
@@ -28,11 +28,14 @@ export default function ICTPortalDashboard() {
   const user = userStr ? JSON.parse(userStr) : { name: 'ICT Specialist', role: 'ict_teacher' };
   const teacherName = user.name || user.fullName || 'ICT Teacher';
 
-  // Calculate live metrics from storage / localStorage
+  // Calculate live metrics from storage / localStorage. Missing or
+  // cleared records default to [] (0 counts) — never mock/sample data.
+  // Legacy seeded devices are stripped on read so counts stay honest.
   const [assetList, setAssetList] = useState<any[]>(() => {
     try {
       const raw = localStorage.getItem('munyaka_ict_assets');
-      return raw ? JSON.parse(raw) : [];
+      const parsed = raw ? JSON.parse(raw) : [];
+      return stripLegacyMockIctAssets(Array.isArray(parsed) ? parsed : []);
     } catch {
       return [];
     }
@@ -41,7 +44,8 @@ export default function ICTPortalDashboard() {
   const [competencyList, setCompetencyList] = useState<any[]>(() => {
     try {
       const raw = localStorage.getItem('munyaka_practical_competencies') || localStorage.getItem('munyaka_digital_skills');
-      return raw ? JSON.parse(raw) : [];
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -52,10 +56,12 @@ export default function ICTPortalDashboard() {
     const handleStorageChange = () => {
       try {
         const rawAssets = localStorage.getItem('munyaka_ict_assets');
-        if (rawAssets) setAssetList(JSON.parse(rawAssets));
+        const parsedAssets = rawAssets ? JSON.parse(rawAssets) : [];
+        setAssetList(stripLegacyMockIctAssets(Array.isArray(parsedAssets) ? parsedAssets : []));
 
         const rawComps = localStorage.getItem('munyaka_practical_competencies') || localStorage.getItem('munyaka_digital_skills');
-        if (rawComps) setCompetencyList(JSON.parse(rawComps));
+        const parsedComps = rawComps ? JSON.parse(rawComps) : [];
+        setCompetencyList(Array.isArray(parsedComps) ? parsedComps : []);
       } catch {}
     };
 

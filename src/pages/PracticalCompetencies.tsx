@@ -80,122 +80,30 @@ interface ObservationRecord {
   evidence?: string;
 }
 
-const MOCK_PROJECTS: ProjectRecord[] = [
-  { 
-    id: "1", 
-    title: "CBC Scratch Animation Project", 
-    grade: "Grade 4", 
-    stream: "Blue", 
-    subject: "Creative Arts & Digital Literacy",
-    rubricCriteria: "Creativity (25), Logic & Coding (25), Presentation (25), Documentation (25)", 
-    maxPoints: 100, 
-    submissionsTotal: 42, 
-    submissionsGraded: 38, 
-    status: "Active", 
-    dueDate: "2024-11-15",
-    createdBy: "Ms. Jane Mwangi",
-    createdDate: "2024-10-01"
-  },
-  { 
-    id: "2", 
-    title: "School Newsletter Layout Design", 
-    grade: "Grade 5", 
-    stream: "Alpha", 
-    subject: "Language & Creative Arts",
-    rubricCriteria: "Design & Layout (30), Content Quality (30), Typography (20), Creativity (20)", 
-    maxPoints: 100, 
-    submissionsTotal: 38, 
-    submissionsGraded: 38, 
-    status: "Completed", 
-    dueDate: "2024-10-20",
-    createdBy: "Mr. David Kimani",
-    createdDate: "2024-09-15"
-  },
-  { 
-    id: "3", 
-    title: "Digital Presentation on Environment", 
-    grade: "Grade 6", 
-    stream: "Green", 
-    subject: "Science & Technology",
-    rubricCriteria: "Research Depth (30), Slide Design (25), Delivery (25), Q&A Handling (20)", 
-    maxPoints: 100, 
-    submissionsTotal: 40, 
-    submissionsGraded: 22, 
-    status: "Pending Grading", 
-    dueDate: "2024-11-30",
-    createdBy: "Ms. Sarah Chebet",
-    createdDate: "2024-10-10"
-  },
-  { 
-    id: "4", 
-    title: "Interactive Quiz Game (Python)", 
-    grade: "Grade 7", 
-    stream: "Alpha", 
-    subject: "Pre-Technical Studies",
-    rubricCriteria: "Code Logic (35), UI/UX Design (25), Functionality (25), Error Handling (15)", 
-    maxPoints: 100, 
-    submissionsTotal: 35, 
-    submissionsGraded: 15, 
-    status: "Active", 
-    dueDate: "2024-12-05",
-    createdBy: "Mr. Peter Omondi",
-    createdDate: "2024-10-20"
-  },
-  { 
-    id: "5", 
-    title: "E-Portfolio Website Design", 
-    grade: "Grade 8", 
-    stream: "Beta", 
-    subject: "Computer Studies",
-    rubricCriteria: "HTML/CSS Structure (30), Content Organization (25), Responsiveness (25), Creativity (20)", 
-    maxPoints: 100, 
-    submissionsTotal: 30, 
-    submissionsGraded: 30, 
-    status: "Completed", 
-    dueDate: "2024-10-28",
-    createdBy: "Ms. Grace Njeri",
-    createdDate: "2024-09-01"
-  },
-  { 
-    id: "6", 
-    title: "Data Visualization Dashboard", 
-    grade: "Grade 7", 
-    stream: "North", 
-    subject: "Mathematics & ICT",
-    rubricCriteria: "Data Accuracy (30), Chart Selection (25), Insights (25), Presentation (20)", 
-    maxPoints: 100, 
-    submissionsTotal: 35, 
-    submissionsGraded: 8, 
-    status: "Pending Grading", 
-    dueDate: "2024-11-25",
-    createdBy: "Mr. Peter Omondi",
-    createdDate: "2024-10-25"
-  },
-];
+// --- Local-first record stores ---
+// No sample/mock projects, rubrics, or observations are bundled. Every
+// list starts empty and hydrates only from real localStorage records
+// written by actual data entry; missing/cleared keys default to [].
+const PRACTICAL_COMPETENCIES_STORAGE_KEY = 'munyaka_practical_competencies';
 
-const MOCK_RUBRICS: RubricRecord[] = [
-  { id: "r1", projectId: "1", studentName: "Brian Kiptoo", grade: "Grade 4", stream: "Blue", scores: { "Creativity": 24, "Logic & Coding": 22, "Presentation": 23, "Documentation": 20 }, totalScore: 89, percentage: 89, level: "EE", gradedBy: "Ms. Jane Mwangi", gradedDate: "2024-11-10", feedback: "Excellent creativity and logical structure. Documentation could be more detailed." },
-  { id: "r2", projectId: "1", studentName: "Mary Atieno", grade: "Grade 4", stream: "Blue", scores: { "Creativity": 20, "Logic & Coding": 18, "Presentation": 22, "Documentation": 19 }, totalScore: 79, percentage: 79, level: "ME", gradedBy: "Ms. Jane Mwangi", gradedDate: "2024-11-10", feedback: "Good presentation skills. Logic needs strengthening." },
-  { id: "r3", projectId: "1", studentName: "Emmanuel Maina", grade: "Grade 4", stream: "Green", scores: { "Creativity": 15, "Logic & Coding": 12, "Presentation": 14, "Documentation": 10 }, totalScore: 51, percentage: 51, level: "ME", gradedBy: "Ms. Jane Mwangi", gradedDate: "2024-11-11", feedback: "Basic understanding shown. Needs more practice with Scratch blocks." },
-  { id: "r4", projectId: "2", studentName: "Sheila Chepkoech", grade: "Grade 5", stream: "Alpha", scores: { "Design & Layout": 28, "Content Quality": 27, "Typography": 18, "Creativity": 19 }, totalScore: 92, percentage: 92, level: "EE", gradedBy: "Mr. John Kamau", gradedDate: "2024-10-18", feedback: "Outstanding design sense and content organization." },
-  { id: "r5", projectId: "2", studentName: "David Mutua", grade: "Grade 5", stream: "Alpha", scores: { "Design & Layout": 22, "Content Quality": 20, "Typography": 15, "Creativity": 16 }, totalScore: 73, percentage: 73, level: "ME", gradedBy: "Mr. John Kamau", gradedDate: "2024-10-18", feedback: "Solid effort. Typography consistency needs improvement." },
-  { id: "r6", projectId: "3", studentName: "Grace Wanjiku", grade: "Grade 6", stream: "Green", scores: { "Research Depth": 25, "Slide Design": 20, "Delivery": 18, "Q&A Handling": 15 }, totalScore: 78, percentage: 78, level: "ME", gradedBy: "Ms. Sarah Chebet", gradedDate: "2024-11-28", feedback: "Good research. Delivery needs more confidence." },
-  { id: "r7", projectId: "4", studentName: "Faith Njeri", grade: "Grade 7", stream: "Alpha", scores: { "Code Logic": 32, "UI/UX Design": 22, "Functionality": 20, "Error Handling": 12 }, totalScore: 86, percentage: 86, level: "EE", gradedBy: "Mr. Peter Omondi", gradedDate: "2024-12-01", feedback: "Excellent code structure. UI could be more intuitive." },
-  { id: "r8", projectId: "5", studentName: "Helen Moraa", grade: "Grade 8", stream: "Beta", scores: { "HTML/CSS Structure": 28, "Content Organization": 23, "Responsiveness": 22, "Creativity": 18 }, totalScore: 91, percentage: 91, level: "EE", gradedBy: "Ms. Grace Njeri", gradedDate: "2024-10-25", feedback: "Professional-level portfolio. Great responsive design." },
-];
+const readStoredRecords = <T,>(key: string): T[] => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
 
-const MOCK_OBSERVATIONS: ObservationRecord[] = [
-  { id: "obs1", studentName: "Brian Kiptoo", grade: "Grade 4", stream: "Blue", activity: "Group Science Experiment", competency: "Collaboration & Communication", observation: "Took leadership role in group, effectively delegated tasks and communicated findings clearly.", rating: "EE", observedBy: "Ms. Jane Mwangi", observedDate: "2024-11-05", evidence: "Photo of group work" },
-  { id: "obs2", studentName: "Mary Atieno", grade: "Grade 4", stream: "Blue", activity: "Class Presentation", competency: "Critical Thinking", observation: "Asked insightful questions during peer presentations, demonstrated analytical thinking.", rating: "ME", observedBy: "Ms. Jane Mwangi", observedDate: "2024-11-06", evidence: "Teacher notes" },
-  { id: "obs3", studentName: "Emmanuel Maina", grade: "Grade 4", stream: "Green", activity: "Art & Craft Session", competency: "Creativity & Imagination", observation: "Created unique clay model with intricate details, showed original thinking.", rating: "EE", observedBy: "Ms. Sarah Chebet", observedDate: "2024-11-07", evidence: "Artwork photo" },
-  { id: "obs4", studentName: "Sheila Chepkoech", grade: "Grade 5", stream: "Alpha", activity: "Debate Competition", competency: "Communication & Persuasion", observation: "Articulated arguments confidently with evidence, respected opposing views.", rating: "EE", observedBy: "Mr. John Kamau", observedDate: "2024-10-15", evidence: "Video recording" },
-  { id: "obs5", studentName: "David Mutua", grade: "Grade 5", stream: "Alpha", activity: "Math Problem Solving", competency: "Critical Thinking", observation: "Struggled with multi-step problems, needs guided practice on problem decomposition.", rating: "AE", observedBy: "Mr. John Kamau", observedDate: "2024-10-16", evidence: "Worksheet" },
-  { id: "obs6", studentName: "Grace Wanjiku", grade: "Grade 6", stream: "Green", activity: "Science Fair Project", competency: "Scientific Inquiry", observation: "Formulated clear hypothesis, designed fair test, recorded observations systematically.", rating: "ME", observedBy: "Ms. Sarah Chebet", observedDate: "2024-11-20", evidence: "Project board" },
-  { id: "obs7", studentName: "Joseph Kariuki", grade: "Grade 6", stream: "Red", activity: "Physical Education", competency: "Teamwork & Leadership", observation: "Encouraged teammates, demonstrated good sportsmanship throughout the match.", rating: "ME", observedBy: "Mr. Peter Omondi", observedDate: "2024-11-18", evidence: "Teacher observation log" },
-  { id: "obs8", studentName: "Faith Njeri", grade: "Grade 7", stream: "Alpha", activity: "Coding Workshop", competency: "Digital Literacy", observation: "Quickly grasped Python syntax, helped peers debug code, showed computational thinking.", rating: "EE", observedBy: "Mr. Peter Omondi", observedDate: "2024-11-22", evidence: "Code screenshots" },
-  { id: "obs9", studentName: "George Ochieng", grade: "Grade 7", stream: "North", activity: "Agriculture Practical", competency: "Practical Skills", observation: "Demonstrated proper tool handling and planting techniques, followed safety procedures.", rating: "ME", observedBy: "Ms. Grace Njeri", observedDate: "2024-11-10", evidence: "Practical assessment sheet" },
-  { id: "obs10", studentName: "Helen Moraa", grade: "Grade 8", stream: "Beta", activity: "Community Service Project", competency: "Citizenship & Social Responsibility", observation: "Organized cleanup drive, mobilized 20+ peers, documented impact with before/after photos.", rating: "EE", observedBy: "Ms. Grace Njeri", observedDate: "2024-10-30", evidence: "Project portfolio" },
-];
+const writeStoredRecords = (key: string, value: unknown) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* quota / private mode — in-memory state still updates */
+  }
+};
 
 const GRADE_OPTIONS = [
   "Grade 4", "Grade 5", "Grade 6", "Grade 7", "Grade 8", "Grade 9"
@@ -231,6 +139,33 @@ const COMPETENCY_OPTIONS = [
 
 const PracticalCompetencies = () => {
   const [activeTab, setActiveTab] = useState<'projects' | 'rubrics' | 'observations'>('projects');
+
+  // Real local-first records — start empty, persist on every change.
+  const [projects, setProjects] = useState<ProjectRecord[]>(() =>
+    readStoredRecords<ProjectRecord>(`${PRACTICAL_COMPETENCIES_STORAGE_KEY}_projects`)
+  );
+  const [rubrics, setRubrics] = useState<RubricRecord[]>(() =>
+    readStoredRecords<RubricRecord>(`${PRACTICAL_COMPETENCIES_STORAGE_KEY}_rubrics`)
+  );
+  const [observations, setObservations] = useState<ObservationRecord[]>(() =>
+    readStoredRecords<ObservationRecord>(`${PRACTICAL_COMPETENCIES_STORAGE_KEY}_observations`)
+  );
+
+  React.useEffect(() => {
+    writeStoredRecords(`${PRACTICAL_COMPETENCIES_STORAGE_KEY}_projects`, projects);
+  }, [projects]);
+  React.useEffect(() => {
+    writeStoredRecords(`${PRACTICAL_COMPETENCIES_STORAGE_KEY}_rubrics`, rubrics);
+  }, [rubrics]);
+  React.useEffect(() => {
+    writeStoredRecords(`${PRACTICAL_COMPETENCIES_STORAGE_KEY}_observations`, observations);
+  }, [observations]);
+
+  // Mirror the combined record count under the dashboard's key so the
+  // ICT portal "learners assessed" metric reflects real entries.
+  React.useEffect(() => {
+    writeStoredRecords(PRACTICAL_COMPETENCIES_STORAGE_KEY, [...projects, ...rubrics, ...observations]);
+  }, [projects, rubrics, observations]);
   
   // Projects Tab State
   const [projectSearchTerm, setProjectSearchTerm] = useState("");
@@ -274,27 +209,27 @@ const PracticalCompetencies = () => {
   const [newObsEvidence, setNewObsEvidence] = useState("");
 
   const filteredProjects = useMemo(() => {
-    return MOCK_PROJECTS.filter(project => {
+    return projects.filter(project => {
       const matchesSearch = project.title.toLowerCase().includes(projectSearchTerm.toLowerCase()) ||
                            project.subject.toLowerCase().includes(projectSearchTerm.toLowerCase());
       const matchesGrade = isAllKey(projectGradeFilter) || keysEqual(project.grade, projectGradeFilter);
       const matchesStatus = isAllKey(projectStatusFilter) || keysEqual(project.status, projectStatusFilter);
       return matchesSearch && matchesGrade && matchesStatus;
     });
-  }, [projectSearchTerm, projectGradeFilter, projectStatusFilter]);
+  }, [projects, projectSearchTerm, projectGradeFilter, projectStatusFilter]);
 
   const filteredRubrics = useMemo(() => {
-    return MOCK_RUBRICS.filter(rubric => {
+    return rubrics.filter(rubric => {
       const matchesSearch = rubric.studentName.toLowerCase().includes(rubricSearchTerm.toLowerCase()) ||
                            rubric.projectId.toLowerCase().includes(rubricSearchTerm.toLowerCase());
       const matchesGrade = isAllKey(rubricGradeFilter) || keysEqual(rubric.grade, rubricGradeFilter);
       const matchesLevel = isAllKey(rubricLevelFilter) || keysEqual(rubric.level, rubricLevelFilter);
       return matchesSearch && matchesGrade && matchesLevel;
     });
-  }, [rubricSearchTerm, rubricGradeFilter, rubricLevelFilter]);
+  }, [rubrics, rubricSearchTerm, rubricGradeFilter, rubricLevelFilter]);
 
   const filteredObservations = useMemo(() => {
-    return MOCK_OBSERVATIONS.filter(obs => {
+    return observations.filter(obs => {
       const matchesSearch = obs.studentName.toLowerCase().includes(obsSearchTerm.toLowerCase()) ||
                            obs.activity.toLowerCase().includes(obsSearchTerm.toLowerCase()) ||
                            obs.competency.toLowerCase().includes(obsSearchTerm.toLowerCase());
@@ -302,37 +237,37 @@ const PracticalCompetencies = () => {
       const matchesCompetency = isAllKey(obsCompetencyFilter) || keysEqual(obs.competency, obsCompetencyFilter);
       return matchesSearch && matchesGrade && matchesCompetency;
     });
-  }, [obsSearchTerm, obsGradeFilter, obsCompetencyFilter]);
+  }, [observations, obsSearchTerm, obsGradeFilter, obsCompetencyFilter]);
 
   const projectStats = useMemo(() => {
-    const activeProjects = MOCK_PROJECTS.filter(p => p.status === 'Active').length;
-    const completedProjects = MOCK_PROJECTS.filter(p => p.status === 'Completed').length;
-    const pendingGrading = MOCK_PROJECTS.filter(p => p.status === 'Pending Grading').length;
-    const totalSubmissions = MOCK_PROJECTS.reduce((sum, p) => sum + p.submissionsTotal, 0);
-    const totalGraded = MOCK_PROJECTS.reduce((sum, p) => sum + p.submissionsGraded, 0);
+    const activeProjects = projects.filter(p => p.status === 'Active').length;
+    const completedProjects = projects.filter(p => p.status === 'Completed').length;
+    const pendingGrading = projects.filter(p => p.status === 'Pending Grading').length;
+    const totalSubmissions = projects.reduce((sum, p) => sum + p.submissionsTotal, 0);
+    const totalGraded = projects.reduce((sum, p) => sum + p.submissionsGraded, 0);
     const gradedPct = totalSubmissions > 0 ? Math.round((totalGraded / totalSubmissions) * 100) : 0;
     return { activeProjects, completedProjects, pendingGrading, gradedPct, totalSubmissions };
-  }, []);
+  }, [projects]);
 
   const rubricStats = useMemo(() => {
-    const totalGraded = MOCK_RUBRICS.length;
-    const avgScore = totalGraded > 0 ? Math.round(MOCK_RUBRICS.reduce((sum, r) => sum + r.percentage, 0) / totalGraded) : 0;
-    const eeCount = MOCK_RUBRICS.filter(r => r.level === 'EE').length;
-    const meCount = MOCK_RUBRICS.filter(r => r.level === 'ME').length;
-    const aeCount = MOCK_RUBRICS.filter(r => r.level === 'AE').length;
-    const beCount = MOCK_RUBRICS.filter(r => r.level === 'BE').length;
+    const totalGraded = rubrics.length;
+    const avgScore = totalGraded > 0 ? Math.round(rubrics.reduce((sum, r) => sum + r.percentage, 0) / totalGraded) : 0;
+    const eeCount = rubrics.filter(r => r.level === 'EE').length;
+    const meCount = rubrics.filter(r => r.level === 'ME').length;
+    const aeCount = rubrics.filter(r => r.level === 'AE').length;
+    const beCount = rubrics.filter(r => r.level === 'BE').length;
     return { totalGraded, avgScore, eeCount, meCount, aeCount, beCount };
-  }, []);
+  }, [rubrics]);
 
   const obsStats = useMemo(() => {
-    const totalObs = MOCK_OBSERVATIONS.length;
-    const eeCount = MOCK_OBSERVATIONS.filter(o => o.rating === 'EE').length;
-    const meCount = MOCK_OBSERVATIONS.filter(o => o.rating === 'ME').length;
-    const aeCount = MOCK_OBSERVATIONS.filter(o => o.rating === 'AE').length;
-    const beCount = MOCK_OBSERVATIONS.filter(o => o.rating === 'BE').length;
-    const uniqueStudents = new Set(MOCK_OBSERVATIONS.map(o => o.studentName)).size;
+    const totalObs = observations.length;
+    const eeCount = observations.filter(o => o.rating === 'EE').length;
+    const meCount = observations.filter(o => o.rating === 'ME').length;
+    const aeCount = observations.filter(o => o.rating === 'AE').length;
+    const beCount = observations.filter(o => o.rating === 'BE').length;
+    const uniqueStudents = new Set(observations.map(o => o.studentName)).size;
     return { totalObs, eeCount, meCount, aeCount, beCount, uniqueStudents };
-  }, []);
+  }, [observations]);
 
   const handleAddProject = () => {
     if (!String(newProjectTitle || '').trim() || !newProjectGrade || !newProjectStream || !newProjectSubject) return;
@@ -353,8 +288,7 @@ const PracticalCompetencies = () => {
       createdDate: new Date().toISOString().split('T')[0]
     };
     
-    // In real app, this would update state/context
-    console.log("New project created:", newProject);
+    setProjects(prev => [newProject, ...prev]);
     
     setIsAddProjectOpen(false);
     setNewProjectTitle("");
@@ -382,7 +316,17 @@ const PracticalCompetencies = () => {
 
   const handleSaveProjectEdit = () => {
     if (!editingProject) return;
-    console.log("Project updated:", { ...editingProject, title: newProjectTitle });
+    setProjects(prev => prev.map(p => p.id === editingProject.id ? {
+      ...p,
+      title: String(newProjectTitle || '').trim() || p.title,
+      grade: newProjectGrade || p.grade,
+      stream: newProjectStream || p.stream,
+      subject: newProjectSubject || p.subject,
+      rubricCriteria: String(newProjectRubric || '').trim(),
+      maxPoints: parseInt(newProjectMaxPoints) || p.maxPoints,
+      dueDate: newProjectDueDate,
+      status: newProjectStatus,
+    } : p));
     setEditingProject(null);
     setIsAddProjectOpen(false);
     setNewProjectTitle("");
@@ -412,7 +356,7 @@ const PracticalCompetencies = () => {
           evidence: String(newObsEvidence || '').trim() || undefined
         };
     
-    console.log("New observation created:", newObs);
+    setObservations(prev => [newObs, ...prev]);
     
     setIsAddObsOpen(false);
     setNewObsStudent("");
@@ -440,7 +384,17 @@ const PracticalCompetencies = () => {
 
   const handleSaveObsEdit = () => {
     if (!editingObs) return;
-    console.log("Observation updated:", { ...editingObs, studentName: newObsStudent });
+    setObservations(prev => prev.map(o => o.id === editingObs.id ? {
+      ...o,
+      studentName: String(newObsStudent || '').trim() || o.studentName,
+      grade: newObsGrade || o.grade,
+      stream: newObsStream || o.stream,
+      activity: String(newObsActivity || '').trim() || o.activity,
+      competency: newObsCompetency || o.competency,
+      observation: String(newObsObservation || '').trim() || o.observation,
+      rating: newObsRating,
+      evidence: String(newObsEvidence || '').trim() || undefined,
+    } : o));
     setEditingObs(null);
     setIsAddObsOpen(false);
     setNewObsStudent("");
@@ -716,8 +670,14 @@ const PracticalCompetencies = () => {
                 <div className="w-16 h-16 bg-white rounded-3xl flex items-center justify-center mx-auto mb-4 text-slate-200 shadow-sm">
                   <Search size={32} />
                 </div>
-                <h3 className="text-lg font-bold text-slate-900 mb-1">No projects found</h3>
-                <p className="text-slate-400 text-sm max-w-xs mx-auto mb-6">No projects match the current search and filter criteria.</p>
+                <h3 className="text-lg font-bold text-slate-900 mb-1">
+                  {projects.length === 0 ? 'No projects yet' : 'No projects found'}
+                </h3>
+                <p className="text-slate-400 text-sm max-w-xs mx-auto mb-6">
+                  {projects.length === 0
+                    ? 'Create your first practical project to start recording learner competencies.'
+                    : 'No projects match the current search and filter criteria.'}
+                </p>
                 <Button 
                   onClick={() => setIsAddProjectOpen(true)}
                   className="rounded-2xl bg-indigo-600 hover:bg-indigo-700 font-bold shadow-lg shadow-indigo-100"
@@ -840,7 +800,7 @@ const PracticalCompetencies = () => {
                       <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Student Name</th>
                       <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Grade / Stream</th>
                       <th className="px-8 py-5 font-black text-[10px] uppercase tracking-widest text-slate-400">Project</th>
-                      {getRubricCriteriaArray((MOCK_RUBRICS[0] as any)?.rubricCriteria || "").map((crit, i) => (
+                      {getRubricCriteriaArray(projects[0]?.rubricCriteria || "").filter(Boolean).map((crit, i) => (
                         <th key={i} className="px-4 py-5 font-black text-[10px] uppercase tracking-widest text-slate-500 text-center border-r min-w-[90px]">
                           {String(crit || '').split('(')[0].trim()}
                         </th>
@@ -857,8 +817,8 @@ const PracticalCompetencies = () => {
                   <tbody className="divide-y divide-slate-100">
                     {filteredRubrics.length > 0 ? (
                       filteredRubrics.map((rubric) => {
-                        const project = MOCK_PROJECTS.find(p => p.id === rubric.projectId);
-                        const criteria = getRubricCriteriaArray(project?.rubricCriteria || "");
+                        const project = projects.find(p => p.id === rubric.projectId);
+                        const criteria = getRubricCriteriaArray(project?.rubricCriteria || "").filter(Boolean);
                         return (
                           <tr key={rubric.id} className="hover:bg-slate-50/50 transition-colors">
                             <td className="px-8 py-5">
@@ -904,7 +864,11 @@ const PracticalCompetencies = () => {
                         <td colSpan={10} className="px-8 py-16 text-center">
                           <div className="flex flex-col items-center gap-3">
                             <Search size={36} className="text-slate-200" />
-                            <p className="text-slate-500 font-bold">No rubric records match the current filters.</p>
+                            <p className="text-slate-500 font-bold">
+                              {rubrics.length === 0
+                                ? 'No rubric grades recorded yet — create a project first, then grade submissions against its rubric.'
+                                : 'No rubric records match the current filters.'}
+                            </p>
                           </div>
                         </td>
                       </tr>
@@ -1086,7 +1050,11 @@ const PracticalCompetencies = () => {
                         <td colSpan={8} className="px-8 py-16 text-center">
                           <div className="flex flex-col items-center gap-3">
                             <Search size={36} className="text-slate-200" />
-                            <p className="text-slate-500 font-bold">No observation records match the current filters.</p>
+                            <p className="text-slate-500 font-bold">
+                              {observations.length === 0
+                                ? 'No observations logged yet — use “Log Observation” to record your first learner observation.'
+                                : 'No observation records match the current filters.'}
+                            </p>
                           </div>
                         </td>
                       </tr>
@@ -1184,7 +1152,7 @@ const PracticalCompetencies = () => {
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label className="text-xs font-black uppercase text-slate-400 tracking-widest">Student Name</Label>
-                  <Input value={newObsStudent} onChange={(e) => setNewObsStudent(e.target.value)} placeholder="e.g. Brian Kiptoo" className="h-12 rounded-xl bg-slate-50 border-none font-bold" />
+                  <Input value={newObsStudent} onChange={(e) => setNewObsStudent(e.target.value)} placeholder="Enter learner name" className="h-12 rounded-xl bg-slate-50 border-none font-bold" />
                 </div>
                 <div className="space-y-2">
                   <Label className="text-xs font-black uppercase text-slate-400 tracking-widest">Grade</Label>

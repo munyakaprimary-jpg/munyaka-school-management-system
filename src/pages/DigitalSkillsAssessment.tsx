@@ -70,215 +70,32 @@ interface ProficiencyRecord {
   lastTested: string;
 }
 
-const MOCK_COMPETENCIES: CompetencyRecord[] = [
-  { id: "1", studentName: "Brian Kiptoo", admNo: "A827361", grade: "Grade 4", category: "Word Processing", rating: "EE", date: "2024-10-15" },
-  { id: "2", studentName: "Mary Atieno", admNo: "A827362", grade: "Grade 4", category: "Spreadsheets", rating: "ME", date: "2024-10-14" },
-  { id: "3", studentName: "Emmanuel Maina", admNo: "A827363", grade: "Grade 4", category: "Digital Research", rating: "ME", date: "2024-10-13" },
-  { id: "4", studentName: "Sheila Chepkoech", admNo: "A827364", grade: "Grade 5", category: "Presentation Design", rating: "EE", date: "2024-10-12" },
-  { id: "5", studentName: "David Mutua", admNo: "A827365", grade: "Grade 5", category: "Coding Basics", rating: "AE", date: "2024-10-11" },
-  { id: "6", studentName: "Grace Wanjiku", admNo: "A827366", grade: "Grade 6", category: "Word Processing", rating: "ME", date: "2024-10-10" },
-  { id: "7", studentName: "Joseph Kariuki", admNo: "A827367", grade: "Grade 6", category: "Spreadsheets", rating: "BE", date: "2024-10-09" },
-  { id: "8", studentName: "Faith Njeri", admNo: "A827368", grade: "Grade 7", category: "Digital Research", rating: "EE", date: "2024-10-08" },
-  { id: "9", studentName: "George Ochieng", admNo: "A827369", grade: "Grade 7", category: "Coding Basics", rating: "ME", date: "2024-10-07" },
-  { id: "10", studentName: "Helen Moraa", admNo: "A827370", grade: "Grade 8", category: "Presentation Design", rating: "AE", date: "2024-10-06" },
-];
+// --- Local-first record stores ---
+// No sample/mock learners, quizzes, or tool stats are bundled. Every
+// list starts empty and hydrates only from real localStorage records
+// written by actual data entry; missing/cleared keys default to [].
+const DIGITAL_SKILLS_STORAGE_KEY = 'munyaka_digital_skills';
 
-const MOCK_TYPING_RECORDS: TypingRecord[] = [
-  { id: "1", studentName: "Brian Kiptoo", grade: "Grade 4", speed: 42, accuracy: 96, level: "Advanced", date: "2024-10-15" },
-  { id: "2", studentName: "Mary Atieno", grade: "Grade 4", speed: 35, accuracy: 94, level: "Intermediate", date: "2024-10-14" },
-  { id: "3", studentName: "Emmanuel Maina", grade: "Grade 4", speed: 28, accuracy: 92, level: "Intermediate", date: "2024-10-13" },
-  { id: "4", studentName: "Sheila Chepkoech", grade: "Grade 5", speed: 38, accuracy: 97, level: "Advanced", date: "2024-10-12" },
-  { id: "5", studentName: "David Mutua", grade: "Grade 5", speed: 22, accuracy: 89, level: "Beginner", date: "2024-10-11" },
-  { id: "6", studentName: "Grace Wanjiku", grade: "Grade 6", speed: 31, accuracy: 93, level: "Intermediate", date: "2024-10-10" },
-  { id: "7", studentName: "Joseph Kariuki", grade: "Grade 6", speed: 18, accuracy: 85, level: "Beginner", date: "2024-10-09" },
-  { id: "8", studentName: "Faith Njeri", grade: "Grade 7", speed: 45, accuracy: 98, level: "Advanced", date: "2024-10-08" },
-  { id: "9", studentName: "George Ochieng", grade: "Grade 7", speed: 26, accuracy: 91, level: "Beginner", date: "2024-10-07" },
-  { id: "10", studentName: "Helen Moraa", grade: "Grade 8", speed: 33, accuracy: 95, level: "Intermediate", date: "2024-10-06" },
-];
-
-const MOCK_DIGITAL_QUIZZES: DigitalQuizRecord[] = [
-  { 
-    id: "1", 
-    title: "Digital Citizenship Quiz", 
-    grade: "Grade 4", 
-    subject: "ICT & Digital Literacy",
-    questions: 20, 
-    timeLimit: 30, 
-    attempts: 42, 
-    avgScore: 78, 
-    status: "Active", 
-    dueDate: "2024-11-15" 
-  },
-  { 
-    id: "2", 
-    title: "Internet Safety Assessment", 
-    grade: "Grade 5", 
-    subject: "Digital Citizenship",
-    questions: 15, 
-    timeLimit: 20, 
-    attempts: 38, 
-    avgScore: 85, 
-    status: "Completed", 
-    dueDate: "2024-10-20" 
-  },
-  { 
-    id: "3", 
-    title: "Coding Fundamentals Test", 
-    grade: "Grade 6", 
-    subject: "Computer Science",
-    questions: 25, 
-    timeLimit: 45, 
-    attempts: 40, 
-    avgScore: 72, 
-    status: "Active", 
-    dueDate: "2024-11-30" 
-  },
-  { 
-    id: "4", 
-    title: "Data Privacy & Security Quiz", 
-    grade: "Grade 7", 
-    subject: "Pre-Technical Studies",
-    questions: 18, 
-    timeLimit: 25, 
-    attempts: 35, 
-    avgScore: 81, 
-    status: "Active", 
-    dueDate: "2024-12-05" 
-  },
-  { 
-    id: "5", 
-    title: "Advanced Spreadsheet Functions", 
-    grade: "Grade 8", 
-    subject: "Computer Studies",
-    questions: 22, 
-    timeLimit: 35, 
-    attempts: 30, 
-    avgScore: 76, 
-    status: "Completed", 
-    dueDate: "2024-10-28" 
-  },
-];
-
-const MOCK_TOOLS: ToolMasteryRecord[] = [
-  {
-    id: "1",
-    name: "MS Word / Google Docs",
-    icon: FileText,
-    color: "text-blue-600",
-    bgColor: "bg-blue-50",
-    totalStudents: 42,
-    proficient: 28,
-    developing: 10,
-    emerging: 4,
-    avgMastery: 82
-  },
-  {
-    id: "2",
-    name: "MS Excel / Google Sheets",
-    icon: Table,
-    color: "text-emerald-600",
-    bgColor: "bg-emerald-50",
-    totalStudents: 42,
-    proficient: 22,
-    developing: 14,
-    emerging: 6,
-    avgMastery: 74
-  },
-  {
-    id: "3",
-    name: "MS PowerPoint / Google Slides",
-    icon: Presentation,
-    color: "text-amber-600",
-    bgColor: "bg-amber-50",
-    totalStudents: 42,
-    proficient: 25,
-    developing: 12,
-    emerging: 5,
-    avgMastery: 78
-  },
-  {
-    id: "4",
-    name: "Web Browsing & Safety",
-    icon: Globe,
-    color: "text-indigo-600",
-    bgColor: "bg-indigo-50",
-    totalStudents: 42,
-    proficient: 30,
-    developing: 8,
-    emerging: 4,
-    avgMastery: 85
-  },
-  {
-    id: "5",
-    name: "Scratch / Block Coding",
-    icon: Code,
-    color: "text-purple-600",
-    bgColor: "bg-purple-50",
-    totalStudents: 42,
-    proficient: 18,
-    developing: 16,
-    emerging: 8,
-    avgMastery: 68
-  },
-  {
-    id: "6",
-    name: "Digital Citizenship",
-    icon: Shield,
-    color: "text-rose-600",
-    bgColor: "bg-rose-50",
-    totalStudents: 42,
-    proficient: 20,
-    developing: 15,
-    emerging: 7,
-    avgMastery: 71
-  },
-  {
-    id: "7",
-    name: "Python Basics",
-    icon: Cpu,
-    color: "text-green-600",
-    bgColor: "bg-green-50",
-    totalStudents: 35,
-    proficient: 12,
-    developing: 15,
-    emerging: 8,
-    avgMastery: 62
-  },
-  {
-    id: "8",
-    name: "Database Fundamentals",
-    icon: Database,
-    color: "text-orange-600",
-    bgColor: "bg-orange-50",
-    totalStudents: 30,
-    proficient: 8,
-    developing: 12,
-    emerging: 10,
-    avgMastery: 55
+const readStoredRecords = <T,>(key: string): T[] => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
-];
+};
 
-const initialRecords: ProficiencyRecord[] = [
-  { id: "1", studentName: "Brian Kiptoo", grade: "Grade 4", stream: "East", toolName: "MS Word / Google Docs", level: "Proficient", lastTested: "2024-10-15" },
-  { id: "2", studentName: "Brian Kiptoo", grade: "Grade 4", stream: "East", toolName: "MS Excel / Google Sheets", level: "Developing", lastTested: "2024-10-14" },
-  { id: "3", studentName: "Brian Kiptoo", grade: "Grade 4", stream: "East", toolName: "MS PowerPoint / Google Slides", level: "Proficient", lastTested: "2024-10-13" },
-  { id: "4", studentName: "Mary Atieno", grade: "Grade 4", stream: "West", toolName: "MS Word / Google Docs", level: "Proficient", lastTested: "2024-10-15" },
-  { id: "5", studentName: "Mary Atieno", grade: "Grade 4", stream: "West", toolName: "MS Excel / Google Sheets", level: "Proficient", lastTested: "2024-10-14" },
-  { id: "6", studentName: "Emmanuel Maina", grade: "Grade 4", stream: "North", toolName: "MS Word / Google Docs", level: "Developing", lastTested: "2024-10-13" },
-  { id: "7", studentName: "Emmanuel Maina", grade: "Grade 4", stream: "North", toolName: "Web Browsing & Safety", level: "Proficient", lastTested: "2024-10-12" },
-  { id: "8", studentName: "Sheila Chepkoech", grade: "Grade 5", stream: "East", toolName: "MS Word / Google Docs", level: "Proficient", lastTested: "2024-10-15" },
-  { id: "9", studentName: "Sheila Chepkoech", grade: "Grade 5", stream: "East", toolName: "MS PowerPoint / Google Slides", level: "Proficient", lastTested: "2024-10-14" },
-  { id: "10", studentName: "David Mutua", grade: "Grade 5", stream: "West", toolName: "MS Excel / Google Sheets", level: "Emerging", lastTested: "2024-10-13" },
-  { id: "11", studentName: "David Mutua", grade: "Grade 5", stream: "West", toolName: "Scratch / Block Coding", level: "Developing", lastTested: "2024-10-12" },
-  { id: "12", studentName: "Grace Wanjiku", grade: "Grade 6", stream: "Blue", toolName: "MS Word / Google Docs", level: "Proficient", lastTested: "2024-10-15" },
-  { id: "13", studentName: "Grace Wanjiku", grade: "Grade 6", stream: "Blue", toolName: "MS PowerPoint / Google Slides", level: "Developing", lastTested: "2024-10-14" },
-  { id: "14", studentName: "Joseph Kariuki", grade: "Grade 6", stream: "Red", toolName: "MS Excel / Google Sheets", level: "Emerging", lastTested: "2024-10-13" },
-  { id: "15", studentName: "Faith Njeri", grade: "Grade 7", stream: "East", toolName: "MS Word / Google Docs", level: "Proficient", lastTested: "2024-10-15" },
-  { id: "16", studentName: "Faith Njeri", grade: "Grade 7", stream: "East", toolName: "Scratch / Block Coding", level: "Proficient", lastTested: "2024-10-14" },
-  { id: "17", studentName: "George Ochieng", grade: "Grade 7", stream: "North", toolName: "MS Excel / Google Sheets", level: "Developing", lastTested: "2024-10-13" },
-  { id: "18", studentName: "Helen Moraa", grade: "Grade 8", stream: "South", toolName: "MS PowerPoint / Google Slides", level: "Proficient", lastTested: "2024-10-15" },
-  { id: "19", studentName: "Helen Moraa", grade: "Grade 8", stream: "South", toolName: "Web Browsing & Safety", level: "Proficient", lastTested: "2024-10-14" },
-  { id: "20", studentName: "Helen Moraa", grade: "Grade 8", stream: "South", toolName: "Digital Citizenship", level: "Developing", lastTested: "2024-10-13" },
+const TOOL_CATALOG: Array<Pick<ToolMasteryRecord, 'id' | 'name' | 'icon' | 'color' | 'bgColor'>> = [
+  { id: 'word', name: 'MS Word / Google Docs', icon: FileText, color: 'text-blue-600', bgColor: 'bg-blue-50' },
+  { id: 'excel', name: 'MS Excel / Google Sheets', icon: Table, color: 'text-emerald-600', bgColor: 'bg-emerald-50' },
+  { id: 'slides', name: 'MS PowerPoint / Google Slides', icon: Presentation, color: 'text-amber-600', bgColor: 'bg-amber-50' },
+  { id: 'web', name: 'Web Browsing & Safety', icon: Globe, color: 'text-indigo-600', bgColor: 'bg-indigo-50' },
+  { id: 'scratch', name: 'Scratch / Block Coding', icon: Code, color: 'text-purple-600', bgColor: 'bg-purple-50' },
+  { id: 'citizenship', name: 'Digital Citizenship', icon: Shield, color: 'text-rose-600', bgColor: 'bg-rose-50' },
+  { id: 'python', name: 'Python Basics', icon: Cpu, color: 'text-green-600', bgColor: 'bg-green-50' },
+  { id: 'database', name: 'Database Fundamentals', icon: Database, color: 'text-orange-600', bgColor: 'bg-orange-50' },
 ];
 
 const CATEGORIES = [
@@ -320,14 +137,26 @@ const DigitalSkillsAssessment = () => {
   const [selectedGrade, setSelectedGrade] = useState("All Grades");
   const [selectedStream, setSelectedStream] = useState("All Streams");
   
-  // Software Mastery Modal & Data State
-  const [records, setRecords] = useState<ProficiencyRecord[]>(initialRecords);
+  // Software Mastery Modal & Data State — local-first, starts empty.
+  const [records, setRecords] = useState<ProficiencyRecord[]>(() =>
+    readStoredRecords<ProficiencyRecord>(DIGITAL_SKILLS_STORAGE_KEY)
+  );
+
+  // Persist proficiency edits immediately so they survive reloads and
+  // feed the ICT dashboard's assessed-learners count.
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(DIGITAL_SKILLS_STORAGE_KEY, JSON.stringify(records));
+    } catch {
+      /* quota / private mode — in-memory state still updates */
+    }
+  }, [records]);
   const [selectedRecord, setSelectedRecord] = useState<ProficiencyRecord | null>(null);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isViewOpen, setIsViewOpen] = useState(false);
 
   const filteredCompetencies = useMemo(() => {
-    return MOCK_COMPETENCIES.filter(record => {
+    return ([] as CompetencyRecord[]).filter(record => {
       const matchesSearch = record.studentName.toLowerCase().includes(searchTerm.toLowerCase()) ||
                            record.admNo.toLowerCase().includes(searchTerm.toLowerCase());
       const matchesCategory = categoryFilter === "all" || record.category === categoryFilter;
@@ -336,7 +165,7 @@ const DigitalSkillsAssessment = () => {
   }, [searchTerm, categoryFilter]);
 
   const filteredTypingRecords = useMemo(() => {
-    return MOCK_TYPING_RECORDS.filter(record => {
+    return ([] as TypingRecord[]).filter(record => {
       const matchesSearch = record.studentName.toLowerCase().includes(typingSearchTerm.toLowerCase());
       const matchesLevel = speedLevelFilter === "all" || record.level === speedLevelFilter;
       return matchesSearch && matchesLevel;
@@ -344,7 +173,7 @@ const DigitalSkillsAssessment = () => {
   }, [typingSearchTerm, speedLevelFilter]);
 
   const filteredQuizzes = useMemo(() => {
-    return MOCK_DIGITAL_QUIZZES.filter(quiz => {
+    return ([] as DigitalQuizRecord[]).filter(quiz => {
       const matchesSearch = quiz.title.toLowerCase().includes(quizSearchTerm.toLowerCase()) ||
                            quiz.subject.toLowerCase().includes(quizSearchTerm.toLowerCase());
       const matchesGrade = isAllKey(quizGradeFilter) || keysEqual(quiz.grade, quizGradeFilter);
@@ -366,35 +195,56 @@ const DigitalSkillsAssessment = () => {
   }, [records, softwareSearchTerm, softwareToolFilter, softwareLevelFilter, selectedGrade, selectedStream]);
 
   const competencyStats = useMemo(() => {
-      const total = MOCK_COMPETENCIES.length;
-      const ee = MOCK_COMPETENCIES.filter(r => r.rating === 'EE').length;
-      const me = MOCK_COMPETENCIES.filter(r => r.rating === 'ME').length;
-      const ae = MOCK_COMPETENCIES.filter(r => r.rating === 'AE').length;
-      const be = MOCK_COMPETENCIES.filter(r => r.rating === 'BE').length;
+      const all: CompetencyRecord[] = [];
+      const total = all.length;
+      const ee = all.filter(r => r.rating === 'EE').length;
+      const me = all.filter(r => r.rating === 'ME').length;
+      const ae = all.filter(r => r.rating === 'AE').length;
+      const be = all.filter(r => r.rating === 'BE').length;
       return { total, ee, me, ae, be };
     }, []);
 
   const typingStats = useMemo(() => {
-    const totalSessions = MOCK_TYPING_RECORDS.length;
-    const avgSpeed = Math.round(MOCK_TYPING_RECORDS.reduce((sum, r) => sum + r.speed, 0) / totalSessions);
-    const topSpeed = Math.max(...MOCK_TYPING_RECORDS.map(r => r.speed));
+    const all: TypingRecord[] = [];
+    const totalSessions = all.length;
+    const avgSpeed = totalSessions > 0 ? Math.round(all.reduce((sum, r) => sum + r.speed, 0) / totalSessions) : 0;
+    const topSpeed = totalSessions > 0 ? Math.max(...all.map(r => r.speed)) : 0;
     return { totalSessions, avgSpeed, topSpeed };
   }, []);
 
   const quizStats = useMemo(() => {
-    const activeQuizzes = MOCK_DIGITAL_QUIZZES.filter(q => q.status === 'Active').length;
-    const totalAttempts = MOCK_DIGITAL_QUIZZES.reduce((sum, q) => sum + q.attempts, 0);
-    const avgScore = Math.round(MOCK_DIGITAL_QUIZZES.reduce((sum, q) => sum + q.avgScore, 0) / MOCK_DIGITAL_QUIZZES.length);
+    const all: DigitalQuizRecord[] = [];
+    const activeQuizzes = all.filter(q => q.status === 'Active').length;
+    const totalAttempts = all.reduce((sum, q) => sum + q.attempts, 0);
+    const avgScore = all.length > 0 ? Math.round(all.reduce((sum, q) => sum + q.avgScore, 0) / all.length) : 0;
     return { activeQuizzes, totalAttempts, avgScore };
   }, []);
 
+  // Tool mastery is derived from real proficiency records only — with no
+  // records entered yet every count is 0 (no sample stats).
+  const toolMasteryRecords = useMemo<ToolMasteryRecord[]>(() => {
+    return TOOL_CATALOG.map((tool) => {
+      const toolRecords = records.filter(r => r.toolName === tool.name);
+      const proficient = toolRecords.filter(r => r.level === 'Proficient').length;
+      const developing = toolRecords.filter(r => r.level === 'Developing').length;
+      const emerging = toolRecords.filter(r => r.level === 'Emerging').length;
+      const totalStudents = toolRecords.length;
+      const avgMastery = totalStudents > 0
+        ? Math.round(((proficient * 100) + (developing * 60) + (emerging * 30)) / totalStudents)
+        : 0;
+      return { ...tool, totalStudents, proficient, developing, emerging, avgMastery };
+    });
+  }, [records]);
+
   const softwareStats = useMemo(() => {
-    const appsAssessed = MOCK_TOOLS.length;
-    const avgMastery = Math.round(MOCK_TOOLS.reduce((sum, t) => sum + t.avgMastery, 0) / appsAssessed);
+    const appsAssessed = toolMasteryRecords.filter(t => t.totalStudents > 0).length;
+    const avgMastery = toolMasteryRecords.length > 0
+      ? Math.round(toolMasteryRecords.reduce((sum, t) => sum + t.avgMastery, 0) / toolMasteryRecords.length)
+      : 0;
     const highPerformers = records.filter(r => r.level === 'Proficient').length;
     const needsPractice = records.filter(r => r.level === 'Emerging').length;
     return { appsAssessed, avgMastery, highPerformers, needsPractice };
-  }, [records]);
+  }, [records, toolMasteryRecords]);
 
   const handleDelete = (id: string | number) => {
     // Unified cascading delete: tombstone + local scrub + queued
@@ -1027,7 +877,7 @@ const DigitalSkillsAssessment = () => {
                 </SelectTrigger>
                 <SelectContent className="rounded-2xl">
                   <SelectItem value="all">All Tools</SelectItem>
-                  {MOCK_TOOLS.map(tool => (
+                  {TOOL_CATALOG.map(tool => (
                     <SelectItem key={tool.id} value={tool.name}>{tool.name}</SelectItem>
                   ))}
                 </SelectContent>
@@ -1077,9 +927,9 @@ const DigitalSkillsAssessment = () => {
             </div>
           </Card>
 
-          {/* Tool Cards Grid */}
+          {/* Tool Cards Grid — derived from real proficiency records only */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {MOCK_TOOLS.map((tool) => {
+            {toolMasteryRecords.map((tool) => {
               const Icon = tool.icon;
               return (
                 <Card key={tool.id} className="border-none shadow-sm hover:shadow-md transition-all rounded-[2rem] bg-white overflow-hidden group">
@@ -1125,7 +975,9 @@ const DigitalSkillsAssessment = () => {
 
                       <div className="flex justify-between items-center text-xs font-bold text-slate-400 uppercase tracking-wider">
                         <span>Total Learners: {tool.totalStudents}</span>
-                        <span className="text-slate-500">Last Updated: Oct 15, 2024</span>
+                        <span className="text-slate-500">
+                          {tool.totalStudents > 0 ? 'From entered records' : 'No records yet'}
+                        </span>
                       </div>
                     </div>
                   </CardContent>
