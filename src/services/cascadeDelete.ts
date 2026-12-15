@@ -132,6 +132,7 @@ const COLLECTION_LOCAL_KEYS: Record<string, string[]> = {
   visitors: ['munyaka_visitors', 'visitor_logs', 'security_visitor_logs'],
   discipline_records: ['munyaka_discipline', 'discipline_records', 'munyaka_behavior_records', 'behavior_records'],
   subscriptions: ['munyaka_subscriptions', 'munyaka_billing_settings'],
+  digital_hub_media: ['munyaka_digital_hub_media'],
 };
 
 /** Firestore collection → IndexedDB store name (best-effort mirror cleanup). */
@@ -157,6 +158,7 @@ const COLLECTION_IDB_STORE: Record<string, string> = {
   learner_promotions: 'promotions',
   transferred_learners: 'transfers',
   subscriptions: 'subscriptions',
+  digital_hub_media: 'digital_hub_media',
 };
 
 /** Firestore collection → universal-sync module key (queue labelling). */
@@ -177,6 +179,7 @@ const COLLECTION_MODULE_KEY: Record<string, string> = {
   games_hub: 'gamesHub',
   canteen_records: 'canteen',
   discipline_records: 'discipline',
+  digital_hub_media: 'digitalHubMedia',
 };
 
 /** Collection-specific reactive events fired after a deletion. */
@@ -193,6 +196,7 @@ const COLLECTION_EVENTS: Record<string, string[]> = {
   marks: ['submissions_updated', 'assessments_updated'],
   transferred_learners: ['archive_updated'],
   posters: ['munyaka:posters-updated'],
+  digital_hub_media: ['munyaka:digital-hub-media-updated'],
 };
 
 /** Sync outboxes that must never re-create a deleted record. */

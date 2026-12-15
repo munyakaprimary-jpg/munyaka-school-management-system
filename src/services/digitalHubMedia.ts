@@ -20,9 +20,25 @@
  */
 
 import { idbStore } from '@/services/idbStore';
+import {
+  addTombstone,
+  clearTombstone,
+  isTombstoned,
+  tombstonedIdsFor,
+} from '@/utils/deletedTombstones';
 
 /** IndexedDB store holding the raw media Blobs. */
 export const DIGITAL_HUB_MEDIA_STORE = 'digital_hub_media';
+
+/**
+ * Firestore collection the metadata mirror syncs to
+ * (`schools/<schoolId>/digital_hub_media/<id>` — see the
+ * `digitalHubMedia` module in universalFirestoreSync). Deletions are
+ * tombstoned under this collection name so every sync path (pull
+ * merge, storage-interceptor push diff, manual "Sync Now") filters
+ * the deleted id out permanently.
+ */
+export const DIGITAL_HUB_MEDIA_COLLECTION = 'digital_hub_media';
 
 /** localStorage key holding ONLY lightweight metadata (never blobs). */
 export const DIGITAL_HUB_MEDIA_KEY = 'munyaka_digital_hub_media';
@@ -123,6 +139,32 @@ export function toMediaMeta(record: DigitalHubMediaMeta): DigitalHubMediaMeta {
   };
 }
 
+/**
+ * Deduplicate metadata by `id` (first occurrence wins — the list is
+ * newest-first, so the freshest copy of an upload is kept) and drop
+ * tombstoned ids. Applied on EVERY hydration path so duplicate
+ * entries for the same upload can never render in the Media Library
+ * or Digital Literacy Videos, and a deleted item can never reappear
+ * from a stale localStorage mirror.
+ */
+export function dedupeDigitalHubMediaMeta(
+  items: readonly DigitalHubMediaMeta[],
+): DigitalHubMediaMeta[] {
+  const tombstoned = tombstonedIdsFor(DIGITAL_HUB_MEDIA_COLLECTION);
+  const seen = new Set<string>();
+  const out: DigitalHubMediaMeta[] = [];
+  for (const item of items || []) {
+    if (!item || typeof item.id !== 'string' || !item.id) continue;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    if (tombstoned.has(item.id.toLowerCase()) || isTombstoned(DIGITAL_HUB_MEDIA_COLLECTION, item.id)) {
+      continue;
+    }
+    out.push(item);
+  }
+  return out;
+}
+
 /** Read the metadata mirror from localStorage. Empty store → clean `[]`. */
 export function readDigitalHubMediaMeta(): DigitalHubMediaMeta[] {
   try {
@@ -130,10 +172,11 @@ export function readDigitalHubMediaMeta(): DigitalHubMediaMeta[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
+    const cleaned = parsed
       .filter((m: any) => m && typeof m === 'object' && typeof m.id === 'string' && m.id)
       .map((m: any) => toMediaMeta(m))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return dedupeDigitalHubMediaMeta(cleaned);
   } catch {
     return [];
   }
@@ -142,7 +185,9 @@ export function readDigitalHubMediaMeta(): DigitalHubMediaMeta[] {
 /** Persist the metadata mirror and notify every subscriber. */
 export function writeDigitalHubMediaMeta(items: DigitalHubMediaMeta[]): void {
   try {
-    const clean = (items || []).map(toMediaMeta).filter((m) => m.id);
+    const clean = dedupeDigitalHubMediaMeta(
+      (items || []).map(toMediaMeta).filter((m) => m.id),
+    );
     localStorage.setItem(DIGITAL_HUB_MEDIA_KEY, JSON.stringify(clean));
   } catch (err) {
     console.warn('[digitalHubMedia] Failed to persist metadata mirror:', err);
@@ -189,6 +234,14 @@ export async function saveDigitalHubMediaFile(file: File | Blob, title?: string)
   };
   const record: DigitalHubMediaRecord = { ...meta, blob: file };
   await idbStore.put(DIGITAL_HUB_MEDIA_STORE, record);
+  // A fresh upload always gets a brand-new id, so it can never collide
+  // with a tombstone — clear defensively in case an id is ever reused,
+  // so a deliberate re-upload is never blocked by an old deletion.
+  try {
+    clearTombstone(DIGITAL_HUB_MEDIA_COLLECTION, meta.id);
+  } catch {
+    /* ignore */
+  }
   const current = readDigitalHubMediaMeta();
   writeDigitalHubMediaMeta([meta, ...current.filter((m) => m.id !== meta.id)]);
   return meta;
@@ -236,14 +289,97 @@ export async function resolveDigitalHubMediaPlayback(
   return { url: URL.createObjectURL(typedBlob), mimeType };
 }
 
-/** Delete a media item: IndexedDB blob + metadata mirror entry. */
+/**
+ * Unified cascading delete — the SINGLE delete path for Digital Hub
+ * media, used by BOTH the Media Library (DigitalHub) and Digital
+ * Literacy Videos trash icons (and the media player's queue removal).
+ *
+ * One atomic flow, in order:
+ *   1. Tombstone the id FIRST (`deletedTombstones.digital_hub_media`)
+ *      so no later pull/push/manual "Sync Now" can resurrect it, and
+ *      queue the remote metadata-doc deletion in the universal sync
+ *      queue (`schools/<schoolId>/digital_hub_media/<id>`, action
+ *      `delete`) — executed on the next flush, offline-safe.
+ *   2. Delete the binary Blob + metadata record from IndexedDB
+ *      (`objectStore.delete(id)`), awaiting transaction completion.
+ *   3. Remove the entry from the localStorage metadata mirror and
+ *      fire the change events so every mounted screen (Media
+ *      Library count, Digital Literacy Videos grid) updates
+ *      immediately — no manual refresh.
+ *
+ * The tombstone is recorded even if IndexedDB is unavailable, so the
+ * item stays deleted everywhere regardless of which store failed.
+ */
 export async function deleteDigitalHubMedia(id: string): Promise<void> {
+  const mediaId = String(id || '').trim();
+  if (!mediaId) return;
+
+  // 1a. Tombstone first — every later merge/pull filters on this.
   try {
-    await idbStore.delete(DIGITAL_HUB_MEDIA_STORE, id);
+    addTombstone(DIGITAL_HUB_MEDIA_COLLECTION, mediaId);
+  } catch (err) {
+    console.warn('[digitalHubMedia] Tombstone write failed:', err);
+  }
+
+  // 1b. Queue the remote metadata-doc deletion (offline-safe; the
+  // universal sync flush executes it, and the tombstone filter stops
+  // the storage-interceptor diff from re-creating the doc meanwhile).
+  queueDigitalHubMediaRemoteDelete(mediaId);
+
+  // 2. IndexedDB: delete the Blob + metadata record, awaiting the
+  // transaction commit before any UI state updates.
+  try {
+    await idbStore.delete(DIGITAL_HUB_MEDIA_STORE, mediaId);
   } catch (err) {
     console.warn('[digitalHubMedia] Blob delete failed:', err);
   }
-  writeDigitalHubMediaMeta(readDigitalHubMediaMeta().filter((m) => m.id !== id));
+
+  // 3. localStorage mirror + reactive fan-out (counts update instantly).
+  writeDigitalHubMediaMeta(readDigitalHubMediaMeta().filter((m) => m.id !== mediaId));
+  try {
+    window.dispatchEvent(new Event('munyaka:tombstones-updated'));
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Append an explicit `delete` mutation for this media id to the
+ * universal sync queue (the same persisted queue `cascadeDelete`
+ * writes), and drop any queued `set` mutations that would re-create
+ * the doc. Best-effort and offline-safe: when offline the entry
+ * simply waits for the next flush; the tombstone guarantees the doc
+ * is never re-pushed in the meantime.
+ */
+function queueDigitalHubMediaRemoteDelete(mediaId: string): void {
+  try {
+    const QUEUE_KEY = 'jamlyan_universal_sync_queue_v1';
+    const raw = localStorage.getItem(QUEUE_KEY);
+    const queue: any[] = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(queue)) return;
+    const docId = mediaId.replace(/[^a-zA-Z0-9_.-]/g, '_');
+    const kept = queue.filter((item: any) => {
+      if (!item || typeof item !== 'object') return true;
+      const sameDoc =
+        String(item.docId || '') === docId ||
+        String(item.payload?.id || item.data?.id || '') === mediaId;
+      const sameCollection = String(item.collectionPath || '').endsWith(`/${DIGITAL_HUB_MEDIA_COLLECTION}`);
+      return !(sameDoc && sameCollection && item.action !== 'delete');
+    });
+    const now = Date.now();
+    kept.push({
+      id: `${now}_${Math.random().toString(36).slice(2, 8)}`,
+      moduleKey: 'digitalHubMedia',
+      collectionPath: `schools/munyaka-primary-js/${DIGITAL_HUB_MEDIA_COLLECTION}`,
+      docId,
+      action: 'delete',
+      queuedAt: now,
+      attempts: 0,
+    });
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(kept));
+  } catch (err) {
+    console.warn('[digitalHubMedia] Remote delete queueing failed:', err);
+  }
 }
 
 /** Human-readable file size for list rows. */

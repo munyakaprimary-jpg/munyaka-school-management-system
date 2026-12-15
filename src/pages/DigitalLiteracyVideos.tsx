@@ -47,6 +47,7 @@ import {
   X,
   Lock,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -57,6 +58,7 @@ import {
 import {
   readDigitalHubMediaMeta,
   saveDigitalHubMediaFile,
+  deleteDigitalHubMedia,
   resolveDigitalHubMediaPlayback,
   formatMediaSize,
   DIGITAL_HUB_MEDIA_CHANGED_EVENT,
@@ -96,7 +98,17 @@ const YOUTUBE_API_KEY: string | undefined = undefined;
  * URL can be revoked out from under a rendered card or modal.
  */
 function useTeacherUploads() {
-  const [uploads, setUploads] = useState<DigitalHubMediaMeta[]>(() => readDigitalHubMediaMeta());
+  const [uploads, setUploadsState] = useState<DigitalHubMediaMeta[]>(() => readDigitalHubMediaMeta());
+  const setUploads = useCallback(
+    (updater: DigitalHubMediaMeta[] | ((prev: DigitalHubMediaMeta[]) => DigitalHubMediaMeta[])) => {
+      setUploadsState((prev) =>
+        typeof updater === "function"
+          ? (updater as (p: DigitalHubMediaMeta[]) => DigitalHubMediaMeta[])(prev)
+          : updater,
+      );
+    },
+    [],
+  );
   useEffect(() => {
     const refresh = () => setUploads(readDigitalHubMediaMeta());
     refresh();
@@ -109,11 +121,11 @@ function useTeacherUploads() {
       window.removeEventListener("storage", refresh);
     };
   }, []);
-  return uploads;
+  return { uploads, setUploads };
 }
 
 const DigitalLiteracyVideos = () => {
-  const teacherUploads = useTeacherUploads();
+  const { uploads: teacherUploads, setUploads } = useTeacherUploads();
   const [isUploading, setIsUploading] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -235,6 +247,24 @@ const DigitalLiteracyVideos = () => {
     setSearchQuery("");
     setActiveCategory("All");
   }, [setSearchQuery, setActiveCategory]);
+
+  // ── Unified cascading delete ──────────────────────────────────────
+  // Same single delete path as the Media Library trash icon: tombstone
+  // + queued remote delete, IndexedDB Blob removal (awaited), and the
+  // localStorage mirror scrub — so the item also disappears from the
+  // Digital Hub "Media Library" count immediately and can never be
+  // resurrected by a later "Sync Now". Optimistic local removal keeps
+  // this grid in sync without a refresh.
+  const handleDeleteVideo = useCallback(async (video: VideoResource | YouTubeVideo) => {
+    const title = video.title;
+    setUploads((prev) => prev.filter((m) => m.id !== video.id));
+    if (selectedVideo?.id === video.id) {
+      setIsModalOpen(false);
+      setSelectedVideo(null);
+    }
+    await deleteDigitalHubMedia(video.id);
+    toast.success(`Removed "${title}" — deleted from the Media Library too.`);
+  }, [selectedVideo?.id]);
 
   // ── Offline playback resolution ───────────────────────────────────
   // When a locally saved video is opened, look its Blob up in
@@ -557,6 +587,7 @@ const DigitalLiteracyVideos = () => {
               video={video}
               onWatch={handleWatchVideo}
               variant="library"
+              onDelete={handleDeleteVideo}
             />
           ))}
         </div>
@@ -772,9 +803,11 @@ interface VideoCardProps {
   video: VideoResource | YouTubeVideo;
   onWatch: (v: VideoResource | YouTubeVideo) => void;
   variant: "library" | "youtube";
+  /** Locally uploaded videos only — YouTube results are never deletable. */
+  onDelete?: (v: VideoResource | YouTubeVideo) => void;
 }
 
-const VideoCard: React.FC<VideoCardProps> = ({ video, onWatch, variant }) => {
+const VideoCard: React.FC<VideoCardProps> = ({ video, onWatch, variant, onDelete }) => {
   return (
     <Card className="border-none shadow-lg rounded-[2rem] overflow-hidden group hover:shadow-xl transition-all duration-300 bg-white">
       <div
@@ -823,6 +856,21 @@ const VideoCard: React.FC<VideoCardProps> = ({ video, onWatch, variant }) => {
             <Globe size={12} />
             LIVE
           </div>
+        )}
+        {onDelete && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete(video);
+            }}
+            aria-label={`Delete ${video.title}`}
+            title="Delete permanently (also removes it from the Media Library)"
+            data-testid="literacy-delete-video"
+            className="absolute top-3 right-3 h-9 w-9 rounded-xl bg-white/90 backdrop-blur-sm text-slate-500 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center shadow-lg transition-all active:scale-95"
+          >
+            <Trash2 size={16} />
+          </button>
         )}
       </div>
       <CardHeader className="p-6 pb-2">

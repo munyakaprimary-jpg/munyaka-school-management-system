@@ -137,8 +137,13 @@ const DigitalHub = () => {
   }, [addLibraryMedia, navigate]);
 
   const handleDeleteMedia = async (item: DigitalHubMediaMeta) => {
-    await deleteDigitalHubMedia(item.id);
+    // Optimistic: drop the row (and the "N Files Saved" count) right
+    // away, then run the unified cascading delete — IndexedDB Blob,
+    // localStorage mirror, tombstone + queued remote delete — so the
+    // item is gone everywhere permanently, no refresh needed.
+    setMediaItems((prev) => prev.filter((m) => m.id !== item.id));
     if (previewItem?.id === item.id) setPreviewItem(null);
+    await deleteDigitalHubMedia(item.id);
     toast.success(`Removed "${item.title}" from the Digital Hub library.`);
   };
 

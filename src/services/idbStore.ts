@@ -387,8 +387,13 @@ class IdbStore {
       const tx = db.transaction(storeName, 'readwrite');
       const store = tx.objectStore(storeName);
       const req = store.put(value);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      // Resolve on TRANSACTION completion (not just request success) so
+      // callers awaiting a write — e.g. the cascading media delete —
+      // know the record is durably committed before they update UI
+      // state or queue follow-up work.
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = () => reject(tx.error ?? req.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -417,9 +422,13 @@ class IdbStore {
     return new Promise((resolve, reject) => {
       const tx = db.transaction(storeName, 'readwrite');
       const store = tx.objectStore(storeName);
-      const req = store.delete(key);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      store.delete(key);
+      // Resolve on TRANSACTION completion so an awaited delete means
+      // the record is actually gone (request success alone fires
+      // before the transaction commits).
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
@@ -431,9 +440,10 @@ class IdbStore {
     return new Promise((resolve, reject) => {
       const tx = db.transaction(storeName, 'readwrite');
       const store = tx.objectStore(storeName);
-      const req = store.clear();
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      store.clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
     });
   }
 
