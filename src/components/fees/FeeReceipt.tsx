@@ -217,7 +217,7 @@ const FeeReceipt = ({ student, transaction, year, term, onDownload }: FeeReceipt
       >
         {/* Header */}
         <div className="flex items-center gap-4 px-8 py-6 border-b-2 border-slate-100">
-          <SchoolShieldClock className="w-14 aspect-[260/292] shrink-0 drop-shadow-md" />
+          <SchoolShieldClock className="w-14 aspect-[260/280] shrink-0 drop-shadow-md" />
           <div>
             <h3 className="text-xl font-black text-slate-900 leading-none">MUNYAKA PRIMARY & JUNIOR</h3>
             <p className="text-[10px] font-black text-indigo-500 uppercase tracking-widest mt-1">

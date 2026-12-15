@@ -20,7 +20,7 @@ test('cover page reflects saved settings instantly without reload', async ({ pag
 
   // Baseline fallbacks
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    /Munyaka Primary & Junior School/i,
+    /Munyaka Primary and Junior School/i,
   );
   await expect(page.getByText(/Est\. 1991/i)).toBeVisible();
   await expect(page.getByText(/"Knowledge is Power"/)).toBeVisible();

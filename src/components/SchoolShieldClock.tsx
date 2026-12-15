@@ -17,10 +17,10 @@ interface SchoolShieldClockProps {
 }
 
 export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
-  // Default box follows the 260×292 crest aspect (ring + laurel branches +
+  // Default box follows the 260×280 crest aspect (ring + pen/pencil +
   // ribbon below it) so the emblem fills its box without letterboxing or
   // clipping.
-  className = "w-48 aspect-[260/292]",
+  className = "w-48 aspect-[260/280]",
   logoUrl,
   motto,
   schoolName,
@@ -59,7 +59,7 @@ export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
   const minuteDeg = (minutes / 60) * 360 + (seconds / 60) * 6;
   const hourDeg = (hours / 12) * 360 + (minutes / 60) * 30;
 
-  const crestLabel = label?.trim() ? label.trim() : 'Munyaka Primary & Junior School Crest with Live Clock';
+  const crestLabel = label?.trim() ? label.trim() : 'Munyaka Primary and Junior School Crest with Live Clock';
 
   // Custom logo/crest uploaded in Settings replaces the default vector
   // crest ONLY when it is a valid image URL AND it actually loads. On any
@@ -81,12 +81,14 @@ export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
   }
 
   // Circular emblem (see schoolCrestSvg): widened royal-blue ring with gold
-  // trim, curved "MUNYAKA PRIMARY & JUNIOR SCHOOL" lettering flanked by gold
+  // trim, curved "MUNYAKA PRIMARY AND JUNIOR SCHOOL" lettering flanked by gold
   // stars, green shield with gold star + live clock + gold side markers,
-  // curved "P.O. BOX 5239-30100, ELDORET" along the bottom arc, curved gold
-  // laurel branches sweeping from the ring's lower sides into the ribbon
-  // ends, and the cohesive royal-blue motto scroll below the ring. The SVG
-  // is built by the shared builder so screen and print crests always match.
+  // curved "P.O. BOX 5239-30100, ELDORET" along the bottom arc, a gold-nibbed
+  // fountain pen on the left and a sharpened gold/amber pencil on the right
+  // framing the lower sides, curved gold laurel branches sweeping from the
+  // ring's lower sides into the ribbon ends, and the cohesive royal-blue
+  // motto scroll sitting directly on the ring's bottom edge with zero gap.
+  // The SVG is built by the shared builder so screen and print crests match.
   const crestSvg = buildSchoolCrestSvg({
     idPrefix: `crest-${reactId}`,
     schoolName,

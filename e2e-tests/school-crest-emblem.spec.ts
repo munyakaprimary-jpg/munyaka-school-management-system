@@ -1,18 +1,19 @@
 import { test, expect } from '@playwright/test';
 
 // ── Circular School Crest Emblem Spec ───────────────────────────────────────
-// The portal crest is a circular emblem: widened royal-blue ring with gold
-// trim, curved "MUNYAKA PRIMARY & JUNIOR SCHOOL" lettering flanked by gold
+// The portal crest is a circular emblem: royal-blue ring with gold trim,
+// curved "MUNYAKA PRIMARY AND JUNIOR SCHOOL" lettering flanked by gold
 // stars, green shield with live clock, and curved "P.O. BOX 5239-30100,
-// ELDORET" along the bottom arc reading upright left-to-right. Two curved
-// gold wheat/laurel branches — fuller plumper overlapping grain kernels and
-// laurel leaves in paired clusters along stronger stems, tapering toward
-// the upper tips — sweep from the lower sides of the ring down into the
-// ribbon ends, and the cohesive royal-blue "KNOWLEDGE IS POWER" motto scroll
-// (single body, soft fold shading, notched swallowtail ends — no vertical
-// box seams) hangs BELOW the ring, connected with no gap and never covering
-// the shield or the postal address. It must render on the landing/login
-// screen and scale crisply (260×292 aspect, no clipping) at every size.
+// ELDORET" along the bottom arc reading upright left-to-right. A gold-nibbed
+// fountain pen frames the lower-left side and a sharpened gold/amber pencil
+// frames the lower-right side, symmetrically tucked into the ribbon/laurel
+// base. Two curved gold wheat/laurel branches sweep from the lower sides of
+// the ring down into the ribbon ends, and the gently curved royal-blue
+// "KNOWLEDGE IS POWER" motto scroll (single body, soft fold shading, notched
+// swallowtail ends — no vertical box seams) sits directly on the bottom of
+// the circular ring with ZERO GAP, never covering the shield or the postal
+// address. It must render on the landing/login screen and scale crisply
+// (260×280 aspect, no clipping) at every size.
 
 test('landing screen shows the circular crest emblem with curved ring lettering', async ({ page }) => {
   await page.goto('/login');
@@ -22,28 +23,34 @@ test('landing screen shows the circular crest emblem with curved ring lettering'
   await expect(crest).toBeVisible();
 
   // Curved top-arc school name, motto ribbon, and bottom-arc postal address.
-  await expect(crest).toContainText(/MUNYAKA PRIMARY & JUNIOR SCHOOL/i);
+  await expect(crest).toContainText(/MUNYAKA PRIMARY AND JUNIOR SCHOOL/i);
   await expect(crest).toContainText(/KNOWLEDGE IS POWER/i);
   await expect(crest).toContainText(/P\.O\. BOX 5239-30100, ELDORET/i);
 
-  // Emblem box follows the 260×292 viewBox (ring + laurel branches + ribbon
+  // Emblem box follows the 260×280 viewBox (ring + pen/pencil + ribbon
   // below it) — the ribbon must not be letterboxed away or clipped at
   // landing size.
   const box = await crest.boundingBox();
   expect(box).not.toBeNull();
   if (box) {
-    expect(Math.abs(box.width / box.height - 260 / 292)).toBeLessThan(0.03);
+    expect(Math.abs(box.width / box.height - 260 / 280)).toBeLessThan(0.03);
     expect(box.width).toBeGreaterThan(100);
   }
 
-  // The motto ribbon sits below the ring: its text renders lower than the
-  // bottom-arc postal address text inside the crest.
+  // The motto ribbon sits directly below the ring (zero gap): its text
+  // renders lower than the bottom-arc postal address text inside the crest,
+  // and the ribbon top edge touches the ring's bottom edge — the motto text
+  // top stays within the lower portion of the emblem, close under the ring.
   const mottoBox = await crest.getByText(/KNOWLEDGE IS POWER/i).boundingBox();
   const addressBox = await crest.getByText(/P\.O\. BOX 5239-30100, ELDORET/i).boundingBox();
   expect(mottoBox).not.toBeNull();
   expect(addressBox).not.toBeNull();
-  if (mottoBox && addressBox) {
+  if (mottoBox && addressBox && box) {
     expect(mottoBox.y).toBeGreaterThan(addressBox.y);
+    // Zero-gap: the motto text begins within ~18% of the emblem height
+    // below the postal address baseline (no visible gap band between the
+    // ring bottom and the ribbon).
+    expect(mottoBox.y - addressBox.y).toBeLessThan(box.height * 0.18);
   }
 
   // Symmetric gold wheat/laurel branches connect the ring to the ribbon
@@ -65,6 +72,31 @@ test('landing screen shows the circular crest emblem with curved ring lettering'
     expect(rightBranchBox.x + rightBranchBox.width).toBeLessThanOrEqual(box.x + box.width + 1);
   }
 
+  // Fountain pen (left) and sharpened pencil (right) frame the lower sides
+  // of the emblem symmetrically, tucked into the ribbon/laurel base, and
+  // stay fully inside the emblem box (no clipping at any size).
+  await expect(crest.locator('[data-crest-pen="left"]')).toHaveCount(1);
+  await expect(crest.locator('[data-crest-pencil="right"]')).toHaveCount(1);
+  const penBox = await crest.locator('[data-crest-pen="left"]').boundingBox();
+  const pencilBox = await crest.locator('[data-crest-pencil="right"]').boundingBox();
+  expect(penBox).not.toBeNull();
+  expect(pencilBox).not.toBeNull();
+  if (penBox && pencilBox && box) {
+    // Both instruments are substantial and span the lower-side framing zone.
+    expect(penBox.height).toBeGreaterThan(box.height * 0.2);
+    expect(pencilBox.height).toBeGreaterThan(box.height * 0.2);
+    // Symmetric placement: pen on the left, pencil on the right, at
+    // roughly mirrored horizontal positions.
+    expect(penBox.x).toBeLessThan(box.x + box.width * 0.25);
+    expect(pencilBox.x + pencilBox.width).toBeGreaterThan(box.x + box.width * 0.75);
+    // Fully inside the emblem box — the full viewBox renders without
+    // clipping at landing size.
+    expect(penBox.x).toBeGreaterThanOrEqual(box.x - 1);
+    expect(penBox.y + penBox.height).toBeLessThanOrEqual(box.y + box.height + 1);
+    expect(pencilBox.x + pencilBox.width).toBeLessThanOrEqual(box.x + box.width + 1);
+    expect(pencilBox.y + pencilBox.height).toBeLessThanOrEqual(box.y + box.height + 1);
+  }
+
   // The motto sits centred inside the ribbon with comfortable margin: its
   // rendered box stays well within the crest box (never touching the edges).
   if (box && mottoBox) {
@@ -81,6 +113,6 @@ test('sign-in screen header shows the circular crest emblem', async ({ page }) =
 
   const crest = page.getByTestId('school-crest-clock');
   await expect(crest).toBeVisible();
-  await expect(crest).toContainText(/MUNYAKA PRIMARY & JUNIOR SCHOOL/i);
+  await expect(crest).toContainText(/MUNYAKA PRIMARY AND JUNIOR SCHOOL/i);
   await expect(crest).toContainText(/P\.O\. BOX 5239-30100, ELDORET/i);
 });

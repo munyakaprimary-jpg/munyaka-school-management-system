@@ -97,7 +97,7 @@ const CoverPage: React.FC<CoverPageProps> = ({ onEnter }) => {
 
               <div className="relative">
                 <SchoolShieldClock
-                  className="w-44 aspect-[260/292] md:w-56 drop-shadow-2xl"
+                  className="w-44 aspect-[260/280] md:w-56 drop-shadow-2xl"
                   logoUrl={logoUrl}
                   motto={motto}
                   schoolName={schoolName}

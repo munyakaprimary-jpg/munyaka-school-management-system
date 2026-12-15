@@ -14,7 +14,7 @@ test('cover page shows the school name once above the EST. 1991 pill', async ({ 
   // Single primary heading with the configured school name (fallback value).
   const heading = page.getByRole('heading', { level: 1 });
   await expect(heading).toBeVisible();
-  await expect(heading).toHaveText(/Munyaka Primary & Junior School/i);
+  await expect(heading).toHaveText(/Munyaka Primary and Junior School/i);
 
   // The visible heading must not be duplicated anywhere else on the cover
   // (the crest's curved SVG ring text is excluded — it lives inside the
@@ -26,7 +26,7 @@ test('cover page shows the school name once above the EST. 1991 pill', async ({ 
   // Circular crest emblem with curved ring lettering is present.
   const crest = page.getByTestId('school-crest-clock');
   await expect(crest).toBeVisible();
-  await expect(crest).toContainText(/MUNYAKA PRIMARY & JUNIOR SCHOOL/i);
+  await expect(crest).toContainText(/MUNYAKA PRIMARY AND JUNIOR SCHOOL/i);
   await expect(crest).toContainText(/P\.O\. BOX 5239-30100, ELDORET/i);
   await expect(crest).toContainText(/KNOWLEDGE IS POWER/i);
 

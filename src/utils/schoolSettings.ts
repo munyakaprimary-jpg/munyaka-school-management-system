@@ -44,7 +44,7 @@ export const DEFAULT_SCHOOL_CODE = '26534178';
 
 /** Clean fallbacks used only when a saved field is empty/missing. */
 export const DEFAULT_LIVE_SCHOOL_SETTINGS: LiveSchoolSettings = {
-  schoolName: 'Munyaka Primary & Junior School',
+  schoolName: 'Munyaka Primary and Junior School',
   schoolCode: DEFAULT_SCHOOL_CODE,
   yearEstablished: '1991',
   motto: 'Knowledge is Power',
