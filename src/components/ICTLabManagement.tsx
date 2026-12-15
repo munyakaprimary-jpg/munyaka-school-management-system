@@ -94,17 +94,27 @@ const INITIAL_LOGS: ICTLog[] = [
   { id: "ISS-103", assetId: "2", assetTag: "ICT-TB-05", deviceName: "Samsung Galaxy Tab A8", category: "Tablets", borrower: "Grade 4 Blue", description: "CBC Practical", dateIssued: "2024-05-22", expectedReturn: "2024-05-23", status: "Overdue", quantityIssued: 30, quantityReturned: 0 },
 ];
 
+// --- Local-first hydration helpers ---
+// Synchronous localStorage reads only — the ICT Lab Management view
+// renders device counts and records immediately on mount with zero
+// spinner delay and zero extra Firestore read calls. Malformed or
+// non-array payloads fall back to the bundled seed data.
+const readLocalArray = <T,>(key: string, fallback: T[]): T[] => {
+  try {
+    const saved = localStorage.getItem(key);
+    if (!saved) return fallback;
+    const parsed = JSON.parse(saved);
+    return Array.isArray(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
 const ICTLabManagement = () => {
   // --- States ---
   const [activeTab, setActiveTab] = useState("inventory");
-  const [assets, setAssets] = useState<ICTAsset[]>(() => {
-    const saved = localStorage.getItem('munyaka_ict_assets');
-    return saved ? JSON.parse(saved) : INITIAL_ASSETS;
-  });
-  const [logs, setLogs] = useState<ICTLog[]>(() => {
-    const saved = localStorage.getItem('munyaka_ict_logs');
-    return saved ? JSON.parse(saved) : INITIAL_LOGS;
-  });
+  const [assets, setAssets] = useState<ICTAsset[]>(() => readLocalArray<ICTAsset>('munyaka_ict_assets', INITIAL_ASSETS));
+  const [logs, setLogs] = useState<ICTLog[]>(() => readLocalArray<ICTLog>('munyaka_ict_logs', INITIAL_LOGS));
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -139,6 +149,38 @@ const ICTLabManagement = () => {
     notifyDataChanged('munyaka_ict_assets');
     notifyDataChanged('munyaka_ict_logs');
   }, [assets, logs]);
+
+  // --- Local-first freshness ---
+  // Re-hydrate from localStorage when another tab/view updates the ICT
+  // records (native `storage` event for other tabs; the app's
+  // `munyaka:data-changed` bus — see notifyDataChanged in utils/storage —
+  // for same-tab updates). Purely local reads — no Firestore listeners
+  // or network calls here.
+  useEffect(() => {
+    const refreshFromLocal = () => {
+      setAssets(prev => {
+        const next = readLocalArray<ICTAsset>('munyaka_ict_assets', prev);
+        return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
+      });
+      setLogs(prev => {
+        const next = readLocalArray<ICTLog>('munyaka_ict_logs', prev);
+        return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
+      });
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === 'munyaka_ict_assets' || e.key === 'munyaka_ict_logs') refreshFromLocal();
+    };
+    const handleDataChanged = (e: Event) => {
+      const key = (e as CustomEvent)?.detail?.key;
+      if (!key || key === 'munyaka_ict_assets' || key === 'munyaka_ict_logs') refreshFromLocal();
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('munyaka:data-changed', handleDataChanged as EventListener);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('munyaka:data-changed', handleDataChanged as EventListener);
+    };
+  }, []);
 
   // --- Derived Data ---
   const filteredAssets = useMemo(() => {
