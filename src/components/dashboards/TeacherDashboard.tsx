@@ -437,10 +437,8 @@ export default function TeacherDashboard() {
 
             <div className="flex flex-wrap gap-3">
               <Button
-                onClick={() => {
-                  navigate('/ict-lab');
-                  window.location.href = '/ict-lab';
-                }}
+                type="button"
+                onClick={() => navigate('/ict-lab')}
                 className="bg-white text-blue-950 hover:bg-blue-50 font-black px-5 py-2.5 rounded-xl shadow-lg flex items-center gap-2 cursor-pointer"
               >
                 Open ICT &amp; Device Inventory <ArrowRight className="w-4 h-4 shrink-0" />

@@ -132,6 +132,7 @@ export default function ICTPortalDashboard() {
             </div>
             <div className="flex flex-wrap items-center gap-3 shrink-0">
               <Button
+                type="button"
                 onClick={() => navigate('/ict-lab')}
                 className="bg-cyan-600 hover:bg-cyan-500 text-white font-bold shadow-lg shadow-cyan-900/40 rounded-xl"
               >
