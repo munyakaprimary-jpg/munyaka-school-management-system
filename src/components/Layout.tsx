@@ -920,7 +920,22 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   const isOwnerOrDev = ['owner', 'developer', 'super_admin'].includes(normalizedRole);
   const isAdminRole = ['admin', 'school_admin', 'administrator', 'hoi'].includes(normalizedRole) || isOwnerOrDev;
   const isBursarRole = normalizedRole === 'bursar' || normalizedRole === 'accountant' || normalizedRole === 'finance';
-  const isLibrarianRole = normalizedRole === 'librarian' || normalizedRole === 'library_teacher';
+  // Case-insensitive library detection across every session field
+  // (role, systemRole, rbacRole, category, title, designation,
+  // department) so a "Library Teacher" / "LIBRARY_TEACHER" / "librarian"
+  // session always gets the scoped librarian menu (library workflows +
+  // Digital Hub) instead of the homeroom teacher menu.
+  const librarianHaystack = [
+    normalizedRole,
+    String((user as any)?.systemRole || ''),
+    String((user as any)?.rbacRole || ''),
+    String((user as any)?.category || ''),
+    String((user as any)?.title || ''),
+    String((user as any)?.designation || ''),
+    String((user as any)?.department || ''),
+    String((user as any)?.assignedDepartment || ''),
+  ].join(' ').toLowerCase().replace(/[\s-]+/g, '_');
+  const isLibrarianRole = librarianHaystack.includes('library') || librarianHaystack.includes('librarian');
   const isTeacherRole = normalizedRole.includes('teacher') || normalizedRole === 'staff' || normalizedRole === 'subject_teacher' || normalizedRole === 'class_teacher' || normalizedRole === 'senior_teacher';
   const isIctRole = normalizedRole.includes('ict') || normalizedRole === 'ict_technician' || normalizedRole === 'ict'
     || String((user as any)?.department || '').toLowerCase().includes('ict')

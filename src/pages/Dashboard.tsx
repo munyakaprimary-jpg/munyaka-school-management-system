@@ -28,14 +28,46 @@ const Dashboard: React.FC = () => {
     }
   })();
 
-  // Normalize role from all possible sources using unified role normalizer
-  // Checks assignedRole, role, category, and rawPayload fields
-  const normalizedRole = normalizeStaffRole(
-    storedUser.rbacRole || storedUser.role || user?.role || '',
-    (user as any)?.staffCategory,
+  // Normalize role from ALL possible session fields. The library check
+  // below must see every field a session can carry (rbacRole, role,
+  // systemRole, category, title, designation, department, assignedRole,
+  // staffCategory, rawPayload) — a library teacher whose role is stored
+  // only in e.g. `category` ("Library Teacher") must never fall through
+  // to the homeroom Teacher Dashboard. normalizeStaffRole returns the
+  // first non-empty normalized value, and normalizeSystemRole('') yields
+  // 'staff', so each candidate is passed explicitly rather than relying
+  // on a single chained fallback.
+  const roleCandidates: any[] = [
+    storedUser.rbacRole,
+    storedUser.role,
+    storedUser.systemRole,
+    storedUser.category,
+    storedUser.title,
+    storedUser.designation,
+    storedUser.department,
+    storedUser.assignedRole,
+    storedUser.staffCategory,
+    (user as any)?.rbacRole,
+    user?.role,
+    (user as any)?.systemRole,
+    (user as any)?.category,
+    (user as any)?.title,
+    (user as any)?.designation,
+    (user as any)?.department,
     (user as any)?.assignedRole,
-    (user as any)?.rawPayload
-  );
+    (user as any)?.staffCategory,
+    (user as any)?.rawPayload,
+  ];
+  const normalizedRole = normalizeStaffRole(...roleCandidates);
+
+  // Case-insensitive library detection across EVERY session field. This
+  // takes precedence over admin flags AND over any homeroom/class-lock
+  // state: a library teacher linked to a class still sees the dedicated
+  // Library Teacher Dashboard when in the Library Teacher role.
+  const isLibraryTeacherSession = roleCandidates.some((c) => {
+    const v = String(c ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    return v === 'library_teacher' || v === 'librarian' || v.includes('library') || v.includes('librarian');
+  });
 
   const userName = String(storedUser.name || storedUser.fullName || user?.name || '').toUpperCase();
 
@@ -44,6 +76,17 @@ const Dashboard: React.FC = () => {
   // but if a student session ever reaches here, send them to their assessment view.
   if (isStudentRole(user) || isStudentRole(storedUser) || normalizedRole === 'student' || normalizedRole.includes('student') || normalizedRole.includes('learner')) {
     return <Navigate to="/student-dashboard" replace />;
+  }
+
+  // Dedicated specialist portals FIRST: "library_teacher" / "ict_teacher"
+  // both contain "teacher", so the generic teacher check below must never
+  // run before them — otherwise Library/ICT teachers fall back to the
+  // homeroom Teacher Dashboard. The library check also runs BEFORE the
+  // admin branch: a library teacher carrying any admin-ish flag must
+  // still land on the Library Dashboard, never the homeroom view.
+  // Library Teacher gets Library Dashboard
+  if (isLibraryTeacherSession || isLibrarianRole(normalizedRole) || normalizedRole === 'library_teacher' || normalizedRole.includes('library')) {
+    return <LibraryDashboard />;
   }
 
   // Admin/owner roles get Admin Dashboard
@@ -58,15 +101,6 @@ const Dashboard: React.FC = () => {
     if (!isTeacherCategory && userName !== 'BRIAN KIPTOO') {
       return <AdminDashboard />;
     }
-  }
-
-  // Dedicated specialist portals FIRST: "library_teacher" / "ict_teacher"
-  // both contain "teacher", so the generic teacher check below must never
-  // run before them — otherwise Library/ICT teachers fall back to the
-  // homeroom Teacher Dashboard.
-  // Library Teacher gets Library Dashboard
-  if (isLibrarianRole(normalizedRole) || normalizedRole === 'library_teacher' || normalizedRole.includes('library')) {
-    return <LibraryDashboard />;
   }
 
   // ICT Teacher gets ICT Portal Dashboard

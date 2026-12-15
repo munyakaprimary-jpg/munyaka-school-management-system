@@ -18,6 +18,17 @@ test('Janet Gathoni Kungu logs in with correct library teacher session role and 
 
   await page.waitForURL('**/dashboard', { timeout: 10_000 });
 
+  // Dedicated Library Teacher Dashboard must render (not the homeroom
+  // Teacher Dashboard), even though Janet may be linked to a class.
+  await expect(page.getByText(/LIBRARIAN DASHBOARD & WORKSTATION/i)).toBeVisible();
+  await expect(page.getByText(/Library & Learning Resource Center/i)).toBeVisible();
+
+  // Homeroom-only UI must never appear for a library teacher.
+  await expect(page.getByText(/Assigned Homeroom Lock/i)).toBeHidden();
+  await expect(page.getByText(/Locked Class:/i)).toBeHidden();
+  await expect(page.getByRole('button', { name: /Mark Attendance \(/i })).toBeHidden();
+  await expect(page.getByRole('button', { name: /Enter Exam Marks \(/i })).toBeHidden();
+
   // Navigate to Librarian / Library portal
   const libraryNav = page.getByRole('link', { name: /Library & E-Resources/i });
   await expect(libraryNav).toBeVisible();

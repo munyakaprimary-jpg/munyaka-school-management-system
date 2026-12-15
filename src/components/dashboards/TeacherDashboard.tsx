@@ -141,9 +141,42 @@ export default function TeacherDashboard() {
     );
   } catch {}
 
-  if (isLocked) {
-    return <TeacherPortalLockedScreen />;
-  }
+  // Resolve the staff role from EVERY session/staff-record field
+  // (systemRole, role, rbacRole, category, title, designation,
+  // department, assignedRole, staffCategory) — a library teacher whose
+  // role lives only in e.g. `category` ("Library Teacher") must still be
+  // detected here. Case-insensitive; spaces/hyphens normalized to '_'.
+  const roleHaystack = [
+    trueStaffRecord?.systemRole,
+    trueStaffRecord?.role,
+    trueStaffRecord?.category,
+    trueStaffRecord?.title,
+    trueStaffRecord?.designation,
+    trueStaffRecord?.department,
+    currUserObj.rbacRole,
+    currUserObj.role,
+    currUserObj.systemRole,
+    currUserObj.category,
+    currUserObj.title,
+    currUserObj.designation,
+    currUserObj.department,
+    currUserObj.assignedDepartment,
+    currUserObj.assignedRole,
+    currUserObj.staffCategory,
+    (user as any)?.rbacRole,
+    user?.role,
+    (user as any)?.systemRole,
+    (user as any)?.category,
+    (user as any)?.title,
+    (user as any)?.designation,
+    (user as any)?.department,
+    (user as any)?.assignedDepartment,
+    (user as any)?.assignedRole,
+    (user as any)?.staffCategory,
+  ]
+    .map((v) => String(v ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_'))
+    .filter(Boolean)
+    .join(' ');
 
   const resolvedSysRole = String(trueStaffRecord?.systemRole || trueStaffRecord?.role || currUserObj.rbacRole || currUserObj.role || '').trim();
   const normalizedRole = resolvedSysRole.toUpperCase().replace(/\s+/g, '_');
@@ -151,11 +184,22 @@ export default function TeacherDashboard() {
 
   const userName = String(currUserObj.name || currUserObj.fullName || trueStaffRecord?.name || user?.name || '').toUpperCase();
   const assignedDept = String(trueStaffRecord?.department || currUserObj.assignedDepartment || currUserObj.department || '').toLowerCase();
-  
+
   const isLibraryStaff =
+    roleHaystack.includes('library') ||
+    roleHaystack.includes('librarian') ||
     normalizedRoleLower.includes('library') ||
     assignedDept.includes('library') ||
     userName.includes('JANET GATHONI');
+
+  // Library precedence over the portal lock: a library teacher must
+  // NEVER see the homeroom lock screen, class-lock banner, attendance /
+  // exam-mark actions, or homeroom lock card — even when a class lock is
+  // active on their record. The dedicated Library Dashboard branch below
+  // (isLibraryStaff) renders instead.
+  if (isLocked && !isLibraryStaff) {
+    return <TeacherPortalLockedScreen />;
+  }
 
   const isIctStaff =
     normalizedRoleLower.includes('ict') ||
