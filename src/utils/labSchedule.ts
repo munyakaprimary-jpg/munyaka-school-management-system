@@ -3,13 +3,13 @@
  *
  * Every read here is a SYNCHRONOUS localStorage read — no Firestore
  * listeners, no network calls, no loading state. The dedicated Lab
- * Timetable view (sidebar menu item, dashboard quick link, and the
- * `?view=ict-lab` timetable view) hydrates from this module on mount so
- * it opens instantaneously with zero extra cloud reads.
+ * Timetable view (sidebar menu item and the `?view=ict-lab` timetable
+ * view) hydrates from this module on mount so it opens instantaneously
+ * with zero extra cloud reads.
  *
  * Sources, in order:
  *   1. Dedicated lab slots (`munyaka_ict_lab_schedule`) added from the
- *      dashboard / dedicated view quick-add forms.
+ *      dedicated view quick-add form.
  *   2. ICT/computer lessons already in the class timetable allocations
  *      (`munyaka_timetable_allocations`), filtered to lab sessions only —
  *      this keeps Lab Timetable & Schedules strictly separate from the

@@ -21,8 +21,10 @@ interface LabTimetableSchedulesPanelProps {
 }
 
 /**
- * Lab Timetable & Schedules panel — shared by the ICT teacher dashboard
- * card and the dedicated Lab Timetable & Schedules view.
+ * Lab Timetable & Schedules panel — used by the dedicated Lab Timetable
+ * & Schedules view (ICT sidebar menu item) and the full weekly schedule
+ * view. It is intentionally NOT embedded in the ICT teacher dashboard,
+ * which keeps only the hardware/lab-status summary.
  *
  * Local-first by construction: slots hydrate synchronously from
  * localStorage on mount (`useState(() => readLabSlotsFromStorage())`),

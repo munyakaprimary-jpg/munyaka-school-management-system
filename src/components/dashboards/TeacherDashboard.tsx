@@ -5,7 +5,6 @@ import {
   Users,
   ClipboardCheck,
   BookOpen,
-  Calendar,
   Sparkles,
   ArrowRight,
   FileSpreadsheet,
@@ -19,9 +18,7 @@ import {
   Laptop,
   Monitor,
   Wrench,
-  CheckCircle2,
-  Plus,
-  X
+  CheckCircle2
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -279,142 +276,9 @@ export default function TeacherDashboard() {
       return { label: raw, badge: 'bg-rose-100 text-rose-800 border border-rose-200', dot: 'bg-rose-500' };
     };
 
-    // ── Lab Timetable & Schedules (dashboard card, local-first) ────────────
-    // Hydrated synchronously from localStorage on mount — no Firestore reads,
-    // no loading spinner. Sources, in order:
-    //   1. Dedicated lab slots (`munyaka_ict_lab_schedule`) added from this
-    //      dashboard's quick-add form.
-    //   2. ICT/computer lessons already in the class timetable allocations
-    //      (`munyaka_timetable_allocations`), filtered to lab sessions only.
-    const LAB_SCHEDULE_STORAGE_KEY = 'munyaka_ict_lab_schedule';
-    const LAB_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
-    const LAB_DAY_ORDER: Record<string, number> = { Monday: 0, Tuesday: 1, Wednesday: 2, Thursday: 3, Friday: 4, Saturday: 5, Sunday: 6 };
-
-    type LabSlot = {
-      id: string;
-      day: string;
-      time: string;
-      classLabel: string;
-      topic: string;
-      source: 'lab' | 'timetable';
-    };
-
-    const readLabSlotsFromStorage = (): LabSlot[] => {
-      const slots: LabSlot[] = [];
-      // 1) Dedicated lab schedule slots
-      try {
-        const rawLab = localStorage.getItem(LAB_SCHEDULE_STORAGE_KEY);
-        if (rawLab) {
-          const parsed = JSON.parse(rawLab);
-          if (Array.isArray(parsed)) {
-            parsed.forEach((s: any, idx: number) => {
-              if (!s || typeof s !== 'object') return;
-              slots.push({
-                id: String(s.id || `lab-${idx}`),
-                day: String(s.day || 'Monday'),
-                time: String(s.time || s.slot || ''),
-                classLabel: String(s.classLabel || s.class || ''),
-                topic: String(s.topic || s.subject || s.sessionType || 'ICT Lab Session'),
-                source: 'lab',
-              });
-            });
-          }
-        }
-      } catch {}
-      // 2) ICT/computer lessons from the class timetable allocations
-      try {
-        const rawAlloc = localStorage.getItem('munyaka_timetable_allocations');
-        if (rawAlloc) {
-          const parsed = JSON.parse(rawAlloc);
-          if (Array.isArray(parsed)) {
-            const teacherLower = String(teacherName || '').trim().toLowerCase();
-            parsed.forEach((a: any, idx: number) => {
-              if (!a || typeof a !== 'object') return;
-              const subject = String(a.subject || '').toLowerCase();
-              const isIctSubject =
-                subject.includes('ict') || subject.includes('computer') ||
-                subject.includes('digital') || subject.includes('coding');
-              const isOwnLesson =
-                teacherLower.length > 0 &&
-                String(a.teacher || '').trim().toLowerCase() === teacherLower;
-              if (!isIctSubject && !isOwnLesson) return;
-              slots.push({
-                id: String(a.id || `tt-${idx}`),
-                day: String(a.day || 'Monday'),
-                time: String(a.slotId || ''),
-                classLabel: String(a.classKey || ''),
-                topic: String(a.subject || 'ICT Lab Session'),
-                source: 'timetable',
-              });
-            });
-          }
-        }
-      } catch {}
-      slots.sort((a, b) => {
-        const dayDiff = (LAB_DAY_ORDER[a.day] ?? 99) - (LAB_DAY_ORDER[b.day] ?? 99);
-        if (dayDiff !== 0) return dayDiff;
-        return a.time.localeCompare(b.time);
-      });
-      return slots;
-    };
-
-    const [labSlots, setLabSlots] = React.useState<LabSlot[]>(() => readLabSlotsFromStorage());
-    const [isAddLabSlotOpen, setIsAddLabSlotOpen] = React.useState(false);
-    const [newLabSlot, setNewLabSlot] = React.useState({ day: 'Monday', time: '', classLabel: '', topic: '' });
-
-    const refreshLabSlots = () => setLabSlots(readLabSlotsFromStorage());
-
-    React.useEffect(() => {
-      const handleStorageChange = (e: StorageEvent) => {
-        if (!e.key || e.key === LAB_SCHEDULE_STORAGE_KEY || e.key === 'munyaka_timetable_allocations') {
-          refreshLabSlots();
-        }
-      };
-      window.addEventListener('storage', handleStorageChange);
-      const interval = setInterval(refreshLabSlots, 3000);
-      return () => {
-        window.removeEventListener('storage', handleStorageChange);
-        clearInterval(interval);
-      };
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
-    const handleAddLabSlot = (e: React.FormEvent) => {
-      e.preventDefault();
-      const day = newLabSlot.day.trim();
-      const time = newLabSlot.time.trim();
-      const classLabel = newLabSlot.classLabel.trim();
-      const topic = newLabSlot.topic.trim() || 'ICT Lab Session';
-      if (!day || !time || !classLabel) return;
-      try {
-        const rawLab = localStorage.getItem(LAB_SCHEDULE_STORAGE_KEY);
-        const existing = rawLab ? JSON.parse(rawLab) : [];
-        const list = Array.isArray(existing) ? existing : [];
-        list.push({
-          id: `lab-${Date.now()}`,
-          day,
-          time,
-          classLabel,
-          topic,
-          createdAt: new Date().toISOString(),
-        });
-        localStorage.setItem(LAB_SCHEDULE_STORAGE_KEY, JSON.stringify(list));
-      } catch {}
-      setNewLabSlot({ day: 'Monday', time: '', classLabel: '', topic: '' });
-      setIsAddLabSlotOpen(false);
-      refreshLabSlots();
-    };
-
-    const labDeviceStatusLabel = activeDevices > 0
-      ? `${activeDevices} Operational`
-      : totalDevices > 0
-        ? `${attentionNeeded} Need Attention`
-        : 'No Devices';
-    const labDeviceStatusBadge = activeDevices > 0
-      ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-      : totalDevices > 0
-        ? 'bg-amber-100 text-amber-800 border border-amber-200'
-        : 'bg-slate-100 text-slate-600 border border-slate-200';
+    // Lab Timetable & Schedules is no longer duplicated on this dashboard —
+    // it lives in its dedicated sidebar view (/lab-timetable), which reads
+    // the same local-first storage via utils/labSchedule.
 
     // Unified learners list (combining localStorage cache and central DB)
     // Reactive tombstone filtering: deleted learners drop out instantly.
@@ -714,9 +578,10 @@ export default function TeacherDashboard() {
           </Card>
         </div>
 
-        {/* Quick Access / Recent Activity Card */}
-        <div id="ict-lab-status" tabIndex={-1} className="grid grid-cols-1 lg:grid-cols-3 gap-6 scroll-mt-6 outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 rounded-3xl">
-          <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-5 sm:p-6 lg:col-span-2 space-y-4 min-w-0">
+        {/* ICT Hardware & Lab Status — full width (the duplicate quick-links
+            and lab-timetable cards were removed; dedicated sidebar views remain) */}
+        <div id="ict-lab-status" tabIndex={-1} className="scroll-mt-6 outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 rounded-3xl">
+          <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-5 sm:p-6 space-y-4 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 min-w-0">
                 <BookOpen className="w-5 h-5 text-blue-700 shrink-0" /> <span className="truncate">ICT Hardware &amp; Lab Status</span>
@@ -754,167 +619,8 @@ export default function TeacherDashboard() {
             </div>
           </Card>
 
-          <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-gradient-to-br from-slate-900 to-blue-950 text-white p-6 space-y-4">
-            <h3 className="text-base font-bold flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-blue-400" /> ICT Lab Quick Links
-            </h3>
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Manage Chromebook allocations, report maintenance needs, and monitor computer lab schedules for learners.
-            </p>
-            <div className="space-y-2 pt-2">
-              <Button onClick={() => navigate('/ict-lab')} className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl justify-start">
-                <BookOpen className="w-4 h-4 mr-2" /> Open Device Inventory
-              </Button>
-              <Button type="button" onClick={() => navigate('/lab-timetable')} variant="outline" className="w-full bg-white/10 hover:bg-white/20 text-white border-white/20 font-bold text-xs rounded-xl justify-start">
-                <Calendar className="w-4 h-4 mr-2" /> Lab Timetable & Schedules
-              </Button>
-            </div>
-          </Card>
         </div>
 
-        {/* Lab Timetable & Schedules — local-first dashboard section */}
-        <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-5 sm:p-6 space-y-4 min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 min-w-0">
-              <Calendar className="w-5 h-5 text-blue-700 shrink-0" /> <span className="truncate">Lab Timetable &amp; Schedules</span>
-            </h3>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <Button
-                type="button"
-                onClick={() => setIsAddLabSlotOpen(prev => !prev)}
-                variant="outline"
-                size="sm"
-                className="text-xs font-bold rounded-xl"
-              >
-                <Plus className="w-3.5 h-3.5 mr-1.5" /> Add Lab Slot
-              </Button>
-              <Button
-                type="button"
-                onClick={() => navigate('/timetable?view=ict-lab')}
-                variant="outline"
-                size="sm"
-                className="text-xs font-bold rounded-xl"
-              >
-                Open Full Schedule
-              </Button>
-            </div>
-          </div>
-
-          {isAddLabSlotOpen && (
-            <form onSubmit={handleAddLabSlot} className="rounded-2xl border border-blue-100 bg-blue-50/60 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-bold text-slate-900">Add a lab schedule slot</p>
-                <button
-                  type="button"
-                  onClick={() => setIsAddLabSlotOpen(false)}
-                  className="w-7 h-7 shrink-0 rounded-full bg-white border border-slate-200 text-slate-600 flex items-center justify-center hover:bg-slate-50"
-                  aria-label="Close add lab slot form"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500" htmlFor="ict-lab-slot-day">Day</label>
-                  <select
-                    id="ict-lab-slot-day"
-                    value={newLabSlot.day}
-                    onChange={(e) => setNewLabSlot(prev => ({ ...prev, day: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    {LAB_DAYS.map(day => (
-                      <option key={day} value={day}>{day}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500" htmlFor="ict-lab-slot-time">Time Slot</label>
-                  <input
-                    id="ict-lab-slot-time"
-                    type="text"
-                    value={newLabSlot.time}
-                    onChange={(e) => setNewLabSlot(prev => ({ ...prev, time: e.target.value }))}
-                    placeholder="e.g. 09:00 - 09:40"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    required
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500" htmlFor="ict-lab-slot-class">Class / Grade</label>
-                  <input
-                    id="ict-lab-slot-class"
-                    type="text"
-                    value={newLabSlot.classLabel}
-                    onChange={(e) => setNewLabSlot(prev => ({ ...prev, classLabel: e.target.value }))}
-                    placeholder="e.g. Grade 4 Green"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    required
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500" htmlFor="ict-lab-slot-topic">Topic / Session Type</label>
-                  <input
-                    id="ict-lab-slot-topic"
-                    type="text"
-                    value={newLabSlot.topic}
-                    onChange={(e) => setNewLabSlot(prev => ({ ...prev, topic: e.target.value }))}
-                    placeholder="e.g. Typing Basics"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <Button type="button" variant="ghost" onClick={() => setIsAddLabSlotOpen(false)} className="rounded-xl font-bold text-slate-600 text-xs">
-                  Cancel
-                </Button>
-                <Button type="submit" className="rounded-xl bg-blue-700 hover:bg-blue-600 text-white font-bold text-xs px-4">
-                  <Plus className="w-3.5 h-3.5 mr-1.5" /> Save Lab Slot
-                </Button>
-              </div>
-            </form>
-          )}
-
-          {labSlots.length === 0 ? (
-            <div className="p-6 sm:p-8 text-center bg-slate-50 rounded-2xl border border-slate-100 space-y-3">
-              <p className="text-sm font-semibold text-slate-700">No lab schedule slots yet</p>
-              <p className="text-xs text-slate-500 leading-relaxed max-w-md mx-auto">
-                Add a computer lab slot locally, or schedule an ICT lesson in the class timetable and it will appear here automatically.
-              </p>
-              <Button
-                type="button"
-                onClick={() => setIsAddLabSlotOpen(true)}
-                className="rounded-xl bg-blue-700 hover:bg-blue-600 text-white font-bold text-xs px-4"
-              >
-                <Plus className="w-3.5 h-3.5 mr-1.5" /> Add Lab Schedule Slot
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1 min-w-0">
-              {labSlots.slice(0, 8).map(slot => (
-                <div key={slot.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl bg-slate-50 border border-slate-100 px-3 py-2.5 min-w-0">
-                  <span className="shrink-0 inline-flex items-center rounded-full bg-blue-700 text-white px-2 py-0.5 text-[11px] font-bold whitespace-nowrap">
-                    {slot.day}
-                  </span>
-                  <span className="shrink-0 text-xs font-bold text-slate-800 whitespace-nowrap">{slot.time || '—'}</span>
-                  <span className="flex-1 min-w-0 truncate text-sm font-semibold text-slate-800" title={slot.classLabel}>
-                    {slot.classLabel || 'ICT Lab'}
-                  </span>
-                  <span className="flex-1 min-w-0 truncate text-xs text-slate-500" title={slot.topic}>
-                    {slot.topic}
-                  </span>
-                  <span className={`shrink-0 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap ${labDeviceStatusBadge}`}>
-                    {labDeviceStatusLabel}
-                  </span>
-                </div>
-              ))}
-              {labSlots.length > 8 && (
-                <p className="text-[11px] font-semibold text-slate-500 pt-1">
-                  Showing 8 of {labSlots.length} lab sessions — open the full schedule to see all.
-                </p>
-              )}
-            </div>
-          )}
-        </Card>
       </div>
     );
   }

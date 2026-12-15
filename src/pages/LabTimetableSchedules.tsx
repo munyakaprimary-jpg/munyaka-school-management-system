@@ -7,7 +7,7 @@ import { readLabSlotsFromStorage } from '@/utils/labSchedule';
  * Dedicated Lab Timetable & Schedules view for the ICT teacher portal.
  *
  * Reached from the ICT sidebar menu item ("Lab Timetable & Schedules",
- * calendar icon) and the ICT dashboard quick-link button. This is a
+ * calendar icon). This is a
  * lab-scoped view only — it is kept strictly separate from the general
  * Class Timetable (`/timetable`).
  *
