@@ -13,7 +13,7 @@ export const SCHOOL_HEADER_LINES = [
  * unique per document instance so textPath arcs never collide.
  */
 export function renderSchoolCrestHtml(idPrefix: string, sizePx = 84): string {
-  // `sizePx` is the crest WIDTH; the height follows the 260×280 viewBox
+  // `sizePx` is the crest WIDTH; the height follows the 280×300 viewBox
   // (ring + pen/pencil + motto ribbon) so print headers never clip.
   const heightPx = Math.round(sizePx / CREST_ASPECT_RATIO);
   const svg = buildSchoolCrestSvg({

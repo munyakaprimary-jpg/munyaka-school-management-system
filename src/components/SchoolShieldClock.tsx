@@ -17,10 +17,10 @@ interface SchoolShieldClockProps {
 }
 
 export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
-  // Default box follows the 260×280 crest aspect (ring + pen/pencil +
+  // Default box follows the 280×300 crest aspect (ring + pen/pencil +
   // ribbon below it) so the emblem fills its box without letterboxing or
   // clipping.
-  className = "w-48 aspect-[260/280]",
+  className = "w-48 aspect-[280/300]",
   logoUrl,
   motto,
   schoolName,
@@ -85,10 +85,11 @@ export const SchoolShieldClock: React.FC<SchoolShieldClockProps> = ({
   // stars, green shield with gold star + live clock + gold side markers,
   // curved "P.O. BOX 5239-30100, ELDORET" along the bottom arc, a gold-nibbed
   // fountain pen on the left and a sharpened gold/amber pencil on the right
-  // framing the lower sides, curved gold laurel branches sweeping from the
-  // ring's lower sides into the ribbon ends, and the cohesive royal-blue
-  // motto scroll sitting directly on the ring's bottom edge with zero gap.
-  // The SVG is built by the shared builder so screen and print crests match.
+  // framing the lower sides and crossing behind the ribbon, curved gold
+  // laurel branches sweeping from the ring's lower sides into the ribbon
+  // ends, and the layered royal-blue motto scroll sitting directly on the
+  // ring's bottom edge with zero gap. The SVG is built by the shared
+  // builder so screen and print crests match.
   const crestSvg = buildSchoolCrestSvg({
     idPrefix: `crest-${reactId}`,
     schoolName,

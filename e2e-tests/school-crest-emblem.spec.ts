@@ -5,15 +5,17 @@ import { test, expect } from '@playwright/test';
 // curved "MUNYAKA PRIMARY AND JUNIOR SCHOOL" lettering flanked by gold
 // stars, green shield with live clock, and curved "P.O. BOX 5239-30100,
 // ELDORET" along the bottom arc reading upright left-to-right. A gold-nibbed
-// fountain pen frames the lower-left side and a sharpened gold/amber pencil
-// frames the lower-right side, symmetrically tucked into the ribbon/laurel
-// base. Two curved gold wheat/laurel branches sweep from the lower sides of
-// the ring down into the ribbon ends, and the gently curved royal-blue
-// "KNOWLEDGE IS POWER" motto scroll (single body, soft fold shading, notched
-// swallowtail ends — no vertical box seams) sits directly on the bottom of
-// the circular ring with ZERO GAP, never covering the shield or the postal
-// address. It must render on the landing/login screen and scale crisply
-// (260×280 aspect, no clipping) at every size.
+// fountain pen frames the lower-left side (nib up beside the ring, barrel
+// crossing behind the ribbon) and a sharpened gold/amber pencil frames the
+// lower-right side (eraser up beside the ring, graphite point crossing
+// behind the ribbon), symmetrically tucked into the ribbon/laurel base.
+// Two curved gold wheat/laurel branches sweep from the lower sides of the
+// ring down into the ribbon ends, and the gently curved royal-blue
+// "KNOWLEDGE IS POWER" motto scroll (layered highlight/shade bands, soft
+// fold shading, notched swallowtail ends — no vertical box seams) sits
+// directly on the bottom of the circular ring with ZERO GAP, never covering
+// the shield or the postal address. It must render on the landing/login
+// screen and scale crisply (280×300 aspect, no clipping) at every size.
 
 test('landing screen shows the circular crest emblem with curved ring lettering', async ({ page }) => {
   await page.goto('/login');
@@ -27,13 +29,13 @@ test('landing screen shows the circular crest emblem with curved ring lettering'
   await expect(crest).toContainText(/KNOWLEDGE IS POWER/i);
   await expect(crest).toContainText(/P\.O\. BOX 5239-30100, ELDORET/i);
 
-  // Emblem box follows the 260×280 viewBox (ring + pen/pencil + ribbon
+  // Emblem box follows the 280×300 viewBox (ring + pen/pencil + ribbon
   // below it) — the ribbon must not be letterboxed away or clipped at
   // landing size.
   const box = await crest.boundingBox();
   expect(box).not.toBeNull();
   if (box) {
-    expect(Math.abs(box.width / box.height - 260 / 280)).toBeLessThan(0.03);
+    expect(Math.abs(box.width / box.height - 280 / 300)).toBeLessThan(0.03);
     expect(box.width).toBeGreaterThan(100);
   }
 
@@ -73,8 +75,9 @@ test('landing screen shows the circular crest emblem with curved ring lettering'
   }
 
   // Fountain pen (left) and sharpened pencil (right) frame the lower sides
-  // of the emblem symmetrically, tucked into the ribbon/laurel base, and
-  // stay fully inside the emblem box (no clipping at any size).
+  // of the emblem symmetrically, crossing behind the ribbon with their ends
+  // emerging below it, and stay fully inside the emblem box (no clipping at
+  // any size).
   await expect(crest.locator('[data-crest-pen="left"]')).toHaveCount(1);
   await expect(crest.locator('[data-crest-pencil="right"]')).toHaveCount(1);
   const penBox = await crest.locator('[data-crest-pen="left"]').boundingBox();
@@ -89,6 +92,10 @@ test('landing screen shows the circular crest emblem with curved ring lettering'
     // roughly mirrored horizontal positions.
     expect(penBox.x).toBeLessThan(box.x + box.width * 0.25);
     expect(pencilBox.x + pencilBox.width).toBeGreaterThan(box.x + box.width * 0.75);
+    // Crossed behind the ribbon: both instruments reach into the lower
+    // portion of the emblem (their ends emerge below the scroll).
+    expect(penBox.y + penBox.height).toBeGreaterThan(box.y + box.height * 0.85);
+    expect(pencilBox.y + pencilBox.height).toBeGreaterThan(box.y + box.height * 0.85);
     // Fully inside the emblem box — the full viewBox renders without
     // clipping at landing size.
     expect(penBox.x).toBeGreaterThanOrEqual(box.x - 1);
