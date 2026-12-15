@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import Modal from '@/components/ui/Modal';
 import { CreditCard, ArrowUpRight, Save, Eye, FileDown, Calculator, Loader2, Lock, AlertCircle, ShieldCheck, FileText, Edit, Database, Trash2 } from 'lucide-react';
 import { GRADES_DATA } from '@/lib/mock-data';
-import { showSuccess, showError } from '@/utils/toast';
+import { showSuccess, showError, showLoading, dismissToast } from '@/utils/toast';
 import { isAllKey, keysEqual, normalizeKey } from '@/utils/caseNormalize';
 import { cn } from "@/lib/utils";
 import { useFileDownload } from '@/utils/fileDownloader';
@@ -374,6 +374,10 @@ const Fees = () => {
 
   // File download state
   const statementExport = useFileDownload();
+  // Per-row download state: id of the fee row currently generating a
+  // statement (null when idle). Cleared in `finally` so the spinner
+  // always stops even if generation throws.
+  const [downloadingFeeId, setDownloadingFeeId] = useState<string | null>(null);
 
   // ── Data persistence effects ───────────────────────────────────────────────
   
@@ -699,52 +703,261 @@ const Fees = () => {
 
   // ── Event Handlers ─────────────────────────────────────────────────────────
   
-  const handleDownloadFeeStatement = async () => {
-    const printContent = document.getElementById('statement-preview-content');
-    if (!printContent) {
-      // Fallback CSV download if modal content not open
-      const activeGradeLabel = GRADE_LEVEL_OPTIONS.find(o => o.value === tabGradeFilter)?.label || "Selected Grade";
-      const filename = `fee_statement_${activeGradeLabel.replace(/\s+/g, '_')}_${selectedTerm}_${new Date().toISOString().slice(0, 10)}.csv`;
-      
-      const headers = [
-        "MUNYAKA PRIMARY AND JUNIOR SCHOOL",
-        `Active Filter: ${activeGradeLabel} | ${selectedTerm} | ${selectedYear}`,
-        `Total Learners: ${filteredCalculatedFees.length} | Generated: ${new Date().toLocaleString()}`,
-        "",
-        ["Adm No", "Student Name", "Grade", "Stream", "Term Fee (KES)", "Fee Paid (KES)", "Balance (KES)", "Status"].join(","),
-      ];
-      const rows = filteredCalculatedFees.map((fee) => [
-        fee.admNo || "",
-        `"${fee.student}"`,
-        fee.grade,
-        fee.stream,
-        fee.total,
-        fee.paid,
-        fee.balance,
-        fee.status,
-      ].join(","));
-      const csv = [headers.join("\n"), ...rows].join("\n");
+  // ── Fee statement / receipt generation ─────────────────────────────────────
+  // The row download icon previously only fired `showSuccess("Downloading...")`
+  // and never produced a file. The helpers below build a self-contained,
+  // printable HTML fee statement (learner details, billed amount, amount
+  // paid, balance, status + the learner's ledger entries) and save it via
+  // the shared `useFileDownload` helper, which handles web blob downloads
+  // and native (Capacitor) saves. Every entry point is wrapped in
+  // try/catch/finally so the loading toast and per-row spinner always
+  // clear and failures surface a clear message.
 
-      await statementExport.download({
+  const escapeHtml = (value: unknown): string =>
+    String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const sanitizeFilenamePart = (value: unknown): string =>
+    String(value ?? '')
+      .trim()
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'learner';
+
+  const formatKES = (amount: number): string =>
+    `KES ${Number(amount || 0).toLocaleString()}`;
+
+  /** Build a standalone printable HTML fee statement for one learner. */
+  const buildFeeStatementHtml = useCallback((fee: FeeRecord): string => {
+    const studentTxs = transactionsList.filter(
+      (tx) => tx.studentId === fee.id || tx.studentId === fee.admNo
+    );
+    const generatedAt = new Date().toLocaleString();
+    const termLabel = `${selectedTerm.toUpperCase()} ${selectedYear}`;
+    const ledgerRows = studentTxs.length > 0
+      ? studentTxs.map((tx) => `
+            <tr>
+              <td>${escapeHtml(tx.date)}</td>
+              <td>${escapeHtml(tx.ref || tx.id)} (${escapeHtml(tx.method)})</td>
+              <td class="num">0.00</td>
+              <td class="num credit">${escapeHtml(Number(tx.amount || 0).toLocaleString())}</td>
+            </tr>`).join('')
+      : `<tr><td colspan="4" class="empty">No payments recorded for this period yet.</td></tr>`;
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Fee Statement — ${escapeHtml(fee.student)} — ${escapeHtml(termLabel)}</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, 'Segoe UI', Arial, sans-serif; padding: 32px; color: #1e293b; background: #ffffff; max-width: 820px; margin: 0 auto; }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #e2e8f0; padding-bottom: 20px; margin-bottom: 24px; }
+  .school-name { font-size: 22px; font-weight: 900; color: #0f172a; letter-spacing: -0.5px; }
+  .school-sub { font-size: 11px; font-weight: 700; color: #6366f1; text-transform: uppercase; letter-spacing: 2px; margin-top: 4px; }
+  .school-addr { font-size: 11px; color: #94a3b8; margin-top: 6px; }
+  .badge { display: inline-block; background: #0f172a; color: #ffffff; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.5px; padding: 6px 12px; border-radius: 8px; }
+  .generated { font-size: 11px; color: #94a3b8; margin-top: 8px; text-align: right; }
+  .details { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 16px; padding: 20px 24px; margin-bottom: 24px; }
+  .label { font-size: 10px; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 4px; }
+  .value { font-size: 15px; font-weight: 800; color: #0f172a; }
+  .value.small { font-size: 13px; font-weight: 700; color: #334155; }
+  .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 24px; }
+  .summary-card { border: 1px solid #e2e8f0; border-radius: 14px; padding: 14px 16px; background: #ffffff; }
+  .summary-card .amount { font-size: 16px; font-weight: 900; color: #0f172a; margin-top: 4px; }
+  .summary-card .amount.green { color: #16a34a; }
+  .summary-card .amount.red { color: #dc2626; }
+  .status { display: inline-block; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 999px; margin-top: 6px; }
+  .status-cleared { background: #dcfce7; color: #166534; }
+  .status-partial { background: #fef3c7; color: #92400e; }
+  .status-pending { background: #e2e8f0; color: #475569; }
+  h2 { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.5px; color: #94a3b8; margin-bottom: 10px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { border: 1px solid #e2e8f0; padding: 10px 12px; text-align: left; font-size: 13px; }
+  th { background: #f1f5f9; font-size: 11px; text-transform: uppercase; font-weight: 800; letter-spacing: 0.05em; color: #475569; }
+  td.num { text-align: right; font-weight: 700; }
+  td.credit { color: #16a34a; }
+  td.empty { text-align: center; color: #94a3b8; font-weight: 600; }
+  tfoot td { background: #f8fafc; font-weight: 900; }
+  .footer { border-top: 2px dashed #e2e8f0; margin-top: 28px; padding-top: 16px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.6; }
+  @media print { body { padding: 0; } }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="school-name">MUNYAKA PRIMARY AND JUNIOR SCHOOL</div>
+      <div class="school-sub">Official Fee Statement</div>
+      <div class="school-addr">P.O. Box 5239-30100, Eldoret &middot; Motto: Knowledge Is Power</div>
+    </div>
+    <div>
+      <span class="badge">Fee Statement</span>
+      <div class="generated">Generated: ${escapeHtml(generatedAt)}</div>
+    </div>
+  </div>
+
+  <div class="details">
+    <div>
+      <div class="label">Learner Name</div>
+      <div class="value">${escapeHtml(fee.student)}</div>
+      <div class="label" style="margin-top:12px;">Admission No.</div>
+      <div class="value small">${escapeHtml(fee.admNo || '—')}</div>
+    </div>
+    <div style="text-align:right;">
+      <div class="label">Class</div>
+      <div class="value">${escapeHtml([fee.grade, fee.stream].filter(Boolean).join(' · ') || '—')}</div>
+      <div class="label" style="margin-top:12px;">Academic Period</div>
+      <div class="value small">${escapeHtml(termLabel)}</div>
+    </div>
+  </div>
+
+  <div class="summary">
+    <div class="summary-card">
+      <div class="label">Billed Amount</div>
+      <div class="amount">${escapeHtml(formatKES(fee.total))}</div>
+    </div>
+    <div class="summary-card">
+      <div class="label">Amount Paid</div>
+      <div class="amount green">${escapeHtml(formatKES(fee.paid))}</div>
+    </div>
+    <div class="summary-card">
+      <div class="label">Balance</div>
+      <div class="amount ${fee.balance > 0 ? 'red' : 'green'}">${escapeHtml(formatKES(fee.balance))}</div>
+    </div>
+    <div class="summary-card">
+      <div class="label">Status</div>
+      <span class="status status-${escapeHtml(fee.status.toLowerCase())}">${escapeHtml(fee.status)}</span>
+    </div>
+  </div>
+
+  <h2>Ledger Entries — ${escapeHtml(termLabel)}</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Description</th>
+        <th style="text-align:right;">Debit (KES)</th>
+        <th style="text-align:right;">Credit (KES)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>${escapeHtml(generatedAt)}</td>
+        <td>Term Tuition Fee (${escapeHtml(termLabel)})</td>
+        <td class="num">${escapeHtml(Number(fee.total || 0).toLocaleString())}</td>
+        <td class="num">0.00</td>
+      </tr>
+      ${ledgerRows}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="3" style="text-align:right;">REMAINING BALANCE</td>
+        <td class="num" style="color:${fee.balance > 0 ? '#dc2626' : '#16a34a'};">${escapeHtml(formatKES(fee.balance))}</td>
+      </tr>
+    </tfoot>
+  </table>
+
+  <div class="footer">
+    This is an electronically generated fee statement and is valid without a signature.<br />
+    <strong>Munyaka Primary and Junior School</strong> — Fees Office &middot; P.O. Box 5239-30100, Eldoret
+  </div>
+</body>
+</html>`;
+  }, [transactionsList, selectedTerm, selectedYear]);
+
+  /**
+   * Download a single learner's fee statement/receipt.
+   * Generates a formatted HTML statement and saves it through the shared
+   * download helper (web blob download / native save). Wrapped in
+   * try/catch/finally: the "Downloading..." loading toast is always
+   * dismissed and the per-row spinner always clears.
+   */
+  const handleDownloadFeeReceipt = async (fee: FeeRecord) => {
+    const rowId = fee.id || fee.admNo;
+    let loadingToastId: string | number | undefined;
+    try {
+      if (!fee) throw new Error('No fee record selected for download.');
+      setDownloadingFeeId(rowId);
+      loadingToastId = showLoading('Downloading...');
+      const filename = `fee_statement_${sanitizeFilenamePart(fee.admNo || fee.student)}_${sanitizeFilenamePart(fee.student)}_${selectedTerm}_${selectedYear}.html`;
+      const html = buildFeeStatementHtml(fee);
+      const result = await statementExport.download({
         filename,
-        data: csv,
-        mimeType: 'text/csv;charset=utf-8;',
-        fileType: 'csv',
-        successMessage: `Fee statement for ${activeGradeLabel} downloaded successfully.`,
-        errorMessage: "Download failed. Please check app permissions.",
+        data: html,
+        mimeType: 'text/html;charset=utf-8;',
+        successMessage: `Fee statement for ${fee.student} downloaded successfully.`,
+        errorMessage: 'Download failed. Please try again.',
       });
-      return;
+      if (!result.success) {
+        throw result.error ?? new Error('Download failed. Please try again.');
+      }
+    } catch (error) {
+      console.error('[Fees] Failed to download fee statement:', error);
+      showError(
+        error instanceof Error && error.message
+          ? `Download failed: ${error.message}`
+          : 'Download failed. Please try again.'
+      );
+    } finally {
+      if (loadingToastId !== undefined) dismissToast(loadingToastId);
+      setDownloadingFeeId(null);
     }
+  };
 
-    showSuccess("Generating PDF Statement...");
-    
-    setTimeout(() => {
-      const windowUrl = 'about:blank';
-      const uniqueName = 'Statement_Preview';
-      const printWindow = window.open(windowUrl, uniqueName, 'left=50,top=50,width=850,height=950');
-      
-      if (printWindow) {
-        printWindow.document.write(`
+  const handleDownloadFeeStatement = async () => {
+    let loadingToastId: string | number | undefined;
+    try {
+      loadingToastId = showLoading('Downloading...');
+      const printContent = document.getElementById('statement-preview-content');
+      if (!printContent) {
+        // Fallback CSV download if modal content not open
+        const activeGradeLabel = GRADE_LEVEL_OPTIONS.find(o => o.value === tabGradeFilter)?.label || "Selected Grade";
+        const filename = `fee_statement_${activeGradeLabel.replace(/\s+/g, '_')}_${selectedTerm}_${new Date().toISOString().slice(0, 10)}.csv`;
+
+        const headers = [
+          "MUNYAKA PRIMARY AND JUNIOR SCHOOL",
+          `Active Filter: ${activeGradeLabel} | ${selectedTerm} | ${selectedYear}`,
+          `Total Learners: ${filteredCalculatedFees.length} | Generated: ${new Date().toLocaleString()}`,
+          "",
+          ["Adm No", "Student Name", "Grade", "Stream", "Term Fee (KES)", "Fee Paid (KES)", "Balance (KES)", "Status"].join(","),
+        ];
+        const rows = filteredCalculatedFees.map((fee) => [
+          fee.admNo || "",
+          `"${fee.student}"`,
+          fee.grade,
+          fee.stream,
+          fee.total,
+          fee.paid,
+          fee.balance,
+          fee.status,
+        ].join(","));
+        const csv = [headers.join("\n"), ...rows].join("\n");
+
+        const result = await statementExport.download({
+          filename,
+          data: csv,
+          mimeType: 'text/csv;charset=utf-8;',
+          fileType: 'csv',
+          successMessage: `Fee statement for ${activeGradeLabel} downloaded successfully.`,
+          errorMessage: "Download failed. Please check app permissions.",
+        });
+        if (!result.success) {
+          throw result.error ?? new Error('Download failed. Please check app permissions.');
+        }
+        return;
+      }
+
+      // Statement preview is open: open the print window synchronously
+      // (still inside the click handler's call stack) so popup blockers
+      // don't reject it, then render the preview into it for printing.
+      const printWindow = window.open('', 'Statement_Preview', 'left=50,top=50,width=850,height=950');
+      if (!printWindow) {
+        throw new Error('Popup blocked. Please allow popups to download the PDF statement.');
+      }
+      printWindow.document.write(`
           <html>
             <head>
               <title>Official_Fee_Statement_${selectedTerm}_${selectedYear}</title>
@@ -769,13 +982,19 @@ const Fees = () => {
             </body>
           </html>
         `);
-        printWindow.document.close();
-        printWindow.focus();
-        showSuccess("✅ Download Complete! Statement PDF ready.");
-      } else {
-        showError("Popup blocked. Please allow popups to download PDF statement.");
-      }
-    }, 400);
+      printWindow.document.close();
+      printWindow.focus();
+      showSuccess("✅ Download Complete! Statement PDF ready.");
+    } catch (error) {
+      console.error('[Fees] Failed to download fee statement:', error);
+      showError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Download failed. Please try again.'
+      );
+    } finally {
+      if (loadingToastId !== undefined) dismissToast(loadingToastId);
+    }
   };
 
   const handleOpenAuthModal = () => {
@@ -1312,14 +1531,21 @@ const Fees = () => {
                             >
                               <Eye size={16} />
                             </Button>
-                            <Button 
-                              variant="ghost" 
-                              size="icon" 
-                              className="h-8 w-8 rounded-lg text-slate-600 hover:text-indigo-600 hover:bg-indigo-50" 
-                              onClick={() => showSuccess("Downloading...")}
-                              title="Download PDF"
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8 rounded-lg text-slate-600 hover:text-indigo-600 hover:bg-indigo-50"
+                              onClick={() => handleDownloadFeeReceipt(fee)}
+                              disabled={downloadingFeeId === (fee.id || fee.admNo)}
+                              title="Download Fee Statement"
+                              aria-label={`Download fee statement for ${fee.student}`}
+                              data-testid="fee-row-download"
                             >
-                              <FileDown size={16} />
+                              {downloadingFeeId === (fee.id || fee.admNo) ? (
+                                <Loader2 size={16} className="animate-spin" />
+                              ) : (
+                                <FileDown size={16} />
+                              )}
                             </Button>
                             <Button 
                               variant="ghost" 
@@ -1586,8 +1812,16 @@ const Fees = () => {
         footer={
           <div className="flex gap-2 justify-end">
             <Button variant="ghost" className="rounded-lg h-10 px-4 text-sm font-medium" onClick={() => setIsStatementOpen(false)}>Close</Button>
-            <Button className="bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg h-10 px-5 text-sm font-medium gap-2" onClick={() => showSuccess("Downloading...")}>
-              <FileDown size={16} /> Download PDF
+            <Button
+              className="bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg h-10 px-5 text-sm font-medium gap-2"
+              onClick={() => { if (activeStudent) void handleDownloadFeeReceipt(activeStudent as FeeRecord); }}
+              disabled={!activeStudent || downloadingFeeId === ((activeStudent as FeeRecord)?.id || (activeStudent as FeeRecord)?.admNo)}
+            >
+              {downloadingFeeId === ((activeStudent as FeeRecord)?.id || (activeStudent as FeeRecord)?.admNo) ? (
+                <Loader2 size={16} className="animate-spin" />
+              ) : (
+                <FileDown size={16} />
+              )} Download PDF
             </Button>
           </div>
         }
