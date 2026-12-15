@@ -261,8 +261,8 @@ export default function LibraryResourcesView() {
     <div className="space-y-6 pb-12 max-w-7xl mx-auto px-4">
       {/* Page section navigation (replaces the old sidebar accordion):
           clicking a section switches the active page view immediately. */}
-      <div className="flex items-center gap-3 border-b pb-4">
-        <div className="flex flex-nowrap items-center overflow-x-auto gap-2 bg-slate-100 p-1 rounded-2xl min-w-0 flex-1" data-testid="library-page-sections">
+      <div className="flex flex-col gap-3 border-b pb-4">
+        <div className="flex flex-nowrap items-center overflow-x-auto gap-2 bg-slate-100 p-1 rounded-2xl w-full" data-testid="library-page-sections">
           <button
             type="button"
             onClick={() => setActiveTab('overview')}
@@ -319,14 +319,14 @@ export default function LibraryResourcesView() {
           </button>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="relative">
+        <div className="flex items-center gap-3 w-full">
+          <div className="relative w-full">
             <Search className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
             <Input
               placeholder="Search library..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-9 h-10 w-64 max-w-full rounded-xl text-xs bg-white"
+              className="pl-9 h-10 w-full rounded-xl text-xs bg-white"
             />
           </div>
         </div>
