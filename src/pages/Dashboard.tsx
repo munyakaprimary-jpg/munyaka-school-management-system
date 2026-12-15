@@ -60,9 +60,13 @@ const Dashboard: React.FC = () => {
     }
   }
 
-  // Class Teacher or Teacher gets Teacher Dashboard
-  if (isClassTeacherRole(normalizedRole) || isSubjectTeacherRole(normalizedRole) || normalizedRole === 'teacher' || normalizedRole === 'educator' || normalizedRole.includes('teacher') || userName.includes('BRIAN KIPTOO')) {
-    return <TeacherDashboard />;
+  // Dedicated specialist portals FIRST: "library_teacher" / "ict_teacher"
+  // both contain "teacher", so the generic teacher check below must never
+  // run before them — otherwise Library/ICT teachers fall back to the
+  // homeroom Teacher Dashboard.
+  // Library Teacher gets Library Dashboard
+  if (isLibrarianRole(normalizedRole) || normalizedRole === 'library_teacher' || normalizedRole.includes('library')) {
+    return <LibraryDashboard />;
   }
 
   // ICT Teacher gets ICT Portal Dashboard
@@ -70,9 +74,9 @@ const Dashboard: React.FC = () => {
     return <ICTPortalDashboard />;
   }
 
-  // Library Teacher gets Library Dashboard
-  if (isLibrarianRole(normalizedRole)) {
-    return <LibraryDashboard />;
+  // Class Teacher or Teacher gets Teacher Dashboard
+  if (isClassTeacherRole(normalizedRole) || isSubjectTeacherRole(normalizedRole) || normalizedRole === 'teacher' || normalizedRole === 'educator' || normalizedRole.includes('teacher') || userName.includes('BRIAN KIPTOO')) {
+    return <TeacherDashboard />;
   }
 
   // Bursar gets Admin Dashboard (or could have their own dashboard)

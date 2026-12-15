@@ -38,16 +38,24 @@ export function normalizeSystemRole(rawRole: string | undefined | null): string 
     return 'admin';
   }
 
+  // Dedicated specialist teacher roles MUST be checked before the generic
+  // "teacher" catch-all below — "library_teacher" and "ict_teacher" both
+  // contain "teacher", so checking the catch-all first collapsed them into
+  // the homeroom Teacher Dashboard / standard teacher menu.
+  if (norm === 'librarian' || norm === 'library_teacher' || norm.includes('library')) {
+    return 'librarian';
+  }
+
+  if (norm.includes('ict')) {
+    return 'ict_teacher';
+  }
+
   if (norm.includes('teacher') || norm === 'staff' || norm === 'educator') {
     return 'teacher';
   }
 
   if (norm === 'bursar' || norm === 'accountant' || norm === 'finance') {
     return 'bursar';
-  }
-
-  if (norm === 'librarian' || norm === 'library_teacher') {
-    return 'librarian';
   }
 
   if (norm === 'student' || norm === 'learner' || norm === 'pupil') {

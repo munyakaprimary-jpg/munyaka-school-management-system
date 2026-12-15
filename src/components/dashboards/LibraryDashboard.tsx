@@ -52,7 +52,7 @@ export default function LibraryDashboard() {
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  const displayName = user?.name || (user as any)?.username || 'Janet Kungu';
+  const displayName = user?.name || (user as any)?.username || '';
 
   // State loaded from localStorage
   const [books, setBooks] = useState<Book[]>([]);
@@ -78,12 +78,7 @@ export default function LibraryDashboard() {
         } catch {}
       }
     }
-    return [
-      { id: 'BK-001', title: 'CBC Grade 4 Mathematics Pupil Book', category: 'Textbook', quantity: 45, author: 'KICD / KLB' },
-      { id: 'BK-002', title: 'Integrated Science Grade 5 Revision Guide', category: 'Revision', quantity: 30, author: 'Moran Publishers' },
-      { id: 'BK-003', title: 'Kiswahili Fasaha Gishi la 6', category: 'Textbook', quantity: 50, author: 'Longhorn' },
-      { id: 'BK-004', title: 'English Grammar & Composition Grade 7', category: 'Textbook', quantity: 28, author: 'Oxford University Press' },
-    ];
+    return [];
   };
 
   const getLibraryCirculation = () => {
@@ -94,10 +89,7 @@ export default function LibraryDashboard() {
       const secondary = localStorage.getItem('munyaka_library_loans');
       if (secondary) return JSON.parse(secondary);
 
-      return [
-        { id: 'LOAN-101', bookTitle: 'CBC Grade 4 Mathematics Pupil Book', borrowerName: 'Brian Kiprop', grade: 'Grade 4 Blue', issueDate: '2025-02-10', dueDate: '2025-02-24', status: 'ISSUED' },
-        { id: 'LOAN-102', bookTitle: 'Integrated Science Grade 5 Revision', borrowerName: 'Mercy Cheptoo', grade: 'Grade 5 Green', issueDate: '2025-01-15', dueDate: '2025-01-29', status: 'OVERDUE' },
-      ];
+      return [];
     } catch {
       return [];
     }
@@ -111,10 +103,7 @@ export default function LibraryDashboard() {
       const secondary = localStorage.getItem('munyaka_study_materials');
       if (secondary) return JSON.parse(secondary);
 
-      return [
-        { id: 'ER-01', title: 'CBC Grade 6 Integrated Science Notes.pdf', category: 'Notes', downloads: 142 },
-        { id: 'ER-02', title: 'KCPE / KPSEA Past Papers 2024.pdf', category: 'Past Papers', downloads: 310 },
-      ];
+      return [];
     } catch {
       return [];
     }
@@ -128,40 +117,7 @@ export default function LibraryDashboard() {
       const secondary = localStorage.getItem('munyaka_book_allocations');
       if (secondary) return JSON.parse(secondary);
 
-      return [
-        {
-          id: 'alloc-001',
-          borrower_name: 'Brian Kiptoo',
-          role: 'Student',
-          grade: 'Grade 4',
-          stream: 'Blue',
-          book_title: 'Clay Modeling: Animals',
-          accession_no: 'CLM-2023-001',
-          date_issued: '2024-04-15',
-          due_date: '2024-05-15',
-          qty_issued: 1,
-          condition_on_issue: 'New',
-          condition_on_return: 'Pending',
-          status: 'Active',
-          notes: 'Created for art project',
-        },
-        {
-          id: 'alloc-002',
-          borrower_name: 'Mary Atieno',
-          role: 'Student',
-          grade: 'Grade 4',
-          stream: 'Blue',
-          book_title: 'Oral Narrative Audio',
-          accession_no: 'ONA-2023-001',
-          date_issued: '2024-04-20',
-          due_date: '2024-05-20',
-          qty_issued: 1,
-          condition_on_issue: 'Good',
-          condition_on_return: 'Pending',
-          status: 'Active',
-          notes: 'Storytelling activity',
-        },
-      ];
+      return [];
     } catch {
       return [];
     }

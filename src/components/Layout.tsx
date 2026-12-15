@@ -997,6 +997,9 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     { icon: Library, label: 'Library & E-Resources', path: '/library' },
     { icon: BookOpen, label: 'Study Corner', path: '/study-corner' },
     { icon: Box, label: 'Tools & Inventory', path: '/inventory' },
+    // Digital Hub is shared across portals (standard Teachers, ICT, and
+    // Library) — same Laptop entry as the teacher/admin menus.
+    { icon: Laptop, label: 'Digital Hub', path: '/digital-hub' },
     { icon: LogIn, label: 'Daily Check-In', path: '/staff/check-in' },
     { icon: Megaphone, label: 'Events & Notices', path: '/notices' },
     { icon: Images, label: 'Noticeboard & Advertisement Corner', path: '/posters' },
