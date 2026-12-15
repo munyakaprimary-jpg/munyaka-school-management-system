@@ -140,21 +140,101 @@ export default function LibraryResourcesView() {
     setIsRegisterOpen(false);
   };
 
-  const handleConfirmReturn = (logId: string, qtyReturned: number, qtyLost: number) => {
-    const updated = circulation.map(c => {
-      if (c.id === logId) {
-        const returned = (c.returnedQuantity || 0) + qtyReturned;
-        const lost = (c.lostQuantity || 0) + qtyLost;
-        const totalQty = c.quantity || c.copies || 1;
-        const status = returned + lost >= totalQty ? 'RETURNED' : 'PARTIAL';
-        return { ...c, returnedQuantity: returned, lostQuantity: lost, status };
-      }
-      return c;
+  // Active loans eligible for check-in: ISSUED / OVERDUE (or legacy
+  // 'active') with an outstanding balance. Records written by
+  // IssueBookModal use `quantity`/`returnedQuantity`/`lostQuantity`;
+  // BorrowLog-shaped records use qty_* — normalize defensively.
+  const loanBalanceOf = (c: any) => {
+    const issued = Number(c?.qty_issued ?? c?.quantity ?? c?.copies ?? 1);
+    const returned = Number(c?.qty_returned ?? c?.returnedQuantity ?? 0);
+    const lost = Number(c?.qty_lost ?? c?.lostQuantity ?? 0);
+    return Math.max(0, issued - returned - lost);
+  };
+
+  const isActiveLoan = (c: any) => {
+    const status = String(c?.status || '').toUpperCase();
+    if (status === 'RETURNED' || status === 'PARTIAL' || status === 'DISPENSED' || status === 'CLOSED') return false;
+    return loanBalanceOf(c) > 0;
+  };
+
+  const activeLoans = useMemo(
+    () => circulation.filter(isActiveLoan).map((c: any) => ({
+      ...c,
+      bookTitle: c.bookTitle || c.title || 'Textbook Loan',
+      borrowerName: c.borrowerName || c.learnerName || 'Student',
+      dueDate: c.dueDate || c.returnDate || 'N/A',
+      qty_issued: Number(c.qty_issued ?? c.quantity ?? c.copies ?? 1),
+      qty_returned: Number(c.qty_returned ?? c.returnedQuantity ?? 0),
+      qty_lost: Number(c.qty_lost ?? c.lostQuantity ?? 0),
+    })),
+    [circulation]
+  );
+
+  const handleConfirmReturn = (logId: string, qtyReturned: number, qtyLost: number, condition?: string, returnDate?: string) => {
+    const target = circulation.find(c => c.id === logId);
+    if (!target) return;
+
+    const returnedAt = returnDate || new Date().toISOString().split('T')[0];
+    const returned = Number(target.qty_returned ?? target.returnedQuantity ?? 0) + qtyReturned;
+    const lost = Number(target.qty_lost ?? target.lostQuantity ?? 0) + qtyLost;
+    const totalQty = Number(target.qty_issued ?? target.quantity ?? target.copies ?? 1);
+    const fullyClosed = returned + lost >= totalQty;
+    const status = fullyClosed ? 'RETURNED' : 'PARTIAL';
+
+    const updatedCirculation = circulation.map(c =>
+      c.id === logId
+        ? {
+            ...c,
+            status,
+            returnedAt,
+            returnDate: returnedAt,
+            condition: condition || c.condition,
+            condition_on_return: condition || c.condition_on_return,
+            qty_returned: returned,
+            qty_lost: lost,
+            returnedQuantity: returned,
+            lostQuantity: lost,
+          }
+        : c
+    );
+    setCirculation(updatedCirculation);
+    localStorage.setItem('munyaka_library_circulation', JSON.stringify(updatedCirculation));
+    localStorage.setItem('munyaka_library_loans', JSON.stringify(updatedCirculation));
+
+    // Restock the matching inventory item by the number of copies
+    // physically returned (lost copies stay out), capped at total copies.
+    if (qtyReturned > 0) {
+      const matchBook = (b: any) =>
+        (target.bookId && String(b.id) === String(target.bookId)) ||
+        String(b.title || b.name || '') === String(target.bookTitle || target.title || '');
+      const updatedBooks = books.map(b => {
+        if (!matchBook(b)) return b;
+        const totalCopies = Number(b.totalCopies ?? b.quantity ?? b.copies ?? b.stock ?? 0);
+        const currentAvailable = Number(
+          b.availableCopies ?? b.available ?? b.stockAvailable ?? b.quantity ?? b.copies ?? b.stock ?? 0
+        );
+        const nextAvailable = Math.min(totalCopies || currentAvailable + qtyReturned, currentAvailable + qtyReturned);
+        return {
+          ...b,
+          availableCopies: nextAvailable,
+          available: nextAvailable,
+          stockAvailable: nextAvailable,
+          quantity: nextAvailable,
+          copies: nextAvailable,
+          stock: nextAvailable,
+        };
+      });
+      setBooks(updatedBooks);
+      localStorage.setItem('munyaka_library_inventory', JSON.stringify(updatedBooks));
+      localStorage.setItem('munyaka_library_books', JSON.stringify(updatedBooks));
+    }
+
+    toast({
+      title: "Return Processed",
+      description: `${target.borrowerName || target.learnerName || 'Borrower'} returned ${qtyReturned} cop${qtyReturned === 1 ? 'y' : 'ies'} of "${target.bookTitle || target.title || 'Textbook Loan'}"${qtyLost > 0 ? ` (${qtyLost} lost)` : ''}.`,
     });
-    setCirculation(updated);
-    localStorage.setItem('munyaka_library_circulation', JSON.stringify(updated));
-    toast({ title: "Return Processed", description: `Recorded ${qtyReturned} returned and ${qtyLost} lost.` });
     setIsReturnOpen(false);
+    setSelectedBookForAction(null);
   };
 
   const handleDeleteBook = (id: string) => {
@@ -366,7 +446,12 @@ export default function LibraryResourcesView() {
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-slate-900 text-base">Active Textbook Loans & Circulation</h3>
             {hasFullAccess(currentUserRole) && (
-              <Button onClick={() => setIsReturnOpen(true)} size="sm" className="bg-emerald-600 text-xs font-bold rounded-xl">
+              <Button
+                onClick={() => { setSelectedBookForAction(null); setIsReturnOpen(true); }}
+                size="sm"
+                data-testid="process-return-button"
+                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl"
+              >
                 Process Return
               </Button>
             )}
@@ -378,20 +463,42 @@ export default function LibraryResourcesView() {
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {circulation.map((c: any, idx: number) => (
-                  <div key={idx} className="p-4 flex items-center justify-between text-xs">
-                    <div>
-                      <p className="font-bold text-slate-900 text-sm">{c.bookTitle || c.title || 'Textbook Loan'}</p>
-                      <p className="text-slate-500">Borrower: {c.borrowerName || c.learnerName || 'Student'} ({c.grade || 'Grade'})</p>
+                {circulation.map((c: any, idx: number) => {
+                  const status = String(c.status || 'ISSUED').toUpperCase();
+                  const isOverdue = status === 'OVERDUE' ||
+                    (isActiveLoan(c) && c.dueDate && c.dueDate !== 'N/A (Consumable)' && c.dueDate < new Date().toISOString().split('T')[0]);
+                  const displayStatus = isOverdue && status !== 'RETURNED' && status !== 'PARTIAL' ? 'OVERDUE' : (c.status || 'ISSUED');
+                  const canReturn = hasFullAccess(currentUserRole) && isActiveLoan(c);
+                  return (
+                    <div key={c.id || idx} className="p-4 flex items-center justify-between text-xs gap-3">
+                      <div>
+                        <p className="font-bold text-slate-900 text-sm">{c.bookTitle || c.title || 'Textbook Loan'}</p>
+                        <p className="text-slate-500">Borrower: {c.borrowerName || c.learnerName || 'Student'} ({c.grade || 'Grade'}{c.stream ? ` ${c.stream}` : ''})</p>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-right">
+                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${displayStatus === 'OVERDUE' ? 'bg-rose-100 text-rose-700' : status === 'ISSUED' || status === 'ACTIVE' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                            {displayStatus}
+                          </span>
+                          <p className="text-[10px] text-slate-400 mt-1">Due: {c.dueDate || c.returnDate || 'N/A'}</p>
+                          {c.returnedAt && (
+                            <p className="text-[10px] text-emerald-600 font-bold mt-0.5">Returned: {c.returnedAt}</p>
+                          )}
+                        </div>
+                        {canReturn && (
+                          <Button
+                            onClick={() => { setSelectedBookForAction(c); setIsReturnOpen(true); }}
+                            size="sm"
+                            data-testid={`loan-return-${c.id || idx}`}
+                            className="bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-xl h-8 px-3"
+                          >
+                            Return
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                    <div className="text-right">
-                      <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${c.status === 'ISSUED' || c.status === 'active' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                        {c.status || 'Active'}
-                      </span>
-                      <p className="text-[10px] text-slate-400 mt-1">Due: {c.dueDate || c.returnDate || 'N/A'}</p>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -571,8 +678,9 @@ export default function LibraryResourcesView() {
 
       <ProcessReturnModal
         isOpen={isReturnOpen}
-        onClose={() => setIsReturnOpen(false)}
+        onClose={() => { setIsReturnOpen(false); setSelectedBookForAction(null); }}
         log={selectedBookForAction}
+        logs={activeLoans}
         onConfirmReturn={handleConfirmReturn}
       />
 
