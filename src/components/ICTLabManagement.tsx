@@ -294,7 +294,21 @@ const ICTLabManagement = () => {
     quantityReturned: 1
   });
 
-  // --- Persistence ---
+  // --- Persistence & Rehydration ---
+  useEffect(() => {
+    try {
+      const rawStored = localStorage.getItem('munyaka_ict_assets');
+      if (rawStored) {
+        const parsed = JSON.parse(rawStored);
+        if (Array.isArray(parsed) && parsed.length > 0 && assets.length === 0) {
+          setAssets(stripLegacyMockIctAssets(parsed));
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   useEffect(() => {
     try {
       const validAssets = assets.filter(item => {
