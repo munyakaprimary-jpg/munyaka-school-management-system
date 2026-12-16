@@ -4,11 +4,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/components/ui/use-toast';
-import { isTombstonedStaff } from '@/utils/staffTombstones';
+import { getStaffAllocationPairs, getStaffAllocationClassOptions } from '@/utils/classLockUtils';
 import {
   filterLibraryTombstoned,
   isLibraryInventoryRecord,
 } from '@/utils/deletedTombstones';
+import { getStaffAllocationPairs, getStaffAllocationClassOptions } from '@/utils/classLockUtils';
+import { useSchoolStore } from '@/store/useSchoolStore';
 
 export interface IssueBookModalProps {
   isOpen: boolean;
@@ -398,6 +400,30 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   }, [isOpen]);
 
   const configuredGradesStreams = useMemo(() => {
+    // If scoped to a teacher (Teachers Portal), restrict grades & streams
+    // exclusively to those allocated to that specific logged-in teacher.
+    if (scopeToTeacher) {
+      const teacherPairs = getStaffAllocationPairs(scopeToTeacher);
+      const gradesMap = new Map<string, Set<string>>();
+      teacherPairs.forEach((pair) => {
+        if (!pair.grade) return;
+        const gName = String(pair.grade).trim();
+        if (!gradesMap.has(gName)) {
+          gradesMap.set(gName, new Set<string>());
+        }
+        if (pair.stream) {
+          gradesMap.get(gName)!.add(String(pair.stream).trim());
+        }
+      });
+      const grades: string[] = [];
+      const streamsByGrade: Record<string, string[]> = {};
+      gradesMap.forEach((streamSet, gName) => {
+        grades.push(gName);
+        streamsByGrade[gName] = Array.from(streamSet);
+      });
+      return { grades, streamsByGrade };
+    }
+
     const keys = ['configured_streams', 'munyaka_grades', 'munyaka_grades_streams', 'munyaka_grades_streams_data', 'gradeStreamSettings', 'school_grades_streams_data'];
     let raw: any = null;
     for (const k of keys) {
@@ -433,7 +459,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
     }
     return { grades, streamsByGrade };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gradesStreamsVersion, isOpen]);
+  }, [gradesStreamsVersion, isOpen, scopeToTeacher]);
 
   const configuredGrades = configuredGradesStreams.grades;
   // Streams configured under the currently selected Grade / Class only.
@@ -457,25 +483,63 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
     const gradeStillValid = configuredGrades.some(
       (g) => g.trim().toLowerCase() === grade.trim().toLowerCase()
     );
-    if (!gradeStillValid) {
+    if (!gradeStillValid || !grade) {
       setGrade(configuredGrades[0]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [configuredGrades]);
 
+  // When scoped to a teacher, auto-select the teacher's first allocated grade and stream upon opening modal
   useEffect(() => {
-    if (configuredStreams.length === 0) {
-      if (stream) setStream('');
+    if (isOpen && scopeToTeacher && configuredGrades.length > 0) {
+      if (!grade || !configuredGrades.some(g => g.trim().toLowerCase() === grade.trim().toLowerCase())) {
+        const firstG = configuredGrades[0];
+        setGrade(firstG);
+        const streamsForFirstG = configuredGradesStreams.streamsByGrade[firstG] || [];
+        if (streamsForFirstG.length > 0) {
+          setStream(streamsForFirstG[0]);
+        }
+      }
+    }
+  }, [isOpen, scopeToTeacher, configuredGrades, configuredGradesStreams]);
+
+  // When grade changes, reset stream to the first available stream for that grade if current stream is invalid
+  useEffect(() => {
+    if (!grade) {
+      setStream('');
       return;
     }
-    const streamStillValid = configuredStreams.some(
-      (s) => s.trim().toLowerCase() === stream.trim().toLowerCase()
-    );
-    if (!streamStillValid) {
-      setStream(configuredStreams[0]);
+    const streams = configuredGradesStreams.streamsByGrade[grade] ||
+      configuredGradesStreams.streamsByGrade[Object.keys(configuredGradesStreams.streamsByGrade).find(k => k.trim().toLowerCase() === grade.trim().toLowerCase()) || ''] || [];
+    if (streams.length > 0) {
+      if (!stream || !streams.some(s => s.trim().toLowerCase() === stream.trim().toLowerCase())) {
+        setStream(streams[0]);
+      }
+    } else {
+      setStream('');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [configuredStreams]);
+  }, [grade, configuredGradesStreams]);
+      if (!stream || !streams.some(s => s.trim().toLowerCase() === stream.trim().toLowerCase())) {
+        setStream(streams[0]);
+      }
+    } else {
+      setStream('');
+    }
+  }, [grade, configuredGradesStreams]);
+
+  // When scoped to a teacher, auto-select the teacher's first allocated grade and stream upon opening modal
+  useEffect(() => {
+    if (isOpen && scopeToTeacher && configuredGrades.length > 0) {
+      if (!grade || !configuredGrades.some(g => g.trim().toLowerCase() === grade.trim().toLowerCase())) {
+        const firstG = configuredGrades[0];
+        setGrade(firstG);
+        const streamsForFirstG = configuredGradesStreams.streamsByGrade[firstG] || [];
+        if (streamsForFirstG.length > 0) {
+          setStream(streamsForFirstG[0]);
+        }
+      }
+    }
+  }, [isOpen, scopeToTeacher, configuredGrades, configuredGradesStreams]);
 
   const getMasterInventory = (): any[] => {
     try {
