@@ -43,6 +43,10 @@ import { sanitizeDocument } from '@/utils/firestoreSanitize';
 import { markStaffDirty } from '@/services/incrementalSyncEngine';
 import { getActiveSchoolId } from '@/services/granularFirestoreSync';
 import { useLiveRecords, useTombstoneVersion } from '@/services/cascadeDelete';
+import {
+  filterLibraryTombstoned,
+  isLibraryInventoryRecord,
+} from '@/utils/deletedTombstones';
 import { PinnedPosterCard } from '@/components/posters/PinnedPosterCard';
 import { filterIctHardwareItems, isIctItemOperational, isIctItemUnderMaintenance } from '@/utils/ictAssetFilter';
 import { stripLegacyMockIctAssets } from '@/components/ICTLabManagement';
@@ -712,21 +716,18 @@ export default function TeacherDashboard() {
     const ERESOURCES_STORAGE_KEY = 'munyaka_library_eresources';
 
     const fetchDashboardInventory = () => {
-              const keys = ['munyaka_library_inventory', 'munyaka_library_books', 'library_inventory', 'library_books'];
-              for (const key of keys) {
-                const raw = localStorage.getItem(key);
-                if (raw) {
-                  try {
-                    const parsed = JSON.parse(raw);
-                    if (Array.isArray(parsed) && parsed.length > 0) {
-                      return parsed;
-                    }
-                  } catch (e) {
-                    // skip parse errors
-                  }
-                }
+              // Primary inventory key only (no fallback chain — stale
+              // mirrors resurrected deleted books). Tombstoned +
+              // loan-shaped/id-less ghosts are dropped.
+              try {
+                const raw = localStorage.getItem('munyaka_library_inventory');
+                if (!raw) return [];
+                const parsed = JSON.parse(raw);
+                if (!Array.isArray(parsed)) return [];
+                return filterLibraryTombstoned(parsed).filter(isLibraryInventoryRecord);
+              } catch (e) {
+                return [];
               }
-              return [];
             };
 
     const getLibraryCirculation = () => {
@@ -780,12 +781,13 @@ export default function TeacherDashboard() {
 
     const getStoredLibraryStock = () => {
       try {
-        const raw = localStorage.getItem('munyaka_library_inventory') ||
-                      localStorage.getItem('munyaka_library_books') ||
-                      localStorage.getItem('library_inventory');
+        // Primary inventory key only (see fetchDashboardInventory).
+        const raw = localStorage.getItem('munyaka_library_inventory');
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) return parsed;
+          if (Array.isArray(parsed)) {
+            return filterLibraryTombstoned(parsed).filter(isLibraryInventoryRecord);
+          }
         }
       } catch (err) {
         console.error('Error reading stock:', err);

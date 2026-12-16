@@ -3,6 +3,10 @@ import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { showSuccess, showError } from '@/utils/toast';
 import { collectBackupData, buildBackupManifest } from '@/utils/storage';
+import {
+  filterLibraryTombstoned,
+  isLibraryInventoryRecord,
+} from '@/utils/deletedTombstones';
 
 /** Schema version stamped on every master sync package. */
 export const MASTER_SYNC_SCHEMA_VERSION = '2.0.0';
@@ -124,7 +128,21 @@ export function generateMasterSyncPackage(senderInfo?: {
     staff = getStorageArray('staff_members', 'munyaka_staff_directory', 'munyaka_master_staff_list', 'munyaka_staff', 'staff', 'school_staff_master');
     attendance = getStorageArray('munyaka_attendance_records', 'munyaka_attendance', 'roll_call_records', 'attendance', 'attendance_logs');
     fees = getStorageArray('fee_records', 'fees', 'munyaka_fees', 'munyaka_fees_records', 'fees_data', 'student_payments', 'fee_ledgers', 'transactions');
-    library = getStorageArray('munyaka_library_books', 'school_library_inventory_v1', 'library_data', 'library', 'books');
+    // Library: primary inventory key only (no fallback chain — stale
+    // mirrors resurrected deleted books). Tombstoned + loan-shaped/
+    // id-less ghosts are dropped so deleted items never ride a master
+    // sync package back in.
+    library = (() => {
+      try {
+        const raw = localStorage.getItem('munyaka_library_inventory');
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return filterLibraryTombstoned(parsed).filter(isLibraryInventoryRecord);
+      } catch {
+        return [];
+      }
+    })();
     marks = getStorageArray('munyaka_marks_records', 'marked_student_submissions', 'marks');
     exams = getStorageArray('all_set_exams', 'munyaka_exams', 'exams');
     streams = getStorageArray('munyaka_streams', 'streams', 'grades_and_streams_config');

@@ -21,6 +21,10 @@ import { RegisterBookModal } from '@/components/library/RegisterBookModal';
 import { IssueBookModal } from '@/components/library/IssueBookModal';
 import { ProcessReturnModal } from '@/components/library/ProcessReturnModal';
 import { Book, BorrowLog } from '@/types/library';
+import {
+  filterLibraryTombstoned,
+  isLibraryInventoryRecord,
+} from '@/utils/deletedTombstones';
 
 export default function LibrarianDashboardView() {
   const { user } = useAuth();
@@ -88,13 +92,15 @@ export default function LibrarianDashboardView() {
   const loadLibraryData = () => {
     try {
       setRegistryStaffName(resolveRegistryStaffName());
-      const rawBooks =
-        localStorage.getItem('munyaka_library_inventory') ||
-        localStorage.getItem('munyaka_library_books') ||
-        localStorage.getItem('library_books');
+      // Primary inventory key only (see LibraryResourcesView.loadData):
+      // the old fallback chain resurrected deleted books from stale
+      // mirrors. Tombstoned + loan-shaped/id-less ghosts are dropped.
+      const rawBooks = localStorage.getItem('munyaka_library_inventory');
       if (rawBooks) {
         const parsed = JSON.parse(rawBooks);
-        if (Array.isArray(parsed)) setBooks(parsed);
+        if (Array.isArray(parsed)) {
+          setBooks(filterLibraryTombstoned(parsed).filter(isLibraryInventoryRecord));
+        }
       }
 
       const rawCirc =
@@ -179,7 +185,7 @@ export default function LibrarianDashboardView() {
   const handleRegisterBook = (bookData: any) => {
     const newBook: Book = {
       id: `book-${Date.now()}`,
-      title: bookData.title || 'Untitled Book',
+      title: String(bookData.title || '').trim(),
       author: bookData.author || 'General Inventory',
       isbn: bookData.isbn || `ISBN-${Math.floor(1000 + Math.random() * 9000)}`,
       category: bookData.category || 'Textbook',

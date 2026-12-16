@@ -7,6 +7,10 @@ import { normalizeKey } from '@/utils/caseNormalize';
 import { isTombstonedStaff } from '@/utils/staffTombstones';
 import { normalizeStaffList } from '@/utils/staffCanonicalUtils';
 import { normalizeTermValue } from '@/utils/schoolSettings';
+import {
+  isLibraryInventoryRecord,
+  isLibraryLoanShapedRecord,
+} from '@/utils/deletedTombstones';
 
 export const CURRENT_SCHEMA_VERSION = 'persistent-storage-v1';
 
@@ -1400,6 +1404,32 @@ function isManifestRecordTombstoned(
   if (collection === 'staff' || collection === 'users') {
     if (isTombstonedStaff(record)) return true;
   }
+  // Library family: a book deleted under ANY sibling collection
+  // (`library_records` / `library` / `library_books`) is tombstoned
+  // everywhere — the manifest folds all library keys into the single
+  // canonical `library` collection, so check the union of buckets.
+  if (collection === 'library') {
+    const familyIds = new Set<string>();
+    for (const sibling of ['library_records', 'library', 'library_books']) {
+      const bucket = buckets.get(sibling);
+      if (bucket) for (const cid of bucket) familyIds.add(cid);
+    }
+    if (familyIds.size > 0) {
+      const candidates: string[] = [];
+      for (const field of BACKUP_IDENTITY_FIELDS) {
+        const cid = backupCanonId(record[field]);
+        if (cid) candidates.push(cid);
+      }
+      const keyField = backupCanonId(record.__backupKey);
+      if (keyField) candidates.push(keyField);
+      if (candidates.some((cid) => familyIds.has(cid))) return true;
+    }
+    // Loan-shaped / id-less ghost records merged into inventory keys
+    // are not genuine inventory books — never count them.
+    if (!isLibraryInventoryRecord(record) && isLibraryLoanShapedRecord(record)) {
+      return true;
+    }
+  }
   const ids = buckets.get(collection);
   if (!ids || ids.size === 0) return false;
   const candidates: string[] = [];
@@ -1925,7 +1955,42 @@ export function parseAndImportBackup(jsonStr: string): BackupImportResult {
         ? normalizeStaffList(termRepairedValue)
         : termRepairedValue;
 
-      localStorage.setItem(key, typeof normalizedValue === 'string' ? normalizedValue : JSON.stringify(normalizedValue));
+      // Library inventory keys: a deleted book must never ride a
+      // restored backup back in. Filter against the merged tombstone
+      // registry (library family union) + drop loan-shaped/id-less
+      // ghosts so "Untitled Book" cards cannot re-appear.
+      const LIBRARY_RESTORE_KEYS = new Set([
+        'munyaka_library_inventory', 'munyaka_library_books',
+        'library_inventory', 'library_books',
+        'school_library_inventory_v1', 'textbook_inventory',
+      ]);
+      let valueToWrite = normalizedValue;
+      if (LIBRARY_RESTORE_KEYS.has(key) && Array.isArray(valueToWrite)) {
+        const registry = readStoredValue(DELETED_TOMBSTONES_KEY);
+        const familyIds = new Set<string>();
+        if (registry && typeof registry === 'object' && !Array.isArray(registry)) {
+          for (const sibling of ['library_records', 'library', 'library_books']) {
+            const bucket = (registry as Record<string, any>)[sibling];
+            if (bucket && typeof bucket === 'object' && !Array.isArray(bucket)) {
+              for (const id of Object.keys(bucket)) {
+                const cid = backupCanonId(id);
+                if (cid) familyIds.add(cid);
+              }
+            }
+          }
+        }
+        valueToWrite = valueToWrite.filter((rec: any) => {
+          if (!isLibraryInventoryRecord(rec)) return false;
+          if (familyIds.size === 0) return true;
+          for (const field of BACKUP_IDENTITY_FIELDS) {
+            const cid = backupCanonId(rec?.[field]);
+            if (cid && familyIds.has(cid)) return false;
+          }
+          return true;
+        });
+      }
+
+      localStorage.setItem(key, typeof valueToWrite === 'string' ? valueToWrite : JSON.stringify(valueToWrite));
       keysRestored.push(key);
     } catch (err: any) {
       errors.push(`Failed to restore ${key}: ${err?.message || err}`);

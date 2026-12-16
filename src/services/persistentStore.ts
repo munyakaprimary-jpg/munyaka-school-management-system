@@ -221,6 +221,21 @@ function applyTombstoneFilter<T>(key: string, value: T): T {
   if (!Array.isArray(value)) return value;
   const collection = KEY_TO_TOMBSTONE_COLLECTION[key];
   if (!collection) return value;
+  // Library family: filter against the UNION of sibling tombstones
+  // (`library_records` + `library` + `library_books`) so a book deleted
+  // under either collection can never ride a stale mirror back in.
+  if (
+    collection === 'library_records' ||
+    collection === 'library' ||
+    collection === 'library_books'
+  ) {
+    const ids = new Set<string>();
+    for (const sibling of ['library_records', 'library', 'library_books']) {
+      for (const cid of tombstonedIdsFor(sibling)) ids.add(cid);
+    }
+    if (ids.size === 0) return value;
+    return filterTombstoned(collection, value as any[], ids) as unknown as T;
+  }
   const ids = tombstonedIdsFor(collection);
   if (ids.size === 0 && collection !== 'staff' && collection !== 'users') return value;
   return filterTombstoned(collection, value as any[], ids) as unknown as T;

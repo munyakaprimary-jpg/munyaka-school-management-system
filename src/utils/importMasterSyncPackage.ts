@@ -3,6 +3,10 @@ import { upsertLearnerIntoList, dedupeLearnersByIdentity } from '@/utils/learner
 import { normalizeKey } from '@/utils/caseNormalize';
 import { fingerprintPayload, recordSyncedHash, readLastSyncedHashes } from '@/services/incrementalSyncEngine';
 import { normalizeStaffList } from '@/utils/staffCanonicalUtils';
+import {
+  isLibraryRecordTombstoned,
+  isLibraryInventoryRecord,
+} from '@/utils/deletedTombstones';
 
 export interface MasterImportResult {
   success: boolean;
@@ -447,6 +451,17 @@ export async function importMasterSyncPackage(file: File): Promise<MasterImportR
           'staff_registry', 'staff_list', 'staff', 'teachers',
         ]);
 
+        // Library inventory keys: a deleted book must never ride an
+        // imported package back in. Filter against the merged tombstone
+        // registry (library family union) + drop loan-shaped/id-less
+        // ghosts so "Untitled Book" cards cannot re-appear.
+        const LIBRARY_IMPORT_KEYS = new Set([
+          'munyaka_library_inventory', 'munyaka_library_books',
+          'library_inventory', 'library_books',
+          'school_library_inventory_v1', 'textbook_inventory',
+          'library',
+        ]);
+
         const writeStore = (key: string, val: any) => {
           if (val === undefined || val === null) return;
           if (IMPORT_EXCLUDED_KEYS.has(key)) {
@@ -456,6 +471,14 @@ export async function importMasterSyncPackage(file: File): Promise<MasterImportR
           if (skipKeys.has(key) || PACKAGE_META_KEYS.has(key)) return;
           if (STAFF_IMPORT_KEYS.has(key) && Array.isArray(val)) {
             val = normalizeStaffList(val);
+          }
+          if (LIBRARY_IMPORT_KEYS.has(key) && Array.isArray(val)) {
+            const before = val.length;
+            val = val.filter(
+              (rec: any) =>
+                isLibraryInventoryRecord(rec) && !isLibraryRecordTombstoned(rec),
+            );
+            tombstonedSkipped += before - val.length;
           }
           // Anti-wipe: never overwrite a non-empty local collection with
           // an empty one from the package.

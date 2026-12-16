@@ -317,3 +317,111 @@ export function filterTombstoned<T>(
 /** Re-exported for callers that need the legacy staff tombstone list. */
 export { readStaffTombstones };
 export type { StaffTombstone };
+
+// ─── Library family (dual-collection) ───────────────────────────────────────
+//
+// Library books live in TWO Firestore collections that mirror the same
+// localStorage keys: `library_records` (universal-sync module `library`)
+// and `library` (module `libraryCanonical`, the Settings manual-sync
+// target). Deletes tombstone under `library_records`, but the ACTIVE
+// pull reads `library` — so a tombstone recorded only under
+// `library_records` never filtered the `library` pull and deleted books
+// ("Untitled Book" / "CBC Curriculum" ghosts) resurrected on every
+// sync/reload. The helpers below treat the whole family as ONE
+// tombstone namespace: a deletion recorded under ANY sibling collection
+// (`library_records`, `library`, `library_books`) blocks the record
+// everywhere. `deleteEntity` also mirrors the tombstone into every
+// sibling bucket (see cascadeDelete) so the registry stays consistent
+// for other devices that pull only one collection.
+
+/** Firestore collections that mirror the same library local keys. */
+export const LIBRARY_TOMBSTONE_COLLECTIONS = [
+  'library_records',
+  'library',
+  'library_books',
+] as const;
+
+/** Union of tombstoned ids across the whole library family. */
+export function tombstonedIdsForLibraryFamily(): Set<string> {
+  const ids = new Set<string>();
+  for (const collection of LIBRARY_TOMBSTONE_COLLECTIONS) {
+    for (const cid of tombstonedIdsFor(collection)) ids.add(cid);
+  }
+  return ids;
+}
+
+/** True when a record is tombstoned under ANY library sibling collection. */
+export function isLibraryRecordTombstoned(
+  record: any,
+  tombstoneIds?: ReadonlySet<string>,
+): boolean {
+  if (!record || typeof record !== 'object') return false;
+  const ids = tombstoneIds ?? tombstonedIdsForLibraryFamily();
+  if (ids.size === 0) return false;
+  return collectRecordIdentifiers('library_records', record).some((cid) => ids.has(cid));
+}
+
+/** Drop library-family tombstoned records from a list. */
+export function filterLibraryTombstoned<T>(
+  list: readonly T[],
+  tombstoneIds?: ReadonlySet<string>,
+): T[] {
+  if (!Array.isArray(list) || list.length === 0) return list as T[];
+  const ids = tombstoneIds ?? tombstonedIdsForLibraryFamily();
+  if (ids.size === 0) return list as T[];
+  const kept = (list as any[]).filter((rec) => !isLibraryRecordTombstoned(rec, ids));
+  return kept.length === (list as any[]).length ? (list as T[]) : (kept as T[]);
+}
+
+/**
+ * True when a record looks like a circulation/loan log rather than an
+ * inventory book. Loan records carry borrower + issue/due fields and
+ * usually no `title`/`name` — when the universal sync merges the
+ * `library` + `library_records` collections into the shared inventory
+ * keys, loan-shaped records land in `munyaka_library_inventory` and
+ * render as "Untitled Book" / "CBC Curriculum" / "ISBN: N/A" cards.
+ * Inventory loaders must drop these (they belong to circulation keys).
+ */
+export function isLibraryLoanShapedRecord(record: any): boolean {
+  if (!record || typeof record !== 'object') return false;
+  const hasBorrower =
+    record.borrowerName !== undefined ||
+    record.learnerName !== undefined ||
+    record.borrower_name !== undefined ||
+    record.borrowerType !== undefined ||
+    record.borrower_type !== undefined;
+  const hasLoanDates =
+    record.issuedDate !== undefined ||
+    record.issueDate !== undefined ||
+    record.date_issued !== undefined ||
+    record.dueDate !== undefined ||
+    record.returnDate !== undefined ||
+    record.returnDeadline !== undefined;
+  const hasLoanQty =
+    record.qty_issued !== undefined ||
+    record.qty_returned !== undefined ||
+    record.qty_lost !== undefined;
+  const hasBookRef =
+    record.bookId !== undefined ||
+    record.book_id !== undefined ||
+    record.bookTitle !== undefined ||
+    record.book_title !== undefined;
+  const hasTitle =
+    String(record.title || record.name || '').trim() !== '';
+  if (hasTitle && !hasBorrower && !hasLoanDates && !hasLoanQty) return false;
+  return (hasBorrower || hasLoanDates || hasLoanQty) && (hasBookRef || !hasTitle);
+}
+
+/**
+ * True when a record is a genuine inventory book/item: it carries a
+ * real title/name AND is not loan-shaped. Id-less, title-less records
+ * are sync ghosts (e.g. `{}` or loan debris merged into inventory
+ * keys) and must never render as placeholder cards.
+ */
+export function isLibraryInventoryRecord(record: any): boolean {
+  if (!record || typeof record !== 'object') return false;
+  const title = String(record.title || record.name || '').trim();
+  if (!title) return false;
+  if (isLibraryLoanShapedRecord(record)) return false;
+  return true;
+}

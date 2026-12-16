@@ -45,6 +45,11 @@ import { showSuccess, showError } from '@/utils/toast';
 import { downloadAppFile } from '@/utils/fileDownloader';
 import { SCHOOL_HEADER_LINES, getSchoolHeaderCsv, renderSchoolHeaderHtml } from '@/utils/schoolHeader';
 import { Book, BorrowLog, BookAllocation, getLogStatusInfo } from '@/types/library';
+import { deleteEntity } from '@/services/cascadeDelete';
+import {
+  filterLibraryTombstoned,
+  isLibraryInventoryRecord,
+} from '@/utils/deletedTombstones';
 
 export default function LibraryDashboard() {
   const location = useLocation();
@@ -61,19 +66,54 @@ export default function LibraryDashboard() {
   const ALLOCATIONS_STORAGE_KEY = 'munyaka_library_allocations';
 
   const fetchDashboardInventory = () => {
-    const keys = ['munyaka_library_inventory', 'munyaka_library_books', 'library_inventory', 'library_books'];
-    for (const key of keys) {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed;
-          }
-        } catch {}
+    // Primary inventory key only: the old fallback chain resurrected
+    // deleted books from stale mirrors after the primary key was
+    // emptied. Tombstoned + loan-shaped/id-less ghosts are dropped.
+    try {
+      const raw = localStorage.getItem('munyaka_library_inventory');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return filterLibraryTombstoned(parsed).filter(isLibraryInventoryRecord);
+    } catch {
+      return [];
+    }
+  };
+
+  const handleDeleteBook = (id: string) => {
+    // Unified cascading delete (was a dead button): tombstone mirrored
+    // across the library family + scrub of every inventory mirror +
+    // queued Firestore deletes, so the book never resurrects.
+    const target = books.find((b: any) => b.id === id);
+    void deleteEntity('library_records', id, {
+      record: target,
+      mirrorCollections: ['library', 'library_books'],
+      includeTopLevel: true,
+    });
+    const updated = books.filter((b: any) => b.id !== id);
+    setBooks(updated);
+    for (const key of [
+      'munyaka_library_inventory',
+      'munyaka_library_books',
+      'library_inventory',
+      'library_books',
+      'school_library_inventory_v1',
+      'textbook_inventory',
+    ]) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) continue;
+        const kept = parsed.filter((b: any) => String(b?.id ?? '') !== String(id));
+        if (kept.length !== parsed.length) {
+          localStorage.setItem(key, JSON.stringify(kept));
+        }
+      } catch {
+        /* best-effort mirror scrub */
       }
     }
-    return [];
+    showSuccess('Book / item removed from inventory.');
   };
 
   const getLibraryCirculation = () => {
@@ -372,7 +412,7 @@ export default function LibraryDashboard() {
                     <p className="text-xs text-gray-400 italic">No books cataloged yet.</p>
                   ) : (
                     books.slice(0, 4).map((book: any, idx: number) => {
-                      const title = book.title || book.name || book.bookTitle || 'Untitled Book';
+                      const title = book.title || book.name || book.bookTitle || '';
                       const qty = Number(book.quantity || book.copies || book.stock || 1);
                       return (
                         <div key={idx} className="flex items-center justify-between text-sm py-1 border-b border-gray-50 last:border-0">
@@ -564,9 +604,11 @@ export default function LibraryDashboard() {
                 </div>
               ) : (
                 books.map((book: any, idx: number) => {
-                  const title = book.title || book.name || 'Untitled Book';
+                  // Title-less records are filtered at load; never
+                  // render placeholder "Untitled Book" cards.
+                  const title = book.title || book.name || '';
                   const qty = Number(book.quantity || book.copies || book.stock || 1);
-                  const author = book.author || 'CBC Curriculum';
+                  const author = book.author || '—';
                   const category = book.itemType || book.category || 'Textbook';
                   const isbn = book.isbn || 'N/A';
                   return (
@@ -586,7 +628,7 @@ export default function LibraryDashboard() {
                         </div>
                         <div className="flex items-center gap-2">
                           <Button variant="outline" size="sm" className="text-xs h-8 rounded-xl font-bold">Issue</Button>
-                          <Button variant="ghost" size="sm" className="text-rose-600 hover:text-rose-700 h-8 w-8 p-0"><Trash2 className="w-4 h-4" /></Button>
+                          <Button onClick={() => handleDeleteBook(book.id)} variant="ghost" size="sm" className="text-rose-600 hover:text-rose-700 h-8 w-8 p-0"><Trash2 className="w-4 h-4" /></Button>
                         </div>
                       </div>
                     </Card>

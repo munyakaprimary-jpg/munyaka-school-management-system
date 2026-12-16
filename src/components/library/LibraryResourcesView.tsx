@@ -3,6 +3,10 @@ import { useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { deleteEntity } from '@/services/cascadeDelete';
 import {
+  filterLibraryTombstoned,
+  isLibraryInventoryRecord,
+} from '@/utils/deletedTombstones';
+import {
   BookOpen,
   Search,
   Plus,
@@ -66,13 +70,22 @@ export default function LibraryResourcesView() {
 
   const loadData = () => {
     try {
-      const rawBooks = localStorage.getItem('munyaka_library_inventory') || 
-                       localStorage.getItem('munyaka_library_books') || 
-                       localStorage.getItem('library_books');
+      // Read the PRIMARY inventory key only. The old fallback chain
+      // (`munyaka_library_inventory || munyaka_library_books ||
+      // library_books`) resurrected deleted books: after a delete the
+      // primary key was emptied but a stale mirror still held the book,
+      // and the next poll fell through to it. An empty primary key is
+      // authoritative — empty inventory renders the clean empty state.
+      const rawBooks = localStorage.getItem('munyaka_library_inventory');
       if (rawBooks) {
         const parsed = JSON.parse(rawBooks);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setBooks(parsed);
+        if (Array.isArray(parsed)) {
+          // Drop tombstoned books (deleted under either library
+          // collection) and loan-shaped/id-less ghost records merged
+          // into the inventory key by sync — they rendered as
+          // "Untitled Book" / "CBC Curriculum" placeholder cards.
+          const live = filterLibraryTombstoned(parsed).filter(isLibraryInventoryRecord);
+          setBooks(live);
         } else {
           setBooks([]);
         }
@@ -238,13 +251,42 @@ export default function LibraryResourcesView() {
   };
 
   const handleDeleteBook = (id: string) => {
-    // Unified cascading delete: tombstone + local scrub + queued
-    // 4-segment Firestore delete + hash cleanup.
+    // Unified cascading delete: tombstone (mirrored across the library
+    // family — `library_records` + `library` + `library_books`) + local
+    // scrub of EVERY inventory mirror + queued 4-segment Firestore
+    // deletes + hash cleanup. The old handler only rewrote
+    // `munyaka_library_inventory`, leaving stale copies in
+    // `munyaka_library_books` / `library_books` that the fallback
+    // loader (and sync) resurrected on the next poll/reload.
     const target = books.find(b => b.id === id);
-    void deleteEntity('library_records', id, { record: target });
+    void deleteEntity('library_records', id, {
+      record: target,
+      mirrorCollections: ['library', 'library_books'],
+      includeTopLevel: true,
+    });
     const updated = books.filter(b => b.id !== id);
     setBooks(updated);
-    localStorage.setItem('munyaka_library_inventory', JSON.stringify(updated));
+    for (const key of [
+      'munyaka_library_inventory',
+      'munyaka_library_books',
+      'library_inventory',
+      'library_books',
+      'school_library_inventory_v1',
+      'textbook_inventory',
+    ]) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) continue;
+        const kept = parsed.filter((b: any) => String(b?.id ?? '') !== String(id));
+        if (kept.length !== parsed.length) {
+          localStorage.setItem(key, JSON.stringify(kept));
+        }
+      } catch {
+        /* best-effort mirror scrub */
+      }
+    }
     toast({ title: "Deleted", description: "Book / item removed from inventory." });
   };
 
@@ -402,9 +444,12 @@ export default function LibraryResourcesView() {
             </div>
           ) : (
             filteredBooks.map((book: any, idx: number) => {
-              const title = book.title || book.name || 'Untitled Book';
+              // Title-less records are filtered out at load (see
+              // loadData); never render placeholder "Untitled Book"
+              // cards for sync ghosts.
+              const title = book.title || book.name || '';
               const qty = Number(book.quantity || book.copies || book.stock || 1);
-              const author = book.author || 'CBC Curriculum';
+              const author = book.author || '—';
               const category = book.itemType || book.category || 'Textbook';
               const isbn = book.isbn || 'N/A';
               return (

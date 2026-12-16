@@ -59,6 +59,7 @@ import {
   filterTombstoned,
   readLegacyDeletedLearnerIds,
   LEGACY_DELETED_LEARNER_IDS_KEY,
+  LIBRARY_TOMBSTONE_COLLECTIONS,
 } from '@/utils/deletedTombstones';
 import {
   STAFF_STORAGE_KEYS,
@@ -838,6 +839,18 @@ export async function deleteEntity(
 
   // 2. Tombstone FIRST — every later merge/pull filters on this.
   addTombstones(collection, Array.from(identifierSet));
+  // Library dual-collection mirror: books live in BOTH `library_records`
+  // (universal-sync module `library`) and `library` (module
+  // `libraryCanonical`, the ACTIVE pull + Settings manual-sync target).
+  // A tombstone recorded only under `library_records` never filtered the
+  // `library` pull, so deleted books resurrected on every sync/reload.
+  // Mirror the tombstone into every sibling bucket so the deletion
+  // blocks the record in every collection that can re-hydrate it.
+  if ((LIBRARY_TOMBSTONE_COLLECTIONS as readonly string[]).includes(collection)) {
+    for (const sibling of LIBRARY_TOMBSTONE_COLLECTIONS) {
+      if (sibling !== collection) addTombstones(sibling, Array.from(identifierSet));
+    }
+  }
   if (collection === 'staff' && record) {
     try {
       addStaffTombstone(record);
@@ -861,6 +874,14 @@ export async function deleteEntity(
 
   const tombstoneIds = tombstonedIdsFor(collection);
   identifierSet.forEach((v) => tombstoneIds.add(v));
+  // Library family: scrub with the UNION of sibling tombstones so a
+  // record deleted under `library` is also removed from every
+  // `library_records` mirror (and vice versa).
+  if ((LIBRARY_TOMBSTONE_COLLECTIONS as readonly string[]).includes(collection)) {
+    for (const sibling of LIBRARY_TOMBSTONE_COLLECTIONS) {
+      for (const cid of tombstonedIdsFor(sibling)) tombstoneIds.add(cid);
+    }
+  }
 
   // 3. Local purge: primary mirrors + dependents + backups.
   const cleanedKeys: string[] = [];
@@ -965,6 +986,16 @@ export async function deleteEntities(
 /** One-shot tombstone-filtered view of a record list. */
 export function getLiveRecords<T>(collection: string, list: readonly T[] | null | undefined): T[] {
   if (!list || list.length === 0) return [];
+  // Library family: filter against the union of sibling tombstones so a
+  // book deleted under `library_records` also disappears from views
+  // reading the `library` collection (and vice versa).
+  if ((LIBRARY_TOMBSTONE_COLLECTIONS as readonly string[]).includes(collection)) {
+    const ids = new Set<string>();
+    for (const sibling of LIBRARY_TOMBSTONE_COLLECTIONS) {
+      for (const cid of tombstonedIdsFor(sibling)) ids.add(cid);
+    }
+    return filterTombstoned(collection, list as T[], ids);
+  }
   return filterTombstoned(collection, list as T[]);
 }
 
@@ -997,6 +1028,15 @@ export function useLiveRecords<T>(
   return useMemo(() => {
     void version;
     if (!list || list.length === 0) return [];
+    // Library family: union-filter across sibling collections (see
+    // getLiveRecords) so deletions under either collection apply here.
+    if ((LIBRARY_TOMBSTONE_COLLECTIONS as readonly string[]).includes(collection)) {
+      const ids = new Set<string>();
+      for (const sibling of LIBRARY_TOMBSTONE_COLLECTIONS) {
+        for (const cid of tombstonedIdsFor(sibling)) ids.add(cid);
+      }
+      return filterTombstoned(collection, list as T[], ids);
+    }
     return filterTombstoned(collection, list as T[]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [collection, list, version]);
@@ -1004,5 +1044,12 @@ export function useLiveRecords<T>(
 
 /** True when a record is tombstoned in `collection` (selector helper). */
 export function isLiveRecord(collection: string, record: any): boolean {
+  if ((LIBRARY_TOMBSTONE_COLLECTIONS as readonly string[]).includes(collection)) {
+    const ids = new Set<string>();
+    for (const sibling of LIBRARY_TOMBSTONE_COLLECTIONS) {
+      for (const cid of tombstonedIdsFor(sibling)) ids.add(cid);
+    }
+    return !isRecordTombstoned(collection, record, ids);
+  }
   return !isRecordTombstoned(collection, record);
 }

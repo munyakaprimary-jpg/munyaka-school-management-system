@@ -30,6 +30,10 @@ import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { downloadAppFile } from '@/utils/fileDownloader';
 import { showSuccess, showError } from '@/utils/toast';
 import { deleteEntity } from '@/services/cascadeDelete';
+import {
+  filterLibraryTombstoned,
+  isLibraryInventoryRecord,
+} from '@/utils/deletedTombstones';
 import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { RegisterBookModal } from '@/components/library/RegisterBookModal';
 import { IssueBookModal } from '@/components/library/IssueBookModal';
@@ -91,11 +95,17 @@ export const LibrarianPortalView: React.FC = () => {
       ''
   ).trim();
 
-  // State loaded from localStorage
+  // State loaded from localStorage. Tombstoned books (deleted under
+  // either library collection) and loan-shaped/id-less ghost records
+  // merged into the inventory key are dropped so deleted items never
+  // re-appear as placeholder cards.
   const [books, setBooks] = useState<Book[]>(() => {
     try {
       const saved = localStorage.getItem('school_library_inventory_v1');
-      return saved ? JSON.parse(saved) : [];
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      if (!Array.isArray(parsed)) return [];
+      return filterLibraryTombstoned(parsed).filter(isLibraryInventoryRecord);
     } catch {
       return [];
     }
@@ -142,7 +152,14 @@ export const LibrarianPortalView: React.FC = () => {
   }, [books, searchQuery]);
 
   const exportLibrarianPackage = async () => {
-    const inventoryData = JSON.parse(localStorage.getItem('school_library_inventory_v1') || localStorage.getItem('textbook_inventory') || '[]');
+    // Primary inventory key only (no fallback chain — stale mirrors
+    // resurrected deleted books). Tombstoned + loan-shaped/id-less
+    // ghosts are dropped so deleted items never ride an export back in.
+    const rawInventory = localStorage.getItem('school_library_inventory_v1');
+    const parsedInventory = rawInventory ? JSON.parse(rawInventory) : [];
+    const inventoryData = Array.isArray(parsedInventory)
+      ? filterLibraryTombstoned(parsedInventory).filter(isLibraryInventoryRecord)
+      : [];
     const logsData = JSON.parse(localStorage.getItem('school_library_logs_v1') || localStorage.getItem('munyaka_library_borrowings') || '[]');
     const receiptsData = JSON.parse(localStorage.getItem('library_receipts') || '[]');
 
@@ -227,10 +244,15 @@ export const LibrarianPortalView: React.FC = () => {
       return;
     }
 
-    // Unified cascading delete: tombstone + local scrub + queued
-    // 4-segment Firestore delete + hash cleanup.
+    // Unified cascading delete: tombstone (mirrored across the library
+    // family) + local scrub + queued 4-segment Firestore deletes +
+    // hash cleanup.
     const target = historyLogs.find(log => log.id === id);
-    void deleteEntity('library_records', id, { record: target });
+    void deleteEntity('library_records', id, {
+      record: target,
+      mirrorCollections: ['library', 'library_books'],
+      includeTopLevel: true,
+    });
     const updated = historyLogs.filter(log => log.id !== id);
     setHistoryLogs(updated);
     localStorage.setItem('school_library_logs_v1', JSON.stringify(updated));
@@ -507,7 +529,7 @@ export const LibrarianPortalView: React.FC = () => {
         onRegisterBook={(bookData) => {
           const newBook: Book = {
             id: `book-${Date.now()}`,
-            title: bookData.title || 'Untitled Book',
+            title: String(bookData.title || '').trim(),
             author: bookData.author || 'KLB',
             isbn: bookData.isbn || `ISBN-${Math.floor(1000 + Math.random() * 9000)}`,
             category: bookData.category || 'Textbook',

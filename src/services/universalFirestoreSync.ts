@@ -102,6 +102,10 @@ import {
   readDeletedTombstones,
   mergeRemoteTombstones,
   DELETED_TOMBSTONES_KEY,
+  LIBRARY_TOMBSTONE_COLLECTIONS,
+  tombstonedIdsForLibraryFamily,
+  isLibraryRecordTombstoned,
+  isLibraryInventoryRecord,
 } from '@/utils/deletedTombstones';
 import {
   fingerprintPayload,
@@ -1286,6 +1290,33 @@ function recordKeyOf(record: any, fallbackIndex?: number): string | null {
   return key || null;
 }
 
+/**
+ * Library-family tombstone ids for a module collection. Library books
+ * live in BOTH `library_records` (module `library`) and `library`
+ * (module `libraryCanonical`, the ACTIVE pull). Deletes tombstone under
+ * `library_records`, so filtering the `library` pull by its own bucket
+ * alone let deleted books resurrect. Library modules therefore filter
+ * against the UNION of sibling tombstones.
+ */
+function tombstoneIdsForModule(collection: string): Set<string> {
+  if ((LIBRARY_TOMBSTONE_COLLECTIONS as readonly string[]).includes(collection)) {
+    return tombstonedIdsForLibraryFamily();
+  }
+  return tombstonedIdsFor(collection);
+}
+
+/** True when `record` is tombstoned for `collection` (library-aware). */
+function isModuleRecordTombstoned(
+  collection: string,
+  record: any,
+  tombstoneIds?: ReadonlySet<string>,
+): boolean {
+  if ((LIBRARY_TOMBSTONE_COLLECTIONS as readonly string[]).includes(collection)) {
+    return isLibraryRecordTombstoned(record, tombstoneIds);
+  }
+  return isRecordTombstoned(collection, record, tombstoneIds);
+}
+
 function recordUpdatedAt(record: any): number {
   if (!isPlainObject(record)) return 0;
   const candidates = [
@@ -2391,7 +2422,7 @@ async function flushUniversalQueueOnce(): Promise<{ successCount: number; failed
       const collectionName = String(item.collectionPath || '').split('/').pop() || '';
       if (
         collectionName &&
-        isRecordTombstoned(collectionName, { ...item.data, id: item.docId })
+        isModuleRecordTombstoned(collectionName, { ...item.data, id: item.docId })
       ) {
         successCount++;
         continue;
@@ -2597,14 +2628,17 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
       // to Firestore (e.g. a stale local array still carrying it). Filter
       // both sides so the diff neither re-creates nor re-deletes it — the
       // explicit 4-segment delete queued by `deleteEntity` owns removal.
-      const tombstoneIds = tombstonedIdsFor(mod.collection);
+      // Library modules filter against the sibling-collection UNION (see
+      // tombstoneIdsForModule) so a book deleted under `library_records`
+      // is never re-pushed into the `library` collection either.
+      const tombstoneIds = tombstoneIdsForModule(mod.collection);
       const livePrevList =
         tombstoneIds.size > 0
-          ? prevList.filter((rec) => !isRecordTombstoned(mod.collection, rec, tombstoneIds))
+          ? prevList.filter((rec) => !isModuleRecordTombstoned(mod.collection, rec, tombstoneIds))
           : prevList;
       const liveNextList =
         tombstoneIds.size > 0
-          ? nextList.filter((rec) => !isRecordTombstoned(mod.collection, rec, tombstoneIds))
+          ? nextList.filter((rec) => !isModuleRecordTombstoned(mod.collection, rec, tombstoneIds))
           : nextList;
 
       // Case-insensitive identity: prev/next maps are keyed by the
@@ -2744,12 +2778,12 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
       // Mirrors the array-shape guard above; without it a stale local map
       // still carrying a deleted learner's marks/attendance re-created
       // the remote docs on the next write.
-      const tombstoneIds = tombstonedIdsFor(mod.collection);
+      const tombstoneIds = tombstoneIdsForModule(mod.collection);
       if (tombstoneIds.size > 0) {
         for (const k of Object.keys(prevMap)) {
           if (
             tombstoneIds.has(normalizeKey(k)) ||
-            isRecordTombstoned(mod.collection, prevMap[k], tombstoneIds)
+            isModuleRecordTombstoned(mod.collection, prevMap[k], tombstoneIds)
           ) {
             delete prevMap[k];
           }
@@ -2757,7 +2791,7 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
         for (const k of Object.keys(nextMap)) {
           if (
             tombstoneIds.has(normalizeKey(k)) ||
-            isRecordTombstoned(mod.collection, nextMap[k], tombstoneIds)
+            isModuleRecordTombstoned(mod.collection, nextMap[k], tombstoneIds)
           ) {
             delete nextMap[k];
           }
@@ -2816,6 +2850,25 @@ function stripCloudMeta(record: any, stripKeys?: string[]): any {
 }
 
 function readLocalList(mod: SyncModule): any[] {
+  // Library modules: read the PRIMARY inventory key only. The old
+  // fallback chain (first non-empty key) resurrected deleted books —
+  // after a delete emptied `munyaka_library_inventory`, a stale mirror
+  // (`munyaka_library_books`, `library_books`, …) still held the book
+  // and the merge re-hydrated it. An empty primary key is authoritative.
+  if (
+    mod.key === 'library' ||
+    mod.key === 'libraryCanonical' ||
+    (LIBRARY_TOMBSTONE_COLLECTIONS as readonly string[]).includes(mod.collection)
+  ) {
+    try {
+      const raw = localStorage.getItem(mod.localKeys[0]);
+      if (!raw) return [];
+      const parsed = safeParse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
   for (const key of mod.localKeys) {
     try {
       const raw = localStorage.getItem(key);
@@ -2982,7 +3035,26 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
       // cloud copy is deleted by the queued 4-segment delete, but a stale
       // snapshot (or another device's not-yet-flushed copy) can still
       // carry it. Filter by the module's Firestore collection.
-      mergedList = filterTombstoned(mod.collection, mergedList);
+      // Library modules: filter against the sibling-collection UNION —
+      // the ACTIVE pull reads `library` while deletes tombstone under
+      // `library_records`, so a per-collection filter alone resurrected
+      // deleted books. Also drop id-less/title-less ghost records and
+      // loan-shaped circulation debris merged into inventory keys (they
+      // rendered as "Untitled Book" / "CBC Curriculum" cards).
+      if (
+        mod.key === 'library' ||
+        mod.key === 'libraryCanonical' ||
+        (LIBRARY_TOMBSTONE_COLLECTIONS as readonly string[]).includes(mod.collection)
+      ) {
+        const familyIds = tombstonedIdsForLibraryFamily();
+        mergedList = mergedList.filter(
+          (rec) =>
+            !isLibraryRecordTombstoned(rec, familyIds) &&
+            isLibraryInventoryRecord(rec),
+        );
+      } else {
+        mergedList = filterTombstoned(mod.collection, mergedList);
+      }
       const serialized = JSON.stringify(mergedList);
       const targets = mod.aliases && mod.aliases.length > 0 ? mod.aliases : [mod.localKeys[0]];
       for (const key of targets) {
@@ -3134,12 +3206,12 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
       // Unified tombstones (object-shaped modules: marks, attendance, …):
       // drop tombstoned local entries and never merge tombstoned remote
       // docs back in — a deleted learner's marks/attendance stay deleted.
-      const tombstoneIds = tombstonedIdsFor(mod.collection);
+      const tombstoneIds = tombstoneIdsForModule(mod.collection);
       if (tombstoneIds.size > 0) {
         for (const [entryKey, entryVal] of Object.entries(mergedObj)) {
           if (
             tombstoneIds.has(normalizeKey(entryKey)) ||
-            isRecordTombstoned(mod.collection, entryVal, tombstoneIds)
+            isModuleRecordTombstoned(mod.collection, entryVal, tombstoneIds)
           ) {
             delete mergedObj[entryKey];
           }
@@ -3149,7 +3221,7 @@ function mergeRemoteSnapshot(mod: SyncModule, docs: Array<{ id: string; data: Re
         if (pendingIds.has(docId)) continue;
         if (
           tombstoneIds.has(normalizeKey(docId)) ||
-          isRecordTombstoned(mod.collection, data, tombstoneIds)
+          isModuleRecordTombstoned(mod.collection, data, tombstoneIds)
         ) {
           continue;
         }
@@ -3280,6 +3352,17 @@ function normalizePulledList(mod: SyncModule, list: any[]): any[] {
       const id = String(rec.id ?? '').trim().toUpperCase();
       return !seedTags.has(tag) && !seedLogIds.has(id);
     });
+  }
+  // Library modules: drop loan-shaped circulation debris and
+  // id-less/title-less ghost records merged into the inventory keys
+  // (they rendered as "Untitled Book" / "CBC Curriculum" cards).
+  // Genuine inventory books (real title, not loan-shaped) pass through.
+  if (
+    mod.key === 'library' ||
+    mod.key === 'libraryCanonical' ||
+    (LIBRARY_TOMBSTONE_COLLECTIONS as readonly string[]).includes(mod.collection)
+  ) {
+    list = list.filter((rec) => isLibraryInventoryRecord(rec));
   }
   return list.map((rec) => normalizePulledRecord(mod, rec));
 }

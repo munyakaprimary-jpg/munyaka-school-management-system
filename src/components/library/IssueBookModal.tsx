@@ -5,6 +5,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/components/ui/use-toast';
 import { isTombstonedStaff } from '@/utils/staffTombstones';
+import {
+  filterLibraryTombstoned,
+  isLibraryInventoryRecord,
+} from '@/utils/deletedTombstones';
 
 export interface IssueBookModalProps {
   isOpen: boolean;
@@ -336,22 +340,23 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
 
   const getMasterInventory = (): any[] => {
     try {
-      const keys = ['munyaka_library_inventory', 'munyaka_library_books', 'library_inventory', 'library_books'];
-      for (const k of keys) {
-        const str = localStorage.getItem(k);
-        if (str) {
-          const parsed = JSON.parse(str);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      // Primary inventory key only (no fallback chain — stale mirrors
+      // resurrected deleted books). Tombstoned + loan-shaped/id-less
+      // ghosts are dropped. Empty inventory returns [] (clean-slate
+      // policy): the old hardcoded seed items (BB RULERS / REAM PAPERS
+      // / CBC MATHEMATICS GRADE 4) re-injected fake stock whenever the
+      // real inventory was empty.
+      const str = localStorage.getItem('munyaka_library_inventory');
+      if (str) {
+        const parsed = JSON.parse(str);
+        if (Array.isArray(parsed)) {
+          return filterLibraryTombstoned(parsed).filter(isLibraryInventoryRecord);
         }
       }
     } catch (err) {
       console.error('Failed reading inventory:', err);
     }
-    return [
-      { id: 'b1', title: 'BB RULERS', category: 'Stationery', isbn: '978-3705', quantity: 10, copies: 10 },
-      { id: 'b2', title: 'REAM PAPERS', category: 'Stationery', isbn: '978-0140', quantity: 40, copies: 40 },
-      { id: 'b3', title: 'CBC MATHEMATICS GRADE 4', category: 'Textbook', isbn: '978-9966', quantity: 25, copies: 25 }
-    ];
+    return [];
   };
 
   useEffect(() => {

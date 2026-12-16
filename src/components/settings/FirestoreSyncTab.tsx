@@ -37,6 +37,10 @@ import {
 } from '@/services/incrementalSyncEngine';
 import { readStaffTombstones, isTombstonedStaff } from '@/utils/staffTombstones';
 import {
+  isLibraryRecordTombstoned,
+  isLibraryInventoryRecord,
+} from '@/utils/deletedTombstones';
+import {
   applyLiveSchoolSettings,
   extractLiveSchoolSettings,
   normalizeSettings,
@@ -5027,21 +5031,23 @@ export default function FirestoreSyncTab() {
     try {
       const recordsToSync: any[] = [];
 
-      // 0. Real local library data first — inventory + circulation/loans
-      //    from every key the Library pages actually write. (Previously
-      //    this handler ignored local data entirely and only pushed
-      //    hardcoded samples, so real books never reached Firestore.)
+      // 0. Real local library data ONLY — inventory keys (books/items).
+      //    Circulation/loan keys are deliberately excluded: pushing loan
+      //    records into the inventory collections merged them back into
+      //    `munyaka_library_inventory` on pull, where they rendered as
+      //    "Untitled Book" / "CBC Curriculum" ghost cards. Tombstoned
+      //    books (deleted under either library collection) and
+      //    loan-shaped/id-less ghosts are never pushed. The old
+      //    hardcoded sample book / borrowing log / digital resource
+      //    pushes are removed (clean-slate policy — empty states
+      //    default to []).
       const librarySources = [
         'munyaka_library_inventory',
         'munyaka_library_books',
         'library_inventory',
         'library_books',
-        'munyaka_library_circulation',
-        'munyaka_library_loans',
         'school_library_inventory_v1',
-        'school_library_logs_v1',
         'textbook_inventory',
-        'munyaka_library_borrowings',
       ];
       const seenLibrary = new Set<string>();
       for (const key of librarySources) {
@@ -5059,6 +5065,8 @@ export default function FirestoreSyncTab() {
               : [];
           list.forEach((item: any, idx: number) => {
             if (!item || typeof item !== 'object') return;
+            if (!isLibraryInventoryRecord(item)) return;
+            if (isLibraryRecordTombstoned(item)) return;
             const docId = String(item.id || item.book_id || item.bookId || item.isbn || `${key}_${idx}`).trim().toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
             if (!docId || seenLibrary.has(docId)) return;
             seenLibrary.add(docId);
@@ -5070,75 +5078,6 @@ export default function FirestoreSyncTab() {
           });
         } catch {}
       }
-
-      // Create sample books
-      const bookDocId = 'book_bk001_to_kill_a_mockingbird'.toLowerCase().replace(/\s+/g, '_');
-      recordsToSync.push({
-        id: bookDocId,
-        type: 'book',
-        book_id: 'BK001',
-        title: 'To Kill a Mockingbird',
-        author: 'Harper Lee',
-        isbn: '9780143127741',
-        category: 'Fiction',
-        subcategory: 'Classic',
-        total_copies: 5,
-        available_copies: 4,
-        shelf_location: 'Shelf A-3',
-        publisher: 'Penguin Books',
-        publication_year: 1960,
-        synced_at: new Date().toISOString()
-      });
-
-      // Create a sample borrowing log
-      const borrowDocId = 'borrow_STU001_BK001'.toLowerCase().replace(/\s+/g, '_');
-      recordsToSync.push({
-        id: borrowDocId,
-        type: 'borrowing_log',
-        student_id: 'STU001',
-        student_name: 'John Doe',
-        book_id: 'BK001',
-        book_title: 'To Kill a Mockingbird',
-        isbn: '9780143127741',
-        borrow_date: '2024-01-15',
-        due_date: '2024-02-15',
-        return_date: '',
-        status: 'Borrowed',
-        fine_amount: 0,
-        condition_borrowed: 'Good',
-        condition_returned: '',
-        librarian: 'Ms. Smith',
-        notes: 'First time borrower',
-        synced_at: new Date().toISOString()
-      });
-
-      // Create a sample digital resource
-      const eresDocId = 'eres_math_grade5_algebra'.toLowerCase().replace(/\s+/g, '_');
-      recordsToSync.push({
-        id: eresDocId,
-        type: 'digital_resource',
-        resource_id: 'math_grade5_algebra',
-        title: 'Grade 5 Algebra Basics',
-        description: 'Interactive video lessons on algebraic expressions and equations',
-        category: 'Mathematics',
-        subcategory: 'Algebra',
-        format: 'Video',
-        url: 'https://example.com/resources/math/grade5/algebra',
-        file_size: '125 MB',
-        grade_level: 'Grade 5',
-        subject: 'Mathematics',
-        term: 'Term 1',
-        academic_year: '2024',
-        publisher: 'EduLearn Kenya',
-        publication_date: '2023-12-01',
-        is_free: true,
-        cost: 0,
-        license_type: 'Educational Use',
-        access_count: 142,
-        rating: 4,
-        tags: ['algebra', 'equations', 'variables', 'grade5'],
-        synced_at: new Date().toISOString()
-      });
 
       // ── Incremental: push only new/modified library records. The
       // fingerprint excludes `synced_at`, so unchanged books/resources
