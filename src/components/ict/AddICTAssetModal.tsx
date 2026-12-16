@@ -141,29 +141,41 @@ const AddICTAssetModal = ({ isOpen, onClose, onAdd, onAddBatch }: AddICTAssetMod
     resetForms();
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (mode === 'batch') {
       handleBatchSubmit();
       return;
     }
 
-    if (!formData.assetTag || !formData.name) return;
+    const trimmedTag = cleanText(formData.assetTag);
+    const trimmedName = cleanText(formData.name);
 
-    const asset: ICTAsset = {
-      id: `ict-${Date.now()}`,
-      assetTag: formData.assetTag,
-      name: formData.name,
-      category: formData.category,
-      serialNumber: formData.isBulk ? "" : (formData.serialNumbers.length > 0 ? formData.serialNumbers[0] : ""),
-      status: "Active" as ICTStatus,
-      location: formData.location,
-      assignedTo: ""
-    };
+    if (!trimmedTag || !trimmedName) {
+      alert("Please enter both an Asset Tag ID and a Device Name / Model.");
+      return;
+    }
 
-    onAdd(asset);
-    onClose();
-    resetForms();
+    try {
+      const asset: ICTAsset = {
+        id: `ict-${Date.now()}`,
+        assetTag: trimmedTag,
+        name: trimmedName,
+        category: formData.category,
+        serialNumber: formData.isBulk ? "" : (formData.serialNumbers.length > 0 ? cleanText(formData.serialNumbers[0]) : ""),
+        status: "Active" as ICTStatus,
+        location: cleanText(formData.location),
+        assignedId: "",
+        assignedTo: ""
+      };
+
+      onAdd(asset);
+      onClose();
+      resetForms();
+    } catch (err) {
+      console.error('[AddICTAssetModal] Save failed:', err);
+      alert("Could not save asset. Please check fields and try again.");
+    }
   };
 
   const batchPreview = useMemo(() => {
