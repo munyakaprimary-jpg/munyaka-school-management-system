@@ -179,13 +179,6 @@ const Assessments = () => {
       setHistoryExamType(first.name || first.code || "Formative Assessment");
     }
   }, [examTypesList, historyExamType]);
-        }
-      }
-    } catch (e) {
-      console.error("Error loading initial munyaka_exam_types:", e);
-    }
-    return DEFAULT_EXAM_TYPES;
-  });
 
   // Helper function to ensure consistent string formatting.
   // Delegates to `normalizeTermValue` so repeatedly JSON/backslash-escaped
