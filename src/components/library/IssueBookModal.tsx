@@ -435,15 +435,57 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gradesStreamsVersion, isOpen]);
 
-  const configuredGrades = configuredGradesStreams.grades;
-  // Streams configured under the currently selected Grade / Class only.
+  const configuredGrades = useMemo(() => {
+    const baseGrades = configuredGradesStreams.grades;
+    if (scopeToTeacher) {
+      const teacherPairs = getStaffAllocationPairs(scopeToTeacher);
+      const gradesSet = new Set<string>();
+      teacherPairs.forEach((p) => {
+        if (p.grade) gradesSet.add(p.grade);
+      });
+      if (gradesSet.size > 0) {
+        return baseGrades.filter((g) =>
+          Array.from(gradesSet.values()).some(
+            (tg) => tg.trim().toLowerCase() === g.trim().toLowerCase()
+          )
+        );
+      }
+    }
+    return baseGrades;
+  }, [configuredGradesStreams.grades, scopeToTeacher]);
+
+  // Streams configured under the currently selected Grade / Class only,
+  // restricted to the teacher's allocated streams if scoped to a teacher.
   const configuredStreams = useMemo(() => {
     if (!grade) return [];
-    const key = Object.keys(configuredGradesStreams.streamsByGrade).find(
-      (k) => k.trim().toLowerCase() === grade.trim().toLowerCase()
-    );
-    return key ? configuredGradesStreams.streamsByGrade[key] : [];
-  }, [configuredGradesStreams, grade]);
+    const baseStreams = configuredGradesStreams.streamsByGrade[
+      Object.keys(configuredGradesStreams.streamsByGrade).find(
+        (k) => k.trim().toLowerCase() === grade.trim().toLowerCase()
+      ) || ''
+    ] || [];
+
+    if (scopeToTeacher) {
+      const teacherPairs = getStaffAllocationPairs(scopeToTeacher);
+      const matchingStreams = new Set<string>();
+      teacherPairs.forEach((p) => {
+        if (
+          p.grade &&
+          p.grade.trim().toLowerCase() === grade.trim().toLowerCase() &&
+          p.stream
+        ) {
+          matchingStreams.add(p.stream);
+        }
+      });
+      if (matchingStreams.size > 0) {
+        return baseStreams.filter((s) =>
+          Array.from(matchingStreams.values()).some(
+            (ts) => ts.trim().toLowerCase() === s.trim().toLowerCase()
+          )
+        );
+      }
+    }
+    return baseStreams;
+  }, [configuredGradesStreams, grade, scopeToTeacher]);
 
   // Keep selections valid against the configured store: default to the
   // first configured grade, and whenever Grade / Class changes reset Stream
