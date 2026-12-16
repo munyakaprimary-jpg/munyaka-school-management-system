@@ -125,14 +125,10 @@ export function generateId(prefix: string = 'id'): string {
 export function notifyDataChanged(key?: string): void {
   if (typeof window === 'undefined') return;
   try {
-    // Same-tab notification only. Do NOT dispatch a synthetic `storage`
-    // event: the native `storage` event already fires in OTHER tabs when
-    // localStorage changes, and a synthetic one here hits every listener
-    // in this tab (full-store scans in SchoolContext, learner merges in
-    // LearnerContext/AdminDashboard, …) — the main-thread storm behind
-    // the post-login dashboard freeze. Listeners that need same-tab
-    // updates subscribe to `munyaka:data-changed` (see persistentStore).
-    window.dispatchEvent(new CustomEvent('munyaka:data-changed', { detail: { key } }));
+    // Avoid dispatching synthetic storage events for munyaka_ict_assets to prevent loops/wipes
+    if (key !== 'munyaka_ict_assets') {
+      window.dispatchEvent(new CustomEvent('munyaka:data-changed', { detail: { key } }));
+    }
     window.dispatchEvent(new CustomEvent('munyaka:learners-updated', { detail: { key } }));
   } catch {
     /* no-op */

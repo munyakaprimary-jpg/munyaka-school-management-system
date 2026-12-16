@@ -250,10 +250,43 @@ const ICTLabManagement = () => {
 
   // --- Persistence ---
   useEffect(() => {
-    localStorage.setItem('munyaka_ict_assets', JSON.stringify(assets));
-    localStorage.setItem('munyaka_ict_logs', JSON.stringify(logs));
-    notifyDataChanged('munyaka_ict_assets');
-    notifyDataChanged('munyaka_ict_logs');
+    try {
+      const validAssets = assets.filter(item => {
+        if (!item || typeof item !== 'object') return false;
+        const name = String(item.name || '').trim().toLowerCase();
+        const learnerNames = ['grace njeri', 'john kamau', 'brian kiptoo', 'peter omondi', 'alice', 'wanjiku', 'kiprop'];
+        if (learnerNames.some(ln => name === ln)) return false;
+        if (item.admissionNo || item.learnerId) return false;
+        return true;
+      });
+
+      const map = new Map<string, ICTAsset>();
+      for (const item of validAssets) {
+        if (!item || typeof item !== 'object') continue;
+        const tag = (item.assetTag || '').trim().toUpperCase();
+        const id = String(item.id || '');
+        const key = tag || id || Math.random().toString();
+        
+        const existing = map.get(key);
+        if (!existing) {
+          map.set(key, item);
+        } else {
+          map.set(key, {
+            ...existing,
+            ...item,
+            name: item.name && item.name !== 'Not recorded' ? item.name : (existing.name || item.name),
+            category: item.category || existing.category,
+            serialNumber: item.serialNumber && item.serialNumber !== 'Not recorded' ? item.serialNumber : (existing.serialNumber || item.serialNumber),
+            status: item.status !== 'available' ? item.status : (existing.status || item.status),
+          });
+        }
+      }
+      const finalAssets = Array.from(map.values());
+      localStorage.setItem('munyaka_ict_assets', JSON.stringify(finalAssets));
+      localStorage.setItem('munyaka_ict_logs', JSON.stringify(logs));
+    } catch {
+      /* ignore */
+    }
   }, [assets, logs]);
 
   // --- Local-first freshness ---
