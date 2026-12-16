@@ -116,6 +116,8 @@ export default function LibraryIssueReturn() {
   const [selectedLoanForReturn, setSelectedLoanForReturn] = useState<any>(null);
   const [includeIssues, setIncludeIssues] = useState<boolean>(true);
   const [includeReturns, setIncludeReturns] = useState<boolean>(true);
+  const [exportGradeFilter, setExportGradeFilter] = useState<string>('ALL');
+  const [exportStreamFilter, setExportStreamFilter] = useState<string>('ALL');
   const [isExportPopoverOpen, setIsExportPopoverOpen] = useState<boolean>(false);
   const [teacherTableTab, setTeacherTableTab] = useState<'all' | 'issued' | 'returned'>('all');
   const [teacherTableSearch, setTeacherTableSearch] = useState<string>('');
@@ -595,6 +597,47 @@ export default function LibraryIssueReturn() {
       // issuer stamp and are excluded from both Issues and Returns exports.
       if (!matchesTeacher(issuerValuesOf(c))) return;
 
+      // Also apply teacher's allocated grade/stream check
+      if (!matchesTeacherAllocatedGradeStream(c)) return;
+
+      // Resolve grade and stream for export filtering
+      let recordGrade = String(c.grade || '').trim();
+      let recordStream = String(c.stream || '').trim();
+      if (!recordGrade || !recordStream) {
+        try {
+          const borrower = borrowerNameOf(c);
+          if (borrower) {
+            for (const key of ['munyaka_central_db', 'munyaka_learners', 'munyaka_students', 'students', 'learners']) {
+              const raw = localStorage.getItem(key);
+              if (!raw) continue;
+              const list = JSON.parse(raw);
+              if (!Array.isArray(list)) continue;
+              const match = list.find((l: any) => {
+                const name = String(l?.name || l?.fullName || `${l?.firstName || ''} ${l?.lastName || ''}`.trim()).trim().toLowerCase();
+                return name === borrower.toLowerCase();
+              });
+              if (match) {
+                if (!recordGrade) recordGrade = String(match.grade || match.currentGrade || match.gradeLevel || match.class || '').trim();
+                if (!recordStream) recordStream = String(match.stream || '').trim();
+                break;
+              }
+            }
+          }
+        } catch {}
+      }
+
+      // Apply Export Grade & Stream filters
+      if (exportGradeFilter !== 'ALL') {
+        const fg = exportGradeFilter.toLowerCase().replace(/grade/gi, '').trim();
+        const rg = recordGrade.toLowerCase().replace(/grade/gi, '').trim();
+        if (rg !== fg) return;
+      }
+      if (exportStreamFilter !== 'ALL') {
+        const fs = exportStreamFilter.toLowerCase().trim();
+        const rs = recordStream.toLowerCase().trim();
+        if (rs !== fs) return;
+      }
+
       const returned = isReturnedRecord(c);
 
       // Filter by multiselect options (Issues vs Returns)
@@ -606,7 +649,7 @@ export default function LibraryIssueReturn() {
         bookTitleOf(c),
         categoryOf(c),
         borrowerNameOf(c) || 'Learner',
-        gradeStreamOf(c),
+        [recordGrade, recordStream].filter(Boolean).join(' '),
         String(c.status || (returned ? 'RETURNED' : 'ISSUED')),
         returned ? conditionOf(c) : '',
         issuedDateOf(c),
@@ -876,12 +919,12 @@ export default function LibraryIssueReturn() {
               Download Records
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="w-64 p-4 rounded-2xl shadow-xl border border-slate-200 bg-white space-y-3 z-50">
+          <PopoverContent className="w-72 p-4 rounded-2xl shadow-xl border border-slate-200 bg-white space-y-3.5 z-50">
             <div>
               <h4 className="font-bold text-slate-900 text-sm">Export Options</h4>
-              <p className="text-[11px] text-slate-500">Select which record types to include in your CSV download:</p>
+              <p className="text-[11px] text-slate-500">Select record types &amp; grade/stream filters:</p>
             </div>
-            <div className="space-y-2.5 pt-1">
+            <div className="space-y-2.5 pt-1 border-t border-slate-100">
               <label className="flex items-center gap-2.5 text-xs font-bold text-slate-700 cursor-pointer select-none">
                 <Checkbox
                   checked={includeIssues}
@@ -899,6 +942,37 @@ export default function LibraryIssueReturn() {
                 <span>Include Returns (Returned records)</span>
               </label>
             </div>
+
+            {/* Grade & Stream Selectors for Export */}
+            <div className="space-y-2 pt-2 border-t border-slate-100">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">Grade Filter</label>
+                <select
+                  value={exportGradeFilter}
+                  onChange={(e) => setExportGradeFilter(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl py-1.5 px-2.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                >
+                  <option value="ALL">All Grades (Allocated)</option>
+                  {Array.from(new Set((teacherIdentity.allocationPairs || []).map((p) => p.grade).filter(Boolean))).map((g) => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">Stream Filter</label>
+                <select
+                  value={exportStreamFilter}
+                  onChange={(e) => setExportStreamFilter(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl py-1.5 px-2.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                >
+                  <option value="ALL">All Streams</option>
+                  {Array.from(new Set((teacherIdentity.allocationPairs || []).map((p) => p.stream).filter(Boolean))).map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
             <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
               <Button
                 variant="outline"
