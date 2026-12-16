@@ -487,28 +487,28 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
       if (grade) setGrade('');
       return;
     }
-    const gradeStillValid = configuredGrades.some(
+    const gradeStillValid = grade && configuredGrades.some(
       (g) => g.trim().toLowerCase() === grade.trim().toLowerCase()
     );
-    if (!gradeStillValid) {
+    if (!gradeStillValid || !grade) {
       setGrade(configuredGrades[0]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [configuredGrades]);
+  }, [configuredGrades, scopeToTeacher]);
 
   useEffect(() => {
     if (configuredStreams.length === 0) {
       if (stream) setStream('');
       return;
     }
-    const streamStillValid = configuredStreams.some(
+    const streamStillValid = stream && configuredStreams.some(
       (s) => s.trim().toLowerCase() === stream.trim().toLowerCase()
     );
-    if (!streamStillValid) {
+    if (!streamStillValid || !stream) {
       setStream(configuredStreams[0]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [configuredStreams]);
+  }, [configuredStreams, grade, scopeToTeacher]);
 
   const getMasterInventory = (): any[] => {
     try {
