@@ -13,6 +13,14 @@ import {
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { showSuccess, showWarning } from '@/utils/toast';
 import { downloadCSV } from '@/utils/downloadHelper';
 import { IssueBookModal } from '@/components/library/IssueBookModal';
@@ -111,6 +119,9 @@ export default function LibraryIssueReturn() {
   const [isIssueOpen, setIsIssueOpen] = useState(false);
   const [isReturnOpen, setIsReturnOpen] = useState(false);
   const [selectedLoanForReturn, setSelectedLoanForReturn] = useState<any>(null);
+  const [includeIssues, setIncludeIssues] = useState<boolean>(true);
+  const [includeReturns, setIncludeReturns] = useState<boolean>(true);
+  const [isExportPopoverOpen, setIsExportPopoverOpen] = useState<boolean>(false);
   const pendingIssueRef = useRef<any>(null);
 
   // ── Dynamic teacher identity (session + Staff Registry by id/email) ──
