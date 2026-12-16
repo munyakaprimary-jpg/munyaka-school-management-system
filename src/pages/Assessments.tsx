@@ -132,7 +132,27 @@ const Assessments = () => {
   const [historyYear, setHistoryYear] = useState<string>(() => new Date().getFullYear().toString());
   const [historyTerm, setHistoryTerm] = useState<string>("Term 1");
   const [historyGrade, setHistoryGrade] = useState<string>(() => "Grade 4");
-  const [historyExamType, setHistoryExamType] = useState<string>("Formative Assessment");
+  const [historyExamType, setHistoryExamType] = useState<string>(() => {
+    try {
+      const stored = localStorage.getItem("munyaka_exam_types");
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const first = parsed[0];
+          return first.name || first.code || first.id || "Formative Assessment";
+        }
+      }
+    } catch {}
+    return "Formative Assessment";
+  });
+
+  // Ensure historyExamType defaults correctly if empty
+  useEffect(() => {
+    if (!historyExamType && Array.isArray(examTypesList) && examTypesList.length > 0) {
+      const first = examTypesList[0];
+      setHistoryExamType(first.name || first.code || "Formative Assessment");
+    }
+  }, [examTypesList, historyExamType]);
     const [maxMarks, setMaxMarks] = useState<number>(100);
     const [examTypesList, setExamTypesList] = useState<any[]>(() => {
     try {
