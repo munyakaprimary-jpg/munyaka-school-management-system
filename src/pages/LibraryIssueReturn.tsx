@@ -962,6 +962,13 @@ export default function LibraryIssueReturn() {
         isOpen={isIssueOpen}
         onClose={() => setIsIssueOpen(false)}
         book={null}
+        scopeToTeacher={{
+          name: teacherIdentity.displayName,
+          id: teacherIdentity.displayId,
+          staffId: teacherIdentity.staffId,
+          userId: teacherIdentity.userId,
+          email: teacherIdentity.displayEmail,
+        }}
         onConfirmIssue={(issueData: any) => {
           pendingIssueRef.current = issueData;
         }}

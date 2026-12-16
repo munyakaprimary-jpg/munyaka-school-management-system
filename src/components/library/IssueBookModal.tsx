@@ -26,6 +26,18 @@ export interface IssueBookModalProps {
     stock?: number;
     borrowed?: number;
   } | null;
+  // When set (Teachers Portal), scopes the item list to textbooks/items in
+  // this teacher's custody (staff custody records where borrower = this
+  // teacher) and shows only items with a positive available balance for
+  // that teacher (quantity issued to teacher minus active learner loans
+  // issued by that teacher for that item). Zero hardcoded staff names.
+  scopeToTeacher?: {
+    name: string;
+    id: string;
+    staffId: string;
+    userId?: string;
+    email?: string;
+  };
   onIssueBook?: (bookId: string, borrowerName: string, borrowerType: 'Student' | 'Staff', dueDate: string, quantity: number, grade?: string, stream?: string) => Promise<void>;
   onConfirmIssue?: (issueData: any) => void;
   onSuccess?: () => void;
@@ -35,6 +47,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   isOpen,
   onClose,
   book: initialBook,
+  scopeToTeacher,
   onIssueBook,
   onConfirmIssue,
   onSuccess
@@ -388,18 +401,184 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
     return consumableKeywords.some(keyword => category.includes(keyword) || title.includes(keyword));
   };
 
+  // ── Teacher-scoped custody filtering ─────────────────────────────────────
+  // When scoped to a teacher (Teachers Portal), only list textbooks/items
+  // that are in that teacher's custody (staff custody records where the
+  // borrower is this teacher) and that have a positive available balance
+  // for that teacher: quantity issued to teacher minus active learner loans
+  // issued by that teacher for that item. Zero hardcoded staff names.
+
+  const isActiveLoanModal = (c: any) => {
+    const status = String(c?.status || '').toUpperCase();
+    if (
+      status === 'RETURNED' ||
+      status === 'PARTIAL' ||
+      status === 'DISPENSED' ||
+      status === 'CLOSED'
+    )
+      return false;
+    const issued = Number(c?.qty_issued ?? c?.quantity ?? c?.copies ?? 1);
+    const returned = Number(c?.qty_returned ?? c?.returnedQuantity ?? 0);
+    const lost = Number(c?.qty_lost ?? c?.lostQuantity ?? 0);
+    return Math.max(0, issued - returned - lost) > 0;
+  };
+
+  const teacherValues = useMemo(
+    () => [
+      scopeToTeacher?.name,
+      scopeToTeacher?.id,
+      scopeToTeacher?.staffId,
+      scopeToTeacher?.userId,
+      scopeToTeacher?.email,
+    ].filter(Boolean),
+    [scopeToTeacher]
+  );
+
+  // Total quantity of each item issued to this teacher by the librarian
+  // (staff custody records: borrowerType staff/teacher, borrower = this teacher).
+  const teacherCustodyQuantities = useMemo(() => {
+    const custody: Record<string, number> = {};
+    if (!scopeToTeacher) return custody;
+    try {
+      const raw =
+        localStorage.getItem('munyaka_library_circulation') ||
+        localStorage.getItem('munyaka_library_loans') ||
+        '[]';
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return custody;
+      list.forEach((c: any) => {
+        const borrowerType = String(
+          c.borrowerType || c.borrower_type || ''
+        )
+          .trim()
+          .toLowerCase();
+        const isStaffLoan =
+          borrowerType === 'staff' || borrowerType === 'teacher';
+        if (!isStaffLoan) return;
+        const borrowerValues = [
+          c.borrowerName,
+          c.learnerName,
+          c.borrower_name,
+          c.issuedTo,
+          c.borrowerId,
+          c.borrower_id,
+          c.staffId,
+          c.staff_id,
+          c.borrowerEmail,
+          c.email,
+        ];
+        if (!teacherValues.some((v) => borrowerValues.includes(String(v)))) return;
+        const title = String(
+          c.bookTitle || c.title || c.book_title || ''
+        ).trim();
+        if (!title) return;
+        const qty = Number(c.qty_issued ?? c.quantity ?? c.copies ?? 1);
+        custody[title] = (custody[title] || 0) + qty;
+      });
+    } catch {}
+    return custody;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeToTeacher, teacherValues]);
+
+  // Active learner loans issued by this teacher per item title.
+  const activeLearnerLoansByTeacher = useMemo(() => {
+    const byItem: Record<string, number> = {};
+    if (!scopeToTeacher) return byItem;
+    try {
+      const raw =
+        localStorage.getItem('munyaka_library_circulation') ||
+        localStorage.getItem('munyaka_library_loans') ||
+        '[]';
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return byItem;
+      const issuerFields = [
+        'issuedBy',
+        'issuedByName',
+        'issuedByTeacher',
+        'issuedByTeacherName',
+        'teacherName',
+        'issuerName',
+        'lentBy',
+        'teacher',
+        'issuedById',
+        'issuedByEmail',
+        'teacherId',
+        'issuerId',
+        'issuedByTeacherId',
+        'issuedByUserId',
+        'issuedByStaffId',
+      ];
+      list.forEach((c: any) => {
+        const borrowerType = String(
+          c.borrowerType || c.borrower_type || ''
+        )
+          .trim()
+          .toLowerCase();
+        const isStudentLoan =
+          borrowerType === 'student' ||
+          borrowerType === 'learner' ||
+          borrowerType === 'pupil' ||
+          borrowerType === '';
+        if (!isStudentLoan) return;
+        const issuerValues = issuerFields.map((f) => c[f]);
+        if (!teacherValues.some((v) => issuerValues.includes(String(v)))) return;
+        const title = String(
+          c.bookTitle || c.title || c.book_title || ''
+        ).trim();
+        if (!title) return;
+        if (!isActiveLoanModal(c)) return;
+        const qty = Math.max(
+          0,
+          Number(c.qty_issued ?? c.quantity ?? c.copies ?? 1) -
+            Number(c.qty_returned ?? c.returnedQuantity ?? 0)
+        );
+        byItem[title] = (byItem[title] || 0) + qty;
+      });
+    } catch {}
+    return byItem;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeToTeacher, teacherValues]);
+
   const masterStock = getMasterInventory();
   const searchMatches = masterStock.filter((item: any) => {
     const title = (item.title || item.name || item.bookTitle || '').toString().toLowerCase();
     const cat = (item.category || item.type || '').toString().toLowerCase();
     const isbn = (item.isbn || '').toString().toLowerCase();
     const query = (itemSearchQuery || '').toString().toLowerCase().trim();
-    return query === '' || title.includes(query) || cat.includes(query) || isbn.includes(query);
+    if (query !== '' && !title.includes(query) && !cat.includes(query) && !isbn.includes(query))
+      return false;
+
+    // Teacher scope: only items in this teacher's custody with a positive
+    // available balance for that teacher.
+    if (scopeToTeacher) {
+      const titleStr = String(
+        item.title || item.name || item.bookTitle || ''
+      ).trim();
+      const issuedToTeacher = teacherCustodyQuantities[titleStr] || 0;
+      if (issuedToTeacher <= 0) return false;
+      const availableForTeacher =
+        issuedToTeacher - (activeLearnerLoansByTeacher[titleStr] || 0);
+      return availableForTeacher > 0;
+    }
+
+    return true;
   });
 
   const stockCount = Number(selectedBook?.quantity ?? selectedBook?.copies ?? selectedBook?.stock ?? 10);
   const borrowedCount = Number(selectedBook?.borrowed ?? 0);
-  const availableCopies = Math.max(0, stockCount - borrowedCount);
+  let availableCopies = Math.max(0, stockCount - borrowedCount);
+  // When scoped to a teacher, the available balance is the teacher's own
+  // custody balance for this item, not the school-wide count.
+  if (scopeToTeacher && selectedBook) {
+    const titleStr = String(
+      selectedBook.title || selectedBook.name || selectedBook.bookTitle || ''
+    ).trim();
+    const issuedToTeacher = teacherCustodyQuantities[titleStr] || 0;
+    availableCopies = Math.max(
+      0,
+      issuedToTeacher - (activeLearnerLoansByTeacher[titleStr] || 0)
+    );
+  }
   const bookTitle = String(selectedBook?.title || selectedBook?.name || selectedBook?.bookTitle || 'Selected Textbook / Item');
   const bookCategory = String(selectedBook?.itemType || selectedBook?.category || selectedBook?.type || 'General Inventory');
   const bookIsbn = String(selectedBook?.isbn || 'N/A');
@@ -521,7 +700,18 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
                 ) : (
                   searchMatches.map((book: any, idx: number) => {
                     const title = book.title || book.name || book.bookTitle || 'Untitled';
-                    const avail = Number(book.quantity || book.copies || book.stock || 1);
+                    // Teacher scope: show this teacher's available balance for the item.
+                    let avail = Number(book.quantity || book.copies || book.stock || 1);
+                    if (scopeToTeacher) {
+                      const titleStr = String(
+                        book.title || book.name || book.bookTitle || ''
+                      ).trim();
+                      const issuedToTeacher = teacherCustodyQuantities[titleStr] || 0;
+                      avail = Math.max(
+                        0,
+                        issuedToTeacher - (activeLearnerLoansByTeacher[titleStr] || 0)
+                      );
+                    }
                     return (
                       <div
                         key={idx}
