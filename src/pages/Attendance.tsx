@@ -93,11 +93,6 @@ export default function Attendance() {
     if (isTeacher && allocatedPairs.length > 0 && allocatedPairs[0].stream) return allocatedPairs[0].stream;
     return 'all';
   });
-  });
-  const [selectedStream, setSelectedStream] = useState<string>(() => {
-    if (isTeacher && allocatedPairs.length > 0 && allocatedPairs[0].stream) return allocatedPairs[0].stream;
-    return 'all';
-  });
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [academicYearFilter, setAcademicYearFilter] = useState<string>('All Years');
   const [customStartDate, setCustomStartDate] = useState<string>(new Date().toISOString().split('T')[0]);
