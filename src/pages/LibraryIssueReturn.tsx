@@ -1,0 +1,716 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useAuth } from '@/context/AuthContext';
+import {
+  Library,
+  BookOpen,
+  BookmarkCheck,
+  RotateCcw,
+  GraduationCap,
+  User,
+  Clock,
+} from 'lucide-react';
+import { Card } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { showSuccess } from '@/utils/toast';
+import { IssueBookModal } from '@/components/library/IssueBookModal';
+import { ProcessReturnModal } from '@/components/library/ProcessReturnModal';
+import {
+  filterLibraryTombstoned,
+  isLibraryInventoryRecord,
+} from '@/utils/deletedTombstones';
+
+// ── Teacher Library Issue & Return ──────────────────────────────────────────
+// Offline-first teacher workstation over the SAME circulation store the
+// librarian pages use (`munyaka_library_circulation` /
+// `munyaka_library_loans` + `munyaka_library_inventory`). Two sections:
+//   • Issued to Me      (Library -> Teacher)  — loans whose borrower is the
+//     signed-in teacher, with "Return to Library".
+//   • Issued to Learners (Teacher -> Learners) — student loans issued by
+//     this teacher, with "Issue to Learner" (dynamic Grades/Streams +
+//     grade/stream-filtered learner dropdown via IssueBookModal) and
+//     "Return from Learner".
+// Teacher identity is resolved dynamically from the authenticated session
+// plus the Staff Registry record matched by id / staff id / email — never
+// hardcoded to any staff name.
+
+const normalizeKey = (v: any) =>
+  String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+const loanBalanceOf = (c: any) => {
+  const issued = Number(c?.qty_issued ?? c?.quantity ?? c?.copies ?? 1);
+  const returned = Number(c?.qty_returned ?? c?.returnedQuantity ?? 0);
+  const lost = Number(c?.qty_lost ?? c?.lostQuantity ?? 0);
+  return Math.max(0, issued - returned - lost);
+};
+
+const isActiveLoan = (c: any) => {
+  const status = String(c?.status || '').toUpperCase();
+  if (
+    status === 'RETURNED' ||
+    status === 'PARTIAL' ||
+    status === 'DISPENSED' ||
+    status === 'CLOSED'
+  )
+    return false;
+  return loanBalanceOf(c) > 0;
+};
+
+const bookTitleOf = (c: any) =>
+  String(c?.bookTitle || c?.title || c?.book_title || 'Textbook / Item Loan');
+const borrowerNameOf = (c: any) =>
+  String(
+    c?.borrowerName || c?.learnerName || c?.borrower_name || c?.issuedTo || ''
+  ).trim();
+const dueDateOf = (c: any) => String(c?.dueDate || c?.returnDate || 'N/A');
+
+export default function LibraryIssueReturn() {
+  const { user } = useAuth();
+
+  const [books, setBooks] = useState<any[]>([]);
+  const [circulation, setCirculation] = useState<any[]>([]);
+  const [isIssueOpen, setIsIssueOpen] = useState(false);
+  const [isReturnOpen, setIsReturnOpen] = useState(false);
+  const [selectedLoanForReturn, setSelectedLoanForReturn] = useState<any>(null);
+  const pendingIssueRef = useRef<any>(null);
+
+  // ── Dynamic teacher identity (session + Staff Registry by id/email) ──
+  const teacherIdentity = useMemo(() => {
+    const nameKeys = new Set<string>();
+    const idKeys = new Set<string>();
+    const addName = (v: any) => {
+      const n = normalizeKey(v);
+      if (n) nameKeys.add(n);
+    };
+    const addId = (v: any) => {
+      const n = normalizeKey(v);
+      if (n) idKeys.add(n);
+    };
+
+    addName((user as any)?.name);
+    addName((user as any)?.fullName);
+    addName((user as any)?.staffName);
+    addId((user as any)?.id);
+    addId((user as any)?.staffId);
+    addId((user as any)?.staff_id);
+    addId((user as any)?.email);
+
+    let registryRecord: any = null;
+    try {
+      const ids = [
+        (user as any)?.id,
+        (user as any)?.staffId,
+        (user as any)?.staff_id,
+        (user as any)?.email,
+      ]
+        .map((v) => String(v || '').trim().toLowerCase())
+        .filter(Boolean);
+      if (ids.length > 0) {
+        const keys = [
+          'munyaka_staff_master_v2',
+          'munyaka_staff_db',
+          'munyaka_staff_directory',
+          'munyaka_staff',
+          'munyaka_staff_registry',
+          'munyaka_staff_v2',
+          'munyaka_master_staff_list',
+          'staff_registry',
+          'staff_list',
+          'staff',
+        ];
+        for (const key of keys) {
+          const raw = localStorage.getItem(key);
+          if (!raw) continue;
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed)) continue;
+          const match = parsed.find((s: any) => {
+            if (!s || typeof s !== 'object') return false;
+            const candidates = [
+              s.id,
+              s.staffId,
+              s.staff_id,
+              s.email,
+              s.tscNumber,
+            ].map((v) => String(v || '').trim().toLowerCase());
+            return ids.some((id) => candidates.includes(id));
+          });
+          if (match) {
+            registryRecord = match;
+            break;
+          }
+        }
+      }
+    } catch {
+      /* registry lookup is best-effort */
+    }
+
+    if (registryRecord) {
+      addName(registryRecord.name);
+      addName(registryRecord.fullName);
+      addName(
+        `${registryRecord.firstName || ''} ${registryRecord.lastName || ''}`.trim()
+      );
+      addId(registryRecord.id);
+      addId(registryRecord.staffId);
+      addId(registryRecord.staff_id);
+      addId(registryRecord.email);
+      addId(registryRecord.tscNumber);
+    }
+
+    const displayName = String(
+      (user as any)?.name ||
+        (user as any)?.fullName ||
+        registryRecord?.name ||
+        registryRecord?.fullName ||
+        ''
+    ).trim();
+    const displayId = String(
+      (user as any)?.staffId ||
+        (user as any)?.staff_id ||
+        (user as any)?.id ||
+        registryRecord?.staffId ||
+        registryRecord?.staff_id ||
+        registryRecord?.id ||
+        ''
+    ).trim();
+    const displayEmail = String(
+      (user as any)?.email || registryRecord?.email || ''
+    ).trim();
+
+    return { nameKeys, idKeys, displayName, displayId, displayEmail };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
+
+  const matchesTeacher = (values: any[]) =>
+    values.some((v) => {
+      const n = normalizeKey(v);
+      return Boolean(
+        n && (teacherIdentity.nameKeys.has(n) || teacherIdentity.idKeys.has(n))
+      );
+    });
+
+  const loadData = () => {
+    try {
+      // Primary inventory key only (same anti-resurrection rule as the
+      // librarian pages): tombstoned + loan-shaped/id-less ghosts dropped.
+      const rawBooks = localStorage.getItem('munyaka_library_inventory');
+      if (rawBooks) {
+        const parsed = JSON.parse(rawBooks);
+        if (Array.isArray(parsed)) {
+          setBooks(filterLibraryTombstoned(parsed).filter(isLibraryInventoryRecord));
+        } else {
+          setBooks([]);
+        }
+      } else {
+        setBooks([]);
+      }
+
+      const rawCirc =
+        localStorage.getItem('munyaka_library_circulation') ||
+        localStorage.getItem('munyaka_library_loans');
+      if (rawCirc) {
+        const parsed = JSON.parse(rawCirc);
+        setCirculation(Array.isArray(parsed) ? parsed : []);
+      } else {
+        setCirculation([]);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+    const handleStorage = (e: StorageEvent) => {
+      if (!e.key || e.key.includes('library') || e.key.includes('study')) {
+        loadData();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    const interval = setInterval(loadData, 2000);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      clearInterval(interval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ── Section filters ──────────────────────────────────────────────────────
+  const issuedToMe = useMemo(
+    () =>
+      circulation.filter(
+        (c: any) =>
+          isActiveLoan(c) &&
+          matchesTeacher([
+            c.borrowerName,
+            c.learnerName,
+            c.borrower_name,
+            c.issuedTo,
+            c.borrowerId,
+            c.borrower_id,
+            c.staffId,
+            c.staff_id,
+            c.borrowerEmail,
+            c.email,
+          ])
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [circulation, teacherIdentity]
+  );
+
+  const issuedToLearners = useMemo(
+    () =>
+      circulation.filter((c: any) => {
+        if (!isActiveLoan(c)) return false;
+        // Never list the teacher's own loans as learner loans.
+        if (
+          matchesTeacher([
+            c.borrowerName,
+            c.learnerName,
+            c.borrower_name,
+            c.issuedTo,
+            c.borrowerId,
+            c.borrower_id,
+            c.staffId,
+            c.staff_id,
+            c.borrowerEmail,
+            c.email,
+          ])
+        )
+          return false;
+
+        const borrowerType = String(
+          c.borrowerType || c.borrower_type || ''
+        )
+          .trim()
+          .toLowerCase();
+        const isStudentLoan =
+          borrowerType === 'student' ||
+          borrowerType === 'learner' ||
+          borrowerType === 'pupil' ||
+          borrowerType === '';
+        if (!isStudentLoan) return false;
+
+        // Issuer stamping: loans issued by this teacher carry issuedBy*
+        // fields (stamped below on "Issue to Learner"). Legacy loans
+        // written by the librarian modal have no issuer info — those
+        // student loans still surface here so nothing disappears.
+        const issuerValues = [
+          c.issuedBy,
+          c.issuedByName,
+          c.issuedByTeacher,
+          c.issuedByTeacherName,
+          c.teacherName,
+          c.issuerName,
+          c.lentBy,
+          c.teacher,
+          c.issuedById,
+          c.issuedByEmail,
+          c.teacherId,
+          c.issuerId,
+          c.issuedByTeacherId,
+        ];
+        const hasIssuerInfo = issuerValues.some(
+          (v) => String(v ?? '').trim() !== ''
+        );
+        if (!hasIssuerInfo) return true;
+        return matchesTeacher(issuerValues);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [circulation, teacherIdentity]
+  );
+
+  const activeLoansForReturn = useMemo(
+    () =>
+      circulation
+        .filter(isActiveLoan)
+        .map((c: any) => ({
+          ...c,
+          bookTitle: bookTitleOf(c),
+          borrowerName: borrowerNameOf(c) || 'Student',
+          dueDate: dueDateOf(c),
+          qty_issued: Number(c.qty_issued ?? c.quantity ?? c.copies ?? 1),
+          qty_returned: Number(c.qty_returned ?? c.returnedQuantity ?? 0),
+          qty_lost: Number(c.qty_lost ?? c.lostQuantity ?? 0),
+        })),
+    [circulation]
+  );
+
+  // ── Issue to Learner ─────────────────────────────────────────────────────
+  // IssueBookModal persists the circulation log itself (and drives the
+  // dynamic Grades/Streams + grade/stream-filtered learner dropdown and
+  // the Staff Registry dropdown). Our onIssueBook only adjusts inventory
+  // borrowed/available counts (no duplicate log), and onSuccess stamps
+  // the issuing teacher onto the newly written loan so it stays scoped
+  // to this teacher's "Issued to Learners" list.
+  const handleIssueBookInventoryOnly = async (
+    bookId: string,
+    _borrowerName: string,
+    _borrowerType: 'Student' | 'Staff',
+    _dueDate: string,
+    quantity: number,
+    _grade?: string,
+    _stream?: string
+  ) => {
+    const updatedBooks = books.map((b: any) => {
+      if (String(b.id) !== String(bookId)) return b;
+      const currentBorrowed = Number(b.borrowed || 0);
+      const newBorrowed = currentBorrowed + quantity;
+      const total = Number(b.totalCopies ?? b.stock ?? 30);
+      return {
+        ...b,
+        borrowed: newBorrowed,
+        availableCopies: Math.max(0, total - newBorrowed),
+      };
+    });
+    setBooks(updatedBooks);
+    localStorage.setItem('munyaka_library_inventory', JSON.stringify(updatedBooks));
+    localStorage.setItem('munyaka_library_books', JSON.stringify(updatedBooks));
+  };
+
+  const stampIssuedByTeacher = () => {
+    try {
+      const pending = pendingIssueRef.current;
+      const raw =
+        localStorage.getItem('munyaka_library_circulation') ||
+        localStorage.getItem('munyaka_library_loans') ||
+        '[]';
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list) || list.length === 0) return;
+      const idx = list.findIndex((c: any) => {
+        if (c.issuedByTeacherName || c.issuedBy) return false;
+        if (pending) {
+          return (
+            String(c.bookTitle || c.title || '') ===
+              String(pending.bookTitle || '') &&
+            String(c.borrowerName || '') === String(pending.borrowerName || '')
+          );
+        }
+        return true;
+      });
+      if (idx >= 0) {
+        const teacherName = teacherIdentity.displayName;
+        const teacherId = teacherIdentity.displayId;
+        const teacherEmail = teacherIdentity.displayEmail;
+        list[idx] = {
+          ...list[idx],
+          issuedBy: teacherName,
+          issuedByName: teacherName,
+          issuedByTeacherName: teacherName,
+          issuedById: teacherId,
+          issuedByTeacherId: teacherId,
+          issuedByEmail: teacherEmail,
+          teacherName,
+        };
+        localStorage.setItem('munyaka_library_circulation', JSON.stringify(list));
+        localStorage.setItem('munyaka_library_loans', JSON.stringify(list));
+      }
+    } catch {
+      /* stamping is best-effort; the loan itself is already persisted */
+    } finally {
+      pendingIssueRef.current = null;
+    }
+  };
+
+  // ── Returns (same offline-first logic as LibraryResourcesView) ──────────
+  const handleConfirmReturn = (
+    logId: string,
+    qtyReturned: number,
+    qtyLost: number,
+    condition?: string,
+    returnDate?: string
+  ) => {
+    const target = circulation.find((c: any) => c.id === logId);
+    if (!target) return;
+
+    const returnedAt = returnDate || new Date().toISOString().split('T')[0];
+    const returned =
+      Number(target.qty_returned ?? target.returnedQuantity ?? 0) + qtyReturned;
+    const lost = Number(target.qty_lost ?? target.lostQuantity ?? 0) + qtyLost;
+    const totalQty = Number(target.qty_issued ?? target.quantity ?? target.copies ?? 1);
+    const fullyClosed = returned + lost >= totalQty;
+    const status = fullyClosed ? 'RETURNED' : 'PARTIAL';
+
+    const updatedCirculation = circulation.map((c: any) =>
+      c.id === logId
+        ? {
+            ...c,
+            status,
+            returnedAt,
+            returnDate: returnedAt,
+            condition: condition || c.condition,
+            condition_on_return: condition || c.condition_on_return,
+            qty_returned: returned,
+            qty_lost: lost,
+            returnedQuantity: returned,
+            lostQuantity: lost,
+          }
+        : c
+    );
+    setCirculation(updatedCirculation);
+    localStorage.setItem('munyaka_library_circulation', JSON.stringify(updatedCirculation));
+    localStorage.setItem('munyaka_library_loans', JSON.stringify(updatedCirculation));
+
+    // Restock the matching inventory item by copies physically returned.
+    if (qtyReturned > 0) {
+      const matchBook = (b: any) =>
+        (target.bookId && String(b.id) === String(target.bookId)) ||
+        String(b.title || b.name || '') ===
+          String(target.bookTitle || target.title || '');
+      const updatedBooks = books.map((b: any) => {
+        if (!matchBook(b)) return b;
+        const totalCopies = Number(b.totalCopies ?? b.quantity ?? b.copies ?? b.stock ?? 0);
+        const currentAvailable = Number(
+          b.availableCopies ?? b.available ?? b.stockAvailable ?? b.quantity ?? b.copies ?? b.stock ?? 0
+        );
+        const nextAvailable = Math.min(
+          totalCopies || currentAvailable + qtyReturned,
+          currentAvailable + qtyReturned
+        );
+        return {
+          ...b,
+          availableCopies: nextAvailable,
+          available: nextAvailable,
+          stockAvailable: nextAvailable,
+          quantity: nextAvailable,
+          copies: nextAvailable,
+          stock: nextAvailable,
+        };
+      });
+      setBooks(updatedBooks);
+      localStorage.setItem('munyaka_library_inventory', JSON.stringify(updatedBooks));
+      localStorage.setItem('munyaka_library_books', JSON.stringify(updatedBooks));
+    }
+
+    showSuccess(
+      `Return Processed: ${borrowerNameOf(target) || 'Borrower'} returned ${qtyReturned} cop${qtyReturned === 1 ? 'y' : 'ies'} of "${bookTitleOf(target)}"${qtyLost > 0 ? ` (${qtyLost} lost)` : ''}.`
+    );
+    setIsReturnOpen(false);
+    setSelectedLoanForReturn(null);
+  };
+
+  const openReturnForLoan = (loan: any) => {
+    setSelectedLoanForReturn({
+      ...loan,
+      bookTitle: bookTitleOf(loan),
+      borrowerName: borrowerNameOf(loan) || 'Student',
+      dueDate: dueDateOf(loan),
+      qty_issued: Number(loan.qty_issued ?? loan.quantity ?? loan.copies ?? 1),
+      qty_returned: Number(loan.qty_returned ?? loan.returnedQuantity ?? 0),
+      qty_lost: Number(loan.qty_lost ?? loan.lostQuantity ?? 0),
+    });
+    setIsReturnOpen(true);
+  };
+
+  const renderLoanStatus = (loan: any) => {
+    const status = String(loan.status || 'ISSUED').toUpperCase();
+    const isOverdue =
+      status === 'OVERDUE' ||
+      (isActiveLoan(loan) &&
+        loan.dueDate &&
+        loan.dueDate !== 'N/A (Consumable)' &&
+        loan.dueDate < new Date().toISOString().split('T')[0]);
+    const displayStatus =
+      isOverdue && status !== 'RETURNED' && status !== 'PARTIAL'
+        ? 'OVERDUE'
+        : loan.status || 'ISSUED';
+    return (
+      <span
+        className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
+          displayStatus === 'OVERDUE'
+            ? 'bg-rose-100 text-rose-700'
+            : status === 'ISSUED' || status === 'ACTIVE'
+              ? 'bg-blue-100 text-blue-700'
+              : 'bg-emerald-100 text-emerald-700'
+        }`}
+      >
+        {displayStatus}
+      </span>
+    );
+  };
+
+  return (
+    <div className="space-y-6 pb-12 max-w-7xl mx-auto px-4">
+      {/* Page header */}
+      <div className="space-y-1">
+        <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 flex items-center gap-2">
+          <Library className="w-7 h-7 text-emerald-600 shrink-0" />
+          Library Issue &amp; Return
+        </h1>
+        <p className="text-sm text-slate-500 font-medium">
+          Textbooks / items issued to you by the library, and textbooks / items
+          you issue to your learners — all offline-first on this device.
+        </p>
+      </div>
+
+      {/* Issued to Me (Library -> Teacher) */}
+      <Card className="border border-slate-200/80 shadow-sm rounded-3xl bg-white overflow-hidden">
+        <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
+              <BookmarkCheck className="w-5 h-5 text-indigo-600" />
+              Issued to Me
+            </h2>
+            <p className="text-xs text-slate-500 font-medium mt-0.5">
+              Library -&gt; Teacher
+            </p>
+          </div>
+          <Badge className="bg-indigo-50 text-indigo-700 border-none font-bold text-[11px]">
+            {issuedToMe.length} active
+          </Badge>
+        </div>
+        <div className="divide-y divide-slate-100">
+          {issuedToMe.length === 0 ? (
+            <div className="p-10 text-center">
+              <BookOpen className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+              <p className="text-sm font-bold text-slate-700">
+                No textbooks / items issued to you by the library right now.
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                When the librarian issues a textbook / item to you, it will
+                appear here.
+              </p>
+            </div>
+          ) : (
+            issuedToMe.map((loan: any, idx: number) => (
+              <div
+                key={loan.id || idx}
+                className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="font-bold text-slate-900 text-sm truncate">
+                    {bookTitleOf(loan)}
+                  </p>
+                  <p className="text-slate-500 flex flex-wrap items-center gap-1 mt-0.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    Due: {dueDateOf(loan)}
+                    <span aria-hidden="true">•</span>
+                    <span>
+                      Balance: {loanBalanceOf(loan)} cop
+                      {loanBalanceOf(loan) === 1 ? 'y' : 'ies'}
+                    </span>
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  {renderLoanStatus(loan)}
+                  <Button
+                    onClick={() => openReturnForLoan(loan)}
+                    size="sm"
+                    data-testid={`return-to-library-${loan.id || idx}`}
+                    className="bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-xl h-8 px-3"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                    Return to Library
+                  </Button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </Card>
+
+      {/* Issued to Learners (Teacher -> Learners) */}
+      <Card className="border border-slate-200/80 shadow-sm rounded-3xl bg-white overflow-hidden">
+        <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
+              <GraduationCap className="w-5 h-5 text-emerald-600" />
+              Issued to Learners
+            </h2>
+            <p className="text-xs text-slate-500 font-medium mt-0.5">
+              Teacher -&gt; Learners
+            </p>
+          </div>
+          <Button
+            onClick={() => {
+              pendingIssueRef.current = null;
+              setIsIssueOpen(true);
+            }}
+            size="sm"
+            data-testid="issue-to-learner-button"
+            className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl flex items-center gap-2"
+          >
+            <BookmarkCheck className="w-4 h-4" />
+            Issue to Learner
+          </Button>
+        </div>
+        <div className="divide-y divide-slate-100">
+          {issuedToLearners.length === 0 ? (
+            <div className="p-10 text-center">
+              <GraduationCap className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+              <p className="text-sm font-bold text-slate-700">
+                No textbooks / items issued to learners yet.
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                Use “Issue to Learner” to issue a textbook / item to a learner
+                in your grade and stream.
+              </p>
+            </div>
+          ) : (
+            issuedToLearners.map((loan: any, idx: number) => (
+              <div
+                key={loan.id || idx}
+                className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="font-bold text-slate-900 text-sm truncate">
+                    {bookTitleOf(loan)}
+                  </p>
+                  <p className="text-slate-500 flex flex-wrap items-center gap-1 mt-0.5">
+                    <User className="w-3.5 h-3.5" />
+                    Learner: {borrowerNameOf(loan) || 'Learner'}
+                    <span aria-hidden="true">•</span>
+                    <span>
+                      {loan.grade || 'Grade'}
+                      {loan.stream ? ` ${loan.stream}` : ''}
+                    </span>
+                    <span aria-hidden="true">•</span>
+                    <span>Due: {dueDateOf(loan)}</span>
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  {renderLoanStatus(loan)}
+                  <Button
+                    onClick={() => openReturnForLoan(loan)}
+                    size="sm"
+                    data-testid={`return-from-learner-${loan.id || idx}`}
+                    className="bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-xl h-8 px-3"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                    Return from Learner
+                  </Button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </Card>
+
+      {/* Modals (existing library workflows, unchanged) */}
+      <IssueBookModal
+        isOpen={isIssueOpen}
+        onClose={() => setIsIssueOpen(false)}
+        book={null}
+        onConfirmIssue={(issueData: any) => {
+          pendingIssueRef.current = issueData;
+        }}
+        onIssueBook={handleIssueBookInventoryOnly}
+        onSuccess={() => {
+          stampIssuedByTeacher();
+          loadData();
+        }}
+      />
+
+      <ProcessReturnModal
+        isOpen={isReturnOpen}
+        onClose={() => {
+          setIsReturnOpen(false);
+          setSelectedLoanForReturn(null);
+        }}
+        log={selectedLoanForReturn}
+        logs={activeLoansForReturn as any}
+        onConfirmReturn={handleConfirmReturn}
+      />
+    </div>
+  );
+}

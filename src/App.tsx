@@ -129,6 +129,7 @@ import AdminHarmonizationHub from "./components/admin/AdminHarmonizationHub";
 import TeacherExportView from "./pages/TeacherExportView";
 import LibrarianPortalView from "./pages/LibrarianPortalView";
 import LibrarianDashboardView from "./pages/LibrarianDashboardView";
+import LibraryIssueReturn from "./pages/LibraryIssueReturn";
 import BursarPortalView from "./pages/BursarPortalView";
 import HeadteacherPortalView from "./pages/HeadteacherPortalView";
 import SupportStaffPortalView from "./pages/SupportStaffPortalView";
@@ -631,6 +632,8 @@ const App = () => {
                       <Route path="/staff-storage-scanner" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer']}><AppUnlock><Layout><StaffStorageScanner /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/science-lab" element={<ProtectedRoute><AppUnlock><Layout><ScienceLab /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/library" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'librarian', 'library_teacher']}><AppUnlock><Layout><Library /></Layout></AppUnlock></ProtectedRoute>} />
+                      {/* Teacher Library Issue & Return (Teachers Portal sidebar item): Issued to Me (Library -> Teacher) + Issued to Learners (Teacher -> Learners). Role-based teacher access; librarian routes above stay untouched. */}
+                      <Route path="/library-issue-return" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher', 'ict_teacher', 'ict_technician', 'librarian', 'library_teacher', 'staff', 'dhoi']}><AppUnlock><Layout><LibraryIssueReturn /></Layout></AppUnlock></ProtectedRoute>} />
                       {/* Tools & Resources (/inventory) is removed from the ICT teacher portal — ProtectedRoute redirects ICT staff to /ict-lab; other roles keep access. */}
                       <Route path="/inventory" element={<ProtectedRoute><AppUnlock><Layout><Inventory /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/fees" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'bursar', 'accountant', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><Fees /></Layout></AppUnlock></ProtectedRoute>} />

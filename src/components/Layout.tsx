@@ -1093,6 +1093,11 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     // "ICT Lab Management" / "Lab Timetable & Schedules" items are injected
     // below for ICT roles only — never here.
     { icon: Laptop, label: 'Digital Hub', path: '/digital-hub' },
+    // Direct, non-collapsible top-level item (Teachers Portal only):
+    // opens Library Issue & Return (Issued to Me + Issued to Learners).
+    // Librarian Portal keeps its own Librarian Dashboard / Library &
+    // E-Resources items; ICT portal items stay ICT-scoped below.
+    { icon: Library, label: 'Library Issue & Return', path: '/library-issue-return' },
     { icon: MessageSquare, label: 'Teacher Communication', path: '/teacher-communication' },
     { icon: Megaphone, label: 'Events & Notices', path: '/notices' },
     { icon: Images, label: 'Noticeboard & Advertisement Corner', path: '/posters' },
@@ -1273,7 +1278,9 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
                     ? location.pathname === '/librarian-dashboard'
                     : item.path === '/library'
                       ? location.pathname === '/library'
-                      : location.pathname === item.path;
+                      : item.path === '/library-issue-return'
+                        ? location.pathname === '/library-issue-return'
+                        : location.pathname === item.path;
 
             return (
               <Link
