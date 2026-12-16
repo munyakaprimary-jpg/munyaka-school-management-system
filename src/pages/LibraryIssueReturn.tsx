@@ -743,6 +743,17 @@ export default function LibraryIssueReturn() {
           </PopoverContent>
         </Popover>
       </div>
+
+      {/* Issued to Me (Librarian -> Teacher) */}
+      <Card className="border border-slate-200/80 shadow-sm rounded-3xl bg-white overflow-hidden">
+        <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
+              <BookOpen className="w-5 h-5 text-indigo-600" />
+              Issued to Me
+            </h2>
+            <p className="text-xs text-slate-500 font-medium mt-0.5">
+              Librarian -&gt; Teacher
             </p>
           </div>
           <Badge className="bg-indigo-50 text-indigo-700 border-none font-bold text-[11px]">
