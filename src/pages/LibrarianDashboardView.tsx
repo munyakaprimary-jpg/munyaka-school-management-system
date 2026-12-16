@@ -10,10 +10,10 @@ import {
   Plus,
   FileText,
   AlertCircle,
+  Library,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { showSuccess } from '@/utils/toast';
 import { RegisterBookModal } from '@/components/library/RegisterBookModal';
 import { IssueBookModal } from '@/components/library/IssueBookModal';
@@ -289,24 +289,19 @@ export default function LibrarianDashboardView() {
 
   return (
     <div className="space-y-6 pb-12 max-w-7xl mx-auto px-4 font-sans">
-      {/* Compact welcome badge — no hero banner */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Badge
-            className="bg-indigo-600 text-white text-[10px] font-bold rounded-xl px-3 py-1.5 uppercase tracking-wider"
-          >
-            Librarian Dashboard
-          </Badge>
-          <h2 className="font-bold text-slate-900 text-sm leading-none">
-            Welcome back, {librarianName || 'Librarian'}
-          </h2>
+      {/* Clean welcome header card — matches Teacher / ICT Dashboard header style */}
+      <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6">
+        <div className="inline-flex items-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wider bg-indigo-50 text-indigo-700 mb-3">
+          <Library className="w-3.5 h-3.5 mr-1.5" />
+          LIBRARIAN DASHBOARD
         </div>
-        <Badge
-          className="bg-slate-100 text-slate-600 text-[10px] font-bold rounded-xl px-3 py-1.5"
-        >
-          Library &amp; E-Resources
-        </Badge>
-      </div>
+        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 leading-tight mb-1">
+          Welcome back, {librarianName || 'Librarian'}
+        </h1>
+        <p className="text-sm text-slate-500 leading-relaxed">
+          Manage book circulation, active loans, overdue returns, and school e-resources.
+        </p>
+      </Card>
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
