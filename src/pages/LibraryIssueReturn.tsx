@@ -222,7 +222,27 @@ export default function LibraryIssueReturn() {
       (user as any)?.email || registryRecord?.email || ''
     ).trim();
 
-    return { nameKeys, idKeys, displayName, displayId, displayEmail };
+    // Stamped onto teacher-issued learner loans so the workstation can
+    // attribute every learner loan to the issuing teacher (authenticated
+    // session id + staff id from the session / Staff Registry — never
+    // hardcoded names).
+    const sessionUserId = String((user as any)?.id || '').trim();
+    const sessionStaffId = String(
+      (user as any)?.staffId || (user as any)?.staff_id || ''
+    ).trim();
+    const registryStaffId = String(
+      registryRecord?.staffId || registryRecord?.staff_id || ''
+    ).trim();
+
+    return {
+      nameKeys,
+      idKeys,
+      displayName,
+      displayId,
+      displayEmail,
+      userId: sessionUserId,
+      staffId: sessionStaffId || registryStaffId,
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
@@ -281,63 +301,68 @@ export default function LibraryIssueReturn() {
   }, []);
 
   // ── Section filters ──────────────────────────────────────────────────────
+  // Strict teacher-only ownership test for learner loans. A learner loan
+  // surfaces in this teacher's workstation only when it carries this
+  // teacher's issuer stamp (authenticated session + Staff Registry identity
+  // — never hardcoded names). Librarian-issued loans (LIBRARY_TEACHER /
+  // LIBRARIAN, or unowned legacy loans with no issuer info) and loans issued
+  // by other staff are excluded.
+  const isTeacherOwnedLearnerLoan = (c: any) => {
+    const borrowerType = String(
+      c.borrowerType || c.borrower_type || ''
+    )
+      .trim()
+      .toLowerCase();
+    const isStudentLoan =
+      borrowerType === 'student' ||
+      borrowerType === 'learner' ||
+      borrowerType === 'pupil' ||
+      borrowerType === '';
+    if (!isStudentLoan) return false;
+
+    // Never list the teacher's own staff loans here.
+    if (
+      matchesTeacher([
+        c.borrowerName,
+        c.learnerName,
+        c.borrower_name,
+        c.issuedTo,
+        c.borrowerId,
+        c.borrower_id,
+        c.staffId,
+        c.staff_id,
+        c.borrowerEmail,
+        c.email,
+      ])
+    )
+      return false;
+
+    const issuerValues = [
+      c.issuedBy,
+      c.issuedByName,
+      c.issuedByTeacher,
+      c.issuedByTeacherName,
+      c.teacherName,
+      c.issuerName,
+      c.lentBy,
+      c.teacher,
+      c.issuedById,
+      c.issuedByEmail,
+      c.teacherId,
+      c.issuerId,
+      c.issuedByTeacherId,
+      c.issuedByUserId,
+      c.issuedByStaffId,
+    ];
+    return matchesTeacher(issuerValues);
+  };
+
   const issuedToLearners = useMemo(
     () =>
       circulation.filter((c: any) => {
-        // Include both active and returned learner loans in the workstation view
-        // so teachers can view history and process returns on active ones.
-        const borrowerType = String(
-          c.borrowerType || c.borrower_type || ''
-        )
-          .trim()
-          .toLowerCase();
-        const isStudentLoan =
-          borrowerType === 'student' ||
-          borrowerType === 'learner' ||
-          borrowerType === 'pupil' ||
-          borrowerType === '';
-        if (!isStudentLoan) return false;
-
-        // Never list the teacher's own staff loans here.
-        if (
-          matchesTeacher([
-            c.borrowerName,
-            c.learnerName,
-            c.borrower_name,
-            c.issuedTo,
-            c.borrowerId,
-            c.borrower_id,
-            c.staffId,
-            c.staff_id,
-            c.borrowerEmail,
-            c.email,
-          ])
-        )
-          return false;
-
-        // Issuer stamping: loans issued by this teacher carry issuedBy*
-        // fields. Legacy loans with no issuer info also surface here so
-        // nothing disappears.
-        const issuerValues = [
-          c.issuedBy,
-          c.issuedByName,
-          c.issuedByTeacher,
-          c.issuedByTeacherName,
-          c.teacherName,
-          c.issuerName,
-          c.lentBy,
-          c.teacher,
-          c.issuedById,
-          c.issuedByEmail,
-          c.teacherId,
-          c.issuerId,
-          c.issuedByTeacherId,
-        ];
-        const hasIssuerInfo = issuerValues.some(
-          (v) => String(v ?? '').trim() !== ''
-        );
-        if (!hasIssuerInfo) return true;
-        return matchesTeacher(issuerValues);
+        // Include both active and returned learner loans in the workstation
+        // view so teachers can view history and process returns on active ones.
+        return isTeacherOwnedLearnerLoan(c);
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [circulation, teacherIdentity]
@@ -386,6 +411,7 @@ export default function LibraryIssueReturn() {
     () =>
       circulation
         .filter(isActiveLoan)
+        .filter(isTeacherOwnedLearnerLoan)
         .map((c: any) => ({
           ...c,
           bookTitle: bookTitleOf(c),
@@ -424,6 +450,8 @@ export default function LibraryIssueReturn() {
       c.teacherId,
       c.issuerId,
       c.issuedByTeacherId,
+      c.issuedByUserId,
+      c.issuedByStaffId,
     ];
 
     const rows: string[][] = [];
@@ -454,11 +482,10 @@ export default function LibraryIssueReturn() {
       ];
       if (matchesTeacher(borrowerValuesOf(c))) return;
 
-      const issuerValues = issuerValuesOf(c);
-      const hasIssuerInfo = issuerValues.some(
-        (v) => String(v ?? '').trim() !== ''
-      );
-      if (hasIssuerInfo && !matchesTeacher(issuerValues)) return;
+      // Strict teacher-only ownership: export only learner loans issued by
+      // this teacher. Unowned / librarian-issued loans carry no matching
+      // issuer stamp and are excluded from both Issues and Returns exports.
+      if (!matchesTeacher(issuerValuesOf(c))) return;
 
       const returned = isReturnedRecord(c);
 
@@ -575,6 +602,8 @@ export default function LibraryIssueReturn() {
         const teacherName = teacherIdentity.displayName;
         const teacherId = teacherIdentity.displayId;
         const teacherEmail = teacherIdentity.displayEmail;
+        const teacherUserId = teacherIdentity.userId;
+        const teacherStaffId = teacherIdentity.staffId;
         list[idx] = {
           ...list[idx],
           issuedBy: teacherName,
@@ -583,6 +612,8 @@ export default function LibraryIssueReturn() {
           issuedById: teacherId,
           issuedByTeacherId: teacherId,
           issuedByEmail: teacherEmail,
+          issuedByUserId: teacherUserId,
+          issuedByStaffId: teacherStaffId,
           teacherName,
         };
         localStorage.setItem('munyaka_library_circulation', JSON.stringify(list));
