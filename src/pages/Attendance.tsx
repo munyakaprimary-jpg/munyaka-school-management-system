@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { getStaffAllocationPairs } from '@/utils/classLockUtils';
 import {
   Users, CheckCircle2, XCircle, Clock, AlertCircle, Save, Calendar,
