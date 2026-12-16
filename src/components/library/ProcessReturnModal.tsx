@@ -127,7 +127,7 @@ export const ProcessReturnModal: React.FC<ProcessReturnModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       title="Process Return"
-      description={activeLog ? `Record a return for ${borrowerLabel}` : 'Check in an active textbook loan'}
+      description={activeLog ? `Record a return for ${borrowerLabel}` : 'Check in an active textbook / item loan'}
       maxWidth="max-w-md"
       footer={
         <div className="flex justify-end gap-2 w-full">
@@ -189,7 +189,7 @@ export const ProcessReturnModal: React.FC<ProcessReturnModalProps> = ({
         ) : (
           <div className="p-6 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-center">
             <p className="text-xs font-bold text-slate-500">No active loans to return right now.</p>
-            <p className="text-[11px] text-slate-400 mt-1">Issue a textbook first, then process its return here.</p>
+            <p className="text-[11px] text-slate-400 mt-1">Issue a textbook / item first, then process its return here.</p>
           </div>
         )}
 

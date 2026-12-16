@@ -212,7 +212,7 @@ export default function LibraryDashboard() {
       return isIssued && (st === 'OVERDUE' || (due && new Date(due) < todayDate));
     });
 
-    const reportTitle = 'Overdue Books Report';
+    const reportTitle = 'Overdue Books / Items Report';
     const reportDate = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
     
     const csvHeader = getSchoolHeaderCsv(reportTitle, reportDate);
@@ -491,7 +491,7 @@ export default function LibraryDashboard() {
                     return (
                       <div key={idx} className={`p-3 rounded-xl flex items-center justify-between text-xs border ${isOverdue ? 'bg-amber-50/60 border-amber-200' : 'bg-slate-50 border-slate-100'}`}>
                         <div>
-                          <p className="font-bold text-slate-900">{c.bookTitle || c.title || 'Textbook Loan'}</p>
+                          <p className="font-bold text-slate-900">{c.bookTitle || c.title || 'Textbook / Item Loan'}</p>
                           <p className="text-slate-500 text-[11px]">Borrower: {c.borrowerName || c.learnerName || 'Student'} ({c.grade || 'Grade'})</p>
                         </div>
                         <div className="text-right">
@@ -514,13 +514,13 @@ export default function LibraryDashboard() {
               <h3 className="text-base font-bold flex items-center gap-2">
                 <Sparkles className="w-5 h-5 text-emerald-400" /> Quick Actions
               </h3>
-              <p className="text-xs text-slate-300 leading-relaxed">Record textbook issues, process student returns, or manage digital study materials.</p>
+              <p className="text-xs text-slate-300 leading-relaxed">Record textbook / item issues, process returns, or manage digital study materials.</p>
               <div className="space-y-2 pt-2">
                 <Button onClick={() => setActiveTab('inventory')} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl justify-start cursor-pointer">
                   <Plus className="w-4 h-4 mr-2" /> Add New Book
                 </Button>
                 <Button onClick={() => setActiveTab('circulation')} className="w-full bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl justify-start cursor-pointer">
-                  <BookCheck className="w-4 h-4 mr-2" /> Issue Book Loan
+                  <BookCheck className="w-4 h-4 mr-2" /> Issue Book / Item Loan
                 </Button>
                 <Button onClick={() => setActiveTab('allocations')} variant="outline" className="w-full bg-white/10 hover:bg-white/20 text-white border-white/20 font-bold text-xs rounded-xl justify-start cursor-pointer">
                   <Users className="w-4 h-4 mr-2" /> View Borrower Records
@@ -540,7 +540,7 @@ export default function LibraryDashboard() {
           <CardHeader className="border-b border-slate-100 bg-slate-50/50 p-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <CardTitle className="text-lg font-bold">Textbook & Instructional Material Inventory</CardTitle>
+                <CardTitle className="text-lg font-bold">Textbooks / Items & Instructional Material Inventory</CardTitle>
                 <CardDescription className="text-xs mt-0.5">Live catalog tracking, material units, and item availability status.</CardDescription>
               </div>
               <div className="flex flex-wrap gap-3">
@@ -559,15 +559,15 @@ export default function LibraryDashboard() {
               {books.length === 0 ? (
                 <div className="col-span-full py-16 text-center bg-slate-50 rounded-3xl border border-dashed border-slate-200">
                   <BookOpen className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                  <h3 className="font-bold text-slate-700 text-sm">No textbook inventory found</h3>
-                  <p className="text-xs text-slate-500 mt-1">Register new books or check back later.</p>
+                  <h3 className="font-bold text-slate-700 text-sm">No textbooks / items inventory found</h3>
+                  <p className="text-xs text-slate-500 mt-1">Register new books / items or check back later.</p>
                 </div>
               ) : (
                 books.map((book: any, idx: number) => {
                   const title = book.title || book.name || 'Untitled Book';
                   const qty = Number(book.quantity || book.copies || book.stock || 1);
                   const author = book.author || 'CBC Curriculum';
-                  const category = book.category || 'Textbook';
+                  const category = book.itemType || book.category || 'Textbook';
                   const isbn = book.isbn || 'N/A';
                   return (
                     <Card key={`${book.id ?? book.title ?? book.name ?? 'book'}-${idx}`} className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6 flex flex-col justify-between">
@@ -647,7 +647,7 @@ export default function LibraryDashboard() {
                       const statusInfo = getLogStatusInfo(c);
                       return (
                         <TableRow key={idx} className={isOverdue ? 'bg-amber-50/50' : ''}>
-                          <TableCell className="font-medium text-slate-900 text-sm">{c.bookTitle || c.title || 'Textbook Loan'}</TableCell>
+                          <TableCell className="font-medium text-slate-900 text-sm">{c.bookTitle || c.title || 'Textbook / Item Loan'}</TableCell>
                           <TableCell className="text-slate-700 text-sm">{c.borrowerName || c.learnerName || 'Student'}</TableCell>
                           <TableCell className="text-slate-600 text-sm">{c.grade || 'N/A'}</TableCell>
                           <TableCell className="text-slate-600 text-sm font-mono text-xs">{c.issueDate || 'N/A'}</TableCell>
@@ -872,7 +872,7 @@ export default function LibraryDashboard() {
                       <AlertTriangle className="w-5 h-5" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <h4 className="font-bold text-slate-900 text-sm">Overdue Books Report</h4>
+                      <h4 className="font-bold text-slate-900 text-sm">Overdue Books / Items Report</h4>
                       <p className="text-xs text-slate-500 mt-1">All overdue items with days past due, borrower details, and follow-up actions.</p>
                       <div className="flex items-center gap-2 mt-3 text-xs text-amber-600 font-bold">
                         <Download className="w-3.5 h-3.5" /> Export CSV

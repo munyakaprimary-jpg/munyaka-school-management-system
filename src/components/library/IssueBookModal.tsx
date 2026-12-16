@@ -395,8 +395,8 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   const stockCount = Number(selectedBook?.quantity ?? selectedBook?.copies ?? selectedBook?.stock ?? 10);
   const borrowedCount = Number(selectedBook?.borrowed ?? 0);
   const availableCopies = Math.max(0, stockCount - borrowedCount);
-  const bookTitle = String(selectedBook?.title || selectedBook?.name || selectedBook?.bookTitle || 'Selected Textbook');
-  const bookCategory = String(selectedBook?.category || selectedBook?.type || 'General Inventory');
+  const bookTitle = String(selectedBook?.title || selectedBook?.name || selectedBook?.bookTitle || 'Selected Textbook / Item');
+  const bookCategory = String(selectedBook?.itemType || selectedBook?.category || selectedBook?.type || 'General Inventory');
   const bookIsbn = String(selectedBook?.isbn || 'N/A');
   const bookId = String(selectedBook?.id || `book_${Date.now()}`);
   const consumableItem = isConsumable(selectedBook);
@@ -416,7 +416,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
       return;
     }
     if (!selectedBook) {
-      toast({ title: 'Error', description: 'Please select a book from inventory.', variant: 'destructive' });
+      toast({ title: 'Error', description: 'Please select a book / item from inventory.', variant: 'destructive' });
       return;
     }
 
@@ -498,7 +498,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
               <Input
                 type="text"
-                placeholder="Search book title (e.g. reams, rulers, mathematics)..."
+                placeholder="Search textbook / item title (e.g. storybook, atlas, mathematics)..."
                 value={itemSearchQuery}
                 onChange={(e) => {
                   setItemSearchQuery(e.target.value);
@@ -512,7 +512,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
             {isItemDropdownOpen && (
               <div className="absolute z-50 mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-2xl max-h-60 overflow-y-auto custom-scrollbar">
                 {searchMatches.length === 0 ? (
-                  <div className="px-4 py-3 text-sm text-gray-500 italic">No matching books found in inventory.</div>
+                  <div className="px-4 py-3 text-sm text-gray-500 italic">No matching textbooks / items found in inventory.</div>
                 ) : (
                   searchMatches.map((book: any, idx: number) => {
                     const title = book.title || book.name || book.bookTitle || 'Untitled';
@@ -529,7 +529,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
                       >
                         <div>
                           <p className="font-semibold text-gray-800">{title}</p>
-                          <p className="text-xs text-gray-500">{book.category || book.type || 'General'} • ISBN: {book.isbn || 'N/A'}</p>
+                          <p className="text-xs text-gray-500">{book.itemType || book.category || book.type || 'General'} • ISBN: {book.isbn || 'N/A'}</p>
                         </div>
                         <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
                           {avail} Avail

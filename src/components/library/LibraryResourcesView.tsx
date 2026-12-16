@@ -136,7 +136,7 @@ export default function LibraryResourcesView() {
     const updated = [{ ...bookData, id: 'b_' + Date.now() }, ...books];
     setBooks(updated);
     localStorage.setItem('munyaka_library_inventory', JSON.stringify(updated));
-    toast({ title: "Success", description: "Book cataloged successfully." });
+    toast({ title: "Success", description: "Book / item cataloged successfully." });
     setIsRegisterOpen(false);
   };
 
@@ -160,7 +160,7 @@ export default function LibraryResourcesView() {
   const activeLoans = useMemo(
     () => circulation.filter(isActiveLoan).map((c: any) => ({
       ...c,
-      bookTitle: c.bookTitle || c.title || 'Textbook Loan',
+      bookTitle: c.bookTitle || c.title || 'Textbook / Item Loan',
       borrowerName: c.borrowerName || c.learnerName || 'Student',
       dueDate: c.dueDate || c.returnDate || 'N/A',
       qty_issued: Number(c.qty_issued ?? c.quantity ?? c.copies ?? 1),
@@ -231,7 +231,7 @@ export default function LibraryResourcesView() {
 
     toast({
       title: "Return Processed",
-      description: `${target.borrowerName || target.learnerName || 'Borrower'} returned ${qtyReturned} cop${qtyReturned === 1 ? 'y' : 'ies'} of "${target.bookTitle || target.title || 'Textbook Loan'}"${qtyLost > 0 ? ` (${qtyLost} lost)` : ''}.`,
+      description: `${target.borrowerName || target.learnerName || 'Borrower'} returned ${qtyReturned} cop${qtyReturned === 1 ? 'y' : 'ies'} of "${target.bookTitle || target.title || 'Textbook / Item Loan'}"${qtyLost > 0 ? ` (${qtyLost} lost)` : ''}.`,
     });
     setIsReturnOpen(false);
     setSelectedBookForAction(null);
@@ -245,7 +245,7 @@ export default function LibraryResourcesView() {
     const updated = books.filter(b => b.id !== id);
     setBooks(updated);
     localStorage.setItem('munyaka_library_inventory', JSON.stringify(updated));
-    toast({ title: "Deleted", description: "Book removed from inventory." });
+    toast({ title: "Deleted", description: "Book / item removed from inventory." });
   };
 
   const filteredBooks = useMemo(() => {
@@ -342,7 +342,7 @@ export default function LibraryResourcesView() {
             <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6">
               <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Catalog Titles</p>
               <h3 className="text-3xl font-black text-slate-900 mt-1">{books.length}</h3>
-              <p className="text-xs text-emerald-600 font-bold mt-1">Textbook Inventory</p>
+              <p className="text-xs text-emerald-600 font-bold mt-1">Textbooks / Items Inventory</p>
             </Card>
             <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6">
               <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Active Loans</p>
@@ -381,14 +381,14 @@ export default function LibraryResourcesView() {
       {activeTab === 'inventory' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="font-bold text-slate-900 text-base">Textbook Inventory</h3>
+            <h3 className="font-bold text-slate-900 text-base">Textbooks / Items Inventory</h3>
             {hasFullAccess(currentUserRole) && (
               <div className="flex flex-wrap gap-2">
                 <Button onClick={() => setIsRegisterOpen(true)} size="sm" className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl flex items-center gap-2">
-                  <Plus className="w-4 h-4" /> Register New Book
+                  <Plus className="w-4 h-4" /> Register New Book / Item
                 </Button>
                 <Button onClick={() => { setSelectedBookForAction(books[0] || null); setIsIssueOpen(true); }} size="sm" variant="outline" className="text-xs font-bold rounded-xl flex items-center gap-2">
-                  <BookmarkCheck className="w-4 h-4" /> Issue Book Loan
+                  <BookmarkCheck className="w-4 h-4" /> Issue Book / Item Loan
                 </Button>
               </div>
             )}
@@ -397,15 +397,15 @@ export default function LibraryResourcesView() {
           {filteredBooks.length === 0 ? (
             <div className="col-span-full py-16 text-center bg-slate-50 rounded-3xl border border-dashed border-slate-200">
               <BookOpen className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-              <h3 className="font-bold text-slate-700 text-sm">No textbook inventory found</h3>
-              <p className="text-xs text-slate-500 mt-1">Register new books or check back later.</p>
+              <h3 className="font-bold text-slate-700 text-sm">No textbooks / items inventory found</h3>
+              <p className="text-xs text-slate-500 mt-1">Register new books / items or check back later.</p>
             </div>
           ) : (
             filteredBooks.map((book: any, idx: number) => {
               const title = book.title || book.name || 'Untitled Book';
               const qty = Number(book.quantity || book.copies || book.stock || 1);
               const author = book.author || 'CBC Curriculum';
-              const category = book.category || 'Textbook';
+              const category = book.itemType || book.category || 'Textbook';
               const isbn = book.isbn || 'N/A';
               return (
                 <Card key={`${book.id ?? book.title ?? book.name ?? 'book'}-${idx}`} className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6 flex flex-col justify-between">
@@ -447,7 +447,7 @@ export default function LibraryResourcesView() {
       {activeTab === 'circulation' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="font-bold text-slate-900 text-base">Active Textbook Loans & Circulation</h3>
+            <h3 className="font-bold text-slate-900 text-base">Active Textbook / Item Loans & Circulation</h3>
             {hasFullAccess(currentUserRole) && (
               <Button
                 onClick={() => { setSelectedBookForAction(null); setIsReturnOpen(true); }}
@@ -475,7 +475,7 @@ export default function LibraryResourcesView() {
                   return (
                     <div key={c.id || idx} className="p-4 flex items-center justify-between text-xs gap-3">
                       <div>
-                        <p className="font-bold text-slate-900 text-sm">{c.bookTitle || c.title || 'Textbook Loan'}</p>
+                        <p className="font-bold text-slate-900 text-sm">{c.bookTitle || c.title || 'Textbook / Item Loan'}</p>
                         <p className="text-slate-500">Borrower: {c.borrowerName || c.learnerName || 'Student'} ({c.grade || 'Grade'}{c.stream ? ` ${c.stream}` : ''})</p>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
@@ -526,7 +526,7 @@ export default function LibraryResourcesView() {
                   <div key={idx} className="p-4 flex items-center justify-between text-xs">
                     <div>
                       <p className="font-bold text-slate-900 text-sm">{c.borrowerName || c.learnerName || 'Student'}</p>
-                      <p className="text-slate-500">{c.bookTitle || c.title || 'Textbook Loan'} ({c.grade || 'Grade'})</p>
+                      <p className="text-slate-500">{c.bookTitle || c.title || 'Textbook / Item Loan'} ({c.grade || 'Grade'})</p>
                     </div>
                     <div className="text-right">
                       <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${c.status === 'ISSUED' || c.status === 'active' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>

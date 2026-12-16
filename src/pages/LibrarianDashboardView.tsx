@@ -182,7 +182,8 @@ export default function LibrarianDashboardView() {
       title: bookData.title || 'Untitled Book',
       author: bookData.author || 'General Inventory',
       isbn: bookData.isbn || `ISBN-${Math.floor(1000 + Math.random() * 9000)}`,
-      category: bookData.category || 'Textbooks',
+      category: bookData.category || 'Textbook',
+      itemType: bookData.itemType || bookData.category || 'Textbook',
       totalCopies: bookData.stock || 30,
       availableCopies: bookData.stock || 30,
       borrowed: 0,
@@ -332,7 +333,7 @@ export default function LibrarianDashboardView() {
     }
 
     showSuccess(
-      `Return Processed: ${target.borrowerName || target.learnerName || 'Borrower'} returned ${qtyReturned} cop${qtyReturned === 1 ? 'y' : 'ies'} of "${target.bookTitle || target.title || 'Textbook Loan'}"${qtyLost > 0 ? ` (${qtyLost} lost)` : ''}.`
+      `Return Processed: ${target.borrowerName || target.learnerName || 'Borrower'} returned ${qtyReturned} cop${qtyReturned === 1 ? 'y' : 'ies'} of "${target.bookTitle || target.title || 'Textbook / Item Loan'}"${qtyLost > 0 ? ` (${qtyLost} lost)` : ''}.`
     );
     setIsReturnOpen(false);
     setSelectedBookForAction(null);
@@ -360,14 +361,14 @@ export default function LibrarianDashboardView() {
             Library &amp; Learning Resource Center
           </h1>
           <p className="text-sm sm:text-base text-emerald-50/90 leading-relaxed max-w-2xl">
-            Manage textbook catalogs, student book loans, overdue returns, learner borrowing records, and digital CBC learning materials.
+            Manage textbook &amp; item catalogs, student &amp; staff loans, overdue returns, borrower records, and digital CBC learning materials.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <Button
               onClick={() => setIsIssueOpen(true)}
               className="bg-white text-emerald-800 hover:bg-emerald-50 font-bold text-xs sm:text-sm rounded-xl cursor-pointer shadow-sm"
             >
-              <BookCheck className="w-4 h-4 mr-2" /> Issue Book Loan
+              <BookCheck className="w-4 h-4 mr-2" /> Issue Book / Item Loan
             </Button>
             <Button
               onClick={() => setIsReturnOpen(true)}
@@ -394,7 +395,7 @@ export default function LibrarianDashboardView() {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                Total Titles / Copies
+                Total Textbooks / Items
               </p>
               <h3 className="text-3xl font-black text-slate-900 mt-1">
                 {totalTitles} / {totalCopies}
@@ -432,7 +433,7 @@ export default function LibrarianDashboardView() {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                Overdue Books
+                Overdue Items
               </p>
               <h3 className={`text-3xl font-black ${overdueBooks > 0 ? 'text-amber-700' : 'text-slate-900'}`} mt-1>
                 {overdueBooks}
@@ -497,7 +498,7 @@ export default function LibrarianDashboardView() {
                   >
                     <div>
                       <p className="font-bold text-slate-900">
-                        {c.bookTitle || c.title || 'Textbook Loan'}
+                        {c.bookTitle || c.title || 'Textbook / Item Loan'}
                       </p>
                       <p className="text-slate-500 text-[11px]">
                         Borrower: {c.borrowerName || c.learnerName || 'Student'} ({c.grade || 'Grade'})
@@ -528,14 +529,14 @@ export default function LibrarianDashboardView() {
             <Sparkles className="w-5 h-5 text-emerald-400" /> Quick Actions
           </h3>
           <p className="text-xs text-slate-300 leading-relaxed">
-            Record textbook issues, process student returns, or register new books.
+            Record textbook / item issues, process returns, or register new books / items.
           </p>
           <div className="space-y-2 pt-2">
             <Button
               onClick={() => setIsIssueOpen(true)}
               className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl justify-start cursor-pointer"
             >
-              <BookCheck className="w-4 h-4 mr-2" /> Issue Book Loan
+              <BookCheck className="w-4 h-4 mr-2" /> Issue Book / Item Loan
             </Button>
             <Button
               onClick={() => setIsReturnOpen(true)}
@@ -548,7 +549,7 @@ export default function LibrarianDashboardView() {
               variant="outline"
               className="w-full bg-white/10 hover:bg-white/20 text-white border-white/20 font-bold text-xs rounded-xl justify-start cursor-pointer"
             >
-              <Plus className="w-4 h-4 mr-2" /> + Register New Book
+              <Plus className="w-4 h-4 mr-2" /> + Register New Book / Item
             </Button>
           </div>
         </Card>

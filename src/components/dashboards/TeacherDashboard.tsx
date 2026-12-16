@@ -826,7 +826,7 @@ export default function TeacherDashboard() {
             <Badge className="bg-white/20 text-white font-bold uppercase text-[10px]">Library & E-Resources Analytics Hub</Badge>
             <h1 className="text-2xl md:text-3xl font-black">Welcome, {teacherName}!</h1>
             <p className="text-emerald-100 text-sm md:text-base font-medium leading-relaxed">
-              Live performance metrics for school textbook inventory, active circulation rates, and digital study resources.
+              Live performance metrics for school textbooks / items inventory, active circulation rates, and digital study resources.
             </p>
           </div>
           <div className="flex flex-wrap gap-3 mt-6 relative z-10">
@@ -931,7 +931,7 @@ export default function TeacherDashboard() {
                 circulation.slice(0, 5).map((c: any, idx: number) => (
                   <div key={idx} className="p-3 bg-slate-50 rounded-xl flex items-center justify-between text-xs border border-slate-100">
                     <div>
-                      <p className="font-bold text-slate-900">{c.bookTitle || c.title || 'Textbook Loan'}</p>
+                      <p className="font-bold text-slate-900">{c.bookTitle || c.title || 'Textbook / Item Loan'}</p>
                       <p className="text-slate-500 text-[11px]">Borrower: {c.borrowerName || c.learnerName || 'Student'} ({c.grade || 'Grade'})</p>
                     </div>
                     <div className="text-right">
@@ -955,7 +955,7 @@ export default function TeacherDashboard() {
               <Sparkles className="w-5 h-5 text-emerald-400" /> Library Quick Links
             </h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Easily manage textbook inventory, record new book arrivals, or upload digital CBC reading guides for learners.
+              Easily manage textbooks / items inventory, record new book / item arrivals, or upload digital CBC reading guides for learners.
             </p>
             <div className="space-y-2 pt-2">
               <Button onClick={() => navigate('/library')} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl justify-start">

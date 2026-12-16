@@ -23,7 +23,7 @@ export const RegisterBookModal: React.FC<RegisterBookModalProps> = ({
   const [title, setTitle] = useState("");
   const [author, setAuthor] = useState("");
   const [isbn, setIsbn] = useState("");
-  const [category, setCategory] = useState("Textbooks");
+  const [category, setCategory] = useState("Textbook");
   const [unit, setUnit] = useState("Pieces");
   const [stock, setStock] = useState("30");
   const [errorMsg, setErrorMsg] = useState("");
@@ -33,7 +33,7 @@ export const RegisterBookModal: React.FC<RegisterBookModalProps> = ({
       setTitle("");
       setAuthor("");
       setIsbn("");
-      setCategory("Textbooks");
+      setCategory("Textbook");
       setUnit("Pieces");
       setStock("30");
       setErrorMsg("");
@@ -59,6 +59,7 @@ export const RegisterBookModal: React.FC<RegisterBookModalProps> = ({
       author: String(author || '').trim() || 'General Inventory / School Stock',
       isbn: generatedIsbn,
       category,
+      itemType: category,
       unit,
       stock: numStock,
     });
@@ -70,8 +71,8 @@ export const RegisterBookModal: React.FC<RegisterBookModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Register School Material / Asset"
-      description="Add a new textbook, story book, exercise book, reams, stationery, or teaching aid to the inventory."
+      title="Register New Book / Item"
+      description="Add a new textbook, storybook, reference book, atlas, revision guide, teaching aid, or other library item to the inventory."
       maxWidth="max-w-xl"
       footer={
         <div className="flex justify-end gap-2 w-full">
@@ -82,7 +83,7 @@ export const RegisterBookModal: React.FC<RegisterBookModalProps> = ({
             onClick={handleSubmit}
             className="rounded-xl bg-indigo-600 hover:bg-indigo-700 font-bold px-8 shadow-lg shadow-indigo-100 gap-2 text-white"
           >
-            <BookPlus size={16} /> Save Book Title
+            <BookPlus size={16} /> Save Book / Item
           </Button>
         </div>
       }
@@ -129,17 +130,19 @@ export const RegisterBookModal: React.FC<RegisterBookModalProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="space-y-1.5">
-            <Label className="text-xs font-black uppercase text-slate-400 tracking-widest">Category</Label>
+            <Label className="text-xs font-black uppercase text-slate-400 tracking-widest">Item Category / Type</Label>
             <Select value={category} onValueChange={setCategory}>
               <SelectTrigger className="h-12 rounded-xl bg-slate-50 border-none font-bold text-slate-800">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="rounded-2xl">
-                <SelectItem value="Textbooks">Textbooks</SelectItem>
-                <SelectItem value="Story Books">Story Books</SelectItem>
+                <SelectItem value="Textbook">Textbook</SelectItem>
+                <SelectItem value="Storybook / Reader">Storybook / Reader</SelectItem>
+                <SelectItem value="Reference / Atlas">Reference / Atlas</SelectItem>
+                <SelectItem value="Revision Guide">Revision Guide</SelectItem>
+                <SelectItem value="Teaching Aid / Other Item">Teaching Aid / Other Item</SelectItem>
                 <SelectItem value="Exercise Books">Exercise Books</SelectItem>
                 <SelectItem value="Stationery">Stationery</SelectItem>
-                <SelectItem value="Teaching Aids">Teaching Aids</SelectItem>
               </SelectContent>
             </Select>
           </div>

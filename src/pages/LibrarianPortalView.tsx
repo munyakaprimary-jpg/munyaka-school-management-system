@@ -199,7 +199,7 @@ export const LibrarianPortalView: React.FC = () => {
             </div>
             <h1 className="text-3xl font-black tracking-tight">Welcome back, {librarianName}!</h1>
             <p className="text-amber-100 text-sm max-w-2xl font-medium">
-              You are signed in as librarian. Ready to manage textbooks, stationery, exercise books, reams, circulation logs, and school instructional assets.
+              You are signed in as librarian. Ready to manage textbooks / items, stationery, exercise books, reams, circulation logs, and school instructional assets.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -288,7 +288,7 @@ export const LibrarianPortalView: React.FC = () => {
                   </div>
                   <h3 className="font-bold text-slate-800 text-sm">No Materials Cataloged Yet</h3>
                   <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                    Click "Catalog New Item" above to add textbooks, stationery, reams, and instructional assets to the inventory database.
+                    Click "Catalog New Item" above to add textbooks / items, stationery, reams, and instructional assets to the inventory database.
                   </p>
                   <Button
                     onClick={handleCatalogNewBook}
@@ -460,12 +460,13 @@ export const LibrarianPortalView: React.FC = () => {
             title: bookData.title || 'Untitled Book',
             author: bookData.author || 'KLB',
             isbn: bookData.isbn || `ISBN-${Math.floor(1000 + Math.random() * 9000)}`,
-            category: bookData.category || 'Textbooks',
+            category: bookData.category || 'Textbook',
+            itemType: bookData.itemType || bookData.category || 'Textbook',
             totalCopies: bookData.stock || 30,
             availableCopies: bookData.stock || 30,
             borrowed: 0,
             stock: bookData.stock || 30,
-            subject: bookData.category || 'Textbooks',
+            subject: bookData.category || 'Textbook',
             unit: bookData.unit || 'Pieces',
             grade: 'All Grades',
             publisher: bookData.author || 'KLB'

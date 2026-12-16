@@ -17,6 +17,9 @@ export interface Book {
   totalCopies: number;
   availableCopies: number;
   category: string;
+  /** Optional Item Category / Type (e.g. Textbook, Storybook / Reader).
+   *  Mirrors `category` for new records; legacy records may omit it. */
+  itemType?: string;
   unit?: string;
 }
 
