@@ -447,7 +447,12 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
         return Array.from(gradesSet);
       }
     }
-    return configuredGradesStreams.grades;
+    const baseGrades = configuredGradesStreams.grades;
+    if (scopeToTeacher && baseGrades.length > 0) {
+      // If teacher is scoped but no allocation pairs found, fallback to empty or first
+      return [];
+    }
+    return baseGrades;
   }, [configuredGradesStreams.grades, scopeToTeacher]);
 
   // Streams configured under the currently selected Grade / Class only,
@@ -469,6 +474,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
       if (matchingStreams.size > 0) {
         return Array.from(matchingStreams);
       }
+      return [];
     }
     const baseStreams = configuredGradesStreams.streamsByGrade[
       Object.keys(configuredGradesStreams.streamsByGrade).find(
