@@ -62,67 +62,6 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   const rawInventory = schoolStore.libraryInventory || schoolStore.libraryBooks || [];
   const rawCirculation = schoolStore.libraryCirculation || schoolStore.libraryLoans || [];
 
-  const circulationList = useMemo(() => {
-    const list = rawCirculation;
-    if (!scopeToTeacher) return list;
-    return list.filter((item: any) => {
-      const issuedBy = String(item.issuedBy || '').trim().toLowerCase();
-      const teacherName = String(scopeToTeacher.name || '').trim().toLowerCase();
-      const teacherEmail = String(scopeToTeacher.email || '').trim().toLowerCase();
-      const teacherId = String(scopeToTeacher.id || scopeToTeacher.staffId || scopeToTeacher.userId || '').trim().toLowerCase();
-
-      if (teacherId && (issuedBy === teacherId || String(item.teacherId || '').trim().toLowerCase() === teacherId)) {
-        return true;
-      }
-      if (teacherName && (issuedBy === teacherName || String(item.teacherName || '').trim().toLowerCase() === teacherName)) {
-        return true;
-      }
-      if (teacherEmail && (issuedBy === teacherEmail || String(item.teacherEmail || '').trim().toLowerCase() === teacherEmail)) {
-        return true;
-      }
-      return false;
-    });
-  }, [rawCirculation, scopeToTeacher]);
-
-  const teacherCustodyByItem = useMemo(() => {
-    const custody: Record<string, number> = {};
-    if (!scopeToTeacher) return custody;
-
-    circulationList.forEach((loan: any) => {
-      if (loan.borrowerType === 'staff' || loan.recipientType === 'staff') {
-        const bName = String(loan.borrowerName || loan.staffName || '').trim().toLowerCase();
-        const matchesTeacher = teacherValues.some(tv => tv && bName.includes(tv.toLowerCase()));
-        if (matchesTeacher) {
-          const bId = loan.bookId || loan.itemId || loan.title || loan.bookTitle;
-          if (bId) {
-            const qty = Number(loan.quantity || loan.borrowedQuantity || 1);
-            const ret = Number(loan.returnedQuantity || 0);
-            const active = Math.max(0, qty - ret);
-            custody[bId] = (custody[bId] || 0) + active;
-          }
-        }
-      }
-    });
-    return custody;
-  }, [circulationList, scopeToTeacher, teacherValues]);
-
-  const teacherIssuedLearnerCounts = useMemo(() => {
-    const byItem: Record<string, number> = {};
-    circulationList.forEach((loan: any) => {
-      const isStaffLoan = loan.borrowerType === 'staff' || loan.recipientType === 'staff';
-      if (!isStaffLoan && loan.status !== 'returned' && loan.status !== 'completed') {
-        const bId = loan.bookId || loan.itemId || loan.title || loan.bookTitle;
-        if (bId) {
-          const qty = Number(loan.quantity || loan.borrowedQuantity || 1);
-          const ret = Number(loan.returnedQuantity || 0);
-          const active = Math.max(0, qty - ret);
-          byItem[bId] = (byItem[bId] || 0) + active;
-        }
-      }
-    });
-    return byItem;
-  }, [circulationList]);
-
   const inventoryList = useMemo(() => {
     const baseInventory = filterLibraryTombstoned(rawInventory.filter(isLibraryInventoryRecord));
     if (!scopeToTeacher) return baseInventory;
@@ -189,6 +128,67 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
 
     return results.length > 0 ? results : baseInventory;
   }, [rawInventory, scopeToTeacher, teacherCustodyByItem, teacherIssuedLearnerCounts, circulationList, teacherValues]);
+
+  const circulationList = useMemo(() => {
+    const list = rawCirculation;
+    if (!scopeToTeacher) return list;
+    return list.filter((item: any) => {
+      const issuedBy = String(item.issuedBy || '').trim().toLowerCase();
+      const teacherName = String(scopeToTeacher.name || '').trim().toLowerCase();
+      const teacherEmail = String(scopeToTeacher.email || '').trim().toLowerCase();
+      const teacherId = String(scopeToTeacher.id || scopeToTeacher.staffId || scopeToTeacher.userId || '').trim().toLowerCase();
+
+      if (teacherId && (issuedBy === teacherId || String(item.teacherId || '').trim().toLowerCase() === teacherId)) {
+        return true;
+      }
+      if (teacherName && (issuedBy === teacherName || String(item.teacherName || '').trim().toLowerCase() === teacherName)) {
+        return true;
+      }
+      if (teacherEmail && (issuedBy === teacherEmail || String(item.teacherEmail || '').trim().toLowerCase() === teacherEmail)) {
+        return true;
+      }
+      return false;
+    });
+  }, [rawCirculation, scopeToTeacher]);
+
+  const teacherCustodyByItem = useMemo(() => {
+    const custody: Record<string, number> = {};
+    if (!scopeToTeacher) return custody;
+
+    circulationList.forEach((loan: any) => {
+      if (loan.borrowerType === 'staff' || loan.recipientType === 'staff') {
+        const bName = String(loan.borrowerName || loan.staffName || '').trim().toLowerCase();
+        const matchesTeacher = teacherValues.some(tv => tv && bName.includes(tv.toLowerCase()));
+        if (matchesTeacher) {
+          const bId = loan.bookId || loan.itemId || loan.title || loan.bookTitle;
+          if (bId) {
+            const qty = Number(loan.quantity || loan.borrowedQuantity || 1);
+            const ret = Number(loan.returnedQuantity || 0);
+            const active = Math.max(0, qty - ret);
+            custody[bId] = (custody[bId] || 0) + active;
+          }
+        }
+      }
+    });
+    return custody;
+  }, [circulationList, scopeToTeacher, teacherValues]);
+
+  const teacherIssuedLearnerCounts = useMemo(() => {
+    const byItem: Record<string, number> = {};
+    circulationList.forEach((loan: any) => {
+      const isStaffLoan = loan.borrowerType === 'staff' || loan.recipientType === 'staff';
+      if (!isStaffLoan && loan.status !== 'returned' && loan.status !== 'completed') {
+        const bId = loan.bookId || loan.itemId || loan.title || loan.bookTitle;
+        if (bId) {
+          const qty = Number(loan.quantity || loan.borrowedQuantity || 1);
+          const ret = Number(loan.returnedQuantity || 0);
+          const active = Math.max(0, qty - ret);
+          byItem[bId] = (byItem[bId] || 0) + active;
+        }
+      }
+    });
+    return byItem;
+  }, [circulationList]);
 
   const [selectedBookId, setSelectedBookId] = useState<string>('');
   const [borrowerType, setBorrowerType] = useState<'learner' | 'staff'>('learner');
