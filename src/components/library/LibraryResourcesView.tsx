@@ -257,32 +257,10 @@ export default function LibraryResourcesView() {
     });
   }, [books, searchQuery, categoryFilter]);
 
-  const currentStaffName = String(
-    user?.name || user?.fullName || (user as any)?.staffName || ''
-  ).trim();
-
   return (
     <div className="space-y-6 pb-12 max-w-7xl mx-auto px-4">
-      {/* Compact role-based welcome badge (no hero banner, no duplicate buttons). */}
-      {hasFullAccess(currentUserRole) && (
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Badge
-              className="bg-indigo-600 text-white text-[10px] font-bold rounded-xl px-3 py-1.5 uppercase tracking-wider"
-            >
-              Librarian Dashboard
-            </Badge>
-            <h2 className="font-bold text-slate-900 text-sm leading-none">
-              Welcome back, {currentStaffName || 'Librarian'}
-            </h2>
-          </div>
-          <Badge
-            className="bg-slate-100 text-slate-600 text-[10px] font-bold rounded-xl px-3 py-1.5"
-          >
-            Library &amp; E-Resources
-          </Badge>
-        </div>
-      )}
+      {/* Library & E-Resources opens directly onto its section tabs below —
+          the emerald hero banner lives only on the Librarian Dashboard. */}
 
       {/* Page section navigation (replaces the old sidebar accordion):
           clicking a section switches the active page view immediately. */}

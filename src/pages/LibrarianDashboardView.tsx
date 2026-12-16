@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import {
   BookOpen,
@@ -11,6 +12,7 @@ import {
   FileText,
   AlertCircle,
   Library,
+  ArrowRight,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -22,8 +24,14 @@ import { Book, BorrowLog } from '@/types/library';
 
 export default function LibrarianDashboardView() {
   const { user } = useAuth();
+  const navigate = useNavigate();
 
-  const librarianName = String(user?.name || user?.fullName || '').trim();
+  // Dynamic staff display name: authenticated user first, then the active
+  // Staff Registry record matched by id / staff id / email. Never hardcoded.
+  const [registryStaffName, setRegistryStaffName] = useState('');
+  const currentStaffName = String(
+    user?.name || (user as any)?.fullName || (user as any)?.staffName || registryStaffName || ''
+  ).trim();
 
   // State loaded from localStorage (same keys as LibraryResourcesView)
   const [books, setBooks] = useState<Book[]>([]);
@@ -35,8 +43,51 @@ export default function LibrarianDashboardView() {
   const [isReturnOpen, setIsReturnOpen] = useState(false);
   const [selectedBookForAction, setSelectedBookForAction] = useState<Book | null>(null);
 
+  // Resolve the active librarian's Staff Registry display name by matching
+  // the authenticated user's id / staff id / email against registry records.
+  const resolveRegistryStaffName = () => {
+    try {
+      const ids = [user?.id, (user as any)?.staffId, (user as any)?.staff_id, user?.email]
+        .map((v) => String(v || '').trim().toLowerCase())
+        .filter(Boolean);
+      if (ids.length === 0) return '';
+      const keys = [
+        'munyaka_staff',
+        'munyaka_staff_directory',
+        'munyaka_staff_db',
+        'munyaka_staff_registry',
+        'munyaka_staff_v2',
+        'munyaka_staff_master_v2',
+        'munyaka_master_staff_list',
+        'staff_registry',
+        'staff_list',
+      ];
+      for (const key of keys) {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) continue;
+        const match = parsed.find((s: any) => {
+          if (!s || typeof s !== 'object') return false;
+          const candidates = [s.id, s.staffId, s.staff_id, s.email, s.tscNumber].map((v) =>
+            String(v || '').trim().toLowerCase()
+          );
+          return ids.some((id) => candidates.includes(id));
+        });
+        if (match) {
+          const n = String(
+            match.name || match.fullName || `${match.firstName || ''} ${match.lastName || ''}`.trim() || ''
+          ).trim();
+          if (n) return n;
+        }
+      }
+    } catch {}
+    return '';
+  };
+
   const loadLibraryData = () => {
     try {
+      setRegistryStaffName(resolveRegistryStaffName());
       const rawBooks =
         localStorage.getItem('munyaka_library_inventory') ||
         localStorage.getItem('munyaka_library_books') ||
@@ -289,18 +340,52 @@ export default function LibrarianDashboardView() {
 
   return (
     <div className="space-y-6 pb-12 max-w-7xl mx-auto px-4 font-sans">
-      {/* Clean welcome header card — matches Teacher / ICT Dashboard header style */}
-      <Card className="border border-slate-200/80 shadow-sm rounded-2xl bg-white p-6">
-        <div className="inline-flex items-center whitespace-nowrap rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wider bg-indigo-50 text-indigo-700 mb-3">
-          <Library className="w-3.5 h-3.5 mr-1.5" />
-          LIBRARIAN DASHBOARD
+      {/* Emerald hero banner — Librarian Dashboard only (image_9fddd5.jpg).
+          Library & E-Resources stays clean without this card. */}
+      <Card className="relative overflow-hidden border-0 shadow-lg rounded-3xl bg-gradient-to-br from-emerald-700 via-teal-700 to-emerald-900 text-white p-6 sm:p-8">
+        <div className="absolute -right-10 -top-10 w-48 h-48 rounded-full bg-white/10 blur-2xl pointer-events-none" />
+        <div className="absolute right-24 bottom-0 w-32 h-32 rounded-full bg-emerald-300/20 blur-2xl pointer-events-none" />
+        <div className="relative space-y-4">
+          <div className="inline-flex items-center flex-wrap gap-x-2 gap-y-1 rounded-full bg-white/15 border border-white/25 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-50">
+            <Library className="w-3.5 h-3.5 shrink-0" />
+            <span>LIBRARIAN DASHBOARD &amp; WORKSTATION</span>
+            {currentStaffName && (
+              <>
+                <span aria-hidden="true">•</span>
+                <span className="normal-case tracking-normal font-semibold">{currentStaffName}</span>
+              </>
+            )}
+          </div>
+          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black leading-tight">
+            Library &amp; Learning Resource Center
+          </h1>
+          <p className="text-sm sm:text-base text-emerald-50/90 leading-relaxed max-w-2xl">
+            Manage textbook catalogs, student book loans, overdue returns, learner borrowing records, and digital CBC learning materials.
+          </p>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <Button
+              onClick={() => setIsIssueOpen(true)}
+              className="bg-white text-emerald-800 hover:bg-emerald-50 font-bold text-xs sm:text-sm rounded-xl cursor-pointer shadow-sm"
+            >
+              <BookCheck className="w-4 h-4 mr-2" /> Issue Book Loan
+            </Button>
+            <Button
+              onClick={() => setIsReturnOpen(true)}
+              className="bg-emerald-500 hover:bg-emerald-400 text-white font-bold text-xs sm:text-sm rounded-xl cursor-pointer shadow-sm border border-emerald-300/40"
+            >
+              <RotateCcw className="w-4 h-4 mr-2" /> Process Return
+            </Button>
+          </div>
+          <div>
+            <Button
+              onClick={() => navigate('/library')}
+              variant="outline"
+              className="bg-transparent text-white border-white/50 hover:bg-white/10 hover:text-white font-bold text-xs sm:text-sm rounded-xl cursor-pointer"
+            >
+              Open Library Workstation <ArrowRight className="w-4 h-4 ml-2" />
+            </Button>
+          </div>
         </div>
-        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 leading-tight mb-1">
-          Welcome back, {librarianName || 'Librarian'}
-        </h1>
-        <p className="text-sm text-slate-500 leading-relaxed">
-          Manage book circulation, active loans, overdue returns, and school e-resources.
-        </p>
       </Card>
 
       {/* KPI Cards */}
