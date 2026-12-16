@@ -63,71 +63,8 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   const rawCirculation = schoolStore.libraryCirculation || schoolStore.libraryLoans || [];
 
   const inventoryList = useMemo(() => {
-    const baseInventory = filterLibraryTombstoned(rawInventory.filter(isLibraryInventoryRecord));
-    if (!scopeToTeacher) return baseInventory;
-
-    // When scoped to a teacher, build dropdown from teacher's active Librarian -> Teacher custody records
-    const teacherCustodyMap = teacherCustodyByItem; // itemId -> total active custody copies
-    const teacherActiveLoansMap = teacherIssuedLearnerCounts; // itemId -> copies issued to learners
-
-    const custodyItemsMap = new Map<string, { id: string; title: string; category: string; quantity: number; available: number }>();
-
-    circulationList.forEach((loan: any) => {
-      const isStaffLoan = loan.borrowerType === 'staff' || loan.recipientType === 'staff';
-      if (isStaffLoan) {
-        const bName = String(loan.borrowerName || loan.staffName || '').trim().toLowerCase();
-        const matchesTeacher = teacherValues.some(tv => tv && bName.includes(tv.toLowerCase()));
-        if (matchesTeacher) {
-          const bId = loan.bookId || loan.itemId || loan.title || loan.bookTitle;
-          const bTitle = loan.bookTitle || loan.title || loan.name || bId || 'Library Item';
-          const qty = Number(loan.quantity || loan.borrowedQuantity || 1);
-          const ret = Number(loan.returnedQuantity || 0);
-          const active = Math.max(0, qty - ret);
-          if (active > 0 && bId) {
-            const existing = custodyItemsMap.get(bId) || { id: bId, title: bTitle, category: loan.category || loan.type || 'Textbook', quantity: 0, available: 0 };
-            existing.quantity += active;
-            custodyItemsMap.set(bId, existing);
-          }
-        }
-      }
-    });
-
-    const results: any[] = [];
-    custodyItemsMap.forEach((item, bId) => {
-      const issuedToLearners = teacherActiveLoansMap[bId] || 0;
-      const available = Math.max(0, item.quantity - issuedToLearners);
-      if (available > 0) {
-        // Find matching inventory record if any for extra metadata
-        const invMatch = baseInventory.find((inv: any) => (inv.id || inv.title || inv.name) === bId || (inv.title || '').trim().toLowerCase() === item.title.trim().toLowerCase());
-        results.push({
-          id: bId,
-          title: item.title,
-          category: invMatch?.category || invMatch?.type || item.category,
-          quantity: available,
-          copies: available,
-          stock: available,
-        });
-      }
-    });
-
-    // If teacher has items in baseInventory that match custody keys or if custody list is empty, also include inventory matches
-    if (results.length === 0) {
-      baseInventory.forEach((inv: any) => {
-        const id = inv.id || inv.title || inv.name;
-        const custodyCount = teacherCustodyMap[id] || 0;
-        const issuedCount = teacherActiveLoansMap[id] || 0;
-        const avail = Math.max(0, custodyCount - issuedCount);
-        if (avail > 0 || custodyCount === 0) {
-          results.push({
-            ...inv,
-            quantity: custodyCount > 0 ? avail : (inv.quantity || inv.copies || inv.stock || 10),
-          });
-        }
-      });
-    }
-
-    return results.length > 0 ? results : baseInventory;
-  }, [rawInventory, scopeToTeacher, teacherCustodyByItem, teacherIssuedLearnerCounts, circulationList, teacherValues]);
+    return filterLibraryTombstoned(rawInventory.filter(isLibraryInventoryRecord));
+  }, [rawInventory]);
 
   const circulationList = useMemo(() => {
     const list = rawCirculation;
