@@ -8,7 +8,7 @@ import { showSuccess, showError } from '@/utils/toast';
 import { generateUniqueCohortAdmissionNumber } from '@/utils/admissionUtils';
 import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 import { findAssessmentBirthCertDuplicate, formatAssessmentDuplicateError } from '@/utils/learnerIdentity';
-import { matchesBoundClass, getTeacherBoundClass, parseBoundClass } from '@/utils/classLockUtils';
+import { matchesBoundClass, getTeacherBoundClass, parseBoundClass, getStaffAllocationPairs } from '@/utils/classLockUtils';
 import { useAuth } from '@/context/AuthContext';
 import { normalizeKey, keysEqual, isAllKey, dedupeCaseInsensitive } from '@/utils/caseNormalize';
 import { deleteEntity, useLiveRecords } from '@/services/cascadeDelete';
@@ -112,6 +112,28 @@ const getStoredLearnersList = (): Learner[] => {
 
 export default function LearnersDirectory() {
   const { user } = useAuth();
+
+  // Check if current user is admin / owner / superadmin
+  const isAdminOrOwner = useMemo(() => {
+    try {
+      const currentUserObj = JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
+      const currentRole = String(
+        user?.role || currentUserObj.role || currentUserObj.systemRole || localStorage.getItem('munyaka_current_auth_role') || ''
+      ).toLowerCase().trim();
+      
+      const adminRoles = ['admin', 'super_admin', 'school_admin', 'owner', 'developer', 'superadmin'];
+      if (adminRoles.includes(currentRole)) return true;
+
+      // Also check if portalMode or auth indicates admin
+      const portalMode = localStorage.getItem('munyaka_portal_mode') || localStorage.getItem('munyaka_active_portal');
+      if (portalMode === 'admin' || portalMode === 'owner') return true;
+
+      return false;
+    } catch {
+      return false;
+    }
+  }, [user]);
+
   const [learnersRaw, setLearners] = useState<Learner[]>(() => {
     return getStoredLearnersList();
   });
@@ -119,8 +141,40 @@ export default function LearnersDirectory() {
   // (and every count derived from it) the moment `deleteEntity` runs.
   const learners = useLiveRecords('learners', learnersRaw);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedGrade, setSelectedGrade] = useState('all');
-  const [selectedStream, setSelectedStream] = useState('all');
+  const [selectedGrade, setSelectedGrade] = useState<string>(() => {
+    try {
+      const currentUserObj = JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
+      const centralDb = JSON.parse(localStorage.getItem('munyaka_central_db') || '{}');
+      const staffList = centralDb.staff || centralDb.teachers || [];
+      const userId = String(user?.id || currentUserObj.id || currentUserObj.email || '');
+      const userEmail = String(user?.email || currentUserObj.email || '').toLowerCase();
+      const matchedStaffRecord = staffList.find((st: any) => {
+        const stId = String(st.id || st.staffId || st.tscNo || '');
+        const stEmail = String(st.email || '').toLowerCase();
+        return (userId && stId === userId) || (userEmail && stEmail === userEmail);
+      }) || {};
+      const pairs = getStaffAllocationPairs(matchedStaffRecord.id ? matchedStaffRecord : currentUserObj);
+      if (!isAdminOrOwner && pairs.length > 0) return pairs[0].grade || 'all';
+    } catch {}
+    return 'all';
+  });
+  const [selectedStream, setSelectedStream] = useState<string>(() => {
+    try {
+      const currentUserObj = JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
+      const centralDb = JSON.parse(localStorage.getItem('munyaka_central_db') || '{}');
+      const staffList = centralDb.staff || centralDb.teachers || [];
+      const userId = String(user?.id || currentUserObj.id || currentUserObj.email || '');
+      const userEmail = String(user?.email || currentUserObj.email || '').toLowerCase();
+      const matchedStaffRecord = staffList.find((st: any) => {
+        const stId = String(st.id || st.staffId || st.tscNo || '');
+        const stEmail = String(st.email || '').toLowerCase();
+        return (userId && stId === userId) || (userEmail && stEmail === userEmail);
+      }) || {};
+      const pairs = getStaffAllocationPairs(matchedStaffRecord.id ? matchedStaffRecord : currentUserObj);
+      if (!isAdminOrOwner && pairs.length > 0 && pairs[0].stream) return pairs[0].stream;
+    } catch {}
+    return 'all';
+  });
   const [selectedGender, setSelectedGender] = useState('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
@@ -178,6 +232,29 @@ export default function LearnersDirectory() {
 
   const isTeacherLocked = Boolean(teacherBoundClass);
   const boundClassParsed = useMemo(() => parseBoundClass(teacherBoundClass), [teacherBoundClass]);
+
+  const teacherAllocatedPairs = useMemo(() => {
+    if (isAdminOrOwner) return [];
+    try {
+      const currentUserObj = JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
+      const centralDb = JSON.parse(localStorage.getItem('munyaka_central_db') || '{}');
+      const staffList = centralDb.staff || centralDb.teachers || [];
+      const userId = String(user?.id || currentUserObj.id || currentUserObj.email || '');
+      const userEmail = String(user?.email || currentUserObj.email || '').toLowerCase();
+      const matchedStaffRecord = staffList.find((st: any) => {
+        const stId = String(st.id || st.staffId || st.tscNo || '');
+        const stEmail = String(st.email || '').toLowerCase();
+        return (userId && stId === userId) || (userEmail && stEmail === userEmail);
+      }) || {};
+      return getStaffAllocationPairs(matchedStaffRecord.id ? matchedStaffRecord : currentUserObj);
+    } catch {
+      return getStaffAllocationPairs(user);
+    }
+  }, [isAdminOrOwner, user]);
+
+  const teacherAllocatedGrades = useMemo(() => {
+    return Array.from(new Set(teacherAllocatedPairs.map(p => String(p.grade || '').trim()).filter(Boolean)));
+  }, [teacherAllocatedPairs]);
 
   // Auto-apply class lock on mount
   useEffect(() => {
@@ -298,21 +375,67 @@ export default function LearnersDirectory() {
   // case-insensitively ("Grade 1" / "GRADE 1" collapse to one entry,
   // first-seen display casing kept).
   const gradesList = useMemo(() => {
+    if (!isAdminOrOwner) {
+      const teacherGrades = new Set<string>();
+      try {
+        const currentUserObj = JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
+        const centralDb = JSON.parse(localStorage.getItem('munyaka_central_db') || '{}');
+        const staffList = centralDb.staff || centralDb.teachers || [];
+        const userId = String(user?.id || currentUserObj.id || currentUserObj.email || '');
+        const userEmail = String(user?.email || currentUserObj.email || '').toLowerCase();
+        const matchedStaffRecord = staffList.find((st: any) => {
+          const stId = String(st.id || st.staffId || st.tscNo || '');
+          const stEmail = String(st.email || '').toLowerCase();
+          return (userId && stId === userId) || (userEmail && stEmail === userEmail);
+        }) || {};
+        const pairs = getStaffAllocationPairs(matchedStaffRecord.id ? matchedStaffRecord : currentUserObj);
+        pairs.forEach(p => { if (p.grade) teacherGrades.add(String(p.grade).trim()); });
+      } catch {}
+      if (teacherGrades.size > 0) {
+        return Array.from(teacherGrades).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
+      }
+    }
     const raw: string[] = [];
     learners.forEach(l => {
       const g = l.grade || l.gradeLevel;
       if (g) raw.push(g);
     });
     return dedupeCaseInsensitive(raw).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
-  }, [learners]);
+  }, [learners, isAdminOrOwner, user]);
 
   const streamsList = useMemo(() => {
+    if (!isAdminOrOwner) {
+      const teacherStreams = new Set<string>();
+      try {
+        const currentUserObj = JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
+        const centralDb = JSON.parse(localStorage.getItem('munyaka_central_db') || '{}');
+        const staffList = centralDb.staff || centralDb.teachers || [];
+        const userId = String(user?.id || currentUserObj.id || currentUserObj.email || '');
+        const userEmail = String(user?.email || currentUserObj.email || '').toLowerCase();
+        const matchedStaffRecord = staffList.find((st: any) => {
+          const stId = String(st.id || st.staffId || st.tscNo || '');
+          const stEmail = String(st.email || '').toLowerCase();
+          return (userId && stId === userId) || (userEmail && stEmail === userEmail);
+        }) || {};
+        const pairs = getStaffAllocationPairs(matchedStaffRecord.id ? matchedStaffRecord : currentUserObj);
+        pairs.forEach(p => {
+          if (!selectedGrade || isAllKey(selectedGrade) || keysEqual(p.grade, selectedGrade)) {
+            if (p.stream) teacherStreams.add(String(p.stream).trim());
+          }
+        });
+      } catch {}
+      if (teacherStreams.size > 0) {
+        return Array.from(teacherStreams).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+      }
+    }
     const raw: string[] = [];
     learners.forEach(l => {
-      if (l.stream) raw.push(l.stream);
+      if (!selectedGrade || isAllKey(selectedGrade) || keysEqual(l.grade || l.gradeLevel, selectedGrade)) {
+        if (l.stream) raw.push(l.stream);
+      }
     });
     return dedupeCaseInsensitive(raw).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
-  }, [learners]);
+  }, [learners, selectedGrade, isAdminOrOwner, user]);
 
   // Filtered learners
   const filteredLearners = useMemo(() => {
