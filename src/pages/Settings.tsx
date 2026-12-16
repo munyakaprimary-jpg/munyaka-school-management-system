@@ -783,90 +783,6 @@ export default function Settings() {
           </TabsList>
         </div>
 
-        {/* 1. School Profile */}
-        <TabsContent value="profile" className="space-y-6">
-          <Card className="border-none shadow-sm rounded-3xl bg-white p-6 sm:p-8">
-            <CardHeader className="px-0 pt-0 pb-6 border-b">
-              <CardTitle className="text-xl font-bold text-slate-900 flex items-center gap-2">
-                <Building className="text-indigo-600" size={22} /> School Profile & Branding
-              </CardTitle>
-              <CardDescription>Configure institutional identity, logo, contacts, and location details.</CardDescription>
-            </CardHeader>
-            <CardContent className="px-0 pt-6 space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <Label htmlFor="school-name">School Name</Label>
-                  <Input
-                    id="school-name"
-                    value={settings.schoolName}
-                    onChange={(e) => updateSettings({ ...settings, schoolName: e.target.value })}
-                    placeholder="e.g. Munyaka Secondary School"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="school-motto">School Motto / Tagline</Label>
-                  <Input
-                    id="school-motto"
-                    value={settings.motto}
-                    onChange={(e) => updateSettings({ ...settings, motto: e.target.value })}
-                    placeholder="e.g. Education is the Light"
-                  />
-                </div>
-                <div className="space-y-2 md:col-span-2">
-                  <Label htmlFor="logo-url">Logo Image URL</Label>
-                  <div className="flex items-center gap-4">
-                    {settings.logoUrl && (
-                      <img src={settings.logoUrl} alt="Logo preview" className="w-12 h-12 rounded-xl object-cover border bg-slate-50" />
-                    )}
-                    <Input
-                      id="logo-url"
-                      value={settings.logoUrl}
-                      onChange={(e) => updateSettings({ ...settings, logoUrl: e.target.value })}
-                      placeholder="https://... (Image URL or data URI)"
-                    />
-                  </div>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="school-address">Physical Address</Label>
-                  <Input
-                    id="school-address"
-                    value={settings.address}
-                    onChange={(e) => updateSettings({ ...settings, address: e.target.value })}
-                    placeholder="e.g. P.O. Box 123, Nairobi"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="school-phone">Phone Number</Label>
-                  <Input
-                    id="school-phone"
-                    value={settings.phone}
-                    onChange={(e) => updateSettings({ ...settings, phone: e.target.value })}
-                    placeholder="e.g. +254 700 000000"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="school-email">Official Email</Label>
-                  <Input
-                    id="school-email"
-                    value={settings.email}
-                    onChange={(e) => updateSettings({ ...settings, email: e.target.value })}
-                    placeholder="e.g. info@munyakasec.ac.ke"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="email-domain">Allowed Email Domain (for staff accounts)</Label>
-                  <Input
-                    id="email-domain"
-                    value={settings.emailDomain}
-                    onChange={(e) => updateSettings({ ...settings, emailDomain: e.target.value })}
-                    placeholder="e.g. munyakasec.ac.ke"
-                  />
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
         {/* Theme & Appearance Tab */}
         <TabsContent value="appearance" className="space-y-6">
           <div className="bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-6">
@@ -963,6 +879,90 @@ export default function Settings() {
               </button>
             </div>
           </div>
+        </TabsContent>
+
+        {/* 1. School Profile */}
+        <TabsContent value="profile" className="space-y-6">
+          <Card className="border-none shadow-sm rounded-3xl bg-white p-6 sm:p-8">
+            <CardHeader className="px-0 pt-0 pb-6 border-b">
+              <CardTitle className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                <Building className="text-indigo-600" size={22} /> School Profile & Branding
+              </CardTitle>
+              <CardDescription>Configure institutional identity, logo, contacts, and location details.</CardDescription>
+            </CardHeader>
+            <CardContent className="px-0 pt-6 space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-2">
+                  <Label htmlFor="school-name">School Name</Label>
+                  <Input
+                    id="school-name"
+                    value={settings.schoolName}
+                    onChange={(e) => updateSettings({ ...settings, schoolName: e.target.value })}
+                    placeholder="e.g. Munyaka Secondary School"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="school-motto">School Motto / Tagline</Label>
+                  <Input
+                    id="school-motto"
+                    value={settings.motto}
+                    onChange={(e) => updateSettings({ ...settings, motto: e.target.value })}
+                    placeholder="e.g. Education is the Light"
+                  />
+                </div>
+                <div className="space-y-2 md:col-span-2">
+                  <Label htmlFor="logo-url">Logo Image URL</Label>
+                  <div className="flex items-center gap-4">
+                    {settings.logoUrl && (
+                      <img src={settings.logoUrl} alt="Logo preview" className="w-12 h-12 rounded-xl object-cover border bg-slate-50" />
+                    )}
+                    <Input
+                      id="logo-url"
+                      value={settings.logoUrl}
+                      onChange={(e) => updateSettings({ ...settings, logoUrl: e.target.value })}
+                      placeholder="https://... (Image URL or data URI)"
+                    />
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="school-address">Physical Address</Label>
+                  <Input
+                    id="school-address"
+                    value={settings.address}
+                    onChange={(e) => updateSettings({ ...settings, address: e.target.value })}
+                    placeholder="e.g. P.O. Box 123, Nairobi"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="school-phone">Phone Number</Label>
+                  <Input
+                    id="school-phone"
+                    value={settings.phone}
+                    onChange={(e) => updateSettings({ ...settings, phone: e.target.value })}
+                    placeholder="e.g. +254 700 000000"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="school-email">Official Email</Label>
+                  <Input
+                    id="school-email"
+                    value={settings.email}
+                    onChange={(e) => updateSettings({ ...settings, email: e.target.value })}
+                    placeholder="e.g. info@munyakasec.ac.ke"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="email-domain">Allowed Email Domain (for staff accounts)</Label>
+                  <Input
+                    id="email-domain"
+                    value={settings.emailDomain}
+                    onChange={(e) => updateSettings({ ...settings, emailDomain: e.target.value })}
+                    placeholder="e.g. munyakasec.ac.ke"
+                  />
+                </div>
+              </div>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         {/* 1. School Profile */}
