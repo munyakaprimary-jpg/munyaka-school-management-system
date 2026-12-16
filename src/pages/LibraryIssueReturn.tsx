@@ -31,13 +31,10 @@ import {
 // ── Teacher Library Issue & Return ──────────────────────────────────────────
 // Offline-first teacher workstation over the SAME circulation store the
 // librarian pages use (`munyaka_library_circulation` /
-// `munyaka_library_loans` + `munyaka_library_inventory`). Two sections:
-//   • Issued to Me      (Library -> Teacher)  — loans whose borrower is the
-//     signed-in teacher, with "Return to Library".
-//   • Issued to Learners (Teacher -> Learners) — student loans issued by
-//     this teacher, with "Issue to Learner" (dynamic Grades/Streams +
-//     grade/stream-filtered learner dropdown via IssueBookModal) and
-//     "Return from Learner".
+// `munyaka_library_loans` + `munyaka_library_inventory`). Scored exclusively
+// to learner loans issued by teachers ("Issued to Learners", Teacher -> Learners),
+// with "Issue to Learner" and "Return from Learner" plus multiselect CSV export
+// for Issues and Returns.
 // Teacher identity is resolved dynamically from the authenticated session
 // plus the Staff Registry record matched by id / staff id / email — never
 // hardcoded to any staff name.
@@ -284,33 +281,24 @@ export default function LibraryIssueReturn() {
   }, []);
 
   // ── Section filters ──────────────────────────────────────────────────────
-  const issuedToMe = useMemo(
-    () =>
-      circulation.filter(
-        (c: any) =>
-          isActiveLoan(c) &&
-          matchesTeacher([
-            c.borrowerName,
-            c.learnerName,
-            c.borrower_name,
-            c.issuedTo,
-            c.borrowerId,
-            c.borrower_id,
-            c.staffId,
-            c.staff_id,
-            c.borrowerEmail,
-            c.email,
-          ])
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [circulation, teacherIdentity]
-  );
-
   const issuedToLearners = useMemo(
     () =>
       circulation.filter((c: any) => {
-        if (!isActiveLoan(c)) return false;
-        // Never list the teacher's own loans as learner loans.
+        // Include both active and returned learner loans in the workstation view
+        // so teachers can view history and process returns on active ones.
+        const borrowerType = String(
+          c.borrowerType || c.borrower_type || ''
+        )
+          .trim()
+          .toLowerCase();
+        const isStudentLoan =
+          borrowerType === 'student' ||
+          borrowerType === 'learner' ||
+          borrowerType === 'pupil' ||
+          borrowerType === '';
+        if (!isStudentLoan) return false;
+
+        // Never list the teacher's own staff loans here.
         if (
           matchesTeacher([
             c.borrowerName,
@@ -327,22 +315,9 @@ export default function LibraryIssueReturn() {
         )
           return false;
 
-        const borrowerType = String(
-          c.borrowerType || c.borrower_type || ''
-        )
-          .trim()
-          .toLowerCase();
-        const isStudentLoan =
-          borrowerType === 'student' ||
-          borrowerType === 'learner' ||
-          borrowerType === 'pupil' ||
-          borrowerType === '';
-        if (!isStudentLoan) return false;
-
         // Issuer stamping: loans issued by this teacher carry issuedBy*
-        // fields (stamped below on "Issue to Learner"). Legacy loans
-        // written by the librarian modal have no issuer info — those
-        // student loans still surface here so nothing disappears.
+        // fields. Legacy loans with no issuer info also surface here so
+        // nothing disappears.
         const issuerValues = [
           c.issuedBy,
           c.issuedByName,
@@ -385,31 +360,17 @@ export default function LibraryIssueReturn() {
   );
 
   // ── Download Records ─────────────────────────────────────────────────────
-  // Exports BOTH directions for the logged-in teacher — active/issued AND
-  // returned records — into one Excel-friendly CSV. There is NO separate
-  // returns store: a return updates the same circulation record in place
-  // (status RETURNED/PARTIAL, qty_returned, returnedAt/returnDate,
-  // condition_on_return), so this export iterates the FULL circulation
-  // list with no active-only filter. Direction is derived with the same
-  // borrower/issuer matching as the two sections above (borrower match →
-  // "Issued to Me"; otherwise student loans issued by this teacher →
-  // "Issued to Learners"). The Activity column flags each row as Issue or
-  // Return so returns are immediately obvious in Excel. downloadCSV
-  // handles browser + Capacitor/WebView delivery and shows its own
-  // success toast.
+  // Exports learner circulation records for the logged-in teacher into an
+  // Excel-friendly CSV. Respects the multiselect checkboxes (Issues vs Returns),
+  // with clear columns: Record Type, Textbook / Item, Category / Type,
+  // Learner / Recipient, Grade / Stream, Status, Return Condition,
+  // Issued Date, Due Date, and Returned Date.
   const handleDownloadRecords = async () => {
-    const borrowerValuesOf = (c: any) => [
-      c.borrowerName,
-      c.learnerName,
-      c.borrower_name,
-      c.issuedTo,
-      c.borrowerId,
-      c.borrower_id,
-      c.staffId,
-      c.staff_id,
-      c.borrowerEmail,
-      c.email,
-    ];
+    if (!includeIssues && !includeReturns) {
+      showWarning('Please select at least one record type (Issues or Returns) to export.');
+      return;
+    }
+
     const issuerValuesOf = (c: any) => [
       c.issuedBy,
       c.issuedByName,
@@ -428,37 +389,51 @@ export default function LibraryIssueReturn() {
 
     const rows: string[][] = [];
     circulation.forEach((c: any) => {
-      const isMine = matchesTeacher(borrowerValuesOf(c));
-      let direction = '';
-      if (isMine) {
-        direction = 'Issued to Me (Library -> Teacher)';
-      } else {
-        const borrowerType = String(c.borrowerType || c.borrower_type || '')
-          .trim()
-          .toLowerCase();
-        const isStudentLoan =
-          borrowerType === 'student' ||
-          borrowerType === 'learner' ||
-          borrowerType === 'pupil' ||
-          borrowerType === '';
-        if (!isStudentLoan) return;
-        const issuerValues = issuerValuesOf(c);
-        const hasIssuerInfo = issuerValues.some(
-          (v) => String(v ?? '').trim() !== ''
-        );
-        if (hasIssuerInfo && !matchesTeacher(issuerValues)) return;
-        direction = 'Issued to Learners (Teacher -> Learners)';
-      }
+      // Restrict to learner loans (same filter as Issued to Learners)
+      const borrowerType = String(c.borrowerType || c.borrower_type || '')
+        .trim()
+        .toLowerCase();
+      const isStudentLoan =
+        borrowerType === 'student' ||
+        borrowerType === 'learner' ||
+        borrowerType === 'pupil' ||
+        borrowerType === '';
+      if (!isStudentLoan) return;
+
+      // Never include teacher's own staff loans
+      const borrowerValuesOf = (item: any) => [
+        item.borrowerName,
+        item.learnerName,
+        item.borrower_name,
+        item.issuedTo,
+        item.borrowerId,
+        item.borrower_id,
+        item.staffId,
+        item.staff_id,
+        item.borrowerEmail,
+        item.email,
+      ];
+      if (matchesTeacher(borrowerValuesOf(c))) return;
+
+      const issuerValues = issuerValuesOf(c);
+      const hasIssuerInfo = issuerValues.some(
+        (v) => String(v ?? '').trim() !== ''
+      );
+      if (hasIssuerInfo && !matchesTeacher(issuerValues)) return;
 
       const returned = isReturnedRecord(c);
+
+      // Filter by multiselect options (Issues vs Returns)
+      if (returned && !includeReturns) return;
+      if (!returned && !includeIssues) return;
+
       rows.push([
-        direction,
+        returned ? 'Return' : 'Issue',
         bookTitleOf(c),
         categoryOf(c),
-        borrowerNameOf(c) || (isMine ? teacherIdentity.displayName : 'Learner'),
+        borrowerNameOf(c) || 'Learner',
         gradeStreamOf(c),
-        String(c.status || 'ISSUED'),
-        returned ? 'Return' : 'Issue',
+        String(c.status || (returned ? 'RETURNED' : 'ISSUED')),
         returned ? conditionOf(c) : '',
         issuedDateOf(c),
         exportDueDateOf(c),
@@ -467,18 +442,17 @@ export default function LibraryIssueReturn() {
     });
 
     if (rows.length === 0) {
-      showWarning('No issue & return records to download yet.');
+      showWarning('No matching records found for the selected export filter.');
       return;
     }
 
     const header = [
-      'Direction',
+      'Record Type',
       'Textbook / Item',
       'Category / Type',
-      'Borrower / Recipient',
+      'Learner / Recipient',
       'Grade / Stream',
       'Status',
-      'Activity',
       'Return Condition',
       'Issued Date',
       'Due Date',
@@ -489,11 +463,19 @@ export default function LibraryIssueReturn() {
       ...rows.map((r) => r.map(escapeCsvField).join(',')),
     ].join('\r\n');
 
-    const filename = `Library_Issue_Return_Records_${new Date()
+    const suffix =
+      includeIssues && includeReturns
+        ? 'All'
+        : includeIssues
+        ? 'Issues'
+        : 'Returns';
+    const filename = `Library_Issue_Return_Records_${suffix}_${new Date()
       .toISOString()
       .slice(0, 10)}.csv`;
     const result = await downloadCSV(csv, filename);
-    if (!result.success) {
+    if (result.success) {
+      setIsExportPopoverOpen(false);
+    } else {
       showWarning(`Download failed: ${result.message}`);
     }
   };
@@ -701,31 +683,66 @@ export default function LibraryIssueReturn() {
             Library Issue &amp; Return
           </h1>
           <p className="text-sm text-slate-500 font-medium">
-            Textbooks / items issued to you by the library, and textbooks / items
-            you issue to your learners — all offline-first on this device.
+            Textbooks / items you issue to your learners, and active or returned
+            loans — all offline-first on this device.
           </p>
         </div>
-        <Button
-          onClick={handleDownloadRecords}
-          size="sm"
-          data-testid="download-records-button"
-          className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl flex items-center gap-2 shrink-0"
-        >
-          <Download className="w-4 h-4" />
-          Download Records
-        </Button>
+        <Popover open={isExportPopoverOpen} onOpenChange={setIsExportPopoverOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              size="sm"
+              data-testid="download-records-button"
+              className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl flex items-center gap-2 shrink-0"
+            >
+              <Download className="w-4 h-4" />
+              Download Records
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-64 p-4 rounded-2xl shadow-xl border border-slate-200 bg-white space-y-3 z-50">
+            <div>
+              <h4 className="font-bold text-slate-900 text-sm">Export Options</h4>
+              <p className="text-[11px] text-slate-500">Select which record types to include in your CSV download:</p>
+            </div>
+            <div className="space-y-2.5 pt-1">
+              <label className="flex items-center gap-2.5 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                <Checkbox
+                  checked={includeIssues}
+                  onCheckedChange={(checked) => setIncludeIssues(Boolean(checked))}
+                  data-testid="export-checkbox-issues"
+                />
+                <span>Include Issues (Active / Issued)</span>
+              </label>
+              <label className="flex items-center gap-2.5 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                <Checkbox
+                  checked={includeReturns}
+                  onCheckedChange={(checked) => setIncludeReturns(Boolean(checked))}
+                  data-testid="export-checkbox-returns"
+                />
+                <span>Include Returns (Returned records)</span>
+              </label>
+            </div>
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsExportPopoverOpen(false)}
+                className="text-xs h-8 rounded-xl font-bold"
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={!includeIssues && !includeReturns}
+                onClick={handleDownloadRecords}
+                data-testid="confirm-download-csv"
+                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs h-8 rounded-xl font-bold"
+              >
+                Download CSV
+              </Button>
+            </div>
+          </PopoverContent>
+        </Popover>
       </div>
-
-      {/* Issued to Me (Library -> Teacher) */}
-      <Card className="border border-slate-200/80 shadow-sm rounded-3xl bg-white overflow-hidden">
-        <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
-              <BookmarkCheck className="w-5 h-5 text-indigo-600" />
-              Issued to Me
-            </h2>
-            <p className="text-xs text-slate-500 font-medium mt-0.5">
-              Library -&gt; Teacher
             </p>
           </div>
           <Badge className="bg-indigo-50 text-indigo-700 border-none font-bold text-[11px]">
