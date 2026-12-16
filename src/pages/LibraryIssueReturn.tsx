@@ -117,6 +117,8 @@ export default function LibraryIssueReturn() {
   const [includeIssues, setIncludeIssues] = useState<boolean>(true);
   const [includeReturns, setIncludeReturns] = useState<boolean>(true);
   const [isExportPopoverOpen, setIsExportPopoverOpen] = useState<boolean>(false);
+  const [teacherTableTab, setTeacherTableTab] = useState<'all' | 'issued' | 'returned'>('all');
+  const [teacherTableSearch, setTeacherTableSearch] = useState<string>('');
   const pendingIssueRef = useRef<any>(null);
 
   // ── Dynamic teacher identity (session + Staff Registry by id/email) ──
@@ -882,7 +884,7 @@ export default function LibraryIssueReturn() {
 
       {/* Issued to Learners (Teacher -> Learners) */}
       <Card className="border border-slate-200/80 shadow-sm rounded-3xl bg-white overflow-hidden">
-        <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
               <GraduationCap className="w-5 h-5 text-emerald-600" />
@@ -905,56 +907,190 @@ export default function LibraryIssueReturn() {
             Issue to Learner
           </Button>
         </div>
-        <div className="divide-y divide-slate-100">
-          {issuedToLearners.length === 0 ? (
-            <div className="p-10 text-center">
-              <GraduationCap className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-              <p className="text-sm font-bold text-slate-700">
-                No textbooks / items issued to learners yet.
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                Use “Issue to Learner” to issue a textbook / item to a learner
-                in your grade and stream.
-              </p>
-            </div>
-          ) : (
-            issuedToLearners.map((loan: any, idx: number) => (
-              <div
-                key={loan.id || idx}
-                className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
-              >
-                <div className="min-w-0">
-                  <p className="font-bold text-slate-900 text-sm truncate">
-                    {bookTitleOf(loan)}
-                  </p>
-                  <p className="text-slate-500 flex flex-wrap items-center gap-1 mt-0.5">
-                    <User className="w-3.5 h-3.5" />
-                    Learner: {borrowerNameOf(loan) || 'Learner'}
-                    <span aria-hidden="true">•</span>
-                    <span>
-                      {loan.grade || 'Grade'}
-                      {loan.stream ? ` ${loan.stream}` : ''}
-                    </span>
-                    <span aria-hidden="true">•</span>
-                    <span>Due: {dueDateOf(loan)}</span>
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  {renderLoanStatus(loan)}
-                  <Button
-                    onClick={() => openReturnForLoan(loan)}
-                    size="sm"
-                    data-testid={`return-from-learner-${loan.id || idx}`}
-                    className="bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-xl h-8 px-3"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-                    Return from Learner
-                  </Button>
-                </div>
-              </div>
-            ))
-          )}
+
+        {/* Filter tabs and search input */}
+        <div className="p-4 sm:p-5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 bg-slate-200/60 p-1 rounded-xl">
+            <button
+              onClick={() => setTeacherTableTab('all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                teacherTableTab === 'all'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              All ({issuedToLearners.length})
+            </button>
+            <button
+              onClick={() => setTeacherTableTab('issued')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                teacherTableTab === 'issued'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Issued ({issuedToLearners.filter((l: any) => !isReturnedRecord(l) && isActiveLoan(l)).length})
+            </button>
+            <button
+              onClick={() => setTeacherTableTab('returned')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                teacherTableTab === 'returned'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Returned ({issuedToLearners.filter((l: any) => isReturnedRecord(l) || !isActiveLoan(l)).length})
+            </button>
+          </div>
+          <div className="w-full sm:w-72">
+            <input
+              type="text"
+              placeholder="Search learner, textbook, grade..."
+              value={teacherTableSearch}
+              onChange={(e) => setTeacherTableSearch(e.target.value)}
+              className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+            />
+          </div>
         </div>
+
+        {/* Structured Table */}
+        {(() => {
+          const filteredRows = issuedToLearners.filter((l: any) => {
+            const returned = isReturnedRecord(l) || !isActiveLoan(l);
+            if (teacherTableTab === 'issued' && returned) return false;
+            if (teacherTableTab === 'returned' && !returned) return false;
+
+            if (!teacherTableSearch.trim()) return true;
+            const q = teacherTableSearch.trim().toLowerCase();
+            const title = bookTitleOf(l).toLowerCase();
+            const learner = borrowerNameOf(l).toLowerCase();
+            const gs = gradeStreamOf(l).toLowerCase();
+            return title.includes(q) || learner.includes(q) || gs.includes(q);
+          });
+
+          if (issuedToLearners.length === 0) {
+            return (
+              <div className="p-10 text-center">
+                <GraduationCap className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+                <p className="text-sm font-bold text-slate-700">
+                  No textbooks / items issued to learners yet.
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Use “Issue to Learner” to issue a textbook / item to a learner
+                  in your grade and stream.
+                </p>
+              </div>
+            );
+          }
+
+          if (filteredRows.length === 0) {
+            return (
+              <div className="p-10 text-center">
+                <BookOpen className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+                <p className="text-sm font-bold text-slate-700">
+                  No records match your filter search.
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Try clearing your search or switching tabs.
+                </p>
+              </div>
+            );
+          }
+
+          return (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-500 uppercase tracking-wider font-extrabold text-[10px]">
+                    <th className="py-3 px-4">Textbook / Item</th>
+                    <th className="py-3 px-4">Learner</th>
+                    <th className="py-3 px-4">Grade / Stream</th>
+                    <th className="py-3 px-4">Qty</th>
+                    <th className="py-3 px-4">Due / Returned Date</th>
+                    <th className="py-3 px-4">Condition</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
+                  {filteredRows.map((loan: any, idx: number) => {
+                    const returned = isReturnedRecord(loan) || !isActiveLoan(loan);
+                    const cond = conditionOf(loan);
+                    const retDate = returnedDateOf(loan);
+                    const active = isActiveLoan(loan) && !returned;
+
+                    return (
+                      <tr key={loan.id || idx} className="hover:bg-slate-50/60 transition-colors">
+                        <td className="py-3.5 px-4 font-bold text-slate-900">
+                          {bookTitleOf(loan)}
+                        </td>
+                        <td className="py-3.5 px-4 font-semibold text-slate-800">
+                          {borrowerNameOf(loan) || 'Learner'}
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-600 font-medium">
+                          {gradeStreamOf(loan) || '—'}
+                        </td>
+                        <td className="py-3.5 px-4 font-bold text-slate-900">
+                          {loan.qty_issued ?? loan.quantity ?? loan.copies ?? 1}
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-600">
+                          {returned ? (
+                            <span className="text-emerald-700 font-semibold" title="Returned Date">
+                              Returned: {retDate || 'Completed'}
+                            </span>
+                          ) : (
+                            <span className="text-slate-700 font-medium" title="Due Date">
+                              Due: {dueDateOf(loan)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          {returned ? (
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                                cond.toLowerCase() === 'good'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : cond.toLowerCase() === 'fair'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : cond
+                                      ? 'bg-rose-100 text-rose-800'
+                                      : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {cond || 'Good'}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          {renderLoanStatus(loan)}
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          {active ? (
+                            <Button
+                              onClick={() => openReturnForLoan(loan)}
+                              size="sm"
+                              data-testid={`return-from-learner-${loan.id || idx}`}
+                              className="bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-xl h-8 px-3 shadow-sm"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                              Return from Learner
+                            </Button>
+                          ) : (
+                            <span className="text-emerald-600 font-bold text-[11px] bg-emerald-50 px-2.5 py-1 rounded-full inline-block">
+                              Returned
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
       </Card>
 
       {/* Modals (existing library workflows, unchanged) */}
