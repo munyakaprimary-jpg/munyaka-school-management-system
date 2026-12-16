@@ -127,6 +127,32 @@ const Assessments = () => {
   const [stream, setStream] = useState<string>("All Streams");
   const [examType, setExamType] = useState<string>("Formative Assessment");
 
+  const [maxMarks, setMaxMarks] = useState<number>(100);
+  const [examTypesList, setExamTypesList] = useState<any[]>(() => {
+    try {
+      const stored = localStorage.getItem("munyaka_exam_types");
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((et: any) => ({
+            id: et.id || et.code || et.name,
+            code: et.code || et.id || et.name,
+            name: et.name || et.code || et.id,
+            term: et.term,
+            academicYear: et.academicYear || et.year,
+            maxMarks: et.maxMarks || et.totalMarks
+          }));
+        }
+      }
+    } catch {}
+    return [
+      { id: 'Formative Assessment', code: 'Formative Assessment', name: 'Formative Assessment' },
+      { id: 'Mid Term Exam', code: 'Mid Term Exam', name: 'Mid Term Exam' },
+      { id: 'End Term Exam', code: 'End Term Exam', name: 'End Term Exam' },
+      { id: 'Opener Exam', code: 'Opener Exam', name: 'Opener Exam' }
+    ];
+  });
+
   // State for View Marks History / Academic Archive tab
   const [historyMode, setHistoryMode] = useState<boolean>(false);
   const [historyYear, setHistoryYear] = useState<string>(() => new Date().getFullYear().toString());
@@ -153,21 +179,6 @@ const Assessments = () => {
       setHistoryExamType(first.name || first.code || "Formative Assessment");
     }
   }, [examTypesList, historyExamType]);
-    const [maxMarks, setMaxMarks] = useState<number>(100);
-    const [examTypesList, setExamTypesList] = useState<any[]>(() => {
-    try {
-      const stored = localStorage.getItem("munyaka_exam_types");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((et: any) => ({
-            id: et.id || et.code || et.name,
-            code: et.code || et.id || et.name,
-            name: et.name || et.code || et.id,
-            term: et.term,
-            academicYear: et.academicYear || et.year,
-            maxMarks: et.maxMarks || et.totalMarks
-          }));
         }
       }
     } catch (e) {
