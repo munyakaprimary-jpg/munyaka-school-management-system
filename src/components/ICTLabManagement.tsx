@@ -1381,12 +1381,24 @@ const ICTLabManagement = () => {
 
             <div className="space-y-1.5">
               <Label className="text-xs font-black uppercase text-slate-400 tracking-widest px-1">Borrower Name / Department</Label>
-              <Input 
-                value={logForm.borrower}
-                onChange={e => setLogForm({...logForm, borrower: e.target.value})}
-                placeholder="e.g. Mr. Kamau / Science Dept"
-                className="rounded-xl h-12 bg-slate-50 border-none font-bold"
-              />
+              <Select value={logForm.borrower} onValueChange={(val) => setLogForm({...logForm, borrower: val})}>
+                <SelectTrigger className="h-12 rounded-xl bg-slate-50 border-none font-bold">
+                  <SelectValue placeholder="Select staff member..." />
+                </SelectTrigger>
+                <SelectContent className="rounded-2xl max-h-60">
+                  {staffList.map((s, idx) => {
+                    const name = String(s.name || s.fullName || s.staffName || '').trim();
+                    const dept = String(s.department || s.role || s.teachingSubject || 'Staff').trim();
+                    if (!name) return null;
+                    const label = `${name} (${dept})`;
+                    return (
+                      <SelectItem key={s.id || idx} value={label}>
+                        {label}
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="space-y-1.5">
