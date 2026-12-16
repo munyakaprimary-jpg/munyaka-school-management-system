@@ -343,6 +343,45 @@ export default function LibraryIssueReturn() {
     [circulation, teacherIdentity]
   );
 
+  // ── Issued to Me (Librarian -> Teacher staff custody) ────────────────────
+  // Staff custody records issued TO this teacher by the librarian. Scoped
+  // dynamically via the session + Staff Registry — never hardcoded names.
+  const issuedToMe = useMemo(
+    () =>
+      circulation.filter((c: any) => {
+        const borrowerType = String(
+          c.borrowerType || c.borrower_type || ''
+        )
+          .trim()
+          .toLowerCase();
+        const isStaffLoan =
+          borrowerType === 'staff' ||
+          borrowerType === 'teacher';
+        if (!isStaffLoan) return false;
+
+        // The borrower must be this teacher.
+        if (
+          !matchesTeacher([
+            c.borrowerName,
+            c.learnerName,
+            c.borrower_name,
+            c.issuedTo,
+            c.borrowerId,
+            c.borrower_id,
+            c.staffId,
+            c.staff_id,
+            c.borrowerEmail,
+            c.email,
+          ])
+        )
+          return false;
+
+        return true;
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [circulation, teacherIdentity]
+  );
+
   const activeLoansForReturn = useMemo(
     () =>
       circulation
