@@ -182,27 +182,6 @@ export default function LearnersDirectory() {
   const [isTransferInModalOpen, setIsTransferInModalOpen] = useState(false);
   const [editingLearner, setEditingLearner] = useState<Learner | null>(null);
 
-  // Check if current user is admin / owner / superadmin
-  const isAdminOrOwner = useMemo(() => {
-    try {
-      const currentUserObj = JSON.parse(localStorage.getItem('munyaka_current_user') || '{}');
-      const currentRole = String(
-        user?.role || currentUserObj.role || currentUserObj.systemRole || localStorage.getItem('munyaka_current_auth_role') || ''
-      ).toLowerCase().trim();
-      
-      const adminRoles = ['admin', 'super_admin', 'school_admin', 'owner', 'developer', 'superadmin'];
-      if (adminRoles.includes(currentRole)) return true;
-
-      // Also check if portalMode or auth indicates admin
-      const portalMode = localStorage.getItem('munyaka_portal_mode') || localStorage.getItem('munyaka_active_portal');
-      if (portalMode === 'admin' || portalMode === 'owner') return true;
-
-      return false;
-    } catch {
-      return false;
-    }
-  }, [user]);
-
   const handleOpenTransferIn = () => {
     if (!isAdminOrOwner) {
       showError('Only School Administrators and Owners can transfer in learners.');
