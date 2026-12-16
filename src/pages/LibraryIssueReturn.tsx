@@ -2,12 +2,10 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import {
   Library,
-  BookOpen,
   BookmarkCheck,
   RotateCcw,
   GraduationCap,
   User,
-  Clock,
   Download,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
@@ -338,45 +336,6 @@ export default function LibraryIssueReturn() {
         );
         if (!hasIssuerInfo) return true;
         return matchesTeacher(issuerValues);
-      }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [circulation, teacherIdentity]
-  );
-
-  // ── Issued to Me (Librarian -> Teacher staff custody) ────────────────────
-  // Staff custody records issued TO this teacher by the librarian. Scoped
-  // dynamically via the session + Staff Registry — never hardcoded names.
-  const issuedToMe = useMemo(
-    () =>
-      circulation.filter((c: any) => {
-        const borrowerType = String(
-          c.borrowerType || c.borrower_type || ''
-        )
-          .trim()
-          .toLowerCase();
-        const isStaffLoan =
-          borrowerType === 'staff' ||
-          borrowerType === 'teacher';
-        if (!isStaffLoan) return false;
-
-        // The borrower must be this teacher.
-        if (
-          !matchesTeacher([
-            c.borrowerName,
-            c.learnerName,
-            c.borrower_name,
-            c.issuedTo,
-            c.borrowerId,
-            c.borrower_id,
-            c.staffId,
-            c.staff_id,
-            c.borrowerEmail,
-            c.email,
-          ])
-        )
-          return false;
-
-        return true;
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [circulation, teacherIdentity]
@@ -782,72 +741,6 @@ export default function LibraryIssueReturn() {
           </PopoverContent>
         </Popover>
       </div>
-
-      {/* Issued to Me (Librarian -> Teacher) */}
-      <Card className="border border-slate-200/80 shadow-sm rounded-3xl bg-white overflow-hidden">
-        <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
-              <BookOpen className="w-5 h-5 text-indigo-600" />
-              Issued to Me
-            </h2>
-            <p className="text-xs text-slate-500 font-medium mt-0.5">
-              Librarian -&gt; Teacher
-            </p>
-          </div>
-          <Badge className="bg-indigo-50 text-indigo-700 border-none font-bold text-[11px]">
-            {issuedToMe.length} active
-          </Badge>
-        </div>
-        <div className="divide-y divide-slate-100">
-          {issuedToMe.length === 0 ? (
-            <div className="p-10 text-center">
-              <BookOpen className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-              <p className="text-sm font-bold text-slate-700">
-                No textbooks / items issued to you by the library right now.
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                When the librarian issues a textbook / item to you, it will
-                appear here.
-              </p>
-            </div>
-          ) : (
-            issuedToMe.map((loan: any, idx: number) => (
-              <div
-                key={loan.id || idx}
-                className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
-              >
-                <div className="min-w-0">
-                  <p className="font-bold text-slate-900 text-sm truncate">
-                    {bookTitleOf(loan)}
-                  </p>
-                  <p className="text-slate-500 flex flex-wrap items-center gap-1 mt-0.5">
-                    <Clock className="w-3.5 h-3.5" />
-                    Due: {dueDateOf(loan)}
-                    <span aria-hidden="true">•</span>
-                    <span>
-                      Balance: {loanBalanceOf(loan)} cop
-                      {loanBalanceOf(loan) === 1 ? 'y' : 'ies'}
-                    </span>
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                  {renderLoanStatus(loan)}
-                  <Button
-                    onClick={() => openReturnForLoan(loan)}
-                    size="sm"
-                    data-testid={`return-to-library-${loan.id || idx}`}
-                    className="bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded-xl h-8 px-3"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-                    Return to Library
-                  </Button>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      </Card>
 
       {/* Issued to Learners (Teacher -> Learners) */}
       <Card className="border border-slate-200/80 shadow-sm rounded-3xl bg-white overflow-hidden">
