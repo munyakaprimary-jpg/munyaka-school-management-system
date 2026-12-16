@@ -8,11 +8,13 @@ import {
   GraduationCap,
   User,
   Clock,
+  Download,
 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { showSuccess } from '@/utils/toast';
+import { showSuccess, showWarning } from '@/utils/toast';
+import { downloadCSV } from '@/utils/downloadHelper';
 import { IssueBookModal } from '@/components/library/IssueBookModal';
 import { ProcessReturnModal } from '@/components/library/ProcessReturnModal';
 import {
@@ -63,6 +65,26 @@ const borrowerNameOf = (c: any) =>
     c?.borrowerName || c?.learnerName || c?.borrower_name || c?.issuedTo || ''
   ).trim();
 const dueDateOf = (c: any) => String(c?.dueDate || c?.returnDate || 'N/A');
+
+// ── CSV export helpers (Download Records) ───────────────────────────────────
+// Excel-friendly escaping: every field is quoted, embedded quotes doubled,
+// and line breaks flattened so one record always stays on one row.
+const escapeCsvField = (value: any): string =>
+  `"${String(value ?? '').replace(/"/g, '""').replace(/[\r\n]+/g, ' ')}"`;
+
+const issuedDateOf = (c: any) =>
+  String(c?.issuedDate || c?.issueDate || c?.dateIssued || c?.issuedAt || '');
+const returnedDateOf = (c: any) =>
+  String(c?.returnedAt || c?.returnDate || c?.returnedDate || '');
+const conditionOf = (c: any) =>
+  String(c?.condition_on_return || c?.condition || '');
+const categoryOf = (c: any) =>
+  String(c?.category || c?.itemType || c?.type || 'Textbook / Item');
+const gradeStreamOf = (c: any) => {
+  const grade = String(c?.grade || '').trim();
+  const stream = String(c?.stream || '').trim();
+  return [grade, stream].filter(Boolean).join(' ');
+};
 
 export default function LibraryIssueReturn() {
   const { user } = useAuth();
@@ -336,6 +358,111 @@ export default function LibraryIssueReturn() {
     [circulation]
   );
 
+  // ── Download Records ─────────────────────────────────────────────────────
+  // Exports BOTH directions for the logged-in teacher — active/issued AND
+  // returned records — into one Excel-friendly CSV. Direction is derived
+  // with the same borrower/issuer matching as the two sections above
+  // (borrower match → "Issued to Me"; otherwise student loans issued by
+  // this teacher → "Issued to Learners"). downloadCSV handles browser +
+  // Capacitor/WebView delivery and shows its own success toast.
+  const handleDownloadRecords = async () => {
+    const borrowerValuesOf = (c: any) => [
+      c.borrowerName,
+      c.learnerName,
+      c.borrower_name,
+      c.issuedTo,
+      c.borrowerId,
+      c.borrower_id,
+      c.staffId,
+      c.staff_id,
+      c.borrowerEmail,
+      c.email,
+    ];
+    const issuerValuesOf = (c: any) => [
+      c.issuedBy,
+      c.issuedByName,
+      c.issuedByTeacher,
+      c.issuedByTeacherName,
+      c.teacherName,
+      c.issuerName,
+      c.lentBy,
+      c.teacher,
+      c.issuedById,
+      c.issuedByEmail,
+      c.teacherId,
+      c.issuerId,
+      c.issuedByTeacherId,
+    ];
+
+    const rows: string[][] = [];
+    circulation.forEach((c: any) => {
+      const isMine = matchesTeacher(borrowerValuesOf(c));
+      let direction = '';
+      if (isMine) {
+        direction = 'Issued to Me (Library -> Teacher)';
+      } else {
+        const borrowerType = String(c.borrowerType || c.borrower_type || '')
+          .trim()
+          .toLowerCase();
+        const isStudentLoan =
+          borrowerType === 'student' ||
+          borrowerType === 'learner' ||
+          borrowerType === 'pupil' ||
+          borrowerType === '';
+        if (!isStudentLoan) return;
+        const issuerValues = issuerValuesOf(c);
+        const hasIssuerInfo = issuerValues.some(
+          (v) => String(v ?? '').trim() !== ''
+        );
+        if (hasIssuerInfo && !matchesTeacher(issuerValues)) return;
+        direction = 'Issued to Learners (Teacher -> Learners)';
+      }
+
+      rows.push([
+        direction,
+        bookTitleOf(c),
+        categoryOf(c),
+        borrowerNameOf(c) || (isMine ? teacherIdentity.displayName : 'Learner'),
+        gradeStreamOf(c),
+        String(c.status || 'ISSUED'),
+        conditionOf(c),
+        issuedDateOf(c),
+        dueDateOf(c),
+        returnedDateOf(c),
+      ]);
+    });
+
+    if (rows.length === 0) {
+      showWarning('No issue & return records to download yet.');
+      return;
+    }
+
+    const header = [
+      'Direction',
+      'Textbook / Item',
+      'Category / Type',
+      'Borrower / Recipient',
+      'Grade / Stream',
+      'Status',
+      'Condition',
+      'Issued Date',
+      'Due Date',
+      'Returned Date',
+    ];
+    const csv = [
+      header.map(escapeCsvField).join(','),
+      ...rows.map((r) => r.map(escapeCsvField).join(',')),
+    ].join('\r\n');
+
+    const filename = `Library_Issue_Return_Records_${new Date()
+      .toISOString()
+      .slice(0, 10)}.csv`;
+    const result = await downloadCSV(csv, filename);
+    if (!result.success) {
+      showWarning(`Download failed: ${result.message}`);
+    }
+  };
+
   // ── Issue to Learner ─────────────────────────────────────────────────────
   // IssueBookModal persists the circulation log itself (and drives the
   // dynamic Grades/Streams + grade/stream-filtered learner dropdown and
@@ -532,15 +659,26 @@ export default function LibraryIssueReturn() {
   return (
     <div className="space-y-6 pb-12 max-w-7xl mx-auto px-4">
       {/* Page header */}
-      <div className="space-y-1">
-        <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 flex items-center gap-2">
-          <Library className="w-7 h-7 text-emerald-600 shrink-0" />
-          Library Issue &amp; Return
-        </h1>
-        <p className="text-sm text-slate-500 font-medium">
-          Textbooks / items issued to you by the library, and textbooks / items
-          you issue to your learners — all offline-first on this device.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 flex items-center gap-2">
+            <Library className="w-7 h-7 text-emerald-600 shrink-0" />
+            Library Issue &amp; Return
+          </h1>
+          <p className="text-sm text-slate-500 font-medium">
+            Textbooks / items issued to you by the library, and textbooks / items
+            you issue to your learners — all offline-first on this device.
+          </p>
+        </div>
+        <Button
+          onClick={handleDownloadRecords}
+          size="sm"
+          data-testid="download-records-button"
+          className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl flex items-center gap-2 shrink-0"
+        >
+          <Download className="w-4 h-4" />
+          Download Records
+        </Button>
       </div>
 
       {/* Issued to Me (Library -> Teacher) */}
