@@ -76,8 +76,25 @@ const issuedDateOf = (c: any) =>
   String(c?.issuedDate || c?.issueDate || c?.dateIssued || c?.issuedAt || '');
 const returnedDateOf = (c: any) =>
   String(c?.returnedAt || c?.returnDate || c?.returnedDate || '');
+// Export-only due date: NEVER fall back to returnDate — that made returned
+// rows look like plain issues (return date shown as the due date).
+const exportDueDateOf = (c: any) =>
+  String(c?.dueDate || c?.due_date || 'N/A');
 const conditionOf = (c: any) =>
   String(c?.condition_on_return || c?.condition || '');
+// A record counts as a return when copies came back (qty_returned > 0),
+// was closed as RETURNED/PARTIAL, or carries a return date/condition.
+const isReturnedRecord = (c: any) => {
+  const status = String(c?.status || '').toUpperCase();
+  const qtyReturned = Number(c?.qty_returned ?? c?.returnedQuantity ?? 0);
+  return (
+    status === 'RETURNED' ||
+    status === 'PARTIAL' ||
+    qtyReturned > 0 ||
+    returnedDateOf(c) !== '' ||
+    conditionOf(c) !== ''
+  );
+};
 const categoryOf = (c: any) =>
   String(c?.category || c?.itemType || c?.type || 'Textbook / Item');
 const gradeStreamOf = (c: any) => {
@@ -360,11 +377,17 @@ export default function LibraryIssueReturn() {
 
   // ── Download Records ─────────────────────────────────────────────────────
   // Exports BOTH directions for the logged-in teacher — active/issued AND
-  // returned records — into one Excel-friendly CSV. Direction is derived
-  // with the same borrower/issuer matching as the two sections above
-  // (borrower match → "Issued to Me"; otherwise student loans issued by
-  // this teacher → "Issued to Learners"). downloadCSV handles browser +
-  // Capacitor/WebView delivery and shows its own success toast.
+  // returned records — into one Excel-friendly CSV. There is NO separate
+  // returns store: a return updates the same circulation record in place
+  // (status RETURNED/PARTIAL, qty_returned, returnedAt/returnDate,
+  // condition_on_return), so this export iterates the FULL circulation
+  // list with no active-only filter. Direction is derived with the same
+  // borrower/issuer matching as the two sections above (borrower match →
+  // "Issued to Me"; otherwise student loans issued by this teacher →
+  // "Issued to Learners"). The Activity column flags each row as Issue or
+  // Return so returns are immediately obvious in Excel. downloadCSV
+  // handles browser + Capacitor/WebView delivery and shows its own
+  // success toast.
   const handleDownloadRecords = async () => {
     const borrowerValuesOf = (c: any) => [
       c.borrowerName,
@@ -418,6 +441,7 @@ export default function LibraryIssueReturn() {
         direction = 'Issued to Learners (Teacher -> Learners)';
       }
 
+      const returned = isReturnedRecord(c);
       rows.push([
         direction,
         bookTitleOf(c),
@@ -425,10 +449,11 @@ export default function LibraryIssueReturn() {
         borrowerNameOf(c) || (isMine ? teacherIdentity.displayName : 'Learner'),
         gradeStreamOf(c),
         String(c.status || 'ISSUED'),
-        conditionOf(c),
+        returned ? 'Return' : 'Issue',
+        returned ? conditionOf(c) : '',
         issuedDateOf(c),
-        dueDateOf(c),
-        returnedDateOf(c),
+        exportDueDateOf(c),
+        returned ? returnedDateOf(c) : '',
       ]);
     });
 
@@ -444,7 +469,8 @@ export default function LibraryIssueReturn() {
       'Borrower / Recipient',
       'Grade / Stream',
       'Status',
-      'Condition',
+      'Activity',
+      'Return Condition',
       'Issued Date',
       'Due Date',
       'Returned Date',
