@@ -115,6 +115,11 @@ export function isIctTeacherRole(roleOrUser: any): boolean {
 
 export function normalizeStaffRole(...args: any[]): string {
   for (const arg of args) {
+    // Skip empty candidates: normalizeSystemRole('') yields 'staff', so
+    // returning on the first non-empty *result* would let an empty early
+    // field mask a later field carrying the real role (e.g. a librarian
+    // whose role lives only in `category`).
+    if (arg === undefined || arg === null || String(arg).trim() === '') continue;
     const norm = normalizeSystemRole(arg);
     if (norm) return norm;
   }

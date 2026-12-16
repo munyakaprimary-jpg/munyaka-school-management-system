@@ -38,8 +38,58 @@ import { Book, BorrowLog, getLogStatusInfo } from '@/types/library';
 export const LibrarianPortalView: React.FC = () => {
   const { user } = useAuth();
 
-  const librarianName = user?.name || 'JANET GATHONI KUNGU';
-  const librarianId = user?.id || 'LIB-001';
+  // Dynamic librarian identity: authenticated session first, then the
+  // Staff Registry record matched by id / staff id / email. Never
+  // hardcoded to any specific staff member.
+  const librarianRegistryRecord = (() => {
+    try {
+      const ids = [user?.id, (user as any)?.staffId, (user as any)?.staff_id, user?.email]
+        .map((v) => String(v || '').trim().toLowerCase())
+        .filter(Boolean);
+      if (ids.length === 0) return null;
+      const keys = [
+        'munyaka_staff_master_v2',
+        'munyaka_staff_db',
+        'munyaka_staff_directory',
+        'munyaka_staff',
+        'munyaka_staff_registry',
+        'staff_registry',
+        'staff',
+      ];
+      for (const key of keys) {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) continue;
+        const match = parsed.find((s: any) => {
+          if (!s || typeof s !== 'object') return false;
+          const candidates = [s.id, s.staffId, s.staff_id, s.email, s.tscNumber].map((v) =>
+            String(v || '').trim().toLowerCase()
+          );
+          return ids.some((id) => candidates.includes(id));
+        });
+        if (match) return match;
+      }
+    } catch {}
+    return null;
+  })();
+
+  const librarianName = String(
+    user?.name ||
+      (user as any)?.fullName ||
+      librarianRegistryRecord?.name ||
+      librarianRegistryRecord?.fullName ||
+      ''
+  ).trim();
+  const librarianId = String(
+    (user as any)?.staffId ||
+      (user as any)?.staff_id ||
+      user?.id ||
+      librarianRegistryRecord?.staffId ||
+      librarianRegistryRecord?.staff_id ||
+      librarianRegistryRecord?.id ||
+      ''
+  ).trim();
 
   // State loaded from localStorage
   const [books, setBooks] = useState<Book[]>(() => {
@@ -197,7 +247,7 @@ export const LibrarianPortalView: React.FC = () => {
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-xs font-bold uppercase tracking-wider text-amber-200">
               <BookMarked size={14} /> Librarian & Asset Portal
             </div>
-            <h1 className="text-3xl font-black tracking-tight">Welcome back, {librarianName}!</h1>
+            <h1 className="text-3xl font-black tracking-tight">Welcome back, {librarianName || 'Librarian'}!</h1>
             <p className="text-amber-100 text-sm max-w-2xl font-medium">
               You are signed in as librarian. Ready to manage textbooks / items, stationery, exercise books, reams, circulation logs, and school instructional assets.
             </p>
@@ -231,8 +281,8 @@ export const LibrarianPortalView: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <Card className="rounded-2xl border-slate-200 bg-white shadow-sm p-5 space-y-1">
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Assigned Librarian</p>
-          <p className="text-base font-extrabold text-slate-900">{librarianName}</p>
-          <p className="text-xs font-mono text-amber-600">ID: {librarianId}</p>
+          <p className="text-base font-extrabold text-slate-900">{librarianName || 'Librarian'}</p>
+          <p className="text-xs font-mono text-amber-600">ID: {librarianId || '—'}</p>
         </Card>
 
         <Card className="rounded-2xl border-slate-200 bg-white shadow-sm p-5 space-y-1">

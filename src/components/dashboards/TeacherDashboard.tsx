@@ -185,12 +185,15 @@ export default function TeacherDashboard() {
   const userName = String(currUserObj.name || currUserObj.fullName || trueStaffRecord?.name || user?.name || '').toUpperCase();
   const assignedDept = String(trueStaffRecord?.department || currUserObj.assignedDepartment || currUserObj.department || '').toLowerCase();
 
+  // Purely role-based (case-insensitive, across every session/staff-record
+  // field) — never keyed to any specific staff name. A LIBRARY_TEACHER /
+  // LIBRARIAN session always takes the dedicated Library branch below and
+  // never the homeroom lock screen, even with an assigned class.
   const isLibraryStaff =
     roleHaystack.includes('library') ||
     roleHaystack.includes('librarian') ||
     normalizedRoleLower.includes('library') ||
-    assignedDept.includes('library') ||
-    userName.includes('JANET GATHONI');
+    assignedDept.includes('library');
 
   // Library precedence over the portal lock: a library teacher must
   // NEVER see the homeroom lock screen, class-lock banner, attendance /

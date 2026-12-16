@@ -150,6 +150,24 @@ const ProtectedRoute = ({
     else if (path.startsWith('/server') || path.startsWith('/system-management') || path.startsWith('/admin/harmonization')) targetModuleKey = 'server';
   }
 
+  // Librarian identity across every session field (role, systemRole,
+  // rbacRole, category, title, designation, department) — case-insensitive.
+  // A LIBRARY_TEACHER / LIBRARIAN session must always resolve to the
+  // dedicated Librarian Dashboard, never the homeroom Teacher Dashboard.
+  const librarianIdentityHaystack = [
+    rawRole,
+    String((user as any).systemRole || ''),
+    String((user as any).rbacRole || ''),
+    String((user as any).category || ''),
+    String((user as any).designation || ''),
+    String((user as any).title || ''),
+    String((user as any).department || ''),
+    String((user as any).assignedDepartment || ''),
+    String((user as any).assignedRole || ''),
+    String((user as any).staffCategory || ''),
+  ].join(' ').toLowerCase().replace(/[\s-]+/g, '_');
+  const isLibrarianPortalUser = librarianIdentityHaystack.includes('library') || librarianIdentityHaystack.includes('librarian');
+
   // Check RBAC permission matrix for the module (Daily Check-In & check-in paths are permitted for staff only)
   const isCheckInPath = location.pathname === '/staff/check-in' || location.pathname === '/staff-checkin';
   // Students are only permitted through on student-safe paths (assessments / set exams).
@@ -160,7 +178,7 @@ const ProtectedRoute = ({
     : isOwnerOrSuper || isAdmin || !targetModuleKey || roleHasModulePermission(user.role, targetModuleKey) || targetModuleKey === 'daily_checkin';
 
   if (!hasRbacPermission) {
-    const landingPage = getRoleLandingPage(user.role);
+    const landingPage = getRoleLandingPage(user.role, undefined, user);
     console.warn('[ProtectedRoute] RBAC Policy Restriction: User attempted access to unauthorized module:', {
       role: user.role,
       path: location.pathname,
@@ -181,7 +199,7 @@ const ProtectedRoute = ({
     });
 
     if (isBlocked) {
-      const landingPage = getRoleLandingPage(user.role);
+      const landingPage = getRoleLandingPage(user.role, undefined, user);
       return <Navigate to={landingPage} replace />;
     }
   }
@@ -196,11 +214,15 @@ const ProtectedRoute = ({
       if (ar === 'admin' && (isAdmin || isOwnerOrSuper)) return true;
       if (ar === 'teacher' && (rawRole.includes('teacher') || isAdmin || isOwnerOrSuper)) return true;
       if (rawRole.includes('ict') && (ar.includes('ict') || ar.includes('teacher'))) return true;
+      // Librarian sessions (LIBRARY_TEACHER / LIBRARIAN in ANY session
+      // field, case-insensitive) satisfy librarian/library allowed roles —
+      // never fall back to the homeroom teacher landing page.
+      if (isLibrarianPortalUser && (ar === 'librarian' || ar === 'library_teacher' || ar.includes('library') || ar.includes('librarian'))) return true;
       return false;
     });
 
     if (!isAllowed) {
-      const landingPage = getRoleLandingPage(user.role);
+      const landingPage = getRoleLandingPage(user.role, undefined, user);
       return <Navigate to={landingPage} replace />;
     }
   }

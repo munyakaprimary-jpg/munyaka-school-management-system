@@ -924,9 +924,43 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   const isBursarRole = normalizedRole === 'bursar' || normalizedRole === 'accountant' || normalizedRole === 'finance';
   // Case-insensitive library detection across every session field
   // (role, systemRole, rbacRole, category, title, designation,
-  // department) so a "Library Teacher" / "LIBRARY_TEACHER" / "librarian"
-  // session always gets the scoped librarian menu (library workflows +
-  // Digital Hub) instead of the homeroom teacher menu.
+  // department, assignedRole, staffCategory) PLUS the live Staff
+  // Registry record matched by id / staff id / email — so a
+  // "Library Teacher" / "LIBRARY_TEACHER" / "librarian" session always
+  // gets the scoped librarian menu (library workflows + Digital Hub)
+  // instead of the homeroom teacher menu. Never keyed to a staff name.
+  const librarianRegistryRecord = (() => {
+    try {
+      const ids = [user?.id, (user as any)?.staffId, (user as any)?.staff_id, user?.email]
+        .map((v) => String(v || '').trim().toLowerCase())
+        .filter(Boolean);
+      if (ids.length === 0) return null;
+      const keys = [
+        'munyaka_staff_master_v2',
+        'munyaka_staff_db',
+        'munyaka_staff_directory',
+        'munyaka_staff',
+        'munyaka_staff_registry',
+        'staff_registry',
+        'staff',
+      ];
+      for (const key of keys) {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) continue;
+        const match = parsed.find((s: any) => {
+          if (!s || typeof s !== 'object') return false;
+          const candidates = [s.id, s.staffId, s.staff_id, s.email, s.tscNumber].map((v) =>
+            String(v || '').trim().toLowerCase()
+          );
+          return ids.some((id) => candidates.includes(id));
+        });
+        if (match) return match;
+      }
+    } catch {}
+    return null;
+  })();
   const librarianHaystack = [
     normalizedRole,
     String((user as any)?.systemRole || ''),
@@ -936,6 +970,16 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
     String((user as any)?.designation || ''),
     String((user as any)?.department || ''),
     String((user as any)?.assignedDepartment || ''),
+    String((user as any)?.assignedRole || ''),
+    String((user as any)?.staffCategory || ''),
+    String(librarianRegistryRecord?.systemRole || ''),
+    String(librarianRegistryRecord?.role || ''),
+    String(librarianRegistryRecord?.category || ''),
+    String(librarianRegistryRecord?.title || ''),
+    String(librarianRegistryRecord?.designation || ''),
+    String(librarianRegistryRecord?.department || ''),
+    String(librarianRegistryRecord?.assignedRole || ''),
+    String(librarianRegistryRecord?.staffCategory || ''),
   ].join(' ').toLowerCase().replace(/[\s-]+/g, '_');
   const isLibrarianRole = librarianHaystack.includes('library') || librarianHaystack.includes('librarian');
   const isTeacherRole = normalizedRole.includes('teacher') || normalizedRole === 'staff' || normalizedRole === 'subject_teacher' || normalizedRole === 'class_teacher' || normalizedRole === 'senior_teacher';

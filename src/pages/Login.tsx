@@ -523,6 +523,11 @@ const Login: React.FC = () => {
             const userRole = String(parsed.role || '').toLowerCase();
             if (userRole === 'student' || userRole === 'learner') {
               navigate('/student-dashboard', { replace: true });
+            } else if (getRoleLandingPage(parsed.role, undefined, parsed) === '/librarian-dashboard') {
+              // Librarian sessions (any field carrying LIBRARY_TEACHER /
+              // LIBRARIAN, case-insensitive) go straight to the dedicated
+              // Librarian Dashboard — never the homeroom Teacher Dashboard.
+              navigate('/librarian-dashboard', { replace: true });
             } else {
               // Original: all authenticated users land on /dashboard
               if (!window.location.hash.includes('dashboard')) {
@@ -721,13 +726,15 @@ const Login: React.FC = () => {
       showSuccess(`Welcome, ${userData.name}!`);
       
       const landingPage = getRoleLandingPage(userData.role, undefined, userData);
-      // Librarian staff must land directly on the dedicated Librarian Dashboard
-      // (rendered by Dashboard.tsx via isLibrarianRole) instead of falling back
-      // to a generic teacher dashboard.
+      // Librarian staff must land directly on the dedicated Librarian
+      // Dashboard route (/librarian-dashboard) instead of falling back to
+      // a generic teacher dashboard. getRoleLandingPage already resolves
+      // this case-insensitively across every session field; the explicit
+      // check below is a belt-and-braces guard for any session shape.
       const isLibrarianStaff = String(userData.role || '').toLowerCase().includes('librar') ||
         String(userData.category || '').toLowerCase().includes('librar') ||
         String(userData.title || '').toLowerCase().includes('librar');
-      const finalLandingPage = isLibrarianStaff ? '/dashboard' : landingPage;
+      const finalLandingPage = isLibrarianStaff ? '/librarian-dashboard' : landingPage;
       navigate(finalLandingPage, { replace: true });
       setIsStaffVerifying(false);
   };

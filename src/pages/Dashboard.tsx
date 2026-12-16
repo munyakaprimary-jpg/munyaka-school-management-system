@@ -3,7 +3,6 @@ import { Navigate } from 'react-router-dom';
 import OwnerDashboard from "@/components/dashboards/OwnerDashboard";
 import AdminDashboard from "@/components/dashboards/AdminDashboard";
 import TeacherDashboard from "@/components/dashboards/TeacherDashboard";
-import LibraryDashboard from "@/components/dashboards/LibraryDashboard";
 import ICTPortalDashboard from "@/pages/ICTPortalDashboard";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -83,10 +82,12 @@ const Dashboard: React.FC = () => {
   // run before them — otherwise Library/ICT teachers fall back to the
   // homeroom Teacher Dashboard. The library check also runs BEFORE the
   // admin branch: a library teacher carrying any admin-ish flag must
-  // still land on the Library Dashboard, never the homeroom view.
-  // Library Teacher gets Library Dashboard
+  // still land on the dedicated Librarian Dashboard, never the homeroom
+  // view. This takes precedence over any homeroom/class-lock state.
+  // Library Teacher / Librarian → dedicated Librarian Dashboard route
+  // (emerald hero workstation at /librarian-dashboard).
   if (isLibraryTeacherSession || isLibrarianRole(normalizedRole) || normalizedRole === 'library_teacher' || normalizedRole.includes('library')) {
-    return <LibraryDashboard />;
+    return <Navigate to="/librarian-dashboard" replace />;
   }
 
   // Admin/owner roles get Admin Dashboard
