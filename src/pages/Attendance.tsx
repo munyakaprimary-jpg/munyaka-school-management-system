@@ -204,7 +204,6 @@ export default function Attendance() {
   };
 
   // Time Lock & Role check helper
-  const { user } = useAuth();
   const roleStr = String((user as any)?.role || '');
   const isAdmin = roleStr === 'admin' || roleStr === 'head_teacher' || roleStr === 'owner' || user?.email?.includes('admin');
 
