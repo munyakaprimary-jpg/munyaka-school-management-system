@@ -915,6 +915,13 @@ const ICTLabManagement = () => {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() => setIsClearIctOpen(true)}
+            className="rounded-2xl gap-2 h-12 px-5 border-rose-200 bg-white text-rose-600 hover:bg-rose-50 hover:text-rose-700 font-black shadow-sm"
+          >
+            <Eraser size={18} /> Clear ICT Local Data
+          </Button>
           {activeTab === 'inventory' ? (
             <Button
               className="rounded-2xl gap-2 h-12 px-6 shadow-lg shadow-indigo-100 bg-indigo-600 hover:bg-indigo-700 font-black"
@@ -1513,7 +1520,41 @@ const ICTLabManagement = () => {
         )}
       </Modal>
 
-      {/* End of component */}
+      {/* Clear ICT Local Data — scoped confirmation */}
+      <AlertDialog open={isClearIctOpen} onOpenChange={(open) => { if (!isClearingIct) setIsClearIctOpen(open); }}>
+        <AlertDialogContent className="rounded-3xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-xl font-black text-slate-900">Clear ICT Local Data?</AlertDialogTitle>
+            <AlertDialogDescription className="text-sm text-slate-500">
+              This removes <span className="font-bold text-slate-700">only this device&apos;s ICT data</span>: the
+              device/asset inventory, issue &amp; return logs, accessories, maintenance and station
+              allocations, lab reservations, and dedicated lab schedule slots
+              ({assets.length} device{assets.length === 1 ? '' : 's'} and {logs.length} log
+              {logs.length === 1 ? '' : 's'} currently loaded).
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="rounded-2xl bg-rose-50 border border-rose-100 px-4 py-3 text-xs text-rose-700 font-medium space-y-1">
+            <p>• Your sign-in/session and all other school modules (learners, staff, fees, timetable, library…) are <span className="font-bold">not</span> touched.</p>
+            <p>• Cleared records are tombstoned, so cloud copies cannot silently reappear on the next sync.</p>
+            <p>• This only clears local data on this device — it does not delete anything from Firestore. Export a JSON backup first if you need a copy.</p>
+          </div>
+          <AlertDialogFooter className="gap-2">
+            <AlertDialogCancel disabled={isClearingIct} className="rounded-xl font-bold border-slate-200 dark:border-slate-700">
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isClearingIct}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleClearIctLocalData();
+              }}
+              className="rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white gap-2"
+            >
+              <Eraser size={16} /> {isClearingIct ? 'Clearing…' : 'Clear ICT Local Data'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };
