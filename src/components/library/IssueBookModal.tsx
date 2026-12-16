@@ -534,28 +534,6 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
     return consumableKeywords.some(keyword => category.includes(keyword) || title.includes(keyword));
   };
 
-  // ── Teacher-scoped custody filtering ─────────────────────────────────────
-  // When scoped to a teacher (Teachers Portal), only list textbooks/items
-  // that are in that teacher's custody (staff custody records where the
-  // borrower is this teacher) and that have a positive available balance
-  // for that teacher: quantity issued to teacher minus active learner loans
-  // issued by that teacher for that item. Zero hardcoded staff names.
-
-  const isActiveLoanModal = (c: any) => {
-    const status = String(c?.status || '').toUpperCase();
-    if (
-      status === 'RETURNED' ||
-      status === 'PARTIAL' ||
-      status === 'DISPENSED' ||
-      status === 'CLOSED'
-    )
-      return false;
-    const issued = Number(c?.qty_issued ?? c?.quantity ?? c?.copies ?? 1);
-    const returned = Number(c?.qty_returned ?? c?.returnedQuantity ?? 0);
-    const lost = Number(c?.qty_lost ?? c?.lostQuantity ?? 0);
-    return Math.max(0, issued - returned - lost) > 0;
-  };
-
   const teacherValues = useMemo(
     () => [
       scopeToTeacher?.name,
