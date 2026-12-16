@@ -437,36 +437,25 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   }, [gradesStreamsVersion, isOpen]);
 
   const configuredGrades = useMemo(() => {
-    const baseGrades = configuredGradesStreams.grades;
-    if (scopeToTeacher) {
-      const teacherPairs = getStaffAllocationPairs(scopeToTeacher);
+    const teacherPairs = scopeToTeacher ? getStaffAllocationPairs(scopeToTeacher) : [];
+    if (scopeToTeacher && teacherPairs.length > 0) {
       const gradesSet = new Set<string>();
       teacherPairs.forEach((p) => {
         if (p.grade) gradesSet.add(p.grade);
       });
       if (gradesSet.size > 0) {
-        return baseGrades.filter((g) =>
-          Array.from(gradesSet.values()).some(
-            (tg) => tg.trim().toLowerCase() === g.trim().toLowerCase()
-          )
-        );
+        return Array.from(gradesSet);
       }
     }
-    return baseGrades;
+    return configuredGradesStreams.grades;
   }, [configuredGradesStreams.grades, scopeToTeacher]);
 
   // Streams configured under the currently selected Grade / Class only,
   // restricted to the teacher's allocated streams if scoped to a teacher.
   const configuredStreams = useMemo(() => {
     if (!grade) return [];
-    const baseStreams = configuredGradesStreams.streamsByGrade[
-      Object.keys(configuredGradesStreams.streamsByGrade).find(
-        (k) => k.trim().toLowerCase() === grade.trim().toLowerCase()
-      ) || ''
-    ] || [];
-
-    if (scopeToTeacher) {
-      const teacherPairs = getStaffAllocationPairs(scopeToTeacher);
+    const teacherPairs = scopeToTeacher ? getStaffAllocationPairs(scopeToTeacher) : [];
+    if (scopeToTeacher && teacherPairs.length > 0) {
       const matchingStreams = new Set<string>();
       teacherPairs.forEach((p) => {
         if (
@@ -478,13 +467,14 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
         }
       });
       if (matchingStreams.size > 0) {
-        return baseStreams.filter((s) =>
-          Array.from(matchingStreams.values()).some(
-            (ts) => ts.trim().toLowerCase() === s.trim().toLowerCase()
-          )
-        );
+        return Array.from(matchingStreams);
       }
     }
+    const baseStreams = configuredGradesStreams.streamsByGrade[
+      Object.keys(configuredGradesStreams.streamsByGrade).find(
+        (k) => k.trim().toLowerCase() === grade.trim().toLowerCase()
+      ) || ''
+    ] || [];
     return baseStreams;
   }, [configuredGradesStreams, grade, scopeToTeacher]);
 
