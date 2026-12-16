@@ -71,7 +71,7 @@ import {
   DropdownMenuTrigger,
   DropdownMenuSeparator
 } from "@/components/ui/dropdown-menu";
-import { downloadCSV, downloadFile } from '@/utils/downloadHelper';
+import { verifyActiveAdminPassword } from '@/services/adminCredentials';
 
 // --- Types ---
 type LogStatus = 'Issued' | 'Returned' | 'Overdue' | 'Under Repair';
@@ -624,13 +624,34 @@ const ICTLabManagement = () => {
     }
   };
 
+  const [isDeletingAsset, setIsDeletingAsset] = useState(false);
+  const [assetToDelete, setAssetToDelete] = useState<ICTAsset | null>(null);
+  const [deleteAdminPassword, setDeleteAdminPassword] = useState('');
+  const [deletePasswordError, setDeletePasswordError] = useState('');
+
   const handleDelete = (id: string) => {
-    // Unified cascading delete: tombstone + local scrub + queued
-    // 4-segment Firestore delete + hash cleanup.
     const target = assets.find(a => a.id === id);
-    void deleteEntity('ict_lab_records', id, { record: target });
-    setAssets(prev => prev.filter(a => a.id !== id));
-    showSuccess("Asset record removed.");
+    if (!target) return;
+    setAssetToDelete(target);
+    setDeleteAdminPassword('');
+    setDeletePasswordError('');
+    setIsDeletingAsset(true);
+  };
+
+  const confirmDeleteAsset = () => {
+    if (!assetToDelete) return;
+    if (!verifyActiveAdminPassword(deleteAdminPassword)) {
+      setDeletePasswordError('Incorrect admin password. Access denied.');
+      return;
+    }
+    const target = assetToDelete;
+    void deleteEntity('ict_lab_records', target.id, { record: target });
+    setAssets(prev => prev.filter(a => a.id !== target.id));
+    setIsDeletingAsset(false);
+    setAssetToDelete(null);
+    setDeleteAdminPassword('');
+    setDeletePasswordError('');
+    showSuccess("Asset record removed securely.");
   };
 
   /**
@@ -1509,6 +1530,69 @@ const ICTLabManagement = () => {
           </TabsContent>
         )}
       </Modal>
+
+      {/* Admin Password Gate Modal for ICT Asset Deletion */}
+      {isDeletingAsset && assetToDelete && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 md:p-8 max-w-md w-full shadow-2xl border border-slate-200 dark:border-slate-800 space-y-6">
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-rose-100 dark:bg-rose-950/60 flex items-center justify-center text-rose-600 dark:text-rose-400 shrink-0">
+                <Trash2 size={24} />
+              </div>
+              <div>
+                <h3 className="text-xl font-black text-slate-900 dark:text-white">Delete ICT Device?</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Enter admin password to securely delete <span className="font-bold text-slate-700 dark:text-slate-300">{assetToDelete.name || assetToDelete.assetTag}</span>.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-black uppercase text-slate-400 tracking-wider">Admin Password</label>
+              <Input
+                type="password"
+                placeholder="Enter admin password..."
+                value={deleteAdminPassword}
+                onChange={e => {
+                  setDeleteAdminPassword(e.target.value);
+                  if (deletePasswordError) setDeletePasswordError('');
+                }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') confirmDeleteAsset();
+                }}
+                className="rounded-xl h-12 bg-slate-50 dark:bg-slate-800 border-none font-bold"
+                autoFocus
+              />
+              {deletePasswordError && (
+                <p className="text-xs font-semibold text-rose-600 mt-1 flex items-center gap-1">
+                  <AlertCircle size={14} /> {deletePasswordError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setIsDeletingAsset(false);
+                  setAssetToDelete(null);
+                  setDeleteAdminPassword('');
+                  setDeletePasswordError('');
+                }}
+                className="rounded-xl font-bold border-slate-200 dark:border-slate-700 h-11 px-5"
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={confirmDeleteAsset}
+                className="rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white h-11 px-5 gap-2"
+              >
+                <Trash2 size={16} /> Delete Device
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
