@@ -121,7 +121,7 @@ export default function LibraryIssueReturn() {
   const [teacherTableSearch, setTeacherTableSearch] = useState<string>('');
   const pendingIssueRef = useRef<any>(null);
 
-  // ── Dynamic teacher identity (session + Staff Registry by id/email) ──
+  // ── Dynamic teacher identity & allocation pairs (session + Staff Registry by id/email) ──
   const teacherIdentity = useMemo(() => {
     const nameKeys = new Set<string>();
     const idKeys = new Set<string>();
@@ -236,6 +236,68 @@ export default function LibraryIssueReturn() {
       registryRecord?.staffId || registryRecord?.staff_id || ''
     ).trim();
 
+    // ── Teacher Grade & Stream Allocations ────────────────────────────────
+    // Extracts allocated grade and stream pairs for this teacher from the
+    // Staff Registry record or allocation stores (same logic as IssueBookModal /
+    // TeacherDashboard).
+    const allocationPairs: Array<{ grade: string; stream: string }> = [];
+    const pushPair = (g: string, s: string) => {
+      const cg = String(g || '').trim();
+      const cs = String(s || '').trim();
+      if (cg) {
+        if (!allocationPairs.some((p) => p.grade.toLowerCase() === cg.toLowerCase() && p.stream.toLowerCase() === cs.toLowerCase())) {
+          allocationPairs.push({ grade: cg, stream: cs });
+        }
+      }
+    };
+
+    const inspectObj = (obj: any) => {
+      if (!obj || typeof obj !== 'object') return;
+      if (Array.isArray(obj.allocations)) {
+        obj.allocations.forEach((a: any) => pushPair(a?.grade || a?.class, a?.stream));
+      }
+      if (Array.isArray(obj.assignedClasses)) {
+        obj.assignedClasses.forEach((a: any) => pushPair(a?.grade || a?.class, a?.stream));
+      }
+      if (Array.isArray(obj.classes)) {
+        obj.classes.forEach((c: any) => {
+          if (typeof c === 'string') pushPair(c, '');
+          else pushPair(c?.grade || c?.class || c?.name, c?.stream);
+        });
+      }
+      if (Array.isArray(obj.streams)) {
+        obj.streams.forEach((s: any) => pushPair(obj.grade || obj.class, s));
+      }
+      pushPair(obj.grade, obj.stream);
+      pushPair(obj.class, obj.stream);
+      pushPair(obj.assignedGrade, obj.assignedStream);
+    };
+
+    inspectObj(registryRecord);
+    inspectObj(user);
+
+    // Also check global allocation stores
+    try {
+      for (const key of ['munyaka_teacher_allocations', 'teacher_allocations', 'class_teacher_allocations', 'munyaka_allocations']) {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((item: any) => {
+              if (!item) return;
+              const itemStaff = String(item.staffId || item.staff_id || item.teacherId || item.email || item.name || '').toLowerCase();
+              if (
+                itemStaff &&
+                (idKeys.has(itemStaff) || nameKeys.has(itemStaff) || (registryStaffId && itemStaff.includes(registryStaffId.toLowerCase())))
+              ) {
+                inspectObj(item);
+              }
+            });
+          }
+        }
+      }
+    } catch {}
+
     return {
       nameKeys,
       idKeys,
@@ -244,6 +306,7 @@ export default function LibraryIssueReturn() {
       displayEmail,
       userId: sessionUserId,
       staffId: sessionStaffId || registryStaffId,
+      allocationPairs,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
@@ -303,12 +366,52 @@ export default function LibraryIssueReturn() {
   }, []);
 
   // ── Section filters ──────────────────────────────────────────────────────
-  // Strict teacher-only ownership test for learner loans. A learner loan
-  // surfaces in this teacher's workstation only when it carries this
-  // teacher's issuer stamp (authenticated session + Staff Registry identity
-  // — never hardcoded names). Librarian-issued loans (LIBRARY_TEACHER /
-  // LIBRARIAN, or unowned legacy loans with no issuer info) and loans issued
-  // by other staff are excluded.
+  // Strict teacher-only ownership test for learner loans + allocated grade/stream matching.
+  // A learner loan surfaces in this teacher's workstation only when:
+  // 1) It carries this teacher's issuer stamp (authenticated session + Staff Registry identity), AND
+  // 2) Its grade and stream match one of the teacher's allocated grade/stream pairs (if allocated pairs exist).
+  const matchesTeacherAllocatedGradeStream = (c: any) => {
+    if (!teacherIdentity.allocationPairs || teacherIdentity.allocationPairs.length === 0) {
+      return true; // If no specific allocations configured, show teacher's issued loans
+    }
+    const cGrade = String(c.grade || '').trim().toLowerCase();
+    const cStream = String(c.stream || '').trim().toLowerCase();
+
+    // If loan record itself is missing grade/stream, lookup learner in store
+    let resolvedGrade = cGrade;
+    let resolvedStream = cStream;
+    if (!resolvedGrade) {
+      try {
+        const borrower = borrowerNameOf(c);
+        if (borrower) {
+          for (const key of ['munyaka_central_db', 'munyaka_learners', 'munyaka_students', 'students', 'learners']) {
+            const raw = localStorage.getItem(key);
+            if (!raw) continue;
+            const list = JSON.parse(raw);
+            if (!Array.isArray(list)) continue;
+            const match = list.find((l: any) => {
+              const name = String(l?.name || l?.fullName || `${l?.firstName || ''} ${l?.lastName || ''}`.trim()).trim().toLowerCase();
+              return name === borrower.toLowerCase();
+            });
+            if (match) {
+              resolvedGrade = String(match.grade || match.currentGrade || match.gradeLevel || match.class || '').trim().toLowerCase();
+              resolvedStream = String(match.stream || '').trim().toLowerCase();
+              break;
+            }
+          }
+        }
+      } catch {}
+    }
+
+    return teacherIdentity.allocationPairs.some((p) => {
+      const pGrade = p.grade.toLowerCase();
+      const pStream = p.stream.toLowerCase();
+      const gradeMatches = resolvedGrade === pGrade || resolvedGrade.replace(/grade/gi, '').trim() === pGrade.replace(/grade/gi, '').trim();
+      const streamMatches = !pStream || !resolvedStream || resolvedStream === pStream;
+      return gradeMatches && streamMatches;
+    });
+  };
+
   const isTeacherOwnedLearnerLoan = (c: any) => {
     const borrowerType = String(
       c.borrowerType || c.borrower_type || ''
@@ -356,7 +459,10 @@ export default function LibraryIssueReturn() {
       c.issuedByUserId,
       c.issuedByStaffId,
     ];
-    return matchesTeacher(issuerValues);
+    if (!matchesTeacher(issuerValues)) return false;
+
+    // Must match teacher's allocated grade & stream
+    return matchesTeacherAllocatedGradeStream(c);
   };
 
   const issuedToLearners = useMemo(
