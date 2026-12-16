@@ -218,6 +218,52 @@ const ICTLabManagement = () => {
   const [assets, setAssets] = useState<ICTAsset[]>(() =>
     stripLegacyMockIctAssets(readLocalArray<ICTAsset>('munyaka_ict_assets', []))
   );
+
+  // Staff list for dynamic borrower dropdown
+  const [staffList, setStaffList] = useState<any[]>(() => {
+    try {
+      for (const key of ['munyaka_staff', 'munyaka_staff_directory', 'munyaka_staff_db', 'munyaka_staff_registry', 'munyaka_staff_v2', 'munyaka_staff_master_v2']) {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    return [
+      { id: 'st1', name: 'Mr. Kamau', department: 'Science Dept', role: 'Teacher' },
+      { id: 'st2', name: 'Mrs. Wanjiku', department: 'Mathematics Dept', role: 'Teacher' },
+      { id: 'st3', name: 'Mr. Omondi', department: 'ICT Department', role: 'ICT Teacher' },
+      { id: 'st4', name: 'Ms. Achieng', department: 'Humanities', role: 'Teacher' }
+    ];
+  });
+
+  useEffect(() => {
+    const handleStaffUpdate = () => {
+      try {
+        for (const key of ['munyaka_staff', 'munyaka_staff_directory', 'munyaka_staff_db', 'munyaka_staff_registry', 'munyaka_staff_v2', 'munyaka_staff_master_v2']) {
+          const raw = localStorage.getItem(key);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              setStaffList(parsed);
+              return;
+            }
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+    window.addEventListener('munyaka_staff_updated', handleStaffUpdate);
+    window.addEventListener('storage', handleStaffUpdate);
+    return () => {
+      window.removeEventListener('munyaka_staff_updated', handleStaffUpdate);
+      window.removeEventListener('storage', handleStaffUpdate);
+    };
+  }, []);
   const [logs, setLogs] = useState<ICTLog[]>(() =>
     stripLegacyMockIctLogs(readLocalArray<ICTLog>('munyaka_ict_logs', []))
   );
