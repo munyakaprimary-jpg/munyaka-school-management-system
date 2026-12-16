@@ -52,6 +52,134 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   onConfirmIssue,
   onSuccess
 }) => {
+  const teacherValues = useMemo(
+    () => [
+      scopeToTeacher?.name,
+      scopeToTeacher?.id,
+      scopeToTeacher?.staffId,
+      scopeToTeacher?.userId,
+      scopeToTeacher?.email,
+    ].filter(Boolean),
+    [scopeToTeacher]
+  );
+
+  const isActiveLoanModal = (c: any) => {
+    const status = String(c?.status || '').toUpperCase();
+    if (
+      status === 'RETURNED' ||
+      status === 'PARTIAL' ||
+      status === 'DISPENSED' ||
+      status === 'CLOSED'
+    )
+      return false;
+    const issued = Number(c?.qty_issued ?? c?.quantity ?? c?.copies ?? 1);
+    const returned = Number(c?.qty_returned ?? c?.returnedQuantity ?? 0);
+    const lost = Number(c?.qty_lost ?? c?.lostQuantity ?? 0);
+    return Math.max(0, issued - returned - lost) > 0;
+  };
+
+  const teacherCustodyQuantities = useMemo(() => {
+    const custody: Record<string, number> = {};
+    if (!scopeToTeacher) return custody;
+    try {
+      const raw =
+        localStorage.getItem('munyaka_library_circulation') ||
+        localStorage.getItem('munyaka_library_loans') ||
+        '[]';
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return custody;
+      list.forEach((c: any) => {
+        const borrowerType = String(
+          c.borrowerType || c.borrower_type || ''
+        )
+          .trim()
+          .toLowerCase();
+        const isStaffLoan =
+          borrowerType === 'staff' || borrowerType === 'teacher';
+        if (!isStaffLoan) return;
+        const borrowerValues = [
+          c.borrowerName,
+          c.learnerName,
+          c.borrower_name,
+          c.issuedTo,
+          c.borrowerId,
+          c.borrower_id,
+          c.staffId,
+          c.staff_id,
+          c.borrowerEmail,
+          c.email,
+        ];
+        if (!teacherValues.some((v) => borrowerValues.includes(String(v)))) return;
+        const title = String(
+          c.bookTitle || c.title || c.book_title || ''
+        ).trim();
+        if (!title) return;
+        const qty = Number(c.qty_issued ?? c.quantity ?? c.copies ?? 1);
+        custody[title] = (custody[title] || 0) + qty;
+      });
+    } catch {}
+    return custody;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeToTeacher, teacherValues]);
+
+  const activeLearnerLoansByTeacher = useMemo(() => {
+    const byItem: Record<string, number> = {};
+    if (!scopeToTeacher) return byItem;
+    try {
+      const raw =
+        localStorage.getItem('munyaka_library_circulation') ||
+        localStorage.getItem('munyaka_library_loans') ||
+        '[]';
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return byItem;
+      const issuerFields = [
+        'issuedBy',
+        'issuedByName',
+        'issuedByTeacher',
+        'issuedByTeacherName',
+        'teacherName',
+        'issuerName',
+        'lentBy',
+        'teacher',
+        'issuedById',
+        'issuedByEmail',
+        'teacherId',
+        'issuerId',
+        'issuedByTeacherId',
+        'issuedByUserId',
+        'issuedByStaffId',
+      ];
+      list.forEach((c: any) => {
+        const borrowerType = String(
+          c.borrowerType || c.borrower_type || ''
+        )
+          .trim()
+          .toLowerCase();
+        const isStudentLoan =
+          borrowerType === 'student' ||
+          borrowerType === 'learner' ||
+          borrowerType === 'pupil' ||
+          borrowerType === '';
+        if (!isStudentLoan) return;
+        const issuerValues = issuerFields.map((f) => c[f]);
+        if (!teacherValues.some((v) => issuerValues.includes(String(v)))) return;
+        const title = String(
+          c.bookTitle || c.title || c.book_title || ''
+        ).trim();
+        if (!title) return;
+        if (!isActiveLoanModal(c)) return;
+        const qty = Math.max(
+          0,
+          Number(c.qty_issued ?? c.quantity ?? c.copies ?? 1) -
+            Number(c.qty_returned ?? c.returnedQuantity ?? 0)
+        );
+        byItem[title] = (byItem[title] || 0) + qty;
+      });
+    } catch {}
+    return byItem;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeToTeacher, teacherValues]);
+
   const [selectedBook, setSelectedBook] = useState<any>(initialBook || null);
   const [itemSearchQuery, setItemSearchQuery] = useState('');
   const [isItemDropdownOpen, setIsItemDropdownOpen] = useState(false);
@@ -387,6 +515,13 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   }, [isOpen, initialBook]);
 
   if (!isOpen) return null;
+
+  // ── Teacher-scoped custody filtering ─────────────────────────────────────
+  // When scoped to a teacher (Teachers Portal), only list textbooks/items
+  // that are in that teacher's custody (staff custody records where the
+  // borrower is this teacher) and that have a positive available balance
+  // for that teacher: quantity issued to teacher minus active learner loans
+  // issued by that teacher for that item. Zero hardcoded staff names.
 
   const isConsumable = (book: any): boolean => {
     if (!book) return false;
