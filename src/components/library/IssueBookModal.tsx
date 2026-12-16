@@ -57,21 +57,6 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   const [isItemDropdownOpen, setIsItemDropdownOpen] = useState(false);
 
   const [borrowerName, setBorrowerName] = useState('');
-  const [borrowerType, setBorrowerType] = useState<'Student' | 'Staff'>('Student');
-  // Grade/Stream start empty and are bound dynamically to the configured
-  // "Grades & Streams" store below (no hardcoded grade/stream defaults).
-  const [grade, setGrade] = useState('');
-  const [stream, setStream] = useState('');
-  const [dueDate, setDueDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 14);
-    return d.toISOString().split('T')[0];
-  });
-  const [quantity, setQuantity] = useState(1);
-  const [selectedUnit, setSelectedUnit] = useState('Pieces');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [borrowerSearchQuery, setBorrowerSearchQuery] = useState('');
-  const [isBorrowerDropdownOpen, setIsBorrowerDropdownOpen] = useState(false);
 
   // ── Real learners from existing local state / localStorage (never mock) ──
   // Mirrors the canonical learner-loading pattern used across the app
