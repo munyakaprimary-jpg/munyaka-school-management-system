@@ -150,34 +150,8 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   }, []);
 
   const configuredGradesStreams = useMemo(() => {
-    let activeTeacherRecord = scopeToTeacher;
     if (scopeToTeacher) {
-      try {
-        const staffStored = localStorage.getItem('munyaka_staff') || localStorage.getItem('school_staff');
-        if (staffStored) {
-          const staffParsed = JSON.parse(staffStored);
-          if (Array.isArray(staffParsed)) {
-            const tId = String(scopeToTeacher.id || scopeToTeacher.staffId || scopeToTeacher.userId || '').trim().toLowerCase();
-            const tEmail = String(scopeToTeacher.email || '').trim().toLowerCase();
-            const tName = String(scopeToTeacher.name || '').trim().toLowerCase();
-
-            const matched = staffParsed.find((st: any) => {
-              const sId = String(st.id || st.staffId || st.userId || '').trim().toLowerCase();
-              const sEmail = String(st.email || '').trim().toLowerCase();
-              const sName = String(st.name || st.fullName || '').trim().toLowerCase();
-              if (tId && sId && sId === tId) return true;
-              if (tEmail && sEmail && sEmail === tEmail) return true;
-              if (tName && sName && (sName === tName || sName.includes(tName) || tName.includes(sName))) return true;
-              return false;
-            });
-            if (matched) {
-              activeTeacherRecord = { ...scopeToTeacher, ...matched };
-            }
-          }
-        }
-      } catch {}
-
-      const teacherPairs = getStaffAllocationPairs(activeTeacherRecord);
+      const teacherPairs = getStaffAllocationPairs(scopeToTeacher);
       const gradesMap = new Map<string, Set<string>>();
       teacherPairs.forEach((pair) => {
         if (!pair.grade) return;
@@ -195,24 +169,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
         grades.push(gName);
         streamsByGrade[gName] = Array.from(streamSet);
       });
-
-      // Fallback if no structured pairs found but teacher has homeroom/assignedClass string
-      if (grades.length === 0) {
-        const fallbackClass = activeTeacherRecord?.assignedClass || (activeTeacherRecord as any)?.lockedClass || '';
-        if (fallbackClass) {
-          const parts = fallbackClass.split(/\s+/);
-          const g = parts[0] ? `Grade ${parts[0].replace(/[^0-9]/g, '')}` : '';
-          const s = parts.slice(1).join(' ');
-          if (g) {
-            grades.push(g);
-            streamsByGrade[g] = s ? [s] : ['East', 'West'];
-          }
-        }
-      }
-
-      if (grades.length > 0) {
-        return { grades, streamsByGrade };
-      }
+      return { grades, streamsByGrade };
     }
 
     const keys = ['configured_streams', 'munyaka_grades', 'munyaka_grades_streams', 'munyaka_grades_streams_data', 'gradeStreamSettings', 'school_grades_streams_data'];
@@ -266,25 +223,8 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
     const key = Object.keys(configuredGradesStreams.streamsByGrade).find(
       (k) => k.trim().toLowerCase() === grade.trim().toLowerCase()
     );
-    const found = key ? configuredGradesStreams.streamsByGrade[key] : [];
-    if (scopeToTeacher && (!found || found.length === 0)) {
-      // If teacher has grade-wide allocation or streams missing, fall back to global streams for this grade
-      try {
-        const globalRaw = localStorage.getItem('munyaka_grades_streams') || localStorage.getItem('gradeStreamSettings');
-        if (globalRaw) {
-          const globalParsed = JSON.parse(globalRaw);
-          if (Array.isArray(globalParsed)) {
-            const match = globalParsed.find((item: any) => String(item.grade || item.name || '').trim().toLowerCase() === grade.trim().toLowerCase());
-            if (match && Array.isArray(match.streams)) {
-              return match.streams.map(String);
-            }
-          }
-        }
-      } catch {}
-      return ['East', 'West', 'North', 'South'];
-    }
-    return found;
-  }, [configuredGradesStreams, grade, scopeToTeacher]);
+    return key ? configuredGradesStreams.streamsByGrade[key] : [];
+  }, [configuredGradesStreams, grade]);
 
   useEffect(() => {
     if (configuredGrades.length === 0) {
