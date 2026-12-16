@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getStaffAllocationPairs } from '@/utils/classLockUtils';
 import {
   Users, CheckCircle2, XCircle, Clock, AlertCircle, Save, Calendar,
   Filter, Search, RefreshCw, ShieldCheck, Unlock, Lock, CheckSquare,
@@ -71,11 +72,32 @@ export default function Attendance() {
   // Directory, LearnerContext, …) vanishes from the roll-call roster,
   // grade/stream selectors and counts instantly — no reload needed.
   const learners = useLiveRecords('learners', learnersRaw);
+  const { user } = useAuth();
+  const isTeacher = user && ['teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher'].includes(user.role);
+  const allocatedPairs = useMemo(() => {
+    if (!isTeacher) return [];
+    return getStaffAllocationPairs(user);
+  }, [isTeacher, user]);
+  const allocatedGrades = useMemo(() => {
+    return Array.from(new Set(allocatedPairs.map(p => p.grade).filter(Boolean)));
+  }, [allocatedPairs]);
+
   const [grades, setGrades] = useState<string[]>([]);
   const [streams, setStreams] = useState<string[]>([]);
   
-  const [selectedGrade, setSelectedGrade] = useState<string>('all');
-  const [selectedStream, setSelectedStream] = useState<string>('all');
+  const [selectedGrade, setSelectedGrade] = useState<string>(() => {
+    if (isTeacher && allocatedGrades.length > 0) return allocatedGrades[0];
+    return 'all';
+  });
+  const [selectedStream, setSelectedStream] = useState<string>(() => {
+    if (isTeacher && allocatedPairs.length > 0 && allocatedPairs[0].stream) return allocatedPairs[0].stream;
+    return 'all';
+  });
+  });
+  const [selectedStream, setSelectedStream] = useState<string>(() => {
+    if (isTeacher && allocatedPairs.length > 0 && allocatedPairs[0].stream) return allocatedPairs[0].stream;
+    return 'all';
+  });
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [academicYearFilter, setAcademicYearFilter] = useState<string>('All Years');
   const [customStartDate, setCustomStartDate] = useState<string>(new Date().toISOString().split('T')[0]);

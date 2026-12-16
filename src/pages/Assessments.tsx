@@ -19,6 +19,8 @@ import { useBackToAssessmentsMenu } from "@/hooks/useBackToAssessmentsMenu";
 import { mergeStoredLearners } from "@/utils/learnerStorageMerge";
 import { isAllKey, normalizeKey, dedupeCaseInsensitive } from "@/utils/caseNormalize";
 import { normalizeTermValue } from "@/utils/schoolSettings";
+import { useAuth } from "@/context/AuthContext";
+import { getStaffAllocationPairs } from "@/utils/classLockUtils";
 
 // Educational Tier Subject Mappings & Parsing Logic
 const TIER_SUBJECTS: Record<string, string[]> = {
@@ -116,6 +118,16 @@ const loadStudentsFromUnifiedStorage = (): Student[] => {
 };
 
 const Assessments = () => {
+  const { user } = useAuth();
+  const isTeacher = user && ['teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher'].includes(user.role);
+  const allocatedPairs = useMemo(() => {
+    if (!isTeacher) return [];
+    return getStaffAllocationPairs(user);
+  }, [isTeacher, user]);
+  const allocatedGrades = useMemo(() => {
+    return Array.from(new Set(allocatedPairs.map(p => p.grade).filter(Boolean)));
+  }, [allocatedPairs]);
+
   // Control States bound to localStorage / defaults
   const [academicYear, setAcademicYear] = useState<string>(() => new Date().getFullYear().toString());
   const [academicYearOptions, setAcademicYearOptions] = useState<string[]>(() => {
@@ -123,8 +135,8 @@ const Assessments = () => {
     return [String(currentY - 1), String(currentY), String(currentY + 1), String(currentY + 2)];
   });
   
-  const [grade, setGrade] = useState<string>(() => "Grade 4");
-  const [stream, setStream] = useState<string>("All Streams");
+  const [grade, setGrade] = useState<string>(() => (isTeacher && allocatedGrades.length > 0 ? allocatedGrades[0] : "Grade 4"));
+  const [stream, setStream] = useState<string>(() => (isTeacher && allocatedPairs.length > 0 && allocatedPairs[0].stream ? allocatedPairs[0].stream : "All Streams"));
   const [examType, setExamType] = useState<string>("Formative Assessment");
 
   const [maxMarks, setMaxMarks] = useState<number>(100);
