@@ -437,7 +437,28 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   }, [gradesStreamsVersion, isOpen]);
 
   const configuredGrades = useMemo(() => {
-    const teacherPairs = scopeToTeacher ? getStaffAllocationPairs(scopeToTeacher) : [];
+    let teacherPairs = scopeToTeacher ? getStaffAllocationPairs(scopeToTeacher) : [];
+    // If scopeToTeacher has no allocation pairs from passed props, try resolving from Staff Registry / localStorage staff
+    if (scopeToTeacher && teacherPairs.length === 0) {
+      try {
+        const staffList = JSON.parse(localStorage.getItem('munyaka_staff') || localStorage.getItem('munyaka_staff_directory') || '[]');
+        if (Array.isArray(staffList)) {
+          const match = staffList.find((s: any) => {
+            const sName = String(s?.name || s?.fullName || '').trim().toLowerCase();
+            const tName = String(scopeToTeacher.name || '').trim().toLowerCase();
+            const sId = String(s?.id || s?.staffId || s?.tscNumber || '').trim();
+            const tId = String(scopeToTeacher.id || scopeToTeacher.staffId || '').trim();
+            const sEmail = String(s?.email || '').trim().toLowerCase();
+            const tEmail = String(scopeToTeacher.email || '').trim().toLowerCase();
+            return (sId && tId && sId === tId) || (sEmail && tEmail && sEmail === tEmail) || (sName && tName && sName === tName);
+          });
+          if (match) {
+            teacherPairs = getStaffAllocationPairs(match);
+          }
+        }
+      } catch {}
+    }
+
     if (scopeToTeacher && teacherPairs.length > 0) {
       const gradesSet = new Set<string>();
       teacherPairs.forEach((p) => {
@@ -448,9 +469,9 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
       }
     }
     const baseGrades = configuredGradesStreams.grades;
-    if (scopeToTeacher && baseGrades.length > 0) {
-      // If teacher is scoped but no allocation pairs found, fallback to empty or first
-      return [];
+    if (scopeToTeacher && teacherPairs.length === 0 && baseGrades.length > 0) {
+      // If still no teacher allocation pairs found, fallback to base configured grades so it never shows "No grades/streams configured" incorrectly
+      return baseGrades;
     }
     return baseGrades;
   }, [configuredGradesStreams.grades, scopeToTeacher]);
@@ -459,7 +480,27 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
   // restricted to the teacher's allocated streams if scoped to a teacher.
   const configuredStreams = useMemo(() => {
     if (!grade) return [];
-    const teacherPairs = scopeToTeacher ? getStaffAllocationPairs(scopeToTeacher) : [];
+    let teacherPairs = scopeToTeacher ? getStaffAllocationPairs(scopeToTeacher) : [];
+    if (scopeToTeacher && teacherPairs.length === 0) {
+      try {
+        const staffList = JSON.parse(localStorage.getItem('munyaka_staff') || localStorage.getItem('munyaka_staff_directory') || '[]');
+        if (Array.isArray(staffList)) {
+          const match = staffList.find((s: any) => {
+            const sName = String(s?.name || s?.fullName || '').trim().toLowerCase();
+            const tName = String(scopeToTeacher.name || '').trim().toLowerCase();
+            const sId = String(s?.id || s?.staffId || s?.tscNumber || '').trim();
+            const tId = String(scopeToTeacher.id || scopeToTeacher.staffId || '').trim();
+            const sEmail = String(s?.email || '').trim().toLowerCase();
+            const tEmail = String(scopeToTeacher.email || '').trim().toLowerCase();
+            return (sId && tId && sId === tId) || (sEmail && tEmail && sEmail === tEmail) || (sName && tName && sName === tName);
+          });
+          if (match) {
+            teacherPairs = getStaffAllocationPairs(match);
+          }
+        }
+      } catch {}
+    }
+
     if (scopeToTeacher && teacherPairs.length > 0) {
       const matchingStreams = new Set<string>();
       teacherPairs.forEach((p) => {
@@ -474,7 +515,7 @@ export const IssueBookModal: React.FC<IssueBookModalProps> = ({
       if (matchingStreams.size > 0) {
         return Array.from(matchingStreams);
       }
-      return [];
+      // If teacher has grade allocation without specific streams, allow all streams for that grade
     }
     const baseStreams = configuredGradesStreams.streamsByGrade[
       Object.keys(configuredGradesStreams.streamsByGrade).find(
