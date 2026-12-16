@@ -26,14 +26,17 @@ export interface IssueBookModalProps {
     stock?: number;
     borrowed?: number;
   } | null;
-  // When scoped to a teacher, accept teacher allocation pairs so Grade/Class and Stream can be filtered strictly to what is allocated to this teacher.
+  // When set (Teachers Portal), scopes the item list to textbooks/items in
+  // this teacher's custody (staff custody records where borrower = this
+  // teacher) and shows only items with a positive available balance for
+  // that teacher (quantity issued to teacher minus active learner loans
+  // issued by that teacher for that item). Zero hardcoded staff names.
   scopeToTeacher?: {
     name: string;
     id: string;
     staffId: string;
     userId?: string;
     email?: string;
-    allocationPairs?: Array<{ grade: string; stream: string }>;
   };
   onIssueBook?: (bookId: string, borrowerName: string, borrowerType: 'Student' | 'Staff', dueDate: string, quantity: number, grade?: string, stream?: string) => Promise<void>;
   onConfirmIssue?: (issueData: any) => void;
