@@ -128,6 +128,7 @@ import MobileSettings from "./pages/MobileSettings";
 import AdminHarmonizationHub from "./components/admin/AdminHarmonizationHub";
 import TeacherExportView from "./pages/TeacherExportView";
 import LibrarianPortalView from "./pages/LibrarianPortalView";
+import LibrarianDashboardView from "./pages/LibrarianDashboardView";
 import BursarPortalView from "./pages/BursarPortalView";
 import HeadteacherPortalView from "./pages/HeadteacherPortalView";
 import SupportStaffPortalView from "./pages/SupportStaffPortalView";
@@ -608,6 +609,7 @@ const App = () => {
                                             <Route path="/teacher/export" element={<ProtectedRoute allowedRoles={['teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher', 'admin', 'owner', 'developer']}><AppUnlock><Layout><TeacherExportView /></Layout></AppUnlock></ProtectedRoute>} />
                                             <Route path="/teacher-export" element={<ProtectedRoute allowedRoles={['teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher', 'admin', 'owner', 'developer']}><AppUnlock><Layout><TeacherExportView /></Layout></AppUnlock></ProtectedRoute>} />
                                             <Route path="/librarian/portal" element={<ProtectedRoute allowedRoles={['librarian', 'library_teacher', 'admin', 'owner', 'developer']}><AppUnlock><Layout><LibrarianPortalView /></Layout></AppUnlock></ProtectedRoute>} />
+                                            <Route path="/librarian-dashboard" element={<ProtectedRoute allowedRoles={['librarian', 'library_teacher', 'admin', 'owner', 'developer']}><AppUnlock><Layout><LibrarianDashboardView /></Layout></AppUnlock></ProtectedRoute>} />
                                             <Route path="/ict" element={<ProtectedRoute allowedRoles={['ict_teacher', 'ict_technician', 'admin', 'owner', 'developer']}><AppUnlock><Layout><ICTPortalDashboard /></Layout></AppUnlock></ProtectedRoute>} />
                                             <Route path="/ict/portal" element={<ProtectedRoute allowedRoles={['ict_teacher', 'ict_technician', 'admin', 'owner', 'developer']}><AppUnlock><Layout><ICTLabManagement /></Layout></AppUnlock></ProtectedRoute>} />
                                             <Route path="/bursar/portal" element={<ProtectedRoute allowedRoles={['bursar', 'admin', 'owner', 'developer']}><AppUnlock><Layout><BursarPortalView /></Layout></AppUnlock></ProtectedRoute>} />
@@ -669,7 +671,7 @@ const App = () => {
                       <Route path="/teacher-dashboard" element={<Navigate to="/dashboard" replace />} />
                       <Route path="/staff-dashboard" element={<Navigate to="/dashboard" replace />} />
                       <Route path="/teaching-staff-dashboard" element={<Navigate to="/dashboard" replace />} />
-                      <Route path="/library-dashboard" element={<Navigate to="/dashboard" replace />} />
+                      <Route path="/library-dashboard" element={<Navigate to="/librarian-dashboard" replace />} />
                       <Route path="/finance-dashboard" element={<Navigate to="/dashboard" replace />} />
                       <Route path="/clinic-dashboard" element={<Navigate to="/dashboard" replace />} />
                       <Route path="/hostel-dashboard" element={<Navigate to="/dashboard" replace />} />

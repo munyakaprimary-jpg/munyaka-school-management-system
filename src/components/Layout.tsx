@@ -1010,12 +1010,12 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   ];
 
   const librarianMenuItems = [
-    { icon: LayoutDashboard, label: 'Librarian Dashboard', path: '/dashboard' },
+    { icon: LayoutDashboard, label: 'Librarian Dashboard', path: '/librarian-dashboard' },
     // Plain sidebar link (no accordion/submenus): opens the Library &
-    // E-Resources page directly on its Overview section; the page's own
-    // tabs switch sections. Librarian-only menu — gated strictly by
-    // isLibrarianRole, never by staff name.
-    { icon: Library, label: 'Library & E-Resources', path: '/library?tab=overview' },
+    // E-Resources workstation page directly on its Overview section; the
+    // page's own tabs switch sections. Librarian-only menu — gated
+    // strictly by isLibrarianRole, never by staff name.
+    { icon: Library, label: 'Library & E-Resources', path: '/library' },
     { icon: BookOpen, label: 'Study Corner', path: '/study-corner' },
     { icon: Box, label: 'Tools & Inventory', path: '/inventory' },
     // Digital Hub is shared across portals (standard Teachers, ICT, and
@@ -1225,9 +1225,11 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
                 ? location.pathname === '/ict-lab'
                 : item.path === '/timetable'
                   ? location.pathname === '/timetable' && !isLabTimetableView
-                  : item.path === '/library?tab=overview'
-                    ? location.pathname === '/library'
-                    : location.pathname === item.path;
+                  : item.path === '/librarian-dashboard'
+                    ? location.pathname === '/librarian-dashboard'
+                    : item.path === '/library'
+                      ? location.pathname === '/library'
+                      : location.pathname === item.path;
 
             return (
               <Link
