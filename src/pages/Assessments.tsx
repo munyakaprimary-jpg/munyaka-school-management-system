@@ -788,13 +788,14 @@ const Assessments = () => {
   }, [activeTerm, activeExamType, activeGrade, stream, activeSubjects, historyMode]);
 
   // ============================================
-    // IMMEDIATE LOCALSTORAGE AUTOSAVE & HISTORY PRESERVATION
-    // Uses strict 5-part targetKey for isolation
-    // Also persists an AssessmentResult record linked to student/class/subject/term.
-    // ============================================
-    const handleMarkChange = useCallback((studentId: string, subj: string, value: string) => {
-      let clean = value.replace(/[^0-9]/g, "");
-      if (clean !== "" && parseInt(clean, 10) > 100) clean = "100";
+  // IMMEDIATE LOCALSTORAGE AUTOSAVE & HISTORY PRESERVATION
+  // Uses strict 5-part targetKey for isolation
+  // Also persists an AssessmentResult record linked to student/class/subject/term.
+  // ============================================
+  const handleMarkChange = useCallback((studentId: string, subj: string, value: string) => {
+    if (historyMode) return; // Strict lock against editing in Academic Archive Mode
+    let clean = value.replace(/[^0-9]/g, "");
+    if (clean !== "" && parseInt(clean, 10) > 100) clean = "100";
 
       // Update local state immediately without blocking heavy sync on every single keystroke
       setMarksMatrix(prev => ({
@@ -853,6 +854,7 @@ const Assessments = () => {
 
     // Debounced or onBlur sync for heavy localStorage and result saves
     const handleMarkBlur = useCallback((studentId: string, subj: string, value: string) => {
+      if (historyMode) return; // Strict lock against editing in Academic Archive Mode
       let clean = value.replace(/[^0-9]/g, "");
       if (clean !== "" && parseInt(clean, 10) > 100) clean = "100";
 
@@ -1020,10 +1022,11 @@ const Assessments = () => {
   }, [filteredStudents, marksMatrix, allTierSubjects]);
 
   // Save All Marks explicitly commits to localStorage under targetKey
-    // Also writes AssessmentResult records for every entered mark
-    // Non-blocking & asynchronous Firestore queue without blocking UI thread
-    const handleSaveAll = async () => {
-      setIsSaving(true);
+  // Also writes AssessmentResult records for every entered mark
+  // Non-blocking & asynchronous Firestore queue without blocking UI thread
+  const handleSaveAll = async () => {
+    if (historyMode) return; // Strict lock against saving in Academic Archive Mode
+    setIsSaving(true);
       try {
         localStorage.setItem(targetKey, JSON.stringify(marksMatrix));
         notifyDataChanged(targetKey);
@@ -1371,12 +1374,16 @@ ${filteredStudents.length} learner(s) included.
               "flex items-center justify-center gap-2 px-3 py-2 text-xs font-bold rounded-lg shadow-sm transition-colors h-11",
               isEditingMarks ? "bg-amber-600 hover:bg-amber-700 text-white" : "bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200"
             )}
-            onClick={() => setIsEditingMarks(!isEditingMarks)}
-            disabled={isLocked}
+            onClick={() => {
+              if (historyMode) return; // Prevent unlocking archive mode
+              setIsEditingMarks(!isEditingMarks);
+            }}
+            disabled={isLocked || historyMode}
           >
             {isEditingMarks ? <CheckCircle2 size={16} /> : <Save size={16} />}
-            {isEditingMarks ? "Lock (Read-Only)" : "Edit Marks"}
-            {!isEditingMarks && <span className="ml-1 text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">Locked</span>}
+            {historyMode ? "Archive (Read-Only)" : (isEditingMarks ? "Lock (Read-Only)" : "Edit Marks")}
+            {!historyMode && !isEditingMarks && <span className="ml-1 text-[9px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">Locked</span>}
+            {historyMode && <span className="ml-1 text-[9px] px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold">Audit</span>}
           </Button>
 
           <Button
@@ -1398,9 +1405,9 @@ ${filteredStudents.length} learner(s) included.
           <Button
             className="flex items-center justify-center gap-2 col-span-2 px-3 py-2 bg-green-600 hover:bg-green-700 text-white text-xs font-medium rounded-lg shadow-sm transition-colors h-11 disabled:opacity-50"
             onClick={handleSaveAll}
-            disabled={isSaving || isLocked}
+            disabled={isSaving || isLocked || historyMode}
           >
-            {isSaving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />} Save All Marks & Lock
+            {isSaving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />} {historyMode ? "Archive Mode (Read-Only)" : "Save All Marks & Lock"}
           </Button>
         </div>
       </div>
@@ -1509,7 +1516,10 @@ ${filteredStudents.length} learner(s) included.
                         min={1}
                         max={1000}
                         value={maxMarks}
-                        onChange={(e) => setMaxMarks(parseInt(e.target.value) || 100)}
+                        onChange={(e) => {
+                          if (historyMode) return;
+                          setMaxMarks(parseInt(e.target.value) || 100);
+                        }}
                         disabled={historyMode}
                         className="w-full px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-lg shadow-sm h-9"
                       />
