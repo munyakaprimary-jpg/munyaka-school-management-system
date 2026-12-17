@@ -885,6 +885,12 @@ const Assessments = () => {
       }
     } catch (e) {}
 
+    return () => {
+      marksSubscriptionsRef.current.forEach(unsub => { try { unsub(); } catch { /* ignore */ } });
+      marksSubscriptionsRef.current = [];
+    };
+  }, [activeTerm, activeExamType, activeGrade, stream, activeSubjects, historyMode, activeYear, filteredStudents]);
+
   // ============================================
     // IMMEDIATE LOCALSTORAGE AUTOSAVE & HISTORY PRESERVATION
     // Uses strict 5-part targetKey for isolation
