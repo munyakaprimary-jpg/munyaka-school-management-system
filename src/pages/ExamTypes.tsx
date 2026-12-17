@@ -99,7 +99,8 @@ const ExamTypes = () => {
         createdAt: d.createdAt,
         updatedAt: d.updatedAt,
       }));
-    } catch {
+    } catch (err) {
+      console.error("Error reading initial exam types from local storage:", err);
       return [
         { id: "mid_term", title: "Mid term", term: "Term 2", academicYear: CURRENT_YEAR, status: "Active" },
         { id: "term_3", title: "Term: Term 3", term: "Term 3", academicYear: 2026, status: "Active" }
@@ -269,7 +270,9 @@ const ExamTypes = () => {
         localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
         localStorage.setItem("exam_types", JSON.stringify(next));
         localStorage.setItem("examTypes", JSON.stringify(next));
-      } catch { /* quota — best effort */ }
+      } catch (lsErr) {
+        console.error("Error writing exam types to localStorage:", lsErr);
+      }
 
       // Also persist to Firestore via universal sync / setDoc
       try {

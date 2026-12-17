@@ -181,19 +181,40 @@ async function pullExamTypes(): Promise<void> {
     const types: SharedExamTypeDoc[] = docs
       .map((d) => normalizeExamTypeDoc(d.data, d.id))
       .filter((t): t is SharedExamTypeDoc => t !== null);
-    // Anti-wipe guard: an empty cloud result must never erase locally
-    // known exam types (e.g. a throttled/partial read).
-    if (types.length === 0) {
-      const local = examTypesLastSnapshot && examTypesLastSnapshot.length > 0
-        ? examTypesLastSnapshot
-        : readLocalExamTypes();
-      if (local.length > 0) {
-        examTypesLastSnapshot = local;
-        broadcastExamTypes(local);
-        return;
+    
+    // Merge remote docs with local docs by id so locally created exam types
+    // that haven't propagated to remote yet (or if remote is sparse/empty)
+    // are never dropped.
+    const localExisting = examTypesLastSnapshot && examTypesLastSnapshot.length > 0
+      ? examTypesLastSnapshot
+      : readLocalExamTypes();
+    
+    const mergedMap = new Map<string, SharedExamTypeDoc>();
+    // Seed with local existing first
+    for (const loc of localExisting) {
+      if (loc && loc.id) mergedMap.set(loc.id, loc);
+    }
+    // Overlay or add remote
+    for (const rem of types) {
+      if (rem && rem.id) {
+        const existing = mergedMap.get(rem.id);
+        if (!existing || (rem.updatedAt && existing.updatedAt && rem.updatedAt > existing.updatedAt)) {
+          mergedMap.set(rem.id, rem);
+        } else if (!existing) {
+          mergedMap.set(rem.id, rem);
+        }
       }
     }
-    const live = filterTombstoned('exam_types', types);
+    const finalMerged = Array.from(mergedMap.values());
+
+    // Anti-wipe guard: an empty cloud result must never erase locally
+    // known exam types (e.g. a throttled/partial read).
+    if (finalMerged.length === 0 && localExisting.length > 0) {
+      examTypesLastSnapshot = localExisting;
+      broadcastExamTypes(localExisting);
+      return;
+    }
+    const live = filterTombstoned('exam_types', finalMerged.length > 0 ? finalMerged : localExisting);
     examTypesLastSnapshot = live;
     persistLocalExamTypes(live);
     broadcastExamTypes(live);
