@@ -22,11 +22,9 @@ import { useAuth } from "@/context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import { db } from "@/config/firebase";
 import {
-  collection,
-  addDoc,
   doc,
-  serverTimestamp,
   setDoc,
+  serverTimestamp,
 } from "firebase/firestore";
 import { subscribeSharedExamTypes, readLocalExamTypes } from "@/services/sharedFirestoreListeners";
 import { deleteEntity, useLiveRecords } from "@/services/cascadeDelete";
@@ -52,12 +50,7 @@ const ExamTypes = () => {
   const navigate = useNavigate();
   const isAdmin = user?.role === "admin";
 
-  // Session-based RBAC for exam-type management. The route itself is
-  // already gated by ProtectedRoute (valid session + `assessments`
-  // module permission + allowedRoles), so an authenticated user with an
-  // authorized role may add exam types directly — no secondary admin
-  // password prompt. Unauthorized roles (students, parents, bursar,
-  // librarian, store, support, etc.) are still blocked cleanly here.
+  // Session-based RBAC for exam-type management.
   const canManageExamTypes = (() => {
     if (!user) return false;
     const role = String(user.role || "").trim().toLowerCase();
@@ -71,7 +64,6 @@ const ExamTypes = () => {
       "head_teacher", "head teacher", "senior_teacher", "senior teacher",
     ];
     if (candidates.some((c) => ADMIN_LIKE.includes(c))) return true;
-    // Authorized academic staff (teachers) may also create exam types.
     const ACADEMIC = [
       "teacher", "class_teacher", "subject_teacher", "ict_teacher",
       "lab_teacher", "class teacher", "subject teacher", "ict teacher",
@@ -81,8 +73,7 @@ const ExamTypes = () => {
     return false;
   })();
 
-  // LOCAL-FIRST: seed synchronously from localStorage AND defaultExamTypes so the
-  // list renders instantly with all active exam types on first paint.
+  // LOCAL-FIRST state & refs
   const [examTypesRaw, setExamTypesRaw] = useState<ExamType[]>(() => {
     try {
       const stored = readLocalExamTypes();
@@ -103,23 +94,19 @@ const ExamTypes = () => {
       console.error("Error reading initial exam types from local storage:", err);
       return [
         { id: "mid_term", title: "Mid term", term: "Term 2", academicYear: CURRENT_YEAR, status: "Active" },
-        { id: "term_3", title: "Term: Term 3", term: "Term 3", academicYear: 2026, status: "Active" }
+        { id: "term_3", title: "Term 3 Exam", term: "Term 3", academicYear: 2026, status: "Active" }
       ];
     }
   });
-  // Reactive tombstone binding: deleted exam types disappear instantly.
+
   const examTypes = useLiveRecords("exam_types", examTypesRaw);
   const examTypesRef = useRef(examTypes);
   useEffect(() => {
     examTypesRef.current = examTypes;
   }, [examTypes]);
-  // Loading starts false: local state is already on screen. The flag is
-  // only ever cleared (in finally) — it must never gate first render.
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Mirror of the raw list length for the subscription callbacks (avoids
-  // setState-inside-updater side effects when deciding to surface errors).
-  // Seeded from the same local mirror as the initial state above.
   const examTypesCountRef = useRef<number>(0);
   if (examTypesCountRef.current === 0 && examTypesRaw.length > 0) {
     examTypesCountRef.current = examTypesRaw.length;
@@ -133,16 +120,11 @@ const ExamTypes = () => {
   // Modal states
   const [isOpen, setIsOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
-  // Full exam-type record targeted for deletion (id + name/title) —
-  // saved BEFORE the modal opens so the confirmation always shows the
-  // real name. `name` mirrors `title` for records that carry either.
   const [examTypeToDelete, setExamTypeToDelete] = useState<{
     id: string;
     title: string;
     name: string;
   } | null>(null);
-  // Guards against double-clicks on "Yes, Delete" only — never blocks
-  // Cancel / X / backdrop / Escape (those always close immediately).
   const [isDeleting, setIsDeleting] = useState(false);
 
   // Admin password gate state
@@ -156,13 +138,7 @@ const ExamTypes = () => {
   const [academicYear, setAcademicYear] = useState(CURRENT_YEAR);
   const [status, setStatus] = useState<"Active" | "Closed">("Active");
 
-  // Shared exam_types hub (one governed pull for every page — see
-  // sharedFirestoreListeners). LOCAL-FIRST: the hub replays the
-  // localStorage mirror synchronously, so this effect never blocks
-  // rendering on Firestore. The background pull refreshes when the
-  // 5-minute cooldown allows and falls back silently to local data on
-  // quota/offline errors. `loading` is cleared in `finally` on every
-  // path so the spinner can never stick.
+  // Subscription sync
   useEffect(() => {
     let cancelled = false;
     let unsubscribe: (() => void) | undefined;
@@ -180,8 +156,6 @@ const ExamTypes = () => {
               createdAt: data.createdAt,
               updatedAt: data.updatedAt,
             }));
-            // Anti-wipe: an empty cloud payload must not erase the
-            // locally cached list already on screen.
             if (types.length > 0) {
               examTypesCountRef.current = types.length;
               setExamTypesRaw(types);
@@ -190,22 +164,6 @@ const ExamTypes = () => {
                 localStorage.setItem("exam_types", JSON.stringify(types));
                 localStorage.setItem("examTypes", JSON.stringify(types));
               } catch {}
-            } else if (examTypesCountRef.current === 0 && docs.length === 0) {
-              // If cloud is empty and local was also empty, ensure default mock/stored exists
-              const stored = readLocalExamTypes();
-              if (stored && stored.length > 0) {
-                const mappedStored = stored.map((data: any) => ({
-                  id: data.id,
-                  title: data.title && !data.title.toLowerCase().startsWith('term:') ? data.title : (data.name || data.term ? `Exam (${data.term})` : "Exam Type"),
-                  term: normalizeTermValue(data.term) || data.term || "Term 1",
-                  academicYear: data.academicYear || data.year || CURRENT_YEAR,
-                  status: (data.status as "Active" | "Closed") || "Active",
-                  createdAt: data.createdAt,
-                  updatedAt: data.updatedAt,
-                }));
-                examTypesCountRef.current = mappedStored.length;
-                setExamTypes(mappedStored);
-              }
             }
             setError(null);
           } catch (mapErr) {
@@ -218,8 +176,6 @@ const ExamTypes = () => {
           if (cancelled) return;
           try {
             console.error("Error listening to exam_types:", err);
-            // Only surface an error when there is nothing local to show;
-            // otherwise keep rendering the cached list.
             if (examTypesCountRef.current === 0) {
               setError("Failed to load exam types. Please check your connection.");
             }
@@ -239,7 +195,7 @@ const ExamTypes = () => {
 
     return () => {
       cancelled = true;
-      try { unsubscribe?.(); } catch { /* ignore */ }
+      try { unsubscribe?.(); } catch {}
     };
   }, []);
 
@@ -263,16 +219,13 @@ const ExamTypes = () => {
     e.preventDefault();
     if (!title.trim()) return;
 
-    // Session/RBAC gate (no secondary password prompt): the active
-    // authenticated session + authorized role is sufficient. The route
-    // is already ProtectedRoute-gated; this is the in-page defense.
     if (!canManageExamTypes) {
       showError("You do not have permission to create exam types.");
       return;
     }
 
     try {
-      const examId = `exam_${Date.now()}`;
+      const examId = editingId || `exam_${Date.now()}`;
       const newExam: ExamType = {
         id: examId,
         title: title.trim(),
@@ -283,13 +236,14 @@ const ExamTypes = () => {
         updatedAt: new Date().toISOString(),
       };
 
-      // Optimistic local-first update: show the new exam type instantly
-      // and persist it to the localStorage mirror so the next open
-      // renders from cache with zero cloud delay.
       const existing = examTypesRef.current;
-      const next = [newExam, ...existing.filter((ex) => ex.id !== examId)];
+      const next = editingId
+        ? existing.map((ex) => (ex.id === editingId ? newExam : ex))
+        : [newExam, ...existing.filter((ex) => ex.id !== examId)];
+
       examTypesCountRef.current = next.length;
       setExamTypesRaw(next);
+
       try {
         localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
         localStorage.setItem("exam_types", JSON.stringify(next));
@@ -298,21 +252,20 @@ const ExamTypes = () => {
         console.error("Error writing exam types to localStorage:", lsErr);
       }
 
-      // Close modal and show success immediately without awaiting network
       setIsOpen(false);
+      setEditingId(null);
       setTitle("");
       setTerm("Term 1");
       setAcademicYear(CURRENT_YEAR);
       setStatus("Active");
-      showSuccess(`Successfully created exam type "${title.trim()}"!`);
+      showSuccess(editingId ? `Successfully updated exam type!` : `Successfully created exam type "${newExam.title}"!`);
 
-      // Also persist to Firestore in background (fire-and-forget)
       if (typeof db !== 'undefined' && db) {
         setDoc(doc(db, "exam_types", examId), {
-          title: title.trim(),
-          term,
-          academicYear,
-          status,
+          title: newExam.title,
+          term: newExam.term,
+          academicYear: newExam.academicYear,
+          status: newExam.status,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         }, { merge: true }).catch((fbErr) => {
@@ -320,14 +273,11 @@ const ExamTypes = () => {
         });
       }
     } catch (err: any) {
-      console.error("Error creating exam type:", err);
-      showError(`Failed to create exam type: ${err?.message || err || "Please try again."}`);
+      console.error("Error creating/updating exam type:", err);
+      showError(`Failed to save exam type: ${err?.message || err || "Please try again."}`);
     }
   };
 
-  // Close the delete confirmation and clear the target — used by
-  // Cancel, the X button, backdrop click, and Escape. Always runs
-  // immediately; never gated on loading/deleting flags.
   const closeDeleteModal = () => {
     setIsDeleteOpen(false);
     setExamTypeToDelete(null);
@@ -335,7 +285,6 @@ const ExamTypes = () => {
 
   const confirmDeleteExamType = async () => {
     const target = examTypeToDelete;
-    // Validate the target id before doing anything.
     if (!target?.id) {
       closeDeleteModal();
       return;
@@ -352,27 +301,19 @@ const ExamTypes = () => {
     const targetName = target.title || target.name || "exam type";
     setIsDeleting(true);
     try {
-      // 1. Tombstone FIRST (local-first): every future sync/pull
-      //    filters this id out, so the record can never resurrect.
       try {
         addTombstones("exam_types", [targetId, target.title, target.name]);
-      } catch { /* tombstone store is best-effort */ }
+      } catch {}
 
-      // 2. Remove from local state + localStorage mirror immediately —
-      //    the row disappears instantly, no cloud round-trip needed.
       const next = examTypesRef.current.filter((e) => e.id !== targetId);
       examTypesCountRef.current = next.length;
-      setExamTypes(next);
+      setExamTypesRaw(next);
       try {
         localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
-      } catch { /* quota — best effort */ }
+        localStorage.setItem("exam_types", JSON.stringify(next));
+        localStorage.setItem("examTypes", JSON.stringify(next));
+      } catch {}
 
-      // 3. Queue the cascading Firestore deletion asynchronously
-      //    (queueOnly): tombstones, scrubs IndexedDB + local mirrors,
-      //    queues the 4-segment delete
-      //    (`schools/munyaka-primary-js/exam_types/<id>`), cleans
-      //    hashes. Fire-and-forget so quota (`resource-exhausted`) or
-      //    offline status can never freeze the UI.
       void deleteEntity("exam_types", targetId, {
         record: target,
         includeTopLevel: true,
@@ -386,14 +327,12 @@ const ExamTypes = () => {
       console.error("Error deleting exam type:", err);
       showError("Failed to delete exam type. Please try again.");
     } finally {
-      // Always close cleanly — success, failure, or offline.
       setIsDeleting(false);
       closeDeleteModal();
     }
   };
 
   const handleSelectForMarksEntry = (exam: ExamType) => {
-    // Store the selected exam type for marks entry
     localStorage.setItem(
       "munyaka_active_exam_type",
       JSON.stringify({
@@ -403,358 +342,300 @@ const ExamTypes = () => {
         academicYear: exam.academicYear,
       })
     );
-    // Also set the active term for the marks entry page
     localStorage.setItem("munyaka_active_term", normalizeTermValue(exam.term) || exam.term);
     navigate("/assessments");
   };
 
-  // Add: authorized users (valid session + role) open the form
-  // directly — no secondary admin password prompt. Delete keeps the
-  // admin password gate (destructive action), with the FULL exam-type
-  // record (id + name/title) saved into `examTypeToDelete` BEFORE the
-  // auth modal opens so the confirmation shows the actual name.
   const requireAdminAuth = (
     action: "add" | "edit" | "delete",
-    payload?: { id: string; title?: string; name?: string }
+    payload?: { id: string; title?: string; name?: string; term?: string; academicYear?: number; status?: "Active" | "Closed" }
   ) => {
     if (action === "add") {
       if (!canManageExamTypes) {
-        showError("You do not have permission to add exam types.");
+        showError("You do not have permission to create exam types.");
         return;
       }
+      setEditingId(null);
+      setTitle("");
+      setTerm("Term 1");
+      setAcademicYear(CURRENT_YEAR);
+      setStatus("Active");
       setIsOpen(true);
-      return;
-    }
-    if (!isAdmin) {
-      showError("Only administrators can manage exam types.");
-      return;
-    }
-    setPendingAction(action);
-    if (action === "delete" && payload?.id) {
-      const displayName = payload.title || payload.name || "";
+    } else if (action === "edit" && payload) {
+      if (!canManageExamTypes) {
+        showError("You do not have permission to edit exam types.");
+        return;
+      }
+      setEditingId(payload.id);
+      setTitle(payload.title || "");
+      setTerm(payload.term || "Term 1");
+      setAcademicYear(payload.academicYear || CURRENT_YEAR);
+      setStatus(payload.status || "Active");
+      setIsOpen(true);
+    } else if (action === "delete" && payload) {
+      if (!isAdmin) {
+        setPendingAction("delete");
+        setExamTypeToDelete({
+          id: payload.id,
+          title: payload.title || payload.name || "Exam Type",
+          name: payload.name || payload.title || "Exam Type",
+        });
+        setAdminAuthOpen(true);
+        return;
+      }
       setExamTypeToDelete({
         id: payload.id,
-        title: displayName,
-        name: payload.name || displayName,
+        title: payload.title || payload.name || "Exam Type",
+        name: payload.name || payload.title || "Exam Type",
       });
+      setIsDeleteOpen(true);
     }
-    setAdminAuthOpen(true);
   };
 
-  // AdminAuthModal calls onSuccess() and THEN onClose() on a successful
-  // verification. Without this flag, handleAdminAuthClose would wipe
-  // `examTypeToDelete` immediately after success — leaving the delete
-  // confirmation showing "" and "Yes, Delete" with no target. The ref
-  // (mutated synchronously) tells the close handler to keep the target
-  // on the success path only; a genuine Cancel/X/backdrop/Escape still
-  // clears it.
-  const keepDeleteTargetRef = useRef(false);
-
   const handleAdminAuthSuccess = () => {
-    if (pendingAction === "delete" && examTypeToDelete?.id) {
-      keepDeleteTargetRef.current = true;
+    setAdminAuthOpen(false);
+    if (pendingAction === "delete" && examTypeToDelete) {
       setIsDeleteOpen(true);
     }
     setPendingAction(null);
   };
 
-  const handleAdminAuthClose = () => {
-    setAdminAuthOpen(false);
-    setPendingAction(null);
-    if (keepDeleteTargetRef.current) {
-      keepDeleteTargetRef.current = false;
-    } else {
-      setExamTypeToDelete(null);
-    }
-  };
-
-  const clearFilters = () => {
-    setSearchTerm("");
-    setFilterTerm("all");
-    setFilterStatus("all");
-  };
-
-  const hasActiveFilters = searchTerm || filterTerm !== "all" || filterStatus !== "all";
-
-  // NOTE: there is deliberately NO full-page loading gate here. The
-  // view renders instantly from local state/localStorage (seeded above)
-  // and the background hub refresh updates it in place. `loading` is
-  // retained only as a non-blocking flag (cleared in finally) so a
-  // throttled/offline/quota-exhausted cloud read can never trap the
-  // page on a spinner again.
-
   return (
-    <div className="w-full max-w-full overflow-x-hidden px-4 py-3 space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 action-bar">
-        <div className="flex items-center gap-3">
-          <BackButton parentPath="/" />
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-slate-900">Exam Types</h1>
-            <p className="text-muted-foreground">
-              Configure and manage assessed exam types and their grading baselines.
-            </p>
+    <div className="space-y-6 pb-12">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-3">
+            <BackButton fallbackPath="/dashboard" />
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+              Exam Types Catalogue
+            </h1>
           </div>
+          <p className="text-sm text-slate-500 mt-1">
+            Configure examination types, assessment periods, and grading catalogs for the academic year.
+          </p>
         </div>
         {canManageExamTypes && (
           <Button
-            className="rounded-2xl gap-2 h-11 px-6 shadow-lg shadow-indigo-100 bg-indigo-600 hover:bg-indigo-700"
             onClick={() => requireAdminAuth("add")}
+            className="bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm"
           >
-            <Plus size={18} /> Add Exam Type
+            <Plus className="w-4 h-4 mr-2" />
+            Add Exam Type
           </Button>
         )}
       </div>
 
-      {/* Non-blocking error notice — only shown when there is nothing
-          local to display; never replaces the list. */}
-      {error && examTypes.length === 0 && (
-        <Card className="border-red-200 bg-red-50">
-          <CardContent className="p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-            <p className="text-red-700 text-sm flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" /> {error}
-            </p>
-            <Button
-              variant="outline"
-              className="rounded-xl shrink-0"
-              onClick={() => window.location.reload()}
-            >
-              Retry
-            </Button>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Search & Filter Bar */}
-      <Card className="border-none shadow-sm rounded-[1.5rem] bg-white">
-        <CardContent className="p-6">
-          <div className="flex flex-col md:flex-row gap-4 items-start md:items-center">
-            <div className="relative flex-1 max-w-md">
+      {/* Filters & Search */}
+      <Card className="border-slate-200 shadow-sm">
+        <CardContent className="p-4 sm:p-6">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
               <Input
-                placeholder="Search by title, term, or year..."
+                placeholder="Search exam types..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="pl-9 h-11 rounded-xl border-slate-200"
+                className="pl-9 bg-white"
               />
             </div>
-            <div className="flex flex-wrap gap-3">
+            <div>
               <Select value={filterTerm} onValueChange={setFilterTerm}>
-                <SelectTrigger className="w-[180px] h-11 rounded-xl border-slate-200">
-                  <SelectValue placeholder="All Terms" />
+                <SelectTrigger className="bg-white">
+                  <SelectValue placeholder="Filter by term" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Terms</SelectItem>
                   {TERMS.map((t) => (
-                    <SelectItem key={t} value={t}>
-                      {t}
-                    </SelectItem>
+                    <SelectItem key={t} value={t}>{t}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+            <div>
               <Select value={filterStatus} onValueChange={setFilterStatus}>
-                <SelectTrigger className="w-[180px] h-11 rounded-xl border-slate-200">
-                  <SelectValue placeholder="All Statuses" />
+                <SelectTrigger className="bg-white">
+                  <SelectValue placeholder="Filter by status" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Statuses</SelectItem>
-                  <SelectItem value="Active">Active</SelectItem>
-                  <SelectItem value="Closed">Closed</SelectItem>
+                  <SelectItem value="active">Active</SelectItem>
+                  <SelectItem value="closed">Closed</SelectItem>
                 </SelectContent>
               </Select>
-              {hasActiveFilters && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-11 w-11 rounded-xl text-slate-500 hover:text-red-600 hover:bg-red-50"
-                  onClick={clearFilters}
-                  title="Clear filters"
-                >
-                  <XCircle size={18} />
-                </Button>
-              )}
             </div>
           </div>
         </CardContent>
       </Card>
 
       {/* Exam Types Grid */}
-      {filteredExamTypes.length === 0 ? (
-        <Card className="border-none shadow-sm rounded-[1.5rem] bg-white">
-          <CardContent className="p-12 text-center">
-            <FileSpreadsheet className="w-16 h-16 text-slate-300 mx-auto mb-4" />
-            <h3 className="text-lg font-semibold text-slate-700 mb-2">
-              {examTypes.length === 0 ? "No exam types found" : "No matching exam types"}
-            </h3>
-            <p className="text-slate-500 mb-6">
-              {examTypes.length === 0
-                ? "Get started by creating your first exam type."
-                : "Try adjusting your search or filters."}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {filteredExamTypes.map((exam) => (
+          <Card key={exam.id} className="border-slate-200 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between bg-white">
+            <CardHeader className="pb-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <CardTitle className="text-lg font-semibold text-slate-900">
+                    {exam.title}
+                  </CardTitle>
+                  <div className="flex items-center gap-2 mt-2">
+                    <Badge variant="secondary" className="bg-indigo-50 text-indigo-700 border-indigo-200">
+                      {exam.term}
+                    </Badge>
+                    <Badge variant="outline" className="text-slate-600">
+                      {exam.academicYear}
+                    </Badge>
+                  </div>
+                </div>
+                <Badge
+                  className={
+                    exam.status === "Active"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-slate-100 text-slate-600 border-slate-200"
+                  }
+                >
+                  {exam.status === "Active" ? (
+                    <CheckCircle2 className="w-3 h-3 mr-1 inline" />
+                  ) : (
+                    <XCircle className="w-3 h-3 mr-1 inline" />
+                  )}
+                  {exam.status}
+                </Badge>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-0 flex flex-col gap-3">
+              <div className="text-xs text-slate-400">
+                ID: {exam.id}
+              </div>
+              <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                <Button
+                  variant="default"
+                  size="sm"
+                  onClick={() => handleSelectForMarksEntry(exam)}
+                  className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />
+                  Enter Marks
+                </Button>
+                {canManageExamTypes && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => requireAdminAuth("edit", exam)}
+                    className="text-slate-600 hover:text-indigo-600"
+                    title="Edit Exam Type"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </Button>
+                )}
+                {isAdmin && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => requireAdminAuth("delete", exam)}
+                    className="text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200"
+                    title="Delete Exam Type"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </Button>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+
+      {filteredExamTypes.length === 0 && (
+        <Card className="border-dashed border-slate-300 bg-slate-50/50 py-12">
+          <CardContent className="text-center">
+            <AlertTriangle className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+            <h3 className="text-lg font-medium text-slate-700">No Exam Types Found</h3>
+            <p className="text-sm text-slate-500 mt-1 max-w-sm mx-auto">
+              {searchTerm || filterTerm !== "all" || filterStatus !== "all"
+                ? "No exam types match your filter criteria. Try adjusting your search or filters."
+                : "No exam types have been created yet. Click 'Add Exam Type' to get started."}
             </p>
-            {canManageExamTypes && examTypes.length === 0 && (
+            {canManageExamTypes && (!searchTerm && filterTerm === "all" && filterStatus === "all") && (
               <Button
-                className="rounded-xl bg-indigo-600 hover:bg-indigo-700 font-bold px-8 shadow-lg shadow-indigo-100"
                 onClick={() => requireAdminAuth("add")}
+                variant="outline"
+                className="mt-4 border-indigo-200 text-indigo-600 hover:bg-indigo-50"
               >
-                <Plus size={18} className="mr-2" /> Create Exam Type
+                <Plus className="w-4 h-4 mr-2" />
+                Add First Exam Type
               </Button>
             )}
           </CardContent>
         </Card>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredExamTypes.map((exam) => (
-            <Card
-              key={exam.id}
-              className="border-none shadow-sm hover:shadow-md transition-all rounded-[1.5rem] bg-white group relative"
-            >
-              <CardContent className="p-6 flex flex-col h-full justify-between">
-                <div>
-                  <div className="flex justify-between items-start mb-4">
-                    <Badge
-                      className={
-                        exam.status === "Active"
-                          ? "bg-emerald-50 text-emerald-700 font-bold"
-                          : "bg-slate-100 text-slate-700 font-bold"
-                      }
-                    >
-                      {exam.status}
-                    </Badge>
-                    {isAdmin && (
-                      <div className="flex items-center gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="rounded-full text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 h-9 w-9"
-                          onClick={() => requireAdminAuth("edit", { id: exam.id, title: exam.title })}
-                          title="Edit exam type"
-                        >
-                          <Pencil size={16} />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="rounded-full text-slate-400 hover:text-red-600 hover:bg-red-50 h-9 w-9"
-                          onClick={() =>
-                            requireAdminAuth("delete", {
-                              id: exam.id,
-                              title: exam.title,
-                              name: exam.title,
-                            })
-                          }
-                          title="Delete exam type"
-                        >
-                          <Trash2 size={16} />
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                  <h4 className="text-lg font-bold text-slate-900 group-hover:text-indigo-600 transition-colors">
-                    {exam.title}
-                  </h4>
-                  <div className="flex flex-wrap gap-3 mt-3 text-sm text-slate-500">
-                    <span className="flex items-center gap-1">
-                      <span className="font-medium text-slate-700">Term:</span>
-                      {normalizeTermValue(exam.term) || exam.term}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <span className="font-medium text-slate-700">Year:</span>
-                      {exam.academicYear}
-                    </span>
-                  </div>
-                </div>
-                <div className="pt-4 border-t border-slate-50 flex flex-col gap-2 mt-auto">
-                  {exam.status === "Active" && (
-                    <Button
-                      className="w-full rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-semibold shadow-sm gap-2"
-                      onClick={() => handleSelectForMarksEntry(exam)}
-                    >
-                      <CheckCircle2 size={16} /> Select for Marks Entry
-                    </Button>
-                  )}
-                  {exam.status === "Closed" && (
-                    <Button
-                      variant="outline"
-                      className="w-full rounded-xl text-slate-500 border-slate-200 hover:bg-slate-50"
-                      disabled
-                    >
-                      <XCircle size={16} className="mr-2" /> Closed — Not Available
-                    </Button>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
       )}
 
-      {/* Add Exam Type Modal */}
+      {/* Add / Edit Modal */}
       <Modal
         isOpen={isOpen}
         onClose={() => setIsOpen(false)}
-        title="Add Exam Type"
-        description="Create a new assessment type for grading."
-        footer={
-          <>
-            <Button variant="ghost" className="rounded-xl font-bold" onClick={() => setIsOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              className="rounded-xl bg-indigo-600 hover:bg-indigo-700 font-bold px-8 shadow-lg shadow-indigo-100"
-              onClick={handleAddExamType}
-              disabled={!title.trim()}
-            >
-              Add Exam Type
-            </Button>
-          </>
-        }
+        title={editingId ? "Edit Exam Type" : "Add New Exam Type"}
       >
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <Label>Exam Type Title</Label>
+        <form onSubmit={handleAddExamType} className="space-y-4 pt-2">
+          <div>
+            <Label htmlFor="title" className="text-sm font-medium text-slate-700">
+              Exam Type Title *
+            </Label>
             <Input
+              id="title"
+              placeholder="e.g. Mid Term, End Term, Opener Exam"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Term 1 Opener Exam, Mid-Term Assessment, End of Term Exam"
-              className="rounded-xl h-12"
+              required
+              className="mt-1 bg-white"
             />
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Term</Label>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <Label htmlFor="term" className="text-sm font-medium text-slate-700">
+                Term
+              </Label>
               <Select value={term} onValueChange={setTerm}>
-                <SelectTrigger className="rounded-xl h-12">
-                  <SelectValue placeholder="Select Term" />
+                <SelectTrigger id="term" className="mt-1 bg-white">
+                  <SelectValue placeholder="Select term" />
                 </SelectTrigger>
                 <SelectContent>
                   {TERMS.map((t) => (
-                    <SelectItem key={t} value={t}>
-                      {t}
-                    </SelectItem>
+                    <SelectItem key={t} value={t}>{t}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2">
-              <Label>Academic Year</Label>
-              <Select value={String(academicYear)} onValueChange={(v) => setAcademicYear(parseInt(v))}>
-                <SelectTrigger className="rounded-xl h-12">
-                  <SelectValue placeholder="Select Year" />
+
+            <div>
+              <Label htmlFor="year" className="text-sm font-medium text-slate-700">
+                Academic Year
+              </Label>
+              <Select
+                value={String(academicYear)}
+                onValueChange={(val) => setAcademicYear(Number(val))}
+              >
+                <SelectTrigger id="year" className="mt-1 bg-white">
+                  <SelectValue placeholder="Select year" />
                 </SelectTrigger>
                 <SelectContent>
                   {YEAR_OPTIONS.map((y) => (
-                    <SelectItem key={String(y)} value={String(y)}>
-                      {y}
-                    </SelectItem>
+                    <SelectItem key={y} value={String(y)}>{y}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
           </div>
-          <div className="space-y-2">
-            <Label>Status</Label>
-            <Select value={status} onValueChange={(val: string) => setStatus(val as "Active" | "Closed")}>
-              <SelectTrigger className="rounded-xl h-12">
-                <SelectValue placeholder="Select Status" />
+
+          <div>
+            <Label htmlFor="status" className="text-sm font-medium text-slate-700">
+              Status
+            </Label>
+            <Select
+              value={status}
+              onValueChange={(val) => setStatus(val as "Active" | "Closed")}
+            >
+              <SelectTrigger id="status" className="mt-1 bg-white">
+                <SelectValue placeholder="Select status" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="Active">Active</SelectItem>
@@ -762,57 +643,68 @@ const ExamTypes = () => {
               </SelectContent>
             </Select>
           </div>
-        </div>
-      </Modal>
 
-      {/* Delete Confirmation Modal — Cancel / X / backdrop / Escape all
-          route through closeDeleteModal (reset target + close, never
-          blocked by loading flags). */}
-      <Modal
-        isOpen={isDeleteOpen}
-        onClose={closeDeleteModal}
-        title="Delete Exam Type?"
-        footer={
-          <>
-            <Button variant="ghost" className="rounded-xl font-bold flex-1" onClick={closeDeleteModal}>
+          <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsOpen(false)}
+            >
               Cancel
             </Button>
             <Button
-              className="rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold flex-1"
-              onClick={confirmDeleteExamType}
+              type="submit"
+              className="bg-indigo-600 hover:bg-indigo-700 text-white"
+            >
+              {editingId ? "Save Changes" : "Create Exam Type"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Delete Confirmation Modal */}
+      <Modal
+        isOpen={isDeleteOpen}
+        onClose={closeDeleteModal}
+        title="Delete Exam Type"
+      >
+        <div className="space-y-4 pt-2">
+          <div className="flex items-center gap-3 p-3 bg-red-50 text-red-800 rounded-lg border border-red-200">
+            <AlertTriangle className="w-5 h-5 flex-shrink-0 text-red-600" />
+            <p className="text-sm">
+              Are you sure you want to delete <span className="font-semibold">"{examTypeToDelete?.title}"</span>? This will remove it from the catalogue.
+            </p>
+          </div>
+          <div className="flex justify-end gap-3 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={closeDeleteModal}
               disabled={isDeleting}
             >
-              {isDeleting ? "Deleting…" : "Yes, Delete"}
+              Cancel
             </Button>
-          </>
-        }
-      >
-        <div className="flex flex-col items-center text-center space-y-4">
-          <div className="w-16 h-16 bg-red-50 text-red-600 rounded-full flex items-center justify-center">
-            <AlertTriangle size={32} />
+            <Button
+              type="button"
+              onClick={confirmDeleteExamType}
+              disabled={isDeleting}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {isDeleting ? "Deleting..." : "Yes, Delete"}
+            </Button>
           </div>
-          <p className="text-slate-500">
-            Are you sure you want to delete{" "}
-            <strong className="text-slate-800">
-              "{examTypeToDelete?.title || examTypeToDelete?.name || "this exam type"}"
-            </strong>
-            ? This action cannot be undone.
-          </p>
         </div>
       </Modal>
 
-      {/* Admin Password Gate Modal — delete/edit only. Adding an exam
-          type no longer routes through here (session/RBAC gated). */}
+      {/* Admin Password Gate Modal */}
       <AdminAuthModal
         isOpen={adminAuthOpen}
-        onClose={handleAdminAuthClose}
+        onClose={() => {
+          setAdminAuthOpen(false);
+          setPendingAction(null);
+        }}
         onSuccess={handleAdminAuthSuccess}
-        title="Admin Authorization Required"
-        description={
-          pendingAction === "edit"
-            ? "Enter your admin password to edit this exam type."
-            : "Enter your admin password to delete this exam type."
-        }
+        actionDescription="authorize this administrative exam type action"
       />
     </div>
   );
