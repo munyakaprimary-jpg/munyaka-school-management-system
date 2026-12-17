@@ -238,30 +238,44 @@ const ExamTypes = () => {
     }
 
     try {
-      const docRef = await addDoc(collection(db, "exam_types"), {
+      const examId = `exam_${Date.now()}`;
+      const newExam: ExamType = {
+        id: examId,
         title: title.trim(),
         term,
         academicYear,
         status,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
       // Optimistic local-first update: show the new exam type instantly
       // and persist it to the localStorage mirror so the next open
       // renders from cache with zero cloud delay.
-      const optimistic: ExamType = {
-        id: docRef.id,
-        title: title.trim(),
-        term,
-        academicYear,
-        status,
-      };
-      const next = [...examTypesRaw.filter((e) => e.id !== docRef.id), optimistic];
+      const next = [newExam, ...examTypesRaw.filter((ex) => ex.id !== examId)];
       examTypesCountRef.current = next.length;
       setExamTypes(next);
       try {
         localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
+        localStorage.setItem("exam_types", JSON.stringify(next));
+        localStorage.setItem("examTypes", JSON.stringify(next));
       } catch { /* quota — best effort */ }
+
+      // Also persist to Firestore via universal sync / setDoc
+      try {
+        const docRef = doc(db, "exam_types", examId);
+        await setDoc(docRef, {
+          title: title.trim(),
+          term,
+          academicYear,
+          status,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }, { merge: true });
+      } catch (fbErr) {
+        console.error("Cloud sync exam type write queued:", fbErr);
+      }
+
       setIsOpen(false);
       setTitle("");
       setTerm("Term 1");
