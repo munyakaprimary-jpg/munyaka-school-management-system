@@ -110,6 +110,7 @@ import {
 import {
   fingerprintPayload,
   recordSyncedHashes,
+  markDirty,
 } from '@/services/incrementalSyncEngine';
 import {
   normalizeStaffCredential,
@@ -2554,6 +2555,9 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
     hashes[hashKey] = contentHash;
     hashesDirty = true;
     enqueueMutation({ moduleKey: mod.key, collectionPath, docId, action: 'set', data });
+    // Persist a dirty marker so the manual Sync button can detect this
+    // record even if the React pending-count state is stale.
+    markDirty(hashKey);
   };
 
   const pushDelete = (docId: string) => {
@@ -2563,6 +2567,9 @@ function diffAndPush(mod: SyncModule, prevRaw: string | null, nextRaw: string | 
       hashesDirty = true;
     }
     enqueueMutation({ moduleKey: mod.key, collectionPath, docId, action: 'delete' });
+    // Persist a dirty marker so the manual Sync button can detect this
+    // deletion even if the React pending-count state is stale.
+    markDirty(hashKey);
   };
 
   try {

@@ -63,8 +63,19 @@ import { Button } from "@/components/ui/button";
 import { useMobileBackButton } from '@/hooks/useMobileBackButton';
 import { isStudentRole, isStaffPortalRole } from '@/utils/roleGuard';
 import { showSuccess, showWarning, showError } from '@/utils/toast';
-import { flushOfflineQueue, getSyncState, subscribeSyncState, initializeSyncState, type SyncStatus } from '@/services/firestoreSync';
+import {
+  flushOfflineQueue,
+  getSyncQueueLength,
+  getSyncState,
+  subscribeSyncState,
+  initializeSyncState,
+  type SyncStatus,
+} from '@/services/firestoreSync';
 import { flushGranularOfflineQueue, getGranularQueueLength } from '@/services/granularFirestoreSync';
+import {
+  flushOfflineQueue as flushSyncEngineQueue,
+  getPendingMutations,
+} from '@/services/SyncEngine';
 import {
   flushUniversalQueue,
   pullFromFirestore,
