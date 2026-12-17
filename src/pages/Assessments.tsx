@@ -656,25 +656,50 @@ const Assessments = () => {
     try {
       let loadedData: Record<string, Record<string, string>> = {};
 
-      // 2. Strict composite key matching - NO FALLBACKS to other terms or years
+      // 2. Strict composite key matching & fuzzy fallback matching across key variations
       const storedScores = localStorage.getItem("munyaka_assessment_scores");
       if (storedScores) {
-        const parsedMaster = JSON.parse(storedScores);
-        if (parsedMaster && typeof parsedMaster === "object" && parsedMaster[targetKey]) {
-          loadedData = parsedMaster[targetKey];
-        }
+        try {
+          const parsedMaster = JSON.parse(storedScores);
+          if (parsedMaster && typeof parsedMaster === "object") {
+            if (parsedMaster[targetKey]) {
+              loadedData = { ...loadedData, ...parsedMaster[targetKey] };
+            }
+            // Also scan keys in master object matching current year, term, grade, exam type
+            Object.entries(parsedMaster).forEach(([mKey, mVal]) => {
+              if (mKey.includes(String(activeYear)) && mKey.includes(String(activeTerm)) && mKey.includes(String(activeGrade)) && mKey.includes(String(activeExamType))) {
+                if (mVal && typeof mVal === "object") {
+                  Object.entries(mVal as Record<string, any>).forEach(([sId, sMarks]) => {
+                    if (sMarks && typeof sMarks === "object") {
+                      loadedData[sId] = { ...(loadedData[sId] || {}), ...(sMarks as Record<string, string>) };
+                    }
+                  });
+                }
+              }
+            });
+          }
+        } catch (e) {}
       }
 
       // Also check direct key storage
       const directStored = localStorage.getItem(targetKey);
       if (directStored) {
-        const parsedDirect = JSON.parse(directStored);
-        if (parsedDirect && typeof parsedDirect === "object") {
-          loadedData = { ...loadedData, ...parsedDirect };
-        }
+        try {
+          const parsedDirect = JSON.parse(directStored);
+          if (parsedDirect && typeof parsedDirect === "object") {
+            Object.entries(parsedDirect).forEach(([sId, sMarks]) => {
+              if (sMarks && typeof sMarks === "object") {
+                loadedData[sId] = { ...(loadedData[sId] || {}), ...(sMarks as Record<string, string>) };
+              } else {
+                // If stored as flat studentId -> mark for single subject view
+                loadedData[sId] = { ...(loadedData[sId] || {}), [subject]: String(sMarks ?? '') };
+              }
+            });
+          }
+        } catch (e) {}
       }
 
-          // Also check direct key stored with specific subject
+          // Also check direct key stored with specific subject or alternate stream formats
           const streamPart = stream && !isAllKey(stream) && normalizeKey(stream) !== 'all streams'
             ? `_${normalizeKey(stream)}`
             : '';
@@ -691,25 +716,57 @@ const Assessments = () => {
             } catch (e) {}
           }
 
+          // Scan all localStorage keys for matching assessment score entries
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && (k.includes('assessment') || k.includes('marks') || k.includes(String(activeYear)))) {
+              if (k.includes(String(activeTerm)) && k.includes(String(activeGrade)) && k.includes(String(activeExamType))) {
+                try {
+                  const val = JSON.parse(localStorage.getItem(k) || '{}');
+                  if (val && typeof val === 'object') {
+                    Object.entries(val).forEach(([sId, sMarks]) => {
+                      if (sMarks && typeof sMarks === 'object') {
+                        loadedData[sId] = { ...(loadedData[sId] || {}), ...(sMarks as Record<string, string>) };
+                      }
+                    });
+                  }
+                } catch (e) {}
+              }
+            }
+          }
+
       // 3. Ensure ALL filtered students have entries (blank if no saved marks)
       const completeData: Record<string, Record<string, string>> = {};
       let hasAnyMarks = false;
 
       filteredStudents.forEach(student => {
         const studentId = student.id || student.admissionNumber;
+        const admNo = student.admissionNumber || student.id;
         // Start with blank entries for all subjects
         const blankEntries: Record<string, string> = {};
         allTierSubjects.forEach(subj => {
           blankEntries[subj] = "";
         });
-        const studentLoaded = loadedData[studentId] || {};
+        // Check both studentId and admissionNumber keys in loadedData
+        const studentLoaded = loadedData[studentId] || (admNo ? loadedData[admNo] : {}) || {};
+        // Also check fuzzy id matches
+        let fuzzyLoaded: Record<string, string> = {};
+        Object.entries(loadedData).forEach(([k, v]) => {
+          if (k && studentId && (k === studentId || (admNo && k === admNo) || k.toLowerCase() === String(studentId).toLowerCase() || (admNo && k.toLowerCase() === String(admNo).toLowerCase()))) {
+            if (v && typeof v === 'object') {
+              fuzzyLoaded = { ...fuzzyLoaded, ...(v as Record<string, string>) };
+            }
+          }
+        });
+
+        const combinedLoaded = { ...studentLoaded, ...fuzzyLoaded };
         // Check if any mark is non-empty
-        Object.values(studentLoaded).forEach(v => {
+        Object.values(combinedLoaded).forEach(v => {
           if (v !== undefined && String(v).trim() !== "") {
             hasAnyMarks = true;
           }
         });
-        completeData[studentId] = { ...blankEntries, ...studentLoaded };
+        completeData[studentId] = { ...blankEntries, ...combinedLoaded };
       });
 
       setMarksMatrix(completeData);
@@ -757,11 +814,14 @@ const Assessments = () => {
             const scoreStr = String((scoreData as any)?.score || '');
             if (scoreStr === '') return;
 
-            // Match student by admission number (normalized, case-insensitive)
-            const student = filteredStudentsRef.current.find(s => {
-              const adm = String(s.admissionNumber || s.id || '').trim();
-              return adm.toLowerCase() === String(admissionNo).trim().toLowerCase();
-            });
+            // Match student by admission number, ID, or name (normalized, case-insensitive)
+              const student = filteredStudentsRef.current.find(s => {
+                const adm = String(s.admissionNumber || s.id || '').trim();
+                const sId = String(s.id || '').trim();
+                const name = String(s.name || '').trim().toLowerCase();
+                const target = String(admissionNo).trim().toLowerCase();
+                return adm.toLowerCase() === target || sId.toLowerCase() === target || name === target;
+              });
             if (!student) return;
 
             const studentId = student.id || student.admissionNumber;
@@ -781,11 +841,49 @@ const Assessments = () => {
       marksSubscriptionsRef.current.push(unsub);
     });
 
-    return () => {
-      marksSubscriptionsRef.current.forEach(unsub => { try { unsub(); } catch { /* ignore */ } });
-      marksSubscriptionsRef.current = [];
-    };
-  }, [activeTerm, activeExamType, activeGrade, stream, activeSubjects, historyMode]);
+    // Also pull and subscribe to munyaka_assessment_scores / munyaka_marks records on mount and filter change
+    try {
+      const storedScores = localStorage.getItem("munyaka_assessment_scores");
+      if (storedScores) {
+        const parsedMaster = JSON.parse(storedScores);
+        if (parsedMaster && typeof parsedMaster === "object") {
+          let hasUpdates = false;
+          const updates: Record<string, Record<string, string>> = {};
+          Object.entries(parsedMaster).forEach(([mKey, mVal]) => {
+            if (mKey.includes(String(activeYear)) && mKey.includes(String(activeTerm)) && mKey.includes(String(activeGrade)) && mKey.includes(String(activeExamType))) {
+              if (mVal && typeof mVal === "object") {
+                Object.entries(mVal as Record<string, any>).forEach(([sId, sMarks]) => {
+                  if (sMarks && typeof sMarks === "object") {
+                    filteredStudents.forEach(st => {
+                      const stId = st.id || st.admissionNumber;
+                      const adm = st.admissionNumber;
+                      if (sId === stId || sId === adm || sId.toLowerCase() === String(stId).toLowerCase()) {
+                        if (!updates[stId]) updates[stId] = {};
+                        Object.entries(sMarks).forEach(([subj, val]) => {
+                          if (val !== undefined && String(val).trim() !== '') {
+                            updates[stId][subj] = String(val);
+                            hasUpdates = true;
+                          }
+                        });
+                      }
+                    });
+                  }
+                });
+              }
+            }
+          });
+          if (hasUpdates) {
+            setMarksMatrix(prev => {
+              const next = { ...prev };
+              Object.entries(updates).forEach(([stId, mObj]) => {
+                next[stId] = { ...(next[stId] || {}), ...mObj };
+              });
+              return next;
+            });
+          }
+        }
+      }
+    } catch (e) {}
 
   // ============================================
     // IMMEDIATE LOCALSTORAGE AUTOSAVE & HISTORY PRESERVATION
