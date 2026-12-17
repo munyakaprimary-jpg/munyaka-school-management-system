@@ -275,6 +275,8 @@ const ResultsAnalysis = () => {
         examSet.add(title.trim());
       }
     });
+      }
+    });
 
     const uniqueExams = Array.from(examSet);
     if (uniqueExams.length === 0) {
@@ -457,63 +459,6 @@ const ResultsAnalysis = () => {
     return storedGrades.find(g => g.id === selectedGradeId) || storedGrades[0];
   }, [storedGrades, selectedGradeId]);
 
-    // Normalize exam types list based on selected term & year, or pull from Enter Marks history / marked submissions
-    const activeExamTypes = useMemo(() => {
-      const examSet = new Set<string>();
-      
-      // 1. Pull unique exam names from Enter Marks / Marked Submissions history
-      try {
-        const markedRaw = localStorage.getItem('marked_student_submissions') || localStorage.getItem('munyaka_marks_records');
-        if (markedRaw) {
-          const parsed = JSON.parse(markedRaw);
-          const records = Array.isArray(parsed) ? parsed : Object.values(parsed);
-          records.forEach((r: any) => {
-            const title = r.examTitle || r.examName || r.title || r.examType;
-            if (title && typeof title === 'string') {
-              examSet.add(title.trim());
-            }
-          });
-        }
-      } catch {}
-
-      // 2. Also check all_set_exams or assessments storage
-      try {
-        for (const k of ['all_set_exams', 'assessments', 'munyaka_assessments']) {
-          const raw = localStorage.getItem(k);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            const list = Array.isArray(parsed) ? parsed : Object.values(parsed);
-            list.forEach((item: any) => {
-              const title = item.title || item.examTitle || item.name || item.examName;
-              if (title && typeof title === 'string') {
-                examSet.add(title.trim());
-              }
-            });
-          }
-        }
-      } catch {}
-
-      // 3. Combine with examTypesList
-      examTypesList.forEach((t: any) => {
-        const title = t.title || t.name;
-        if (title && typeof title === 'string') {
-          examSet.add(title.trim());
-        }
-      });
-
-      const uniqueExams = Array.from(examSet);
-      if (uniqueExams.length === 0) {
-        uniqueExams.push("Termly Exam");
-      }
-
-      return uniqueExams.map((title, idx) => ({
-        id: `exam-${idx + 1}`,
-        title,
-        name: title,
-        term: term || 'Term 1',
-        academicYear: academicYear || new Date().getFullYear().toString(),
-      }));
-    }, [examTypesList, term, academicYear]);
   const availableStreams = useMemo(() => {
     if (!currentGrade) return [];
     const rawStreams = currentGrade.streams || [];
