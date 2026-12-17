@@ -296,14 +296,6 @@ const ResultsAnalysis = () => {
       setExamType(activeExamTypes[0].title);
     }
   }, [activeExamTypes, examType]);
-      return [];
-    }
-  });
-  // Starts false: local state is already on screen. Cleared in `finally`
-  // on every path so a throttled/offline/quota cloud read can never
-  // leave the dropdown stuck on "Loading exam types...".
-  const [loadingExamTypes, setLoadingExamTypes] = useState<boolean>(false);
-
   // Shared exam_types hub (one governed pull for every page — see
   // sharedFirestoreListeners). The hub replays local data synchronously;
   // the background pull refreshes in place and falls back silently to
@@ -339,24 +331,23 @@ const ResultsAnalysis = () => {
             }
           } catch (mapErr) {
             console.error("Error mapping exam_types in ResultsAnalysis:", mapErr);
-          } finally {
-            if (!cancelled) setLoadingExamTypes(false);
           }
+          if (!cancelled) setLoadingExamTypes(false);
         },
         (err) => {
           if (cancelled) return;
           try {
             console.error("Error listening to exam_types in ResultsAnalysis:", err);
-          } finally {
-            if (!cancelled) setLoadingExamTypes(false);
+          } catch (listenErr) {
+            console.error("Error logging exam_types listener error:", listenErr);
           }
+          if (!cancelled) setLoadingExamTypes(false);
         }
       );
     } catch (err) {
       console.error("Failed to subscribe to exam_types in ResultsAnalysis:", err);
-    } finally {
-      if (!cancelled) setLoadingExamTypes(false);
     }
+    if (!cancelled) setLoadingExamTypes(false);
     return () => {
       cancelled = true;
       try { unsubscribe?.(); } catch { /* ignore */ }
