@@ -289,7 +289,6 @@ const ExamTypes = () => {
       const existing = examTypesRef.current;
       const next = [newExam, ...existing.filter((ex) => ex.id !== examId)];
       examTypesCountRef.current = next.length;
-      setExamTypes(next);
       setExamTypesRaw(next);
       try {
         localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
