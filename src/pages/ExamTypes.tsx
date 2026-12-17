@@ -110,7 +110,9 @@ const ExamTypes = () => {
   // Reactive tombstone binding: deleted exam types disappear instantly.
   const examTypes = useLiveRecords("exam_types", examTypesRaw);
   const examTypesRef = useRef(examTypes);
-  examTypesRef.current = examTypes;
+  useEffect(() => {
+    examTypesRef.current = examTypes;
+  }, [examTypes]);
   // Loading starts false: local state is already on screen. The flag is
   // only ever cleared (in finally) — it must never gate first render.
   const [loading, setLoading] = useState(false);
