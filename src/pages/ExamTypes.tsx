@@ -108,6 +108,8 @@ const ExamTypes = () => {
   });
   // Reactive tombstone binding: deleted exam types disappear instantly.
   const examTypes = useLiveRecords("exam_types", examTypesRaw);
+  const examTypesRef = useRef(examTypesRaw);
+  examTypesRef.current = examTypesRaw;
   // Loading starts false: local state is already on screen. The flag is
   // only ever cleared (in finally) — it must never gate first render.
   const [loading, setLoading] = useState(false);
@@ -260,7 +262,7 @@ const ExamTypes = () => {
       // Optimistic local-first update: show the new exam type instantly
       // and persist it to the localStorage mirror so the next open
       // renders from cache with zero cloud delay.
-      const next = [newExam, ...examTypesRaw.filter((ex) => ex.id !== examId)];
+      const next = [newExam, ...examTypesRef.current.filter((ex) => ex.id !== examId)];
       examTypesCountRef.current = next.length;
       setExamTypes(next);
       try {
@@ -331,7 +333,7 @@ const ExamTypes = () => {
 
       // 2. Remove from local state + localStorage mirror immediately —
       //    the row disappears instantly, no cloud round-trip needed.
-      const next = examTypesRaw.filter((e) => e.id !== targetId);
+      const next = examTypesRef.current.filter((e) => e.id !== targetId);
       examTypesCountRef.current = next.length;
       setExamTypes(next);
       try {
