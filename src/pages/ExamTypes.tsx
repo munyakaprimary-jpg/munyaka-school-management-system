@@ -109,6 +109,7 @@ const ExamTypes = () => {
   });
   // Reactive tombstone binding: deleted exam types disappear instantly.
   const examTypes = useLiveRecords("exam_types", examTypesRaw);
+  console.log("ExamTypes render state:", { examTypesRawCount: examTypesRaw.length, examTypesLiveCount: examTypes.length, examTypes, filterTerm, filterStatus, searchTerm });
   const examTypesRef = useRef(examTypesRaw);
   examTypesRef.current = examTypesRaw;
   // Loading starts false: local state is already on screen. The flag is
@@ -183,6 +184,27 @@ const ExamTypes = () => {
             if (types.length > 0) {
               examTypesCountRef.current = types.length;
               setExamTypes(types);
+              try {
+                localStorage.setItem("munyaka_exam_types", JSON.stringify(types));
+                localStorage.setItem("exam_types", JSON.stringify(types));
+                localStorage.setItem("examTypes", JSON.stringify(types));
+              } catch {}
+            } else if (examTypesCountRef.current === 0 && docs.length === 0) {
+              // If cloud is empty and local was also empty, ensure default mock/stored exists
+              const stored = readLocalExamTypes();
+              if (stored && stored.length > 0) {
+                const mappedStored = stored.map((data: any) => ({
+                  id: data.id,
+                  title: data.title && !data.title.toLowerCase().startsWith('term:') ? data.title : (data.name || data.term ? `Exam (${data.term})` : "Exam Type"),
+                  term: normalizeTermValue(data.term) || data.term || "Term 1",
+                  academicYear: data.academicYear || data.year || CURRENT_YEAR,
+                  status: (data.status as "Active" | "Closed") || "Active",
+                  createdAt: data.createdAt,
+                  updatedAt: data.updatedAt,
+                }));
+                examTypesCountRef.current = mappedStored.length;
+                setExamTypes(mappedStored);
+              }
             }
             setError(null);
           } catch (mapErr) {
@@ -229,9 +251,10 @@ const ExamTypes = () => {
         exam.term.toLowerCase().includes(searchTerm.toLowerCase()) ||
         String(exam.academicYear).includes(searchTerm);
 
-      const matchesTerm = filterTerm === "all" || (normalizeTermValue(exam.term) || exam.term) === (normalizeTermValue(filterTerm) || filterTerm);
-      const matchesStatus = filterStatus === "all" || exam.status === filterStatus;
+      const matchesTerm = filterTerm === "all" || (normalizeTermValue(exam.term) || exam.term).toLowerCase() === (normalizeTermValue(filterTerm) || filterTerm).toLowerCase();
+      const matchesStatus = filterStatus === "all" || (exam.status || "Active").toLowerCase() === filterStatus.toLowerCase();
 
+      console.log("ExamType filter check:", { title: exam.title, term: exam.term, status: exam.status, matchesSearch, matchesTerm, matchesStatus, filterTerm, filterStatus });
       return matchesSearch && matchesTerm && matchesStatus;
     });
   }, [examTypes, searchTerm, filterTerm, filterStatus]);
@@ -263,10 +286,20 @@ const ExamTypes = () => {
       // Optimistic local-first update: show the new exam type instantly
       // and persist it to the localStorage mirror so the next open
       // renders from cache with zero cloud delay.
-      const next = [newExam, ...examTypesRef.current.filter((ex) => ex.id !== examId)];
+      const existing = examTypesRef.current;
+      const next = [newExam, ...existing.filter((ex) => ex.id !== examId)];
       examTypesCountRef.current = next.length;
       setExamTypes(next);
+      console.log("ExamType created successfully, updated local state:", { newExam, previousCount: existing.length, nextCount: next.length, next });
       try {
+        localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
+        localStorage.setItem("exam_types", JSON.stringify(next));
+        localStorage.setItem("examTypes", JSON.stringify(next));
+        // Also update shared snapshot in sharedFirestoreListeners if possible
+        console.log("LocalStorage updated successfully with exam types:", next.length);
+      } catch (lsErr) {
+        console.error("Error writing exam types to localStorage:", lsErr);
+      }
         localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
         localStorage.setItem("exam_types", JSON.stringify(next));
         localStorage.setItem("examTypes", JSON.stringify(next));
