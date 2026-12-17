@@ -60,7 +60,11 @@ const EXAM_TYPES_LOCAL_KEYS = ['munyaka_exam_types', 'exam_types', 'examTypes'] 
 function normalizeExamTypeDoc(raw: any, fallbackId?: string): SharedExamTypeDoc | null {
   if (!raw || typeof raw !== 'object') return null;
   const id = String(raw.id || raw._id || fallbackId || '').trim();
-  const title = String(raw.title || raw.name || raw.code || id || '').trim();
+  let rawTitle = String(raw.title || raw.name || raw.code || '').trim();
+  if (!rawTitle || rawTitle.toLowerCase().startsWith('term:')) {
+    rawTitle = String(raw.term ? `Exam (${raw.term})` : (id || 'Exam Type')).trim();
+  }
+  const title = rawTitle;
   if (!title) return null;
   return {
     ...raw,

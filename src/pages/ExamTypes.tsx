@@ -88,11 +88,11 @@ const ExamTypes = () => {
       const stored = readLocalExamTypes();
       const list = stored && stored.length > 0 ? stored : [
         { id: "mid_term", title: "Mid term", term: "Term 2", academicYear: CURRENT_YEAR, status: "Active" },
-        { id: "term_3", title: "Term: Term 3", term: "Term 3", academicYear: 2026, status: "Active" }
+        { id: "term_3", title: "Term 3 Exam", term: "Term 3", academicYear: 2026, status: "Active" }
       ];
       return list.map((d: any) => ({
         id: d.id,
-        title: d.title || d.name || "",
+        title: d.title && !d.title.toLowerCase().startsWith('term:') ? d.title : (d.name || d.term ? `Exam (${d.term})` : "Exam Type"),
         term: normalizeTermValue(d.term) || d.term || "Term 1",
         academicYear: d.academicYear || d.year || CURRENT_YEAR,
         status: (d.status as "Active" | "Closed") || "Active",
@@ -171,7 +171,7 @@ const ExamTypes = () => {
           try {
             const types: ExamType[] = docs.map((data) => ({
               id: data.id,
-              title: data.title || data.name || "",
+              title: data.title && !data.title.toLowerCase().startsWith('term:') ? data.title : (data.name || data.term ? `Exam (${data.term})` : "Exam Type"),
               term: normalizeTermValue(data.term) || data.term || "Term 1",
               academicYear: data.academicYear || data.year || CURRENT_YEAR,
               status: (data.status as "Active" | "Closed") || "Active",
