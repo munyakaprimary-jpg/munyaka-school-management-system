@@ -431,10 +431,23 @@ const ResultsAnalysis = () => {
     return storedGrades.find(g => g.id === selectedGradeId) || storedGrades[0];
   }, [storedGrades, selectedGradeId]);
 
-    // Extract active exam types list
+    // Extract active exam types list - ensuring each option is a distinct individual entry
     const activeExamTypes = useMemo(() => {
-      // Normalize exam types list based on selected term & year
-      return examTypesList.filter(t => {
+      const uniqueMap = new Map<string, any>();
+      examTypesList.forEach(t => {
+        const title = String(t.title || t.name || '').trim();
+        if (title && !uniqueMap.has(title)) {
+          uniqueMap.set(title, {
+            id: t.id || title,
+            title,
+            name: title,
+            term: t.term || "Term 1",
+            academicYear: t.academicYear || new Date().getFullYear(),
+          });
+        }
+      });
+      const list = Array.from(uniqueMap.values());
+      return list.filter(t => {
         const tTerm = String(t.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
         const selTerm = String(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
         if (tTerm && selTerm && !tTerm.includes(selTerm) && !selTerm.includes(tTerm)) {
