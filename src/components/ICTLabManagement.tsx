@@ -10,15 +10,16 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import BackButton from '@/components/ui/BackButton';
 import Modal from '@/components/ui/Modal';
-import { 
-  Laptop, 
-  Search, 
-  Plus, 
-  Wrench, 
-  Monitor, 
-  Smartphone, 
-  Projector, 
-  Wifi, 
+import { downloadCSV, downloadFile } from "@/utils/downloadHelper";
+import {
+  Laptop,
+  Search,
+  Plus,
+  Wrench,
+  Monitor,
+  Smartphone,
+  Projector,
+  Wifi,
   Trash2,
   CheckCircle2,
   Clock,
@@ -467,7 +468,7 @@ const ICTLabManagement = () => {
       ...rows.map(r => r.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(","))
     ].join("\n");
 
-    Download(csvContent, `ict_lab_issue_return_logs_${new Date().toISOString().split('T')[0]}.csv`);
+    downloadCSV(csvContent, `ict_lab_issue_return_logs_${new Date().toISOString().split('T')[0]}.csv`);
     showSuccess(`Exported ${logs.length} issue/return records to CSV.`);
   };
 
@@ -508,7 +509,7 @@ const ICTLabManagement = () => {
     };
 
     const jsonContent = JSON.stringify(backupData, null, 2);
-    Download(jsonContent, `ict_lab_full_backup_${new Date().toISOString().split('T')[0]}.json`, 'application/json');
+    downloadFile(jsonContent, `ict_lab_full_backup_${new Date().toISOString().split('T')[0]}.json`, 'application/json');
     showSuccess("Full ICT Lab backup exported to JSON (assets + logs + summary).");
   };
 
