@@ -97,47 +97,7 @@ export function readLocalExamTypes(): SharedExamTypeDoc[] {
   } catch {
     /* corrupt mirror — fall through to [] */
   }
-
-  // Fallback: Dynamically extract exam types from entered marks and assessment scores
-  try {
-    const dynamicSet = new Map<string, SharedExamTypeDoc>();
-    const storedScores = localStorage.getItem("munyaka_assessment_scores");
-    if (storedScores) {
-      const parsed = JSON.parse(storedScores);
-      if (parsed && typeof parsed === 'object') {
-        Object.keys(parsed).forEach(key => {
-          const parts = key.split('_');
-          if (parts.length >= 6) {
-            const examPart = parts[parts.length - 1];
-            const yearPart = parts[0];
-            const termPart = parts[1];
-            if (examPart) {
-              const formatted = examPart.charAt(0).toUpperCase() + examPart.slice(1);
-              const title = `${formatted} (${termPart || 'Term 1'} - ${yearPart || new Date().getFullYear()})`;
-              dynamicSet.set(title, {
-                id: title,
-                title: formatted,
-                name: formatted,
-                code: formatted,
-                term: termPart || 'Term 1',
-                academicYear: Number(yearPart) || new Date().getFullYear(),
-                status: 'Active'
-              });
-            }
-          }
-        });
-      }
-    }
-    if (dynamicSet.size > 0) {
-      return Array.from(dynamicSet.values());
-    }
-  } catch {}
-
-  return [
-    { id: 'Mid term', title: 'Mid term', name: 'Mid term', code: 'Mid term', term: 'Term 1', academicYear: new Date().getFullYear(), status: 'Active' },
-    { id: 'End term', title: 'End term', name: 'End term', code: 'End term', term: 'Term 1', academicYear: new Date().getFullYear(), status: 'Active' },
-    { id: 'Opener exam', title: 'Opener exam', name: 'Opener exam', code: 'Opener exam', term: 'Term 1', academicYear: new Date().getFullYear(), status: 'Active' }
-  ];
+  return [];
 }
 
 /** Persist the latest exam types to the primary localStorage mirror. */

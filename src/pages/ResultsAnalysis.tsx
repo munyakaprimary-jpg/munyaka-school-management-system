@@ -34,6 +34,7 @@ import {
   Download
 } from 'lucide-react';
 import { GRADES_DATA, GradeInfo as Grade } from '@/lib/mock-data';
+import { readGradesAndStreams } from '@/services/gradesStreamsConfig';
 import { showSuccess, showError } from '@/utils/toast';
 import { cn } from "@/lib/utils";
 import { useFileDownload } from '@/utils/fileDownloader';
@@ -199,130 +200,32 @@ const ResultsAnalysis = () => {
   const resultsExport = useFileDownload();
   // Filter States
   const [academicYear, setAcademicYear] = useState<string>(new Date().getFullYear().toString());
-  const [selectedGradeId, setSelectedGradeId] = useState<string>("");
+  const [selectedGradeId, setSelectedGradeId] = useState<string>(GRADES_DATA[0]?.id || '');
   const [selectedStreamId, setSelectedStreamId] = useState<string>("all");
   const [examType, setExamType] = useState<string>("");
   const [term, setTerm] = useState<string>("term1");
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [showSavedBadge, setShowSavedBadge] = useState<boolean>(false);
 
-  // Load grades from localStorage with fallback
-  const [storedGrades, setStoredGrades] = useState<Grade[]>(() => {
-    try {
-      const keys = ['configured_streams', 'munyaka_grades', 'grades'];
-      for (const k of keys) {
-        const stored = localStorage.getItem(k);
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed.map((g: any) => ({
-              id: g.id || `g-${Math.random()}`,
-              name: String(g.name || '').trim() || 'Grade',
-              category: g.category || 'Primary',
-              streams: Array.isArray(g.streams) ? g.streams.map((s: any) => (typeof s === 'string' ? s : (s.name || 'Stream'))) : ['East'],
-              studentsCount: g.studentsCount || 0
-            }));
-          }
-        }
-      }
-    } catch (e) {
-      console.error("Error loading grades:", e);
-    }
-    return GRADES_DATA;
-  });
-
-  // Listen for storage changes
-  useEffect(() => {
-    const handleStorageChange = () => {
-      try {
-        const keys = ['configured_streams', 'munyaka_grades', 'grades'];
-        for (const k of keys) {
-          const stored = localStorage.getItem(k);
-          if (stored) {
-            const parsed = JSON.parse(stored);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              const formatted = parsed.map((g: any) => ({
-                id: g.id || `g-${Math.random()}`,
-                name: String(g.name || '').trim() || 'Grade',
-                category: g.category || 'Primary',
-                streams: Array.isArray(g.streams) ? g.streams.map((s: any) => (typeof s === 'string' ? s : (s.name || 'Stream'))) : ['East'],
-                studentsCount: g.studentsCount || 0
-              }));
-              setStoredGrades(formatted);
-              break;
-            }
-          }
-        }
-      } catch (e) {
-        console.error("Error parsing grades:", e);
-      }
-    };
-    window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, []);
-
-  // Ensure selectedGradeId is never blank
-  useEffect(() => {
-    if (!selectedGradeId && storedGrades.length > 0) {
-      setSelectedGradeId(storedGrades[0].id);
-    }
-  }, [storedGrades, selectedGradeId]);
-
-  // Dynamic exam types strictly from entered marks history records and assessment scores
+  // Dynamic exam types from Firestore 'exam_types' collection (matching Exam Types menu).
+  // LOCAL-FIRST: seeded synchronously from the localStorage mirror so the
+  // dropdown is populated on first paint — never blocked on a cloud read.
   const [examTypesList, setExamTypesList] = useState<any[]>(() => {
     try {
-      const records: any[] = [];
-      const storedScores = localStorage.getItem("munyaka_assessment_scores");
-      if (storedScores) {
-        const parsed = JSON.parse(storedScores);
-        if (parsed && typeof parsed === 'object') {
-          Object.keys(parsed).forEach(key => {
-            const parts = key.split('_');
-            if (parts.length >= 6) {
-              const examPart = parts[parts.length - 1];
-              const yearPart = parts[0];
-              const termPart = parts[1];
-              if (examPart) {
-                records.push({
-                  id: examPart,
-                  title: examPart.charAt(0).toUpperCase() + examPart.slice(1),
-                  name: examPart.charAt(0).toUpperCase() + examPart.slice(1),
-                  term: termPart || 'term1',
-                  academicYear: yearPart || new Date().getFullYear().toString()
-                });
-              }
-            }
-          });
-        }
-      }
-
-      // Also scan munyaka_marks_records or individual keys
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && (k.includes('assessment') || k.includes('marks'))) {
-          const parts = k.split('_');
-          if (parts.length >= 4) {
-            const exam = parts[parts.length - 1];
-            if (exam && exam.length > 2 && !['records', 'scores'].includes(exam)) {
-              records.push({
-                id: exam,
-                title: exam.charAt(0).toUpperCase() + exam.slice(1),
-                name: exam.charAt(0).toUpperCase() + exam.slice(1),
-                term: 'term1',
-                academicYear: new Date().getFullYear().toString()
-              });
-            }
-          }
-        }
-      }
-
-      if (records.length > 0) return records;
-    } catch {}
-
-    return [
-      { id: 'midterm', title: 'Mid Term', name: 'Mid Term', term: 'term1', academicYear: new Date().getFullYear().toString() },
-      { id: 'endterm', title: 'End Term', name: 'End Term', term: 'term1', academicYear: new Date().getFullYear().toString() }
-    ];
+      return readLocalExamTypes().map((data: any) => {
+        const title = data.name || data.examName || data.title || data.code || "Exam";
+        return {
+          id: data.id,
+          title,
+          name: title,
+          term: data.term || "Term 1",
+          academicYear: data.academicYear || data.year || new Date().getFullYear(),
+          status: data.status || "Active",
+        };
+      });
+    } catch {
+      return [];
+    }
   });
   // Starts false: local state is already on screen. Cleared in `finally`
   // on every path so a throttled/offline/quota cloud read can never
@@ -482,7 +385,57 @@ const ResultsAnalysis = () => {
     return {};
   }, [academicYear, term, examType]);
 
-  // Load grades from localStorage with fallback (duplicate removed)
+  // Load grades from Grades & Streams configuration with fallback
+  const [storedGrades, setStoredGrades] = useState<Grade[]>(() => {
+    try {
+      const cfg = readGradesAndStreams();
+      if (cfg && Array.isArray(cfg.grades) && cfg.grades.length > 0) {
+        return cfg.grades.map((gName, idx) => ({
+          id: `grade-${idx + 1}`,
+          name: gName,
+          category: gName.toLowerCase().includes('junior') || (parseInt(gName.replace(/\D/g, '')) >= 7 && parseInt(gName.replace(/\D/g, '')) <= 9) ? 'Junior Secondary' : gName.toLowerCase().includes('pp') ? 'Pre-Primary' : 'Primary',
+          streams: cfg.gradeStreamMap[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW']
+        }));
+      }
+      const stored = localStorage.getItem("munyaka_grades");
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {
+      console.error("Error loading grades:", e);
+    }
+    return GRADES_DATA;
+  });
+
+  // Listen for storage changes
+  useEffect(() => {
+    const handleStorageChange = () => {
+      try {
+        const cfg = readGradesAndStreams();
+        if (cfg && Array.isArray(cfg.grades) && cfg.grades.length > 0) {
+          setStoredGrades(cfg.grades.map((gName, idx) => ({
+            id: `grade-${idx + 1}`,
+            name: gName,
+            category: gName.toLowerCase().includes('junior') || (parseInt(gName.replace(/\D/g, '')) >= 7 && parseInt(gName.replace(/\D/g, '')) <= 9) ? 'Junior Secondary' : gName.toLowerCase().includes('pp') ? 'Pre-Primary' : 'Primary',
+            streams: cfg.gradeStreamMap[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW']
+          })));
+          return;
+        }
+        const stored = localStorage.getItem("munyaka_grades");
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setStoredGrades(parsed);
+          }
+        }
+      } catch (e) {
+        console.error("Error parsing grades:", e);
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
+  }, []);
 
   // Sort grades logically
   const sortedGrades = useMemo(() => {
@@ -495,103 +448,21 @@ const ResultsAnalysis = () => {
 
   // Selected Grade Object
   const currentGrade = useMemo(() => {
-    return storedGrades.find(g => g.id === selectedGradeId) || sortedGrades[0] || storedGrades[0] || { id: 'g1', name: 'Grade 6', streams: ['East'] };
-  }, [storedGrades, sortedGrades, selectedGradeId]);
+    return storedGrades.find(g => g.id === selectedGradeId) || storedGrades[0];
+  }, [storedGrades, selectedGradeId]);
 
-    // Extract active exam types list strictly from entered marks history records and assessment scores
+    // Extract active exam types list
     const activeExamTypes = useMemo(() => {
-      const uniqueMap = new Map<string, any>();
-
-      // Scan all stored scores and mark records
-      try {
-        const storedScores = localStorage.getItem("munyaka_assessment_scores");
-        if (storedScores) {
-          const parsed = JSON.parse(storedScores);
-          if (parsed && typeof parsed === 'object') {
-            Object.keys(parsed).forEach(key => {
-              const parts = key.split('_');
-              if (parts.length >= 6) {
-                const examPart = parts[parts.length - 1];
-                const yearPart = parts[0];
-                const termPart = parts[1];
-                // Match academic year filter if set
-                if (!academicYear || !yearPart || yearPart === academicYear) {
-                  if (examPart) {
-                    const formatted = examPart.charAt(0).toUpperCase() + examPart.slice(1);
-                    if (!uniqueMap.has(formatted)) {
-                      uniqueMap.set(formatted, {
-                        id: formatted,
-                        title: formatted,
-                        name: formatted,
-                        term: termPart || term,
-                        academicYear: yearPart || academicYear
-                      });
-                    }
-                  }
-                }
-              }
-            });
-          }
+      // Normalize exam types list based on selected term & year
+      return examTypesList.filter(t => {
+        const tTerm = String(t.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const selTerm = String(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (tTerm && selTerm && !tTerm.includes(selTerm) && !selTerm.includes(tTerm)) {
+          return false;
         }
-
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && (k.includes('assessment') || k.includes('marks'))) {
-            const parts = k.split('_');
-            if (parts.length >= 4) {
-              const possibleExam = parts[parts.length - 1];
-              if (possibleExam && possibleExam.length > 2 && !['records', 'scores'].includes(possibleExam)) {
-                const formatted = possibleExam.charAt(0).toUpperCase() + possibleExam.slice(1);
-                if (!uniqueMap.has(formatted)) {
-                  uniqueMap.set(formatted, {
-                    id: formatted,
-                    title: formatted,
-                    name: formatted,
-                    term: term,
-                    academicYear: academicYear
-                  });
-                }
-              }
-            }
-          }
-        }
-      } catch (e) {}
-
-      // Fallback to examTypesList if no score records found
-      if (uniqueMap.size === 0) {
-        examTypesList.forEach(t => {
-          const title = String(t.title || t.name || '').trim();
-          if (title && !uniqueMap.has(title)) {
-            uniqueMap.set(title, {
-              id: t.id || title,
-              title,
-              name: title,
-              term: t.term || "Term 1",
-              academicYear: t.academicYear || academicYear,
-            });
-          }
-        });
-      }
-
-      const list = Array.from(uniqueMap.values());
-      if (list.length === 0) {
-        return [
-          { id: 'Mid term', title: 'Mid term', name: 'Mid term', term: term, academicYear: academicYear },
-          { id: 'End term', title: 'End term', name: 'End term', term: term, academicYear: academicYear }
-        ];
-      }
-      return list;
-    }, [examTypesList, term, academicYear]);
-
-    // Ensure selected examType is always valid and present in activeExamTypes
-    useEffect(() => {
-      if (activeExamTypes.length > 0) {
-        const found = activeExamTypes.some(t => t.title === examType || t.id === examType || t.name === examType);
-        if (!examType || !found) {
-          setExamType(activeExamTypes[0].title);
-        }
-      }
-    }, [activeExamTypes, examType]);
+        return true;
+      });
+    }, [examTypesList, term]);
   const availableStreams = useMemo(() => {
     if (!currentGrade) return [];
     const rawStreams = currentGrade.streams || [];

@@ -10,16 +10,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import BackButton from '@/components/ui/BackButton';
 import Modal from '@/components/ui/Modal';
-import { downloadCSV, downloadFile } from "@/utils/downloadHelper";
-import {
-  Laptop,
-  Search,
-  Plus,
-  Wrench,
-  Monitor,
-  Smartphone,
-  Projector,
-  Wifi,
+import { 
+  Laptop, 
+  Search, 
+  Plus, 
+  Wrench, 
+  Monitor, 
+  Smartphone, 
+  Projector, 
+  Wifi, 
   Trash2,
   CheckCircle2,
   Clock,
@@ -317,6 +316,7 @@ const ICTLabManagement = () => {
         const name = String(item.name || '').trim().toLowerCase();
         const learnerNames = ['grace njeri', 'john kamau', 'brian kiptoo', 'peter omondi', 'alice', 'wanjiku', 'kiprop'];
         if (learnerNames.some(ln => name === ln)) return false;
+        if (item.admissionNo || item.learnerId) return false;
         return true;
       });
 
@@ -337,7 +337,7 @@ const ICTLabManagement = () => {
             name: item.name && item.name !== 'Not recorded' ? item.name : (existing.name || item.name),
             category: item.category || existing.category,
             serialNumber: item.serialNumber && item.serialNumber !== 'Not recorded' ? item.serialNumber : (existing.serialNumber || item.serialNumber),
-            status: item.status !== 'Active' ? item.status : (existing.status || item.status),
+            status: item.status !== 'available' ? item.status : (existing.status || item.status),
           });
         }
       }
@@ -768,8 +768,6 @@ const ICTLabManagement = () => {
    * documents are deleted here; cloud copies stay tombstone-filtered
    * until a normal sync/delete removes them.
    */
-  const [isClearingIct, setIsClearingIct] = useState(false);
-
   const handleClearIctLocalData = async () => {
     if (isClearingIct) return;
     setIsClearingIct(true);

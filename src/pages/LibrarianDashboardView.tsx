@@ -141,7 +141,7 @@ export default function LibrarianDashboardView() {
   // KPI computations
   const totalTitles = books.length;
   const totalCopies = books.reduce(
-    (acc, b) => acc + Number((b as any).quantity || (b as any).copies || (b as any).stock || b.totalCopies || 1),
+    (acc, b) => acc + Number(b.quantity || b.copies || b.stock || 1),
     0
   );
 
@@ -165,7 +165,7 @@ export default function LibrarianDashboardView() {
       st === 'BORROWED' ||
       st === 'OVERDUE' ||
       !c?.returnDate;
-    const due = (c as any).dueDate || (c as any).returnDeadline;
+    const due = c?.dueDate || c?.returnDeadline;
     return isIssued && (st === 'OVERDUE' || (due && new Date(due) < todayDate));
   }).length;
 
@@ -176,8 +176,8 @@ export default function LibrarianDashboardView() {
     return [...circulation]
       .sort(
         (a, b) =>
-          new Date((b as any).issuedDate || (b as any).date_issued || 0).getTime() -
-          new Date((a as any).issuedDate || (a as any).date_issued || 0).getTime()
+          new Date(b.issuedDate || b.date_issued || 0).getTime() -
+          new Date(a.issuedDate || a.date_issued || 0).getTime()
       )
       .slice(0, 6);
   }, [circulation]);
@@ -194,9 +194,6 @@ export default function LibrarianDashboardView() {
       availableCopies: bookData.stock || 30,
       borrowed: 0,
       stock: bookData.stock || 30,
-      subject: bookData.subject || 'General',
-      grade: bookData.grade || 'All',
-      publisher: bookData.publisher || 'Munyaka Press',
     };
     const updated = [newBook, ...books];
     setBooks(updated);
@@ -274,29 +271,29 @@ export default function LibrarianDashboardView() {
 
     const returnedAt = returnDate || new Date().toISOString().split('T')[0];
     const returned =
-      Number(target.qty_returned ?? (target as any).returnedQuantity ?? 0) + qtyReturned;
+      Number(target.qty_returned ?? target.returnedQuantity ?? 0) + qtyReturned;
     const lost =
-      Number(target.qty_lost ?? (target as any).lostQuantity ?? 0) + qtyLost;
+      Number(target.qty_lost ?? target.lostQuantity ?? 0) + qtyLost;
     const totalQty = Number(
-      target.qty_issued ?? (target as any).quantity ?? (target as any).copies ?? 1
+      target.qty_issued ?? target.quantity ?? target.copies ?? 1
     );
     const fullyClosed = returned + lost >= totalQty;
     const status = fullyClosed ? 'RETURNED' : 'PARTIAL';
 
-    const updatedCirculation: BorrowLog[] = circulation.map((c) =>
+    const updatedCirculation = circulation.map((c) =>
       c.id === logId
         ? {
             ...c,
             status,
             returnedAt,
             returnDate: returnedAt,
-            condition: condition || (c as any).condition,
-            condition_on_return: condition || (c as any).condition_on_return || 'Good',
+            condition: condition || c.condition,
+            condition_on_return: condition || c.condition_on_return,
             qty_returned: returned,
             qty_lost: lost,
             returnedQuantity: returned,
             lostQuantity: lost,
-          } as BorrowLog
+          }
         : c
     );
     setCirculation(updatedCirculation);
@@ -306,19 +303,19 @@ export default function LibrarianDashboardView() {
     if (qtyReturned > 0) {
       const matchBook = (b: any) =>
         (target.bookId && String(b.id) === String(target.bookId)) ||
-        String(b.title || (b as any).name || '') ===
-          String(target.bookTitle || (target as any).title || '');
+        String(b.title || b.name || '') ===
+          String(target.bookTitle || target.title || '');
       const updatedBooks = books.map((b) => {
         if (!matchBook(b)) return b;
         const totalCopies = Number(
-          b.totalCopies ?? (b as any).quantity ?? (b as any).copies ?? b.stock ?? 0
+          b.totalCopies ?? b.quantity ?? b.copies ?? b.stock ?? 0
         );
         const currentAvailable = Number(
           b.availableCopies ??
-            (b as any).available ??
-            (b as any).stockAvailable ??
-            (b as any).quantity ??
-            (b as any).copies ??
+            b.available ??
+            b.stockAvailable ??
+            b.quantity ??
+            b.copies ??
             b.stock ??
             0
         );
@@ -342,7 +339,7 @@ export default function LibrarianDashboardView() {
     }
 
     showSuccess(
-      `Return Processed: ${target.borrowerName || (target as any).learnerName || 'Borrower'} returned ${qtyReturned} cop${qtyReturned === 1 ? 'y' : 'ies'} of "${target.bookTitle || (target as any).title || 'Textbook / Item Loan'}"${qtyLost > 0 ? ` (${qtyLost} lost)` : ''}.`
+      `Return Processed: ${target.borrowerName || target.learnerName || 'Borrower'} returned ${qtyReturned} cop${qtyReturned === 1 ? 'y' : 'ies'} of "${target.bookTitle || target.title || 'Textbook / Item Loan'}"${qtyLost > 0 ? ` (${qtyLost} lost)` : ''}.`
     );
     setIsReturnOpen(false);
     setSelectedBookForAction(null);
@@ -507,10 +504,10 @@ export default function LibrarianDashboardView() {
                   >
                     <div>
                       <p className="font-bold text-slate-900">
-                        {c.bookTitle || (c as any).title || 'Textbook / Item Loan'}
+                        {c.bookTitle || c.title || 'Textbook / Item Loan'}
                       </p>
                       <p className="text-slate-500 text-[11px]">
-                        Borrower: {c.borrowerName || (c as any).learnerName || 'Student'} ({c.grade || 'Grade'})
+                        Borrower: {c.borrowerName || c.learnerName || 'Student'} ({c.grade || 'Grade'})
                       </p>
                     </div>
                     <div className="text-right">
