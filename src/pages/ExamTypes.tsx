@@ -294,35 +294,31 @@ const ExamTypes = () => {
         localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
         localStorage.setItem("exam_types", JSON.stringify(next));
         localStorage.setItem("examTypes", JSON.stringify(next));
-        // Also update shared snapshot in sharedFirestoreListeners if possible
-        console.log("LocalStorage updated successfully with exam types:", next.length);
       } catch (lsErr) {
         console.error("Error writing exam types to localStorage:", lsErr);
       }
 
-      // Also persist to Firestore via universal sync / setDoc
-      try {
-        if (typeof db !== 'undefined' && db) {
-          const docRef = doc(db, "exam_types", examId);
-          await setDoc(docRef, {
-            title: title.trim(),
-            term,
-            academicYear,
-            status,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          }, { merge: true });
-        }
-      } catch (fbErr) {
-        console.error("Cloud sync exam type write queued:", fbErr);
-      }
-
+      // Close modal and show success immediately without awaiting network
       setIsOpen(false);
       setTitle("");
       setTerm("Term 1");
       setAcademicYear(CURRENT_YEAR);
       setStatus("Active");
       showSuccess(`Successfully created exam type "${title.trim()}"!`);
+
+      // Also persist to Firestore in background (fire-and-forget)
+      if (typeof db !== 'undefined' && db) {
+        setDoc(doc(db, "exam_types", examId), {
+          title: title.trim(),
+          term,
+          academicYear,
+          status,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }, { merge: true }).catch((fbErr) => {
+          console.error("Cloud sync exam type write queued:", fbErr);
+        });
+      }
     } catch (err: any) {
       console.error("Error creating exam type:", err);
       showError(`Failed to create exam type: ${err?.message || err || "Please try again."}`);
