@@ -8,19 +8,7 @@ const Select = SelectPrimitive.Root;
 
 const SelectGroup = SelectPrimitive.Group;
 
-const SelectValue = React.forwardRef<
-  React.ElementRef<typeof SelectPrimitive.Value>,
-  React.ComponentPropsWithoutRef<typeof SelectPrimitive.Value>
->(({ className, children, placeholder, ...props }, ref) => (
-  <SelectPrimitive.Value
-    ref={ref}
-    className={className}
-    {...props}
-  >
-    {children || placeholder}
-  </SelectPrimitive.Value>
-));
-SelectValue.displayName = SelectPrimitive.Value.displayName;
+const SelectValue = SelectPrimitive.Value;
 
 const SelectTrigger = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Trigger>,

@@ -23,7 +23,7 @@ export const GradeDropdown: React.FC<GradeDropdownProps> = ({
   return (
     <Select value={selectedGrade} onValueChange={setSelectedGrade} disabled={disabled}>
       <SelectTrigger className={className}>
-        <SelectValue placeholder={placeholder}>{selectedGrade || placeholder}</SelectValue>
+        <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent className="rounded-xl">
         {grades.length === 0 ? (
@@ -89,7 +89,7 @@ export const StreamDropdown: React.FC<StreamDropdownProps> = ({
       disabled={disabled || !selectedGrade || isAllKey(selectedGrade) || hasNoStreams}
     >
       <SelectTrigger className={className}>
-        <SelectValue placeholder={displayPlaceholder}>{selectedStream || displayPlaceholder}</SelectValue>
+        <SelectValue placeholder={displayPlaceholder} />
       </SelectTrigger>
       <SelectContent className="rounded-xl">
         {showAllOption && (
