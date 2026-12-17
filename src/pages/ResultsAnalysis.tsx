@@ -209,10 +209,21 @@ const ResultsAnalysis = () => {
   // Load grades from localStorage with fallback
   const [storedGrades, setStoredGrades] = useState<Grade[]>(() => {
     try {
-      const stored = localStorage.getItem("munyaka_grades");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      const keys = ['configured_streams', 'munyaka_grades', 'grades'];
+      for (const k of keys) {
+        const stored = localStorage.getItem(k);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed.map((g: any) => ({
+              id: g.id || `g-${Math.random()}`,
+              name: String(g.name || '').trim() || 'Grade',
+              category: g.category || 'Primary',
+              streams: Array.isArray(g.streams) ? g.streams.map((s: any) => (typeof s === 'string' ? s : (s.name || 'Stream'))) : ['East'],
+              studentsCount: g.studentsCount || 0
+            }));
+          }
+        }
       }
     } catch (e) {
       console.error("Error loading grades:", e);
@@ -224,11 +235,22 @@ const ResultsAnalysis = () => {
   useEffect(() => {
     const handleStorageChange = () => {
       try {
-        const stored = localStorage.getItem("munyaka_grades");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setStoredGrades(parsed);
+        const keys = ['configured_streams', 'munyaka_grades', 'grades'];
+        for (const k of keys) {
+          const stored = localStorage.getItem(k);
+          if (stored) {
+            const parsed = JSON.parse(stored);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              const formatted = parsed.map((g: any) => ({
+                id: g.id || `g-${Math.random()}`,
+                name: String(g.name || '').trim() || 'Grade',
+                category: g.category || 'Primary',
+                streams: Array.isArray(g.streams) ? g.streams.map((s: any) => (typeof s === 'string' ? s : (s.name || 'Stream'))) : ['East'],
+                studentsCount: g.studentsCount || 0
+              }));
+              setStoredGrades(formatted);
+              break;
+            }
           }
         }
       } catch (e) {
