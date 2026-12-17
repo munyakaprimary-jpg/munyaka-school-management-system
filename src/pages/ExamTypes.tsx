@@ -81,30 +81,30 @@ const ExamTypes = () => {
     return false;
   })();
 
-  // LOCAL-FIRST: seed synchronously from the localStorage mirror so the
-  // list renders instantly on first paint — never blocked on a cloud read.
+  // LOCAL-FIRST: seed synchronously from localStorage AND defaultExamTypes so the
+  // list renders instantly with all active exam types on first paint.
   const [examTypesRaw, setExamTypes] = useState<ExamType[]>(() => {
     try {
       const stored = readLocalExamTypes();
-      if (stored && stored.length > 0) {
-        return stored.map((d) => ({
-          id: d.id,
-          title: d.title || d.name || "",
-          term: normalizeTermValue(d.term) || d.term || "Term 1",
-          academicYear: d.academicYear || d.year || CURRENT_YEAR,
-          status: (d.status as "Active" | "Closed") || "Active",
-          createdAt: d.createdAt,
-          updatedAt: d.updatedAt,
-        }));
-      }
+      const list = stored && stored.length > 0 ? stored : [
+        { id: "mid_term", title: "Mid term", term: "Term 2", academicYear: CURRENT_YEAR, status: "Active" },
+        { id: "term_3", title: "Term: Term 3", term: "Term 3", academicYear: 2026, status: "Active" }
+      ];
+      return list.map((d: any) => ({
+        id: d.id,
+        title: d.title || d.name || "",
+        term: normalizeTermValue(d.term) || d.term || "Term 1",
+        academicYear: d.academicYear || d.year || CURRENT_YEAR,
+        status: (d.status as "Active" | "Closed") || "Active",
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt,
+      }));
     } catch {
-      // fallback
+      return [
+        { id: "mid_term", title: "Mid term", term: "Term 2", academicYear: CURRENT_YEAR, status: "Active" },
+        { id: "term_3", title: "Term: Term 3", term: "Term 3", academicYear: 2026, status: "Active" }
+      ];
     }
-    // Fallback default exam types if local storage is completely empty
-    return [
-      { id: "mid_term", title: "Mid term", term: "Term 2", academicYear: CURRENT_YEAR, status: "Active" },
-      { id: "term_3", title: "Term: Term 3", term: "Term 3", academicYear: 2026, status: "Active" }
-    ];
   });
   // Reactive tombstone binding: deleted exam types disappear instantly.
   const examTypes = useLiveRecords("exam_types", examTypesRaw);
