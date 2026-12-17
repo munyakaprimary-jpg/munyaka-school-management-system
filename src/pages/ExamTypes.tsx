@@ -85,18 +85,26 @@ const ExamTypes = () => {
   // list renders instantly on first paint — never blocked on a cloud read.
   const [examTypesRaw, setExamTypes] = useState<ExamType[]>(() => {
     try {
-      return readLocalExamTypes().map((d) => ({
-        id: d.id,
-        title: d.title || d.name || "",
-        term: normalizeTermValue(d.term) || d.term || "Term 1",
-        academicYear: d.academicYear || d.year || CURRENT_YEAR,
-        status: (d.status as "Active" | "Closed") || "Active",
-        createdAt: d.createdAt,
-        updatedAt: d.updatedAt,
-      }));
+      const stored = readLocalExamTypes();
+      if (stored && stored.length > 0) {
+        return stored.map((d) => ({
+          id: d.id,
+          title: d.title || d.name || "",
+          term: normalizeTermValue(d.term) || d.term || "Term 1",
+          academicYear: d.academicYear || d.year || CURRENT_YEAR,
+          status: (d.status as "Active" | "Closed") || "Active",
+          createdAt: d.createdAt,
+          updatedAt: d.updatedAt,
+        }));
+      }
     } catch {
-      return [];
+      // fallback
     }
+    // Fallback default exam types if local storage is completely empty
+    return [
+      { id: "mid_term", title: "Mid term", term: "Term 2", academicYear: CURRENT_YEAR, status: "Active" },
+      { id: "term_3", title: "Term: Term 3", term: "Term 3", academicYear: 2026, status: "Active" }
+    ];
   });
   // Reactive tombstone binding: deleted exam types disappear instantly.
   const examTypes = useLiveRecords("exam_types", examTypesRaw);
