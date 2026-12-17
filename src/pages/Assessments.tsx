@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { CentralDataService } from "@/services/centralDataService";
 import { showSuccess, showError } from "@/utils/toast";
 import { notifyDataChanged } from "@/utils/storage";
@@ -21,6 +21,7 @@ import { isAllKey, normalizeKey, dedupeCaseInsensitive } from "@/utils/caseNorma
 import { normalizeTermValue } from "@/utils/schoolSettings";
 import { useAuth } from "@/context/AuthContext";
 import { getStaffAllocationPairs } from "@/utils/classLockUtils";
+import { subscribeGranularMarks, saveGranularMarks } from "@/services/granularFirestoreSync";
 
 // Educational Tier Subject Mappings & Parsing Logic
 const TIER_SUBJECTS: Record<string, string[]> = {
@@ -601,8 +602,11 @@ const Assessments = () => {
   const activeGrade = historyMode ? historyGrade : grade;
 
   const targetKey = useMemo(() => {
-    return `${activeYear}_${activeTerm}_${activeGrade}_AllSubjects_${activeExamType}`;
-  }, [activeYear, activeTerm, activeGrade, activeExamType]);
+    const streamPart = stream && !isAllKey(stream) && normalizeKey(stream) !== 'all streams'
+      ? `_${normalizeKey(stream)}`
+      : '';
+    return `${activeYear}_${activeTerm}_${activeGrade}${streamPart}_AllSubjects_${activeExamType}`;
+  }, [activeYear, activeTerm, activeGrade, activeExamType, stream]);
 
   // ============================================
   // FILTERED STUDENTS - ROBUST GRADE & STREAM MATCHER
@@ -671,7 +675,10 @@ const Assessments = () => {
       }
 
           // Also check direct key stored with specific subject
-          const specificTargetKey = `${activeYear}_${activeTerm}_${activeGrade}_${subject}_${activeExamType}`;
+          const streamPart = stream && !isAllKey(stream) && normalizeKey(stream) !== 'all streams'
+            ? `_${normalizeKey(stream)}`
+            : '';
+          const specificTargetKey = `${activeYear}_${activeTerm}_${activeGrade}${streamPart}_${subject}_${activeExamType}`;
           const directStoredSpecific = localStorage.getItem(specificTargetKey);
           if (directStoredSpecific) {
             try {
@@ -713,6 +720,74 @@ const Assessments = () => {
   }, [targetKey, filteredStudents, allTierSubjects]);
 
   // ============================================
+  // CLOUD SYNC PULL / HYDRATION — auto-pull marks from Firestore
+  // when the view mounts or when academicYear, grade, stream, examType,
+  // or term changes. Granular marks are scoped per subject via
+  // subscribeGranularMarks (term_exam_grade_stream_subject doc key).
+  // ============================================
+  const marksSubscriptionsRef = useRef<(() => void)[]>([]);
+  const filteredStudentsRef = useRef(filteredStudents);
+  filteredStudentsRef.current = filteredStudents;
+
+  useEffect(() => {
+    // Clean up existing subscriptions before creating new ones
+    marksSubscriptionsRef.current.forEach(unsub => { try { unsub(); } catch { /* ignore */ } });
+    marksSubscriptionsRef.current = [];
+
+    // History / archive mode is read-only — no cloud pull needed.
+    if (historyMode) return;
+
+    // Only subscribe when a specific stream is selected (not "All Streams"),
+    // since granular marks docs are keyed by a concrete stream.
+    if (!stream || isAllKey(stream) || normalizeKey(stream) === 'all streams') return;
+
+    activeSubjects.forEach(subj => {
+      const unsub = subscribeGranularMarks(
+        activeTerm,
+        activeExamType,
+        activeGrade,
+        stream,
+        subj,
+        (scores) => {
+          if (!scores || typeof scores !== 'object') return;
+
+          const updates: Record<string, Record<string, string>> = {};
+          Object.entries(scores).forEach(([admissionNo, scoreData]) => {
+            if (!admissionNo || !scoreData) return;
+            const scoreStr = String((scoreData as any)?.score || '');
+            if (scoreStr === '') return;
+
+            // Match student by admission number (normalized, case-insensitive)
+            const student = filteredStudentsRef.current.find(s => {
+              const adm = String(s.admissionNumber || s.id || '').trim();
+              return adm.toLowerCase() === String(admissionNo).trim().toLowerCase();
+            });
+            if (!student) return;
+
+            const studentId = student.id || student.admissionNumber;
+            if (!studentId) return;
+            if (!updates[studentId]) updates[studentId] = {};
+            updates[studentId][subj] = scoreStr;
+          });
+
+          if (Object.keys(updates).length > 0) {
+            setMarksMatrix(prev => ({
+              ...prev,
+              ...updates
+            }));
+          }
+        }
+      );
+      marksSubscriptionsRef.current.push(unsub);
+    });
+
+    return () => {
+      marksSubscriptionsRef.current.forEach(unsub => { try { unsub(); } catch { /* ignore */ } });
+      marksSubscriptionsRef.current = [];
+    };
+  }, [activeTerm, activeExamType, activeGrade, stream, activeSubjects, historyMode]);
+
+  // ============================================
     // IMMEDIATE LOCALSTORAGE AUTOSAVE & HISTORY PRESERVATION
     // Uses strict 5-part targetKey for isolation
     // Also persists an AssessmentResult record linked to student/class/subject/term.
@@ -720,7 +795,7 @@ const Assessments = () => {
     const handleMarkChange = useCallback((studentId: string, subj: string, value: string) => {
       let clean = value.replace(/[^0-9]/g, "");
       if (clean !== "" && parseInt(clean, 10) > 100) clean = "100";
-  
+
       // Update local state immediately without blocking heavy sync on every single keystroke
       setMarksMatrix(prev => ({
         ...prev,
@@ -730,9 +805,51 @@ const Assessments = () => {
         }
       }));
 
+      // Persist immediately to localStorage so marks survive reloads / tab switches
+      try {
+        const updated: Record<string, Record<string, string>> = {};
+        // Read current matrix from state via functional update is not possible here;
+        // instead write the single cell to the existing localStorage entry.
+        const existingRaw = localStorage.getItem(targetKey);
+        let existing: Record<string, Record<string, string>> = {};
+        if (existingRaw) {
+          try { existing = JSON.parse(existingRaw); } catch { existing = {}; }
+        }
+        if (!existing[studentId]) existing[studentId] = {};
+        existing[studentId][subj] = clean;
+        localStorage.setItem(targetKey, JSON.stringify(existing));
+        notifyDataChanged(targetKey);
+
+        const streamPart = stream && !isAllKey(stream) && normalizeKey(stream) !== 'all streams'
+          ? `_${normalizeKey(stream)}`
+          : '';
+        const specificTargetKey = `${activeYear}_${activeTerm}_${activeGrade}${streamPart}_${subj}_${activeExamType}`;
+        const specRaw = localStorage.getItem(specificTargetKey);
+        let specObj: Record<string, Record<string, string>> = {};
+        if (specRaw) {
+          try { specObj = JSON.parse(specRaw); } catch { specObj = {}; }
+        }
+        if (!specObj[studentId]) specObj[studentId] = {};
+        specObj[studentId][subj] = clean;
+        localStorage.setItem(specificTargetKey, JSON.stringify(specObj));
+        notifyDataChanged(specificTargetKey);
+
+        const masterRaw = localStorage.getItem("munyaka_assessment_scores");
+        let masterObj: Record<string, any> = {};
+        if (masterRaw) {
+          try { masterObj = JSON.parse(masterRaw); } catch { masterObj = {}; }
+        }
+        masterObj[targetKey] = existing;
+        masterObj[specificTargetKey] = specObj;
+        localStorage.setItem("munyaka_assessment_scores", JSON.stringify(masterObj));
+        notifyDataChanged("munyaka_assessment_scores");
+      } catch (e) {
+        console.error("Immediate marks persist error:", e);
+      }
+
       setShowSavedBadge(true);
       setTimeout(() => setShowSavedBadge(false), 2000);
-    }, []);
+    }, [targetKey, activeYear, activeTerm, activeGrade, activeExamType, stream]);
 
     // Debounced or onBlur sync for heavy localStorage and result saves
     const handleMarkBlur = useCallback((studentId: string, subj: string, value: string) => {
@@ -752,7 +869,10 @@ const Assessments = () => {
           localStorage.setItem(targetKey, JSON.stringify(updated));
           notifyDataChanged(targetKey);
 
-          const specificTargetKey = `${activeYear}_${activeTerm}_${activeGrade}_${subj}_${activeExamType}`;
+          const streamPart = stream && !isAllKey(stream) && normalizeKey(stream) !== 'all streams'
+            ? `_${normalizeKey(stream)}`
+            : '';
+          const specificTargetKey = `${activeYear}_${activeTerm}_${activeGrade}${streamPart}_${subj}_${activeExamType}`;
           localStorage.setItem(specificTargetKey, JSON.stringify(updated));
           notifyDataChanged(specificTargetKey);
 
@@ -953,6 +1073,57 @@ const Assessments = () => {
             });
           } catch (err) {
             console.error("Background assessment result sync error:", err);
+          }
+        }, 0);
+
+        // Push granular marks to Firestore (per subject, scoped by grade/stream/term/exam)
+        setTimeout(() => {
+          try {
+            const streamSlug = stream && !isAllKey(stream) && normalizeKey(stream) !== 'all streams'
+              ? normalizeKey(stream)
+              : '';
+            if (!streamSlug) return; // "All Streams" — no single granular doc to write
+
+            activeSubjects.forEach(subj => {
+              const scores: any[] = [];
+              filteredStudents.forEach((student) => {
+                const studentId = student.id || student.admissionNumber;
+                const score = marksMatrix[studentId]?.[subj];
+                const scoreStr = String(score || "").trim();
+                if (scoreStr !== "") {
+                  const num = parseInt(scoreStr, 10);
+                  if (!isNaN(num)) {
+                    scores.push({
+                      admissionNumber: student.admissionNumber || studentId,
+                      learnerId: studentId,
+                      studentId,
+                      marks: num,
+                      score: num,
+                      grade: activeGrade,
+                      stream,
+                      subject: subj,
+                      term: activeTerm,
+                      exam: activeExamType,
+                      year: activeYear,
+                    });
+                  }
+                }
+              });
+              if (scores.length > 0) {
+                void saveGranularMarks({
+                  term: activeTerm,
+                  exam: activeExamType,
+                  grade: activeGrade,
+                  stream,
+                  subject: subj,
+                  scores,
+                }).catch(err => {
+                  console.error(`Granular marks push failed for ${subj}:`, err);
+                });
+              }
+            });
+          } catch (err) {
+            console.error("Background granular marks sync error:", err);
           }
         }, 0);
 
