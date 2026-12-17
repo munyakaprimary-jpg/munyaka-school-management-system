@@ -83,7 +83,7 @@ const ExamTypes = () => {
 
   // LOCAL-FIRST: seed synchronously from localStorage AND defaultExamTypes so the
   // list renders instantly with all active exam types on first paint.
-  const [examTypesRaw, setExamTypes] = useState<ExamType[]>(() => {
+  const [examTypesRaw, setExamTypesRaw] = useState<ExamType[]>(() => {
     try {
       const stored = readLocalExamTypes();
       const list = stored && stored.length > 0 ? stored : [
@@ -109,9 +109,8 @@ const ExamTypes = () => {
   });
   // Reactive tombstone binding: deleted exam types disappear instantly.
   const examTypes = useLiveRecords("exam_types", examTypesRaw);
-  const examTypesRef = useRef(examTypesRaw);
-  examTypesRef.current = examTypesRaw;
-  examTypesRef.current = examTypesRaw;
+  const examTypesRef = useRef(examTypes);
+  examTypesRef.current = examTypes;
   // Loading starts false: local state is already on screen. The flag is
   // only ever cleared (in finally) — it must never gate first render.
   const [loading, setLoading] = useState(false);
@@ -183,7 +182,7 @@ const ExamTypes = () => {
             // locally cached list already on screen.
             if (types.length > 0) {
               examTypesCountRef.current = types.length;
-              setExamTypes(types);
+              setExamTypesRaw(types);
               try {
                 localStorage.setItem("munyaka_exam_types", JSON.stringify(types));
                 localStorage.setItem("exam_types", JSON.stringify(types));
@@ -289,6 +288,7 @@ const ExamTypes = () => {
       const next = [newExam, ...existing.filter((ex) => ex.id !== examId)];
       examTypesCountRef.current = next.length;
       setExamTypes(next);
+      setExamTypesRaw(next);
       try {
         localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
         localStorage.setItem("exam_types", JSON.stringify(next));
