@@ -431,9 +431,11 @@ const ResultsAnalysis = () => {
     return storedGrades.find(g => g.id === selectedGradeId) || storedGrades[0];
   }, [storedGrades, selectedGradeId]);
 
-    // Extract active exam types list - ensuring each option is a distinct individual entry
+    // Extract active exam types list - pulling dynamically from entered marks records and exam types storage
     const activeExamTypes = useMemo(() => {
       const uniqueMap = new Map<string, any>();
+
+      // 1. Pull from stored exam types
       examTypesList.forEach(t => {
         const title = String(t.title || t.name || '').trim();
         if (title && !uniqueMap.has(title)) {
@@ -446,16 +448,69 @@ const ResultsAnalysis = () => {
           });
         }
       });
-      const list = Array.from(uniqueMap.values());
-      return list.filter(t => {
-        const tTerm = String(t.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        const selTerm = String(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (tTerm && selTerm && !tTerm.includes(selTerm) && !selTerm.includes(tTerm)) {
-          return false;
+
+      // 2. Also dynamically scan munyaka_assessment_scores and target keys for entered exam types / categories
+      try {
+        const storedScores = localStorage.getItem("munyaka_assessment_scores");
+        if (storedScores) {
+          const parsed = JSON.parse(storedScores);
+          if (parsed && typeof parsed === 'object') {
+            Object.keys(parsed).forEach(key => {
+              // Target keys format: year_term_grade_stream_subject_examType or similar parts
+              const parts = key.split('_');
+              if (parts.length >= 6) {
+                // e.g. 2026_term1_grade6_east_mathematics_midterm
+                const examPart = parts[parts.length - 1];
+                const yearPart = parts[0];
+                const termPart = parts[1];
+                if (examPart && !uniqueMap.has(examPart)) {
+                  const formattedExam = examPart.charAt(0).toUpperCase() + examPart.slice(1);
+                  uniqueMap.set(formattedExam, {
+                    id: formattedExam,
+                    title: formattedExam,
+                    name: formattedExam,
+                    term: termPart || term,
+                    academicYear: yearPart || academicYear
+                  });
+                }
+              }
+            });
+          }
         }
-        return true;
-      });
-    }, [examTypesList, term]);
+
+        // Also check direct munyaka_marks_records or individual assessment keys
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && (k.includes('munyaka') || k.includes('assessment') || k.includes('marks'))) {
+            const parts = k.split('_');
+            if (parts.length >= 4) {
+              const possibleExam = parts[parts.length - 1];
+              if (possibleExam && possibleExam.length > 2 && !['records', 'scores', 'db', 'state'].includes(possibleExam)) {
+                const formatted = possibleExam.charAt(0).toUpperCase() + possibleExam.slice(1);
+                if (!uniqueMap.has(formatted)) {
+                  uniqueMap.set(formatted, {
+                    id: formatted,
+                    title: formatted,
+                    name: formatted,
+                    term: term,
+                    academicYear: academicYear
+                  });
+                }
+              }
+            }
+          }
+        }
+      } catch (e) {}
+
+      const list = Array.from(uniqueMap.values());
+      if (list.length === 0) {
+        return [
+          { id: 'Mid term', title: 'Mid term', name: 'Mid term', term: 'term1', academicYear: academicYear },
+          { id: 'End term', title: 'End term', name: 'End term', term: 'term1', academicYear: academicYear }
+        ];
+      }
+      return list;
+    }, [examTypesList, term, academicYear]);
   const availableStreams = useMemo(() => {
     if (!currentGrade) return [];
     const rawStreams = currentGrade.streams || [];
