@@ -296,6 +296,63 @@ const ResultsAnalysis = () => {
       setExamType(activeExamTypes[0].title);
     }
   }, [activeExamTypes, examType]);
+  // Shared exam_types hub (one governed pull for every page — see
+  // sharedFirestoreListeners). The hub replays local data synchronously;
+  // the background pull refreshes in place and falls back silently to
+  // local data on cooldown/quota/offline errors.
+  useEffect(() => {
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = subscribeSharedExamTypes(
+        (docs) => {
+          if (cancelled) return;
+          try {
+            const types: any[] = docs.map((data) => {
+              const title = data.name || data.examName || data.title || data.code || "Exam";
+              return {
+                id: data.id,
+                title,
+                name: title,
+                term: data.term || "Term 1",
+                academicYear: data.academicYear || data.year || new Date().getFullYear(),
+                status: data.status || "Active",
+              };
+            });
+            // Anti-wipe: an empty payload must not erase the local list.
+            if (types.length > 0) {
+              setExamTypesList(types);
+              setExamType((prev) => {
+                if (prev && types.some((t) => t.title === prev || t.id === prev || t.name === prev)) {
+                  return prev;
+                }
+                return types[0].title;
+              });
+            }
+          } catch (mapErr) {
+            console.error("Error mapping exam_types in ResultsAnalysis:", mapErr);
+          }
+          if (!cancelled) setLoadingExamTypes(false);
+        },
+        (err) => {
+          if (cancelled) return;
+          try {
+            console.error("Error listening to exam_types in ResultsAnalysis:", err);
+          } catch (listenErr) {
+            console.error("Error logging exam_types listener error:", listenErr);
+          }
+          if (!cancelled) setLoadingExamTypes(false);
+        }
+      );
+    } catch (err) {
+      console.error("Failed to subscribe to exam_types in ResultsAnalysis:", err);
+    }
+    if (!cancelled) setLoadingExamTypes(false);
+    return () => {
+      cancelled = true;
+      try { unsubscribe?.(); } catch { /* ignore */ }
+    };
+  }, []);
 
   const [grade, setGrade] = useState('Grade 6');
   const [stream, setStream] = useState('East');
