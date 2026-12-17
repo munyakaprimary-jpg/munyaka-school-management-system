@@ -34,6 +34,7 @@ import {
   Download
 } from 'lucide-react';
 import { GRADES_DATA, GradeInfo as Grade } from '@/lib/mock-data';
+import { readGradesAndStreams } from '@/services/gradesStreamsConfig';
 import { showSuccess, showError } from '@/utils/toast';
 import { cn } from "@/lib/utils";
 import { useFileDownload } from '@/utils/fileDownloader';
@@ -384,9 +385,18 @@ const ResultsAnalysis = () => {
     return {};
   }, [academicYear, term, examType]);
 
-  // Load grades from localStorage with fallback
+  // Load grades from Grades & Streams configuration with fallback
   const [storedGrades, setStoredGrades] = useState<Grade[]>(() => {
     try {
+      const cfg = readGradesAndStreams();
+      if (cfg && Array.isArray(cfg.grades) && cfg.grades.length > 0) {
+        return cfg.grades.map((gName, idx) => ({
+          id: `grade-${idx + 1}`,
+          name: gName,
+          category: gName.toLowerCase().includes('junior') || (parseInt(gName.replace(/\D/g, '')) >= 7 && parseInt(gName.replace(/\D/g, '')) <= 9) ? 'Junior Secondary' : gName.toLowerCase().includes('pp') ? 'Pre-Primary' : 'Primary',
+          streams: cfg.gradeStreamMap[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW']
+        }));
+      }
       const stored = localStorage.getItem("munyaka_grades");
       if (stored) {
         const parsed = JSON.parse(stored);
@@ -402,6 +412,16 @@ const ResultsAnalysis = () => {
   useEffect(() => {
     const handleStorageChange = () => {
       try {
+        const cfg = readGradesAndStreams();
+        if (cfg && Array.isArray(cfg.grades) && cfg.grades.length > 0) {
+          setStoredGrades(cfg.grades.map((gName, idx) => ({
+            id: `grade-${idx + 1}`,
+            name: gName,
+            category: gName.toLowerCase().includes('junior') || (parseInt(gName.replace(/\D/g, '')) >= 7 && parseInt(gName.replace(/\D/g, '')) <= 9) ? 'Junior Secondary' : gName.toLowerCase().includes('pp') ? 'Pre-Primary' : 'Primary',
+            streams: cfg.gradeStreamMap[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW']
+          })));
+          return;
+        }
         const stored = localStorage.getItem("munyaka_grades");
         if (stored) {
           const parsed = JSON.parse(stored);
