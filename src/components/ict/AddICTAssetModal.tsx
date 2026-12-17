@@ -165,6 +165,7 @@ const AddICTAssetModal = ({ isOpen, onClose, onAdd, onAddBatch }: AddICTAssetMod
         serialNumber: formData.isBulk ? "" : (formData.serialNumbers.length > 0 ? cleanText(formData.serialNumbers[0]) : ""),
         status: "Active" as ICTStatus,
         location: cleanText(formData.location),
+        assignedId: "",
         assignedTo: ""
       };
 
