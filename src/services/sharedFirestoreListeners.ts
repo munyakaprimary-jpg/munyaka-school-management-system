@@ -96,18 +96,12 @@ export function readLocalExamTypes(): SharedExamTypeDoc[] {
       const types = parsed
         .map((rec: any) => normalizeExamTypeDoc(rec))
         .filter((t): t is SharedExamTypeDoc => t !== null);
-      if (types.length > 0) {
-        const filtered = filterTombstoned('exam_types', types);
-        if (filtered.length > 0) return filtered;
-      }
+      if (types.length > 0) return filterTombstoned('exam_types', types);
     }
   } catch {
     /* corrupt mirror — fall through to [] */
   }
-  return [
-    { id: "mid_term", title: "Mid term", term: "Term 2", academicYear: 2025, status: "Active" },
-    { id: "term_3", title: "Term 3 Exam", term: "Term 3", academicYear: 2026, status: "Active" }
-  ];
+  return [];
 }
 
 /** Persist the latest exam types to the primary localStorage mirror. */
@@ -280,16 +274,13 @@ export function subscribeSharedExamTypes(
   examTypesSubscribers.add(subscriber);
   try {
     const local = readLocalExamTypes();
-    console.log("subscribeSharedExamTypes initial local read:", local);
     if (local.length > 0) {
       examTypesLastSnapshot = local;
       onUpdate(local);
     } else if (examTypesLastSnapshot && examTypesLastSnapshot.length > 0) {
       onUpdate(examTypesLastSnapshot);
     }
-  } catch (err) {
-    console.error("Error in subscribeSharedExamTypes local read:", err);
-  }
+  } catch { /* a throwing subscriber must not break subscription */ }
   // Background governed refresh (cooldown/quota-safe — see pullExamTypes).
   void pullExamTypes();
   return () => {

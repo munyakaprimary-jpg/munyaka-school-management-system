@@ -109,8 +109,8 @@ const ExamTypes = () => {
   });
   // Reactive tombstone binding: deleted exam types disappear instantly.
   const examTypes = useLiveRecords("exam_types", examTypesRaw);
-  console.log("ExamTypes render state:", { examTypesRawCount: examTypesRaw.length, examTypesLiveCount: examTypes.length, examTypes, filterTerm, filterStatus, searchTerm });
   const examTypesRef = useRef(examTypesRaw);
+  examTypesRef.current = examTypesRaw;
   examTypesRef.current = examTypesRaw;
   // Loading starts false: local state is already on screen. The flag is
   // only ever cleared (in finally) — it must never gate first render.
@@ -254,7 +254,6 @@ const ExamTypes = () => {
       const matchesTerm = filterTerm === "all" || (normalizeTermValue(exam.term) || exam.term).toLowerCase() === (normalizeTermValue(filterTerm) || filterTerm).toLowerCase();
       const matchesStatus = filterStatus === "all" || (exam.status || "Active").toLowerCase() === filterStatus.toLowerCase();
 
-      console.log("ExamType filter check:", { title: exam.title, term: exam.term, status: exam.status, matchesSearch, matchesTerm, matchesStatus, filterTerm, filterStatus });
       return matchesSearch && matchesTerm && matchesStatus;
     });
   }, [examTypes, searchTerm, filterTerm, filterStatus]);
@@ -290,19 +289,12 @@ const ExamTypes = () => {
       const next = [newExam, ...existing.filter((ex) => ex.id !== examId)];
       examTypesCountRef.current = next.length;
       setExamTypes(next);
-      console.log("ExamType created successfully, updated local state:", { newExam, previousCount: existing.length, nextCount: next.length, next });
       try {
         localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
         localStorage.setItem("exam_types", JSON.stringify(next));
         localStorage.setItem("examTypes", JSON.stringify(next));
         // Also update shared snapshot in sharedFirestoreListeners if possible
         console.log("LocalStorage updated successfully with exam types:", next.length);
-      } catch (lsErr) {
-        console.error("Error writing exam types to localStorage:", lsErr);
-      }
-        localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
-        localStorage.setItem("exam_types", JSON.stringify(next));
-        localStorage.setItem("examTypes", JSON.stringify(next));
       } catch (lsErr) {
         console.error("Error writing exam types to localStorage:", lsErr);
       }
