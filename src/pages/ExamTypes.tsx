@@ -27,7 +27,7 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { subscribeSharedExamTypes, readLocalExamTypes } from "@/services/sharedFirestoreListeners";
-import { deleteEntity, useLiveRecords } from "@/services/cascadeDelete";
+import { deleteEntity } from "@/services/cascadeDelete";
 import { addTombstones } from "@/utils/deletedTombstones";
 import { normalizeTermValue } from "@/utils/schoolSettings";
 
@@ -73,7 +73,7 @@ const ExamTypes = () => {
     return false;
   })();
 
-  // LOCAL-FIRST state & refs
+  // LOCAL-FIRST state & refs (bypass live records wrapping if it interferes with new items)
   const [examTypesRaw, setExamTypesRaw] = useState<ExamType[]>(() => {
     try {
       const stored = readLocalExamTypes();
@@ -99,7 +99,7 @@ const ExamTypes = () => {
     }
   });
 
-  const examTypes = useLiveRecords("exam_types", examTypesRaw);
+  const examTypes = examTypesRaw;
   const examTypesRef = useRef(examTypes);
   useEffect(() => {
     examTypesRef.current = examTypes;
