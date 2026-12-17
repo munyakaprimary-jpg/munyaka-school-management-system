@@ -303,15 +303,17 @@ const ExamTypes = () => {
 
       // Also persist to Firestore via universal sync / setDoc
       try {
-        const docRef = doc(db, "exam_types", examId);
-        await setDoc(docRef, {
-          title: title.trim(),
-          term,
-          academicYear,
-          status,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        }, { merge: true });
+        if (typeof db !== 'undefined' && db) {
+          const docRef = doc(db, "exam_types", examId);
+          await setDoc(docRef, {
+            title: title.trim(),
+            term,
+            academicYear,
+            status,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }, { merge: true });
+        }
       } catch (fbErr) {
         console.error("Cloud sync exam type write queued:", fbErr);
       }
@@ -322,9 +324,9 @@ const ExamTypes = () => {
       setAcademicYear(CURRENT_YEAR);
       setStatus("Active");
       showSuccess(`Successfully created exam type "${title.trim()}"!`);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error creating exam type:", err);
-      showError("Failed to create exam type. Please try again.");
+      showError(`Failed to create exam type: ${err?.message || err || "Please try again."}`);
     }
   };
 
