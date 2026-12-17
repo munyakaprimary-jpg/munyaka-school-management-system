@@ -207,6 +207,20 @@ const ResultsAnalysis = () => {
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [showSavedBadge, setShowSavedBadge] = useState<boolean>(false);
 
+  // Set default examType if not set or not in activeExamTypes
+  useEffect(() => {
+    if (activeExamTypes.length > 0 && (!examType || !activeExamTypes.some(t => t.title === examType))) {
+      setExamType(activeExamTypes[0].title);
+    }
+  }, [activeExamTypes, examType]);
+
+  // Set default examType if not set or not in activeExamTypes
+  useEffect(() => {
+    if (activeExamTypes.length > 0 && (!examType || !activeExamTypes.some(t => t.title === examType))) {
+      setExamType(activeExamTypes[0].title);
+    }
+  }, [activeExamTypes, examType]);
+
   // Dynamic exam types from Firestore 'exam_types' collection (matching Exam Types menu).
   // LOCAL-FIRST: seeded synchronously from the localStorage mirror so the
   // dropdown is populated on first paint — never blocked on a cloud read.
@@ -451,18 +465,80 @@ const ResultsAnalysis = () => {
     return storedGrades.find(g => g.id === selectedGradeId) || storedGrades[0];
   }, [storedGrades, selectedGradeId]);
 
-    // Extract active exam types list
+    // Normalize exam types list based on selected term & year, or pull from Enter Marks history / marked submissions
     const activeExamTypes = useMemo(() => {
-      // Normalize exam types list based on selected term & year
-      return examTypesList.filter(t => {
-        const tTerm = String(t.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        const selTerm = String(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (tTerm && selTerm && !tTerm.includes(selTerm) && !selTerm.includes(tTerm)) {
-          return false;
+      const examSet = new Set<string>();
+      
+      // 1. Pull unique exam names from Enter Marks / Marked Submissions history
+      try {
+        const markedRaw = localStorage.getItem('marked_student_submissions') || localStorage.getItem('munyaka_marks_records');
+        if (markedRaw) {
+          const parsed = JSON.parse(markedRaw);
+          const records = Array.isArray(parsed) ? parsed : Object.values(parsed);
+          records.forEach((r: any) => {
+            const title = r.examTitle || r.examName || r.title || r.examType;
+            if (title && typeof title === 'string') {
+              examSet.add(title.trim());
+            }
+          });
         }
-        return true;
+      } catch {}
+
+      // 2. Also check all_set_exams or assessments storage
+      try {
+        for (const k of ['all_set_exams', 'assessments', 'munyaka_assessments']) {
+          const raw = localStorage.getItem(k);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            const list = Array.isArray(parsed) ? parsed : Object.values(parsed);
+            list.forEach((item: any) => {
+              const title = item.title || item.examTitle || item.name || item.examName;
+              if (title && typeof title === 'string') {
+                examSet.add(title.trim());
+              }
+            });
+          }
+        }
+      } catch {}
+
+      // 3. Combine with examTypesList
+      examTypesList.forEach((t: any) => {
+        const title = t.title || t.name;
+        if (title && typeof title === 'string') {
+          examSet.add(title.trim());
+        }
       });
-    }, [examTypesList, term]);
+
+      const uniqueExams = Array.from(examSet);
+      if (uniqueExams.length === 0) {
+        uniqueExams.push("Termly Exam");
+      }
+
+      return uniqueExams.map((title, idx) => ({
+        id: `exam-${idx + 1}`,
+        title,
+        name: title,
+        term: term || 'Term 1',
+        academicYear: academicYear || new Date().getFullYear().toString(),
+      }));
+    }, [examTypesList, term, academicYear]);
+          examSet.add(title.trim());
+        }
+      });
+
+      const uniqueExams = Array.from(examSet);
+      if (uniqueExams.length === 0) {
+        uniqueExams.push("Termly Exam");
+      }
+
+      return uniqueExams.map((title, idx) => ({
+        id: `exam-${idx + 1}`,
+        title,
+        name: title,
+        term: term || 'Term 1',
+        academicYear: academicYear || new Date().getFullYear().toString(),
+      }));
+    }, [examTypesList, term, academicYear]);
   const availableStreams = useMemo(() => {
     if (!currentGrade) return [];
     const rawStreams = currentGrade.streams || [];
@@ -869,12 +945,12 @@ const ResultsAnalysis = () => {
               <SelectContent>
                 {loadingExamTypes ? (
                   <SelectItem value="__loading__" disabled>Loading exam types...</SelectItem>
-                ) : examTypesList.length === 0 ? (
-                  <SelectItem value="__empty__" disabled>No exam types configured</SelectItem>
+                ) : activeExamTypes.length === 0 ? (
+                  <SelectItem value="__empty__" disabled>No exam types recorded</SelectItem>
                 ) : (
-                  examTypesList.map((type: any) => (
+                  activeExamTypes.map((type: any) => (
                     <SelectItem key={type.id} value={type.title}>
-                      {type.title} ({type.term} - {type.academicYear})
+                      {type.title}
                     </SelectItem>
                   ))
                 )}
