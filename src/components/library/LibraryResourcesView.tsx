@@ -48,6 +48,42 @@ const isViewOnly = (role?: string) => {
   return VIEW_ONLY_ROLES.includes(norm) || norm.includes('teacher');
 };
 
+/**
+ * True when a record is a genuine digital e-resource (uploaded study
+ * material / PDF / notes / assessment from the "Upload E-Resource PDF"
+ * flow) rather than a physical library stock item or equipment that
+ * leaked into the e-resources storage key via the library sync module.
+ *
+ * Digital e-resources carry digital content / file metadata:
+ *   contentType, attachment, topic, summary, notes, difficulty, tags,
+ *   or the strand + grade pair required by the upload form.
+ * Physical stock/equipment carries inventory metadata instead:
+ *   isbn, quantity / copies / stock / totalCopies, itemType, unit —
+ *   and has no grade/strand (hence "All Grades" / "No description provided.").
+ */
+function isDigitalEResource(res: any): boolean {
+  if (!res || typeof res !== 'object') return false;
+  const hasDigitalContent =
+    Boolean(res.attachment) ||
+    Boolean(res.contentType) ||
+    Boolean(res.topic) ||
+    Boolean(res.summary) ||
+    Boolean(res.notes) ||
+    Boolean(res.difficulty) ||
+    (Array.isArray(res.tags) && res.tags.length > 0) ||
+    (typeof res.strand === 'string' && res.strand.trim() !== '' &&
+      typeof res.grade !== 'undefined' && String(res.grade).trim() !== '');
+  const isPhysicalInventory =
+    Boolean(res.isbn) ||
+    res.quantity !== undefined ||
+    res.copies !== undefined ||
+    res.stock !== undefined ||
+    res.totalCopies !== undefined ||
+    Boolean(res.itemType) ||
+    Boolean(res.unit);
+  return hasDigitalContent && !isPhysicalInventory;
+}
+
 export default function LibraryResourcesView() {
   const location = useLocation();
   const { user } = useAuth();
@@ -102,7 +138,12 @@ export default function LibraryResourcesView() {
 
       const rawRes = localStorage.getItem('munyaka_library_eresources') || localStorage.getItem('munyaka_study_materials');
       if (rawRes) {
-        setEResources(JSON.parse(rawRes));
+        try {
+          const parsed = JSON.parse(rawRes);
+          setEResources(Array.isArray(parsed) ? parsed.filter(isDigitalEResource) : []);
+        } catch {
+          setEResources([]);
+        }
       } else {
         setEResources([]);
       }
