@@ -16,7 +16,7 @@ import {
 import Modal from "@/components/ui/Modal";
 import BackButton from "@/components/ui/BackButton";
 import AdminAuthModal from "@/components/common/AdminAuthModal";
-import { Plus, Trash2, AlertTriangle, Search, Filter, CheckCircle2, XCircle, FileSpreadsheet, Pencil } from "lucide-react";
+import { Plus, Trash2, AlertTriangle, Search, CheckCircle2, XCircle, FileSpreadsheet, Pencil } from "lucide-react";
 import { showSuccess, showError } from "@/utils/toast";
 import { useAuth } from "@/context/AuthContext";
 import { useNavigate } from "react-router-dom";
@@ -73,7 +73,7 @@ const ExamTypes = () => {
     return false;
   })();
 
-  // LOCAL-FIRST state & refs (bypass live records wrapping if it interferes with new items)
+  // LOCAL-FIRST state & refs
   const [examTypesRaw, setExamTypesRaw] = useState<ExamType[]>(() => {
     try {
       const stored = readLocalExamTypes();
