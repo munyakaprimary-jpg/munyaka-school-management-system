@@ -194,6 +194,9 @@ export default function LibrarianDashboardView() {
       availableCopies: bookData.stock || 30,
       borrowed: 0,
       stock: bookData.stock || 30,
+      subject: bookData.subject || 'General',
+      grade: bookData.grade || 'All Grades',
+      publisher: bookData.publisher || 'School Publisher',
     };
     const updated = [newBook, ...books];
     setBooks(updated);
@@ -270,12 +273,13 @@ export default function LibrarianDashboardView() {
     if (!target) return;
 
     const returnedAt = returnDate || new Date().toISOString().split('T')[0];
+    const logAny = target as any;
     const returned =
-      Number(target.qty_returned ?? target.returnedQuantity ?? 0) + qtyReturned;
+      Number(logAny.qty_returned ?? logAny.returnedQuantity ?? 0) + qtyReturned;
     const lost =
-      Number(target.qty_lost ?? target.lostQuantity ?? 0) + qtyLost;
+      Number(logAny.qty_lost ?? logAny.lostQuantity ?? 0) + qtyLost;
     const totalQty = Number(
-      target.qty_issued ?? target.quantity ?? target.copies ?? 1
+      logAny.qty_issued ?? logAny.quantity ?? logAny.copies ?? 1
     );
     const fullyClosed = returned + lost >= totalQty;
     const status = fullyClosed ? 'RETURNED' : 'PARTIAL';
@@ -288,12 +292,12 @@ export default function LibrarianDashboardView() {
             returnedAt,
             returnDate: returnedAt,
             condition: condition || c.condition,
-            condition_on_return: condition || c.condition_on_return,
+            condition_on_return: (condition as any) || c.condition_on_return,
             qty_returned: returned,
             qty_lost: lost,
             returnedQuantity: returned,
             lostQuantity: lost,
-          }
+          } as BorrowLog
         : c
     );
     setCirculation(updatedCirculation);
