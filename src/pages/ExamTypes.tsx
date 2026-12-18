@@ -28,6 +28,7 @@ import {
 } from "firebase/firestore";
 import { subscribeSharedExamTypes, readLocalExamTypes } from "@/services/sharedFirestoreListeners";
 import { deleteEntity } from "@/services/cascadeDelete";
+import { idbStore } from "@/services/idbStore";
 import { addTombstones } from "@/utils/deletedTombstones";
 import { normalizeTermValue } from "@/utils/schoolSettings";
 
@@ -39,6 +40,7 @@ interface ExamType {
   status: "Active" | "Closed";
   createdAt?: any;
   updatedAt?: any;
+  dirty?: boolean;
 }
 
 const TERMS = ["Term 1", "Term 2", "Term 3"];
@@ -132,6 +134,40 @@ const ExamTypes = () => {
   const [academicYear, setAcademicYear] = useState(CURRENT_YEAR);
   const [status, setStatus] = useState<"Active" | "Closed">("Active");
 
+  // ── IndexedDB hydration fallback (runs only when localStorage is empty) ──
+  useEffect(() => {
+    let cancelled = false;
+    async function hydrateFromIdb() {
+      if (examTypesRaw.length > 0) return; // localStorage already hydrated
+      try {
+        const records = await idbStore.getAll<any>("exam_types");
+        if (records && records.length > 0 && !cancelled) {
+          const types: ExamType[] = records.map((d: any) => ({
+            id: d.id,
+            title: d.title && !String(d.title).toLowerCase().startsWith("term:") ? d.title : (d.name || d.term ? `Exam (${d.term})` : "Exam Type"),
+            term: normalizeTermValue(d.term) || d.term || "Term 1",
+            academicYear: d.academicYear || d.year || CURRENT_YEAR,
+            status: (d.status as "Active" | "Closed") || "Active",
+            createdAt: d.createdAt,
+            updatedAt: d.updatedAt,
+          }));
+          setExamTypesRaw(types);
+          try {
+            localStorage.setItem("munyaka_exam_types", JSON.stringify(types));
+            localStorage.setItem("exam_types", JSON.stringify(types));
+            localStorage.setItem("examTypes", JSON.stringify(types));
+          } catch {}
+        }
+      } catch (err) {
+        console.error("Error hydrating exam types from IndexedDB:", err);
+      }
+    }
+    hydrateFromIdb();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Subscription sync
   useEffect(() => {
     let cancelled = false;
@@ -139,33 +175,45 @@ const ExamTypes = () => {
     try {
       unsubscribe = subscribeSharedExamTypes(
         (docs) => {
-          if (cancelled) return;
-          try {
-            if (docs.length > 0) {
-              const types: ExamType[] = docs.map((data) => ({
-                id: data.id,
-                title: data.title && !data.title.toLowerCase().startsWith('term:') ? data.title : (data.name || data.term ? `Exam (${data.term})` : "Exam Type"),
-                term: normalizeTermValue(data.term) || data.term || "Term 1",
-                academicYear: data.academicYear || data.year || CURRENT_YEAR,
-                status: (data.status as "Active" | "Closed") || "Active",
-                createdAt: data.createdAt,
-                updatedAt: data.updatedAt,
-              }));
-              examTypesCountRef.current = types.length;
-              setExamTypesRaw(types);
-              try {
-                localStorage.setItem("munyaka_exam_types", JSON.stringify(types));
-                localStorage.setItem("exam_types", JSON.stringify(types));
-                localStorage.setItem("examTypes", JSON.stringify(types));
-              } catch {}
+            if (cancelled) return;
+            try {
+              if (docs.length > 0) {
+                const incomingTypes: ExamType[] = docs.map((data) => ({
+                  id: data.id,
+                  title: data.title && !data.title.toLowerCase().startsWith('term:') ? data.title : (data.name || data.term ? `Exam (${data.term})` : "Exam Type"),
+                  term: normalizeTermValue(data.term) || data.term || "Term 1",
+                  academicYear: data.academicYear || data.year || CURRENT_YEAR,
+                  status: (data.status as "Active" | "Closed") || "Active",
+                  createdAt: data.createdAt,
+                  updatedAt: data.updatedAt,
+                }));
+                // Defensive: never replace non-empty local data with a subset
+                // that drops locally created exam types not yet in the cloud.
+                const currentIds = new Set(examTypesRef.current.map((t) => t.id));
+                const incomingIds = new Set(incomingTypes.map((t) => t.id));
+                const missingLocalIds = [...currentIds].filter((id) => !incomingIds.has(id));
+                const finalTypes =
+                  missingLocalIds.length > 0 && examTypesRef.current.length > 0
+                    ? [
+                        ...incomingTypes,
+                        ...examTypesRef.current.filter((t) => missingLocalIds.includes(t.id)),
+                      ]
+                    : incomingTypes;
+                examTypesCountRef.current = finalTypes.length;
+                setExamTypesRaw(finalTypes);
+                try {
+                  localStorage.setItem("munyaka_exam_types", JSON.stringify(finalTypes));
+                  localStorage.setItem("exam_types", JSON.stringify(finalTypes));
+                  localStorage.setItem("examTypes", JSON.stringify(finalTypes));
+                } catch {}
+              }
+              setError(null);
+            } catch (mapErr) {
+              console.error("Error mapping exam_types:", mapErr);
+            } finally {
+              if (!cancelled) setLoading(false);
             }
-            setError(null);
-          } catch (mapErr) {
-            console.error("Error mapping exam_types:", mapErr);
-          } finally {
-            if (!cancelled) setLoading(false);
-          }
-        },
+          },
         (err) => {
           if (cancelled) return;
           try {
@@ -228,16 +276,15 @@ const ExamTypes = () => {
         status,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
+        dirty: true,
       };
 
       const existing = examTypesRef.current;
       const next = editingId
-        ? existing.map((ex) => (ex.id === editingId ? newExam : ex))
+        ? existing.map((ex) => (ex.id === editingId ? { ...newExam, dirty: false } : ex))
         : [newExam, ...existing.filter((ex) => ex.id !== examId)];
 
-      examTypesCountRef.current = next.length;
-      setExamTypesRaw(next);
-
+      // 1. Commit synchronously to localStorage BEFORE state update or modal close
       try {
         localStorage.setItem("munyaka_exam_types", JSON.stringify(next));
         localStorage.setItem("exam_types", JSON.stringify(next));
@@ -246,6 +293,16 @@ const ExamTypes = () => {
         console.error("Error writing exam types to localStorage:", lsErr);
       }
 
+      // 2. Trigger IndexedDB persistence write immediately (durable across tab close)
+      void idbStore.putMany("exam_types", next).catch((idbErr) => {
+        console.error("Error writing exam types to IndexedDB:", idbErr);
+      });
+
+      // 3. Update React state
+      examTypesCountRef.current = next.length;
+      setExamTypesRaw(next);
+
+      // 4. Close modal and reset form
       setIsOpen(false);
       setEditingId(null);
       setTitle("");
