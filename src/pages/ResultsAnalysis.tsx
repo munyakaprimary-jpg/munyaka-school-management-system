@@ -199,11 +199,48 @@ const getCanonicalLearners = (): any[] => {
 const ResultsAnalysis = () => {
   const resultsExport = useFileDownload();
   // Filter States
-  const [academicYear, setAcademicYear] = useState<string>(new Date().getFullYear().toString());
+  const [academicYear, setAcademicYear] = useState<string>(() => {
+    try {
+      const activeExamRaw = localStorage.getItem("munyaka_active_exam_type");
+      if (activeExamRaw) {
+        const parsed = JSON.parse(activeExamRaw);
+        if (parsed?.academicYear) return String(parsed.academicYear);
+      }
+    } catch {}
+    return new Date().getFullYear().toString();
+  });
   const [selectedGradeId, setSelectedGradeId] = useState<string>(GRADES_DATA[0]?.id || '');
   const [selectedStreamId, setSelectedStreamId] = useState<string>("all");
-  const [examType, setExamType] = useState<string>("");
-  const [term, setTerm] = useState<string>("term1");
+  
+  const [examType, setExamType] = useState<string>(() => {
+    try {
+      const activeExamRaw = localStorage.getItem("munyaka_active_exam_type");
+      if (activeExamRaw) {
+        const parsed = JSON.parse(activeExamRaw);
+        if (parsed?.title) return String(parsed.title);
+        if (parsed?.name) return String(parsed.name);
+        if (parsed?.id) return String(parsed.id);
+      }
+    } catch {}
+    return "";
+  });
+
+  const [term, setTerm] = useState<string>(() => {
+    try {
+      const activeExamRaw = localStorage.getItem("munyaka_active_exam_type");
+      if (activeExamRaw) {
+        const parsed = JSON.parse(activeExamRaw);
+        if (parsed?.term) {
+          const t = String(parsed.term).toLowerCase();
+          if (t.includes('1')) return 'term1';
+          if (t.includes('2')) return 'term2';
+          if (t.includes('3')) return 'term3';
+        }
+      }
+    } catch {}
+    return 'term1';
+  });
+
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [showSavedBadge, setShowSavedBadge] = useState<boolean>(false);
 
@@ -285,8 +322,45 @@ const ResultsAnalysis = () => {
     } finally {
       if (!cancelled) setLoadingExamTypes(false);
     }
+
+    // Hydrate active exam type selection from Enter Marks / munyaka_active_exam_type storage or window events
+    const syncActiveExamSelection = () => {
+      try {
+        const activeExamRaw = localStorage.getItem("munyaka_active_exam_type");
+        if (activeExamRaw) {
+          const parsed = JSON.parse(activeExamRaw);
+          if (parsed && (parsed.title || parsed.name || parsed.id)) {
+            const resolvedTitle = String(parsed.title || parsed.name || parsed.id);
+            setExamType(resolvedTitle);
+            if (parsed.academicYear) {
+              setAcademicYear(String(parsed.academicYear));
+            }
+            if (parsed.term) {
+              const t = String(parsed.term).toLowerCase();
+              if (t.includes('1')) setTerm('term1');
+              else if (t.includes('2')) setTerm('term2');
+              else if (t.includes('3')) setTerm('term3');
+            }
+          }
+        }
+      } catch (e) {
+        console.error("Error syncing munyaka_active_exam_type in ResultsAnalysis:", e);
+      }
+    };
+
+    syncActiveExamSelection();
+
+    const handleStorageOrSelection = () => {
+      syncActiveExamSelection();
+    };
+
+    window.addEventListener("storage", handleStorageOrSelection);
+    window.addEventListener("exam_type_selected", handleStorageOrSelection as EventListener);
+
     return () => {
       cancelled = true;
+      window.removeEventListener("storage", handleStorageOrSelection);
+      window.removeEventListener("exam_type_selected", handleStorageOrSelection as EventListener);
       try { unsubscribe?.(); } catch { /* ignore */ }
     };
   }, []);
