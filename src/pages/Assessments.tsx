@@ -147,9 +147,10 @@ const Assessments = () => {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed) && parsed.length > 0) {
           return parsed.map((et: any) => ({
-            id: et.id || et.code || et.name,
+            id: et.id || et.code || et.name || et.title,
             code: et.code || et.id || et.name,
-            name: et.name || et.code || et.id,
+            name: et.name || et.code || et.id || et.title,
+            title: et.title || et.name || et.code || et.id,
             term: et.term,
             academicYear: et.academicYear || et.year,
             maxMarks: et.maxMarks || et.totalMarks
@@ -207,7 +208,16 @@ const Assessments = () => {
           if (firestoreExamTypes.length > 0) {
             // Filter for active or all
             const activeList = firestoreExamTypes.filter(et => !et.status || et.status === "Active" || et.status === "Published");
-            const finalList = activeList.length > 0 ? activeList : firestoreExamTypes;
+            const finalList = (activeList.length > 0 ? activeList : firestoreExamTypes).map((et: any) => ({
+              id: et.id || et.code || et.name || et.title,
+              code: et.code || et.id || et.name,
+              name: et.name || et.code || et.id || et.title,
+              title: et.title || et.name || et.code || et.id,
+              term: et.term,
+              academicYear: et.academicYear || et.year,
+              maxMarks: et.maxMarks || et.totalMarks,
+              status: et.status
+            }));
             setExamTypesList(finalList);
 
             // Update localStorage cache as well
@@ -227,9 +237,9 @@ const Assessments = () => {
         const activeExamRaw = localStorage.getItem("munyaka_active_exam_type");
         if (activeExamRaw) {
           const activeExam = JSON.parse(activeExamRaw);
-          if (activeExam && (activeExam.title || activeExam.name)) {
-            const examTitle = activeExam.title || activeExam.name;
-            setExamType(examTitle);
+          if (activeExam && (activeExam.id || activeExam.title || activeExam.name)) {
+            const examVal = activeExam.id || activeExam.title || activeExam.name;
+            setExamType(examVal);
             if (activeExam.term) {
               setTerm(formatTerm(activeExam.term));
             }
@@ -239,7 +249,6 @@ const Assessments = () => {
             if (activeExam.maxMarks) {
               setMaxMarks(Number(activeExam.maxMarks) || 100);
             }
-            // Clear active exam type after consuming so it doesn't perpetually override subsequent selections unless clicked again
             localStorage.removeItem("munyaka_active_exam_type");
           }
         }
@@ -1492,7 +1501,7 @@ ${filteredStudents.length} learner(s) included.
                             setHistoryExamType(val);
                           } else {
                             setExamType(val);
-                            const matched = examTypesList.find((et: any) => (et.name || et.code || et.id) === val || et.id === val);
+                            const matched = examTypesList.find((et: any) => et.id === val || (et.name || et.code || et.title) === val);
                             if (matched) {
                               if (matched.maxMarks) setMaxMarks(Number(matched.maxMarks));
                               if (matched.term) setTerm(matched.term);
@@ -1502,7 +1511,16 @@ ${filteredStudents.length} learner(s) included.
                         }}
                       >
                         <SelectTrigger className="w-full px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-lg shadow-sm h-9">
-                          <SelectValue placeholder="Exam Type" />
+                          <SelectValue placeholder="Exam Type">
+                            {(() => {
+                              const currentVal = historyMode ? historyExamType : examType;
+                              const found = examTypesList.find((et: any) => et.id === currentVal || (et.name || et.code || et.title) === currentVal);
+                              if (found) {
+                                return String(found.title ?? found.name ?? found.code ?? found.id ?? currentVal).trim();
+                              }
+                              return currentVal;
+                            })()}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           {examTypesList.length === 0 ? (
@@ -1510,7 +1528,7 @@ ${filteredStudents.length} learner(s) included.
                           ) : (
                             examTypesList.map((et: any) => {
                               const displayLabel = String(et.title ?? et.name ?? et.code ?? et.id ?? 'Exam').trim();
-                              const val = et.name || et.code || et.id || displayLabel;
+                              const val = et.id || et.name || et.code || displayLabel;
                               return (
                                 <SelectItem key={et.id || et.code || val} value={val}>
                                   {displayLabel}
