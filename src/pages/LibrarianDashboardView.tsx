@@ -305,22 +305,24 @@ export default function LibrarianDashboardView() {
     localStorage.setItem('munyaka_library_loans', JSON.stringify(updatedCirculation));
 
     if (qtyReturned > 0) {
+      const logAny = target as any;
       const matchBook = (b: any) =>
-        (target.bookId && String(b.id) === String(target.bookId)) ||
+        (logAny.bookId && String(b.id) === String(logAny.bookId)) ||
         String(b.title || b.name || '') ===
-          String(target.bookTitle || target.title || '');
+          String(logAny.bookTitle || logAny.title || '');
       const updatedBooks = books.map((b) => {
         if (!matchBook(b)) return b;
+        const bAny = b as any;
         const totalCopies = Number(
-          b.totalCopies ?? b.quantity ?? b.copies ?? b.stock ?? 0
+          bAny.totalCopies ?? bAny.quantity ?? bAny.copies ?? bAny.stock ?? 0
         );
         const currentAvailable = Number(
-          b.availableCopies ??
-            b.available ??
-            b.stockAvailable ??
-            b.quantity ??
-            b.copies ??
-            b.stock ??
+          bAny.availableCopies ??
+            bAny.available ??
+            bAny.stockAvailable ??
+            bAny.quantity ??
+            bAny.copies ??
+            bAny.stock ??
             0
         );
         const nextAvailable = Math.min(
@@ -328,7 +330,7 @@ export default function LibrarianDashboardView() {
           currentAvailable + qtyReturned
         );
         return {
-          ...b,
+          ...bAny,
           availableCopies: nextAvailable,
           available: nextAvailable,
           stockAvailable: nextAvailable,
@@ -342,8 +344,9 @@ export default function LibrarianDashboardView() {
       localStorage.setItem('munyaka_library_books', JSON.stringify(updatedBooks));
     }
 
+    const logAnyTarget = target as any;
     showSuccess(
-      `Return Processed: ${target.borrowerName || target.learnerName || 'Borrower'} returned ${qtyReturned} cop${qtyReturned === 1 ? 'y' : 'ies'} of "${target.bookTitle || target.title || 'Textbook / Item Loan'}"${qtyLost > 0 ? ` (${qtyLost} lost)` : ''}.`
+      `Return Processed: ${logAnyTarget.borrowerName || logAnyTarget.learnerName || 'Borrower'} returned ${qtyReturned} cop${qtyReturned === 1 ? 'y' : 'ies'} of "${logAnyTarget.bookTitle || logAnyTarget.title || 'Textbook / Item Loan'}"${qtyLost > 0 ? ` (${qtyLost} lost)` : ''}.`
     );
     setIsReturnOpen(false);
     setSelectedBookForAction(null);
@@ -508,10 +511,10 @@ export default function LibrarianDashboardView() {
                   >
                     <div>
                       <p className="font-bold text-slate-900">
-                        {c.bookTitle || c.title || 'Textbook / Item Loan'}
+                        {(c as any).bookTitle || (c as any).title || 'Textbook / Item Loan'}
                       </p>
                       <p className="text-slate-500 text-[11px]">
-                        Borrower: {c.borrowerName || c.learnerName || 'Student'} ({c.grade || 'Grade'})
+                        Borrower: {(c as any).borrowerName || (c as any).learnerName || 'Student'} ({c.grade || 'Grade'})
                       </p>
                     </div>
                     <div className="text-right">

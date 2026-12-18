@@ -418,7 +418,9 @@ const ResultsAnalysis = () => {
             id: `grade-${idx + 1}`,
             name: gName,
             category: gName.toLowerCase().includes('junior') || (parseInt(gName.replace(/\D/g, '')) >= 7 && parseInt(gName.replace(/\D/g, '')) <= 9) ? 'Junior Secondary' : gName.toLowerCase().includes('pp') ? 'Pre-Primary' : 'Primary',
-            streams: cfg.gradeStreamMap[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW']
+            streams: cfg.gradeStreamMap[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW'],
+            studentsCount: 40,
+            streamCount: (cfg.gradeStreamMap[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW']).length
           })));
           return;
         }
