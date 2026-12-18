@@ -2945,10 +2945,7 @@ export default function FirestoreSyncTab() {
 
       if (rawData.length === 0 && !hasZeroLearners()) {
         try {
-          const { defaultExamTypes } = await import('@/data/defaultExamTypes');
-          if (Array.isArray(defaultExamTypes)) {
-            rawData = defaultExamTypes;
-          }
+          // No hardcoded fallback: if no exam types exist locally, rawData stays empty
         } catch {}
       }
 

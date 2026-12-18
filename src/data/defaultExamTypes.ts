@@ -82,7 +82,7 @@ export const getExamTypes = (): ExamTypeDefinition[] => {
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch {}
-  return defaultExamTypes;
+  return [];
 };
 
 export const saveExamTypes = (types: ExamTypeDefinition[]): boolean => {

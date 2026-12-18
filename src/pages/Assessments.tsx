@@ -10,7 +10,6 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FileDown, FileText, Save, Loader2, Search, CheckCircle2, ClipboardCheck, ArrowLeft } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { DEFAULT_EXAM_TYPES } from "@/lib/assessment-constants";
 import { subscribeSharedExamTypes } from "@/services/sharedFirestoreListeners";
 import { useFileDownload, MUNYAKA_HEADERS } from "@/utils/fileDownloader";
 import { saveTeacherInputResult } from "@/utils/assessmentResults";
@@ -158,12 +157,7 @@ const Assessments = () => {
         }
       }
     } catch {}
-    return [
-      { id: 'Formative Assessment', code: 'Formative Assessment', name: 'Formative Assessment' },
-      { id: 'Mid Term Exam', code: 'Mid Term Exam', name: 'Mid Term Exam' },
-      { id: 'End Term Exam', code: 'End Term Exam', name: 'End Term Exam' },
-      { id: 'Opener Exam', code: 'Opener Exam', name: 'Opener Exam' }
-    ];
+    return [];
   });
 
   // State for View Marks History / Academic Archive tab
