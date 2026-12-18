@@ -294,6 +294,27 @@ const ResultsAnalysis = () => {
   const [grade, setGrade] = useState('Grade 6');
   const [stream, setStream] = useState('East');
 
+  // Extract active exam types list
+  const activeExamTypes = useMemo(() => {
+    return examTypesList.filter(t => {
+      const tTerm = String(t.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const selTerm = String(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (tTerm && selTerm && !tTerm.includes(selTerm) && !selTerm.includes(tTerm)) {
+        return false;
+      }
+      return true;
+    });
+  }, [examTypesList, term]);
+
+  // Ensure examType defaults to the first available active exam type if current is empty or not in list
+  useEffect(() => {
+    if (examTypesList.length > 0) {
+      if (!examType || !examTypesList.some(t => t.title === examType || t.id === examType || t.name === examType)) {
+        setExamType(examTypesList[0].title);
+      }
+    }
+  }, [examTypesList, examType]);
+
   // Real-time Firestore subscription to granular marks under schools/munyaka-primary-js/marks
   useEffect(() => {
     const subjectsList = ['Mathematics', 'English', 'Kiswahili', 'Science & Technology', 'Social Studies', 'Creative Arts', 'CRE', 'IRE', 'HRE'];
@@ -469,18 +490,6 @@ const ResultsAnalysis = () => {
     return storedGrades.find(g => g.id === selectedGradeId) || storedGrades[0];
   }, [storedGrades, selectedGradeId]);
 
-    // Extract active exam types list
-    const activeExamTypes = useMemo(() => {
-      // Normalize exam types list based on selected term & year
-      return examTypesList.filter(t => {
-        const tTerm = String(t.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        const selTerm = String(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (tTerm && selTerm && !tTerm.includes(selTerm) && !selTerm.includes(tTerm)) {
-          return false;
-        }
-        return true;
-      });
-    }, [examTypesList, term]);
   const availableStreams = useMemo(() => {
     if (!currentGrade) return [];
     const rawStreams = currentGrade.streams || [];
@@ -887,12 +896,12 @@ const ResultsAnalysis = () => {
               <SelectContent>
                 {loadingExamTypes ? (
                   <SelectItem value="__loading__" disabled>Loading exam types...</SelectItem>
-                ) : examTypesList.length === 0 ? (
-                  <SelectItem value="__empty__" disabled>No exam types configured</SelectItem>
+                ) : activeExamTypes.length === 0 ? (
+                  <SelectItem value="__empty__" disabled>No exam types found for this term</SelectItem>
                 ) : (
-                  examTypesList.map((type: any) => (
-                    <SelectItem key={type.id} value={type.title}>
-                      {type.title} ({type.term} - {type.academicYear})
+                  activeExamTypes.map((type: any) => (
+                    <SelectItem key={type.id || type.title} value={type.title || type.name}>
+                      {type.title || type.name} {type.term ? `(${type.term})` : ''}
                     </SelectItem>
                   ))
                 )}
