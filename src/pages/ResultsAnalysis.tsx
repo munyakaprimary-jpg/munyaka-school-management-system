@@ -390,12 +390,21 @@ const ResultsAnalysis = () => {
     try {
       const cfg = readGradesAndStreams();
       if (cfg && Array.isArray(cfg.grades) && cfg.grades.length > 0) {
-        return cfg.grades.map((gName, idx) => ({
-          id: `grade-${idx + 1}`,
-          name: gName,
-          category: gName.toLowerCase().includes('junior') || (parseInt(gName.replace(/\D/g, '')) >= 7 && parseInt(gName.replace(/\D/g, '')) <= 9) ? 'Junior Secondary' : gName.toLowerCase().includes('pp') ? 'Pre-Primary' : 'Primary',
-          streams: cfg.gradeStreamMap[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW']
-        }));
+        return cfg.grades.map((gName, idx) => {
+          const streamNames = cfg.gradeStreamMap?.[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW'];
+          return {
+            id: `grade-${idx + 1}`,
+            name: gName,
+            category: (gName.toLowerCase().includes('junior') || (parseInt(gName.replace(/\D/g, '')) >= 7 && parseInt(gName.replace(/\D/g, '')) <= 9) ? 'Junior School' : gName.toLowerCase().includes('pp') ? 'Pre-Primary' : 'Primary') as "Pre-Primary" | "Primary" | "Junior School",
+            streams: streamNames.map((s, sIdx) => ({
+              id: `stream-${idx}-${sIdx}`,
+              name: s,
+              studentsCount: 30
+            })),
+            studentsCount: streamNames.length * 30,
+            streamCount: streamNames.length
+          };
+        });
       }
       const stored = localStorage.getItem("munyaka_grades");
       if (stored) {
@@ -414,14 +423,21 @@ const ResultsAnalysis = () => {
       try {
         const cfg = readGradesAndStreams();
         if (cfg && Array.isArray(cfg.grades) && cfg.grades.length > 0) {
-          setStoredGrades(cfg.grades.map((gName, idx) => ({
-            id: `grade-${idx + 1}`,
-            name: gName,
-            category: gName.toLowerCase().includes('junior') || (parseInt(gName.replace(/\D/g, '')) >= 7 && parseInt(gName.replace(/\D/g, '')) <= 9) ? 'Junior Secondary' : gName.toLowerCase().includes('pp') ? 'Pre-Primary' : 'Primary',
-            streams: cfg.gradeStreamMap[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW'],
-            studentsCount: 40,
-            streamCount: (cfg.gradeStreamMap[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW']).length
-          })));
+          setStoredGrades(cfg.grades.map((gName, idx) => {
+            const streamNames = cfg.gradeStreamMap?.[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW'];
+            return {
+              id: `grade-${idx + 1}`,
+              name: gName,
+              category: (gName.toLowerCase().includes('junior') || (parseInt(gName.replace(/\D/g, '')) >= 7 && parseInt(gName.replace(/\D/g, '')) <= 9) ? 'Junior School' : gName.toLowerCase().includes('pp') ? 'Pre-Primary' : 'Primary') as "Pre-Primary" | "Primary" | "Junior School",
+              streams: streamNames.map((s, sIdx) => ({
+                id: `stream-${idx}-${sIdx}`,
+                name: s,
+                studentsCount: 30
+              })),
+              studentsCount: streamNames.length * 30,
+              streamCount: streamNames.length
+            };
+          }));
           return;
         }
         const stored = localStorage.getItem("munyaka_grades");
