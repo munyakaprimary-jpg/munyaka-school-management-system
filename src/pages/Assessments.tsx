@@ -1487,17 +1487,37 @@ ${filteredStudents.length} learner(s) included.
                       <label className="text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">Exam Type</label>
                       <Select
                         value={historyMode ? historyExamType : examType}
-                        onValueChange={historyMode ? setHistoryExamType : setExamType}
+                        onValueChange={(val) => {
+                          if (historyMode) {
+                            setHistoryExamType(val);
+                          } else {
+                            setExamType(val);
+                            const matched = examTypesList.find((et: any) => (et.name || et.code || et.id) === val || et.id === val);
+                            if (matched) {
+                              if (matched.maxMarks) setMaxMarks(Number(matched.maxMarks));
+                              if (matched.term) setTerm(matched.term);
+                              if (matched.academicYear || matched.year) setAcademicYear(String(matched.academicYear || matched.year));
+                            }
+                          }
+                        }}
                       >
                         <SelectTrigger className="w-full px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-lg shadow-sm h-9">
                           <SelectValue placeholder="Exam Type" />
                         </SelectTrigger>
                         <SelectContent>
-                          {examTypesList.map((et: any) => (
-                            <SelectItem key={et.id || et.code} value={et.name || et.code}>
-                              {et.name || et.code}
-                            </SelectItem>
-                          ))}
+                          {examTypesList.length === 0 ? (
+                            <SelectItem value="__empty__" disabled>No exam types configured</SelectItem>
+                          ) : (
+                            examTypesList.map((et: any) => {
+                              const displayLabel = String(et.title ?? et.name ?? et.code ?? et.id ?? 'Exam').trim();
+                              const val = et.name || et.code || et.id || displayLabel;
+                              return (
+                                <SelectItem key={et.id || et.code || val} value={val}>
+                                  {displayLabel}
+                                </SelectItem>
+                              );
+                            })
+                          )}
                         </SelectContent>
                       </Select>
                     </div>
