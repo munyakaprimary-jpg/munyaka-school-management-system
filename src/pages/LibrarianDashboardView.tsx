@@ -141,7 +141,7 @@ export default function LibrarianDashboardView() {
   // KPI computations
   const totalTitles = books.length;
   const totalCopies = books.reduce(
-    (acc, b) => acc + Number(b.quantity || b.copies || b.stock || 1),
+    (acc, b) => acc + Number(b.totalCopies ?? b.stock ?? 1),
     0
   );
 
@@ -165,7 +165,7 @@ export default function LibrarianDashboardView() {
       st === 'BORROWED' ||
       st === 'OVERDUE' ||
       !c?.returnDate;
-    const due = c?.dueDate || c?.returnDeadline;
+    const due = c?.dueDate;
     return isIssued && (st === 'OVERDUE' || (due && new Date(due) < todayDate));
   }).length;
 
@@ -176,8 +176,8 @@ export default function LibrarianDashboardView() {
     return [...circulation]
       .sort(
         (a, b) =>
-          new Date(b.issuedDate || b.date_issued || 0).getTime() -
-          new Date(a.issuedDate || a.date_issued || 0).getTime()
+          new Date(b.issuedDate || 0).getTime() -
+          new Date(a.issuedDate || 0).getTime()
       )
       .slice(0, 6);
   }, [circulation]);

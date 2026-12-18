@@ -46,6 +46,7 @@ import {
 } from 'lucide-react';
 import { showSuccess, showError } from '@/utils/toast';
 import { notifyDataChanged } from '@/utils/storage';
+import { downloadFile } from '@/utils/fileDownloader';
 import { deleteEntity } from '@/services/cascadeDelete';
 import { addTombstones, collectRecordIdentifiers } from '@/utils/deletedTombstones';
 import { forgetSyncedHash, markDirty } from '@/services/incrementalSyncEngine';
@@ -275,6 +276,7 @@ const ICTLabManagement = () => {
   const [isAddAssetOpen, setIsAddAssetOpen] = useState(false);
   const [isLogModalOpen, setIsLogModalOpen] = useState(false);
   const [logMode, setLogMode] = useState<'issue' | 'return'>('issue');
+  const [isClearingIct, setIsClearingIct] = useState(false);
 
   // --- Unified Log Form State ---
   const [logForm, setLogForm] = useState({
@@ -316,7 +318,6 @@ const ICTLabManagement = () => {
         const name = String(item.name || '').trim().toLowerCase();
         const learnerNames = ['grace njeri', 'john kamau', 'brian kiptoo', 'peter omondi', 'alice', 'wanjiku', 'kiprop'];
         if (learnerNames.some(ln => name === ln)) return false;
-        if (item.admissionNo || item.learnerId) return false;
         return true;
       });
 
@@ -337,7 +338,7 @@ const ICTLabManagement = () => {
             name: item.name && item.name !== 'Not recorded' ? item.name : (existing.name || item.name),
             category: item.category || existing.category,
             serialNumber: item.serialNumber && item.serialNumber !== 'Not recorded' ? item.serialNumber : (existing.serialNumber || item.serialNumber),
-            status: item.status !== 'available' ? item.status : (existing.status || item.status),
+            status: item.status !== 'Active' ? item.status : (existing.status || item.status),
           });
         }
       }
@@ -468,7 +469,7 @@ const ICTLabManagement = () => {
       ...rows.map(r => r.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(","))
     ].join("\n");
 
-    downloadCSV(csvContent, `ict_lab_issue_return_logs_${new Date().toISOString().split('T')[0]}.csv`);
+    downloadFile({ filename: `ict_lab_issue_return_logs_${new Date().toISOString().split('T')[0]}.csv`, data: csvContent, mimeType: 'text/csv' });
     showSuccess(`Exported ${logs.length} issue/return records to CSV.`);
   };
 
@@ -509,7 +510,7 @@ const ICTLabManagement = () => {
     };
 
     const jsonContent = JSON.stringify(backupData, null, 2);
-    downloadFile(jsonContent, `ict_lab_full_backup_${new Date().toISOString().split('T')[0]}.json`, 'application/json');
+    downloadFile({ filename: `ict_lab_full_backup_${new Date().toISOString().split('T')[0]}.json`, data: jsonContent, mimeType: 'application/json' });
     showSuccess("Full ICT Lab backup exported to JSON (assets + logs + summary).");
   };
 

@@ -456,7 +456,7 @@ const ExamTypes = () => {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
-            <BackButton fallbackPath="/dashboard" />
+            <BackButton fallback="/dashboard" />
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               Exam Types Catalogue
             </h1>
@@ -755,7 +755,6 @@ const ExamTypes = () => {
           setPendingAction(null);
         }}
         onSuccess={handleAdminAuthSuccess}
-        actionDescription="authorize this administrative exam type action"
       />
     </div>
   );
