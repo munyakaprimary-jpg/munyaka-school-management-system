@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Progress } from '@/components/ui/progress';
+import { readGradesAndStreams, getStreamsForGrade } from '@/services/gradesStreamsConfig';
 
 const getScoreForStudentSubject = (
   studentId: string,
@@ -100,30 +101,16 @@ export const ResultsAnalysis: React.FC = () => {
 
   const [students, setStudents] = useState<any[]>([]);
   const [activeExamTypes, setActiveExamTypes] = useState<any[]>([]);
-  const [configuredStreams, setConfiguredStreams] = useState<string[]>(['North', 'South', 'East', 'West']);
   const [savedMarks, setSavedMarks] = useState<Record<string, Record<string, string>>>({});
   const [allMarksRecords, setAllMarksRecords] = useState<any[]>([]);
+  const [gradesConfig, setGradesConfig] = useState(() => readGradesAndStreams());
 
   useEffect(() => {
     try {
       const storedStudents = localStorage.getItem('munyaka_students');
       if (storedStudents) setStudents(JSON.parse(storedStudents));
 
-      const storedStreams = localStorage.getItem('munyaka_streams');
-      if (storedStreams) {
-        const parsedStreams = JSON.parse(storedStreams);
-        if (Array.isArray(parsedStreams) && parsedStreams.length > 0) {
-          setConfiguredStreams(parsedStreams.map((s: any) => typeof s === 'string' ? s : (s.name || s.stream || '')));
-        }
-      } else {
-        const storedGs = localStorage.getItem('grades_and_streams_config') || localStorage.getItem('grades_and_streams');
-        if (storedGs) {
-          const parsedGs = JSON.parse(storedGs);
-          if (parsedGs.streams && Array.isArray(parsedGs.streams)) {
-            setConfiguredStreams(parsedGs.streams.map((s: any) => typeof s === 'string' ? s : (s.name || s.stream || '')));
-          }
-        }
-      }
+      setGradesConfig(readGradesAndStreams());
 
       const storedExams = localStorage.getItem('munyaka_exam_types');
       if (storedExams) {
@@ -158,6 +145,26 @@ export const ResultsAnalysis: React.FC = () => {
       console.error(e);
     }
   }, []);
+
+  const availableGrades = useMemo(() => {
+    if (gradesConfig && gradesConfig.grades && gradesConfig.grades.length > 0) {
+      return gradesConfig.grades.map((g: any) => typeof g === 'string' ? g : (g.name || g.grade || ''));
+    }
+    return ['Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8', 'PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3'];
+  }, [gradesConfig]);
+
+  const availableStreamsForGrade = useMemo(() => {
+    // Use canonical getStreamsForGrade service helper
+    const streamsList = getStreamsForGrade(grade, gradesConfig);
+    if (streamsList && streamsList.length > 0) {
+      return streamsList.map((s: any) => typeof s === 'string' ? s : (s.name || s.stream || ''));
+    }
+    // Fallback to global config streams
+    if (gradesConfig && gradesConfig.streams && gradesConfig.streams.length > 0) {
+      return gradesConfig.streams.map((s: any) => typeof s === 'string' ? s : (s.name || s.stream || ''));
+    }
+    return ['North', 'South', 'East', 'West'];
+  }, [grade, gradesConfig]);
 
   const availableAcademicYears = useMemo(() => {
     const yearsSet = new Set<string>(['2025', '2024', '2023', '2026', '2027']);
@@ -401,21 +408,16 @@ export const ResultsAnalysis: React.FC = () => {
 
         <div>
           <label className="text-xs font-semibold text-slate-500 mb-1 block">Grade</label>
-          <Select value={grade} onValueChange={setGrade}>
+          <Select value={grade} onValueChange={(val) => { setGrade(val); setStream('all'); }}>
             <SelectTrigger>
               <SelectValue placeholder="Grade" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="Grade 4">Grade 4</SelectItem>
-              <SelectItem value="Grade 5">Grade 5</SelectItem>
-              <SelectItem value="Grade 6">Grade 6</SelectItem>
-              <SelectItem value="Grade 7">Grade 7</SelectItem>
-              <SelectItem value="Grade 8">Grade 8</SelectItem>
-              <SelectItem value="PP1">PP1</SelectItem>
-              <SelectItem value="PP2">PP2</SelectItem>
-              <SelectItem value="Grade 1">Grade 1</SelectItem>
-              <SelectItem value="Grade 2">Grade 2</SelectItem>
-              <SelectItem value="Grade 3">Grade 3</SelectItem>
+              {availableGrades.map((g: string) => (
+                <SelectItem key={g} value={g}>
+                  {g}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -428,7 +430,7 @@ export const ResultsAnalysis: React.FC = () => {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">Combined (All Streams)</SelectItem>
-              {configuredStreams.filter(Boolean).map((st: string) => (
+              {availableStreamsForGrade.filter(Boolean).map((st: string) => (
                 <SelectItem key={st} value={st}>
                   {st}
                 </SelectItem>
