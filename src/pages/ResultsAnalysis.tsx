@@ -385,7 +385,7 @@ const ResultsAnalysis = () => {
 
     const allList = Array.from(map.values());
     if (allList.length === 0) {
-      return [{ id: 'default-exam', title: 'Termly Exam', name: 'Termly Exam', term, academicYear }];
+      return [];
     }
 
     // Try filtering by normalized term
@@ -1036,18 +1036,21 @@ const ResultsAnalysis = () => {
             <Select value={examType} onValueChange={setExamType} disabled={loadingExamTypes}>
               <SelectTrigger className="rounded-xl h-11 bg-slate-50 border-none font-bold text-slate-700">
                 <SelectValue placeholder={loadingExamTypes ? "Loading exam types..." : "Select exam type"}>
-                  {examType || "Select Exam Type"}
+                  {examType ? (() => {
+                    const found = activeExamTypes.find((t: any) => t.id === examType || t.title === examType || t.name === examType);
+                    return found ? `${found.title || found.name} — ${found.term || 'Unspecified Term'}` : examType;
+                  })() : "Select Exam Type"}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {loadingExamTypes ? (
                   <SelectItem value="__loading__" disabled>Loading exam types...</SelectItem>
                 ) : activeExamTypes.length === 0 ? (
-                  <SelectItem value="__empty__" disabled>No exam types found for this term</SelectItem>
+                  <SelectItem value="__empty__" disabled>No exam types configured in Exam Types menu</SelectItem>
                 ) : (
                   activeExamTypes.map((type: any) => (
-                    <SelectItem key={type.id || type.title} value={type.title || type.name}>
-                      {type.title || type.name} {type.term ? `(${type.term})` : ''}
+                    <SelectItem key={type.id || type.title} value={type.id || type.title}>
+                      {type.title || type.name} {type.term ? `— ${type.term}` : '— Unspecified Term'}
                     </SelectItem>
                   ))
                 )}
