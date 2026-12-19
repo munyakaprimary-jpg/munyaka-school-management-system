@@ -154,19 +154,35 @@ const Assessments = () => {
   const [maxMarks, setMaxMarks] = useState<number>(100);
   const [examTypesList, setExamTypesList] = useState<any[]>(() => {
     try {
-      const stored = localStorage.getItem("munyaka_exam_types");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((et: any) => ({
-            id: et.id || et.code || et.name || et.title,
-            code: et.code || et.id || et.name,
-            name: et.name || et.code || et.id || et.title,
-            title: et.title || et.name || et.code || et.id,
-            term: et.term,
-            academicYear: et.academicYear || et.year,
-            maxMarks: et.maxMarks || et.totalMarks
-          }));
+      const stored = readLocalExamTypes();
+      if (Array.isArray(stored) && stored.length > 0) {
+        return stored.map((et: any) => ({
+          id: et.id || et.code || et.name || et.title,
+          code: et.code || et.id || et.name,
+          name: et.name || et.code || et.id || et.title,
+          title: et.title || et.name || et.code || et.id,
+          term: et.term,
+          academicYear: et.academicYear || et.year,
+          maxMarks: et.maxMarks || et.totalMarks,
+          ...et
+        }));
+      }
+      for (const k of ["munyaka_exam_types", "exam_types", "examTypes"]) {
+        const raw = localStorage.getItem(k);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed.map((et: any) => ({
+              id: et.id || et.code || et.name || et.title,
+              code: et.code || et.id || et.name,
+              name: et.name || et.code || et.id || et.title,
+              title: et.title || et.name || et.code || et.id,
+              term: et.term,
+              academicYear: et.academicYear || et.year,
+              maxMarks: et.maxMarks || et.totalMarks,
+              ...et
+            }));
+          }
         }
       }
     } catch {}
