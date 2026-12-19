@@ -537,6 +537,8 @@ const ResultsAnalysis = () => {
     if (selection.examTypeTitle) {
       setExamType(selection.examTypeTitle);
     }
+    setHydrated(true);
+  }, [hydrated]);
 
   // Listen for shared analysis context changes from other tabs/windows.
   useEffect(() => {
