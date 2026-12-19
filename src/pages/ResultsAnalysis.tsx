@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Progress } from '@/components/ui/progress';
 import { readGradesAndStreams, getStreamsForGrade } from '@/services/gradesStreamsConfig';
+import { normalizeTermValue } from '@/utils/schoolSettings';
 
 const getScoreForStudentSubject = (
   studentId: string,
@@ -23,7 +24,7 @@ const getScoreForStudentSubject = (
   selectedExamTypeId: string
 ): number | null => {
   const normYear = String(selectedYear || '').trim();
-  const normTerm = String(selectedTerm || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normTerm = normalizeTermValue(selectedTerm).toLowerCase().replace(/[^a-z0-9]/g, '');
   const normExamTitle = String(selectedExamType || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const normExamId = String(selectedExamTypeId || '').trim();
 
@@ -45,8 +46,8 @@ const getScoreForStudentSubject = (
       continue;
     }
 
-    const rTerm = String(record.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (normTerm && rTerm && !rTerm.includes(normTerm) && !normTerm.includes(rTerm)) {
+    const rTermClean = normalizeTermValue(record.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (normTerm && rTermClean && !rTermClean.includes(normTerm) && !normTerm.includes(rTermClean)) {
       continue;
     }
 
@@ -114,8 +115,14 @@ export const ResultsAnalysis: React.FC = () => {
 
       const storedExams = localStorage.getItem('munyaka_exam_types');
       if (storedExams) {
-        setActiveExamTypes(JSON.parse(storedExams));
-      } else {
+        try {
+          const parsedExams = JSON.parse(storedExams);
+          if (Array.isArray(parsedExams) && parsedExams.length > 0) {
+            setActiveExamTypes(parsedExams);
+          }
+        } catch (e) {}
+      }
+      if (!activeExamTypes || activeExamTypes.length === 0) {
         setActiveExamTypes([
           { id: 'exam-1', title: 'Mid Term Exam', term: 'Term 1' },
           { id: 'exam-2', title: 'End Term Exam', term: 'Term 1' }
@@ -154,12 +161,10 @@ export const ResultsAnalysis: React.FC = () => {
   }, [gradesConfig]);
 
   const availableStreamsForGrade = useMemo(() => {
-    // Use canonical getStreamsForGrade service helper
     const streamsList = getStreamsForGrade(grade, gradesConfig);
     if (streamsList && streamsList.length > 0) {
       return streamsList.map((s: any) => typeof s === 'string' ? s : (s.name || s.stream || ''));
     }
-    // Fallback to global config streams
     if (gradesConfig && gradesConfig.streams && gradesConfig.streams.length > 0) {
       return gradesConfig.streams.map((s: any) => typeof s === 'string' ? s : (s.name || s.stream || ''));
     }
@@ -186,19 +191,43 @@ export const ResultsAnalysis: React.FC = () => {
     return Array.from(yearsSet).filter(Boolean).sort().reverse();
   }, [activeExamTypes, allMarksRecords]);
 
+  // FULLY DYNAMIC TERMS EXTRACTED FROM CONFIGURED SETTINGS, EXAM DEFINITIONS, OR ACTIVE TERM
   const availableTerms = useMemo(() => {
-    const termsSet = new Set<string>([
-      'Term 1', 'Term 2', 'Term 3', 
-      'Term 1 (2025)', 'Term 2 (2025)', 'Term 3 (2025)',
-      'Term 1 (2026)', 'Term 2 (2026)', 'Term 3 (2026)',
-      'Semester 1', 'Semester 2', 'Trimester 1', 'Trimester 2', 'Trimester 3', 'Annual'
-    ]);
+    const termsSet = new Set<string>();
+    
+    // Check school settings for active term or term options
+    try {
+      const storedSettings = localStorage.getItem('munyaka_school_settings');
+      if (storedSettings) {
+        const parsed = JSON.parse(storedSettings);
+        if (parsed.currentTerm) termsSet.add(normalizeTermValue(parsed.currentTerm));
+        if (parsed.activeTerm) termsSet.add(normalizeTermValue(parsed.activeTerm));
+        if (Array.isArray(parsed.terms)) {
+          parsed.terms.forEach((t: any) => termsSet.add(normalizeTermValue(typeof t === 'string' ? t : (t.name || t.term || ''))));
+        }
+      }
+    } catch (e) {}
+
+    const storedActiveTerm = localStorage.getItem('munyaka_active_term') || localStorage.getItem('activeTerm');
+    if (storedActiveTerm) termsSet.add(normalizeTermValue(storedActiveTerm));
+
+    // Extract from active exam types / definitions
     activeExamTypes.forEach((ex: any) => {
-      if (ex.term) termsSet.add(String(ex.term).trim());
+      if (ex.term) termsSet.add(normalizeTermValue(ex.term));
     });
+
+    // Extract from marks records
     allMarksRecords.forEach((rec: any) => {
-      if (rec.term) termsSet.add(String(rec.term).trim());
+      if (rec.term) termsSet.add(normalizeTermValue(rec.term));
     });
+
+    // Fallback standard configured terms if none discovered
+    if (termsSet.size === 0) {
+      termsSet.add('Term 1');
+      termsSet.add('Term 2');
+      termsSet.add('Term 3');
+    }
+
     return Array.from(termsSet).filter(Boolean);
   }, [activeExamTypes, allMarksRecords]);
 
