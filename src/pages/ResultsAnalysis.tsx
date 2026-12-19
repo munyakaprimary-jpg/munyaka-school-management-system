@@ -1018,7 +1018,9 @@ const ResultsAnalysis = () => {
             <label className="text-[10px] font-black uppercase tracking-widest text-slate-400">Stream</label>
             <Select value={selectedStreamId} onValueChange={setSelectedStreamId}>
               <SelectTrigger className="rounded-xl h-11 bg-slate-50 border-none font-bold text-slate-700">
-                <SelectValue />
+                <SelectValue placeholder="Combined (All Streams)">
+                  {selectedStreamId === "all" || !selectedStreamId ? "Combined (All Streams)" : (availableStreams.find((s: any) => (s.id || s.name) === selectedStreamId)?.name || selectedStreamId)}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Combined (All Streams)</SelectItem>
@@ -1033,7 +1035,9 @@ const ResultsAnalysis = () => {
             <label className="text-[10px] font-black uppercase tracking-widest text-slate-400">Exam Type</label>
             <Select value={examType} onValueChange={setExamType} disabled={loadingExamTypes}>
               <SelectTrigger className="rounded-xl h-11 bg-slate-50 border-none font-bold text-slate-700">
-                <SelectValue placeholder={loadingExamTypes ? "Loading exam types..." : "Select exam type"} />
+                <SelectValue placeholder={loadingExamTypes ? "Loading exam types..." : "Select exam type"}>
+                  {examType || "Select Exam Type"}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {loadingExamTypes ? (
