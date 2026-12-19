@@ -216,9 +216,9 @@ const ResultsAnalysis = () => {
             streams: streamNames.map((s, sIdx) => ({
               id: `stream-${idx}-${sIdx}`,
               name: s,
-              studentsCount: 30
+              studentsCount: 0
             })),
-            studentsCount: streamNames.length * 30,
+            studentsCount: 0,
             streamCount: streamNames.length
           };
         });
@@ -234,8 +234,8 @@ const ResultsAnalysis = () => {
                 id: `grade-${idx + 1}`,
                 name: gName,
                 category: 'Primary' as any,
-                streams: streamNames.map((s: string, sIdx: number) => ({ id: `stream-${idx}-${sIdx}`, name: s, studentsCount: 30 })),
-                studentsCount: streamNames.length * 30,
+                streams: streamNames.map((s: string, sIdx: number) => ({ id: `stream-${idx}-${sIdx}`, name: s, studentsCount: 0 })),
+                studentsCount: 0,
                 streamCount: streamNames.length
               };
             });
@@ -617,7 +617,7 @@ const ResultsAnalysis = () => {
         const cfg = readGradesAndStreams();
         if (cfg && Array.isArray(cfg.grades) && cfg.grades.length > 0) {
           setStoredGrades(cfg.grades.map((gName, idx) => {
-            const streamNames = cfg.gradeStreamMap?.[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW'];
+            const streamNames = cfg.gradeStreamMap?.[gName.toLowerCase().replace(/\s+/g, '')] || [];
             return {
               id: `grade-${idx + 1}`,
               name: gName,
@@ -625,9 +625,9 @@ const ResultsAnalysis = () => {
               streams: streamNames.map((s, sIdx) => ({
                 id: `stream-${idx}-${sIdx}`,
                 name: s,
-                studentsCount: 30
+                studentsCount: 0
               })),
-              studentsCount: streamNames.length * 30,
+              studentsCount: 0,
               streamCount: streamNames.length
             };
           }));
@@ -697,7 +697,7 @@ const ResultsAnalysis = () => {
       return {
         id: sName,
         name: sName,
-        studentsCount: Math.max(matchedCount, gradeStudents.length > 0 && streamNames.length === 1 ? gradeStudents.length : 30)
+        studentsCount: matchedCount
       };
     });
   }, [currentGrade]);
