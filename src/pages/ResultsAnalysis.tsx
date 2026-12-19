@@ -41,6 +41,7 @@ import { useFileDownload } from '@/utils/fileDownloader';
 import { subscribeSharedExamTypes, readLocalExamTypes } from '@/services/sharedFirestoreListeners';
 import { subscribeGranularMarks } from '@/services/granularFirestoreSync';
 import { marksKey } from '@/utils/firestoreKeys';
+import { readAnalysisSelection, type AnalysisSelection } from '@/lib/analysisContext';
 
 const STORAGE_KEY = 'munyaka_marks_records';
 
@@ -206,6 +207,7 @@ const ResultsAnalysis = () => {
   const [term, setTerm] = useState<string>("term1");
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [showSavedBadge, setShowSavedBadge] = useState<boolean>(false);
+  const [hydrated, setHydrated] = useState<boolean>(false);
 
   // Dynamic exam types from Firestore 'exam_types' collection (matching Exam Types menu).
   // LOCAL-FIRST: seeded synchronously from the localStorage mirror so the
@@ -306,10 +308,13 @@ const ResultsAnalysis = () => {
     });
   }, [examTypesList, term]);
 
-  // Ensure examType defaults to the first available active exam type if current is empty or not in list
+  // Ensure examType defaults to the first available active exam type only when
+  // a non-empty examType is set but no longer matches any option. Never force
+  // a default when examType is empty (e.g. GRADE not yet selected) — leave it
+  // as "Select exam type" instead of resetting to the first exam type.
   useEffect(() => {
-    if (examTypesList.length > 0) {
-      if (!examType || !examTypesList.some(t => t.title === examType || t.id === examType || t.name === examType)) {
+    if (examTypesList.length > 0 && examType) {
+      if (!examTypesList.some(t => t.title === examType || t.id === examType || t.name === examType)) {
         setExamType(examTypesList[0].title);
       }
     }
@@ -437,6 +442,93 @@ const ResultsAnalysis = () => {
     }
     return GRADES_DATA;
   });
+
+  // ── Hydrate Results Analysis from the shared analysis context ──
+  // Written by Enter Marks (/assessments) and Assessments & Exams (/exam-types)
+  // before navigating here. Runs once on mount so the page opens pre-populated
+  // with exam type (human-readable title), term, year, grade, and stream.
+  useEffect(() => {
+    if (hydrated) return;
+
+    const selection = readAnalysisSelection();
+    if (!selection) return;
+
+    // Hydrate exam type from the human-readable title.
+    if (selection.examTypeTitle) {
+      setExamType(selection.examTypeTitle);
+    }
+
+    // Hydrate term: shared context uses "Term 1"/"Term 2"/"Term 3";
+    // this page uses "term1"/"term2"/"term3".
+    if (selection.term) {
+      const termMap: Record<string, string> = {
+        'Term 1': 'term1', 'Term 2': 'term2', 'Term 3': 'term3',
+        'term1': 'term1', 'term2': 'term2', 'term3': 'term3',
+      };
+      setTerm(termMap[selection.term] || String(selection.term).toLowerCase().replace(/\s/g, ''));
+    }
+
+    // Hydrate academic year.
+    if (selection.year) {
+      setAcademicYear(String(selection.year));
+    }
+
+    // Hydrate grade: match the shared grade name to a configured grade id.
+    if (selection.grade && storedGrades.length > 0) {
+      const gradeObj = storedGrades.find((g) =>
+        String(g.name || '').toLowerCase() === String(selection.grade).toLowerCase()
+      ) || storedGrades.find((g) =>
+        String(g.name || '').toLowerCase().includes(String(selection.grade).toLowerCase())
+      );
+      if (gradeObj) {
+        setSelectedGradeId(gradeObj.id);
+        setGrade(gradeObj.name);
+      }
+    }
+
+    // Hydrate stream.
+    if (selection.stream) {
+      setStream(selection.stream);
+      setSelectedStreamId(selection.stream);
+    }
+
+    setHydrated(true);
+  }, [hydrated, storedGrades]);
+
+  // Listen for shared analysis context changes from other tabs/windows.
+  useEffect(() => {
+    const handleAnalysisChanged = (e: CustomEvent) => {
+      const selection = e.detail as AnalysisSelection | null;
+      if (!selection) return;
+      if (selection.examTypeTitle) setExamType(selection.examTypeTitle);
+      if (selection.term) {
+        const termMap: Record<string, string> = {
+          'Term 1': 'term1', 'Term 2': 'term2', 'Term 3': 'term3',
+          'term1': 'term1', 'term2': 'term2', 'term3': 'term3',
+        };
+        setTerm(termMap[selection.term] || String(selection.term).toLowerCase().replace(/\s/g, ''));
+      }
+      if (selection.year) setAcademicYear(String(selection.year));
+      if (selection.grade && storedGrades.length > 0) {
+        const gradeObj = storedGrades.find((g) =>
+          String(g.name || '').toLowerCase() === String(selection.grade).toLowerCase()
+        ) || storedGrades.find((g) =>
+          String(g.name || '').toLowerCase().includes(String(selection.grade).toLowerCase())
+        );
+        if (gradeObj) {
+          setSelectedGradeId(gradeObj.id);
+          setGrade(gradeObj.name);
+        }
+      }
+      if (selection.stream) {
+        setStream(selection.stream);
+        setSelectedStreamId(selection.stream);
+      }
+    };
+
+    window.addEventListener('munyaka:analysis-changed', handleAnalysisChanged as EventListener);
+    return () => window.removeEventListener('munyaka:analysis-changed', handleAnalysisChanged as EventListener);
+  }, [storedGrades]);
 
   // Listen for storage changes
   useEffect(() => {

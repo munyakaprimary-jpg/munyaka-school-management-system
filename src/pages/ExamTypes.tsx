@@ -31,6 +31,7 @@ import { deleteEntity } from "@/services/cascadeDelete";
 import { idbStore } from "@/services/idbStore";
 import { addTombstones } from "@/utils/deletedTombstones";
 import { normalizeTermValue } from "@/utils/schoolSettings";
+import { writeAnalysisSelection } from "@/lib/analysisContext";
 
 interface ExamType {
   id: string;
@@ -394,6 +395,19 @@ const ExamTypes = () => {
       })
     );
     localStorage.setItem("munyaka_active_term", normalizeTermValue(exam.term) || exam.term);
+
+    // Write the active selection into the shared analysis context so Results
+    // Analysis opens pre-populated when launched from Assessments & Exams.
+    writeAnalysisSelection({
+      examTypeId: exam.id,
+      examTypeTitle: exam.title,
+      term: normalizeTermValue(exam.term) || exam.term,
+      year: String(exam.academicYear),
+      grade: "",
+      stream: "",
+      source: "assessments-exams",
+    });
+
     navigate("/assessments");
   };
 

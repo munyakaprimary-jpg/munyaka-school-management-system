@@ -8,12 +8,13 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { FileDown, FileText, Save, Loader2, Search, CheckCircle2, ClipboardCheck, ArrowLeft } from "lucide-react";
+import { FileDown, FileText, Save, Loader2, Search, CheckCircle2, ClipboardCheck, ArrowLeft, BarChart3 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { subscribeSharedExamTypes } from "@/services/sharedFirestoreListeners";
 import { useFileDownload, MUNYAKA_HEADERS } from "@/utils/fileDownloader";
 import { saveTeacherInputResult } from "@/utils/assessmentResults";
 import { cn } from "@/lib/utils";
+import { writeAnalysisSelection } from "@/lib/analysisContext";
 import { useBackToAssessmentsMenu } from "@/hooks/useBackToAssessmentsMenu";
 import { mergeStoredLearners } from "@/utils/learnerStorageMerge";
 import { isAllKey, normalizeKey, dedupeCaseInsensitive } from "@/utils/caseNormalize";
@@ -380,6 +381,24 @@ const Assessments = () => {
     {}, // no module-style setters in this route — falls back to navigate()
     { resets: [() => setSearchTerm("")] }
   );
+
+  // Writes the active Enter Marks selection into the shared analysis context
+  // before navigating to Results Analysis so it opens pre-populated.
+  const handleViewResultsAnalysis = () => {
+    const matchedExam = examTypesList.find(
+      (et: any) => et.id === examType || (et.name || et.code || et.title) === examType
+    );
+    writeAnalysisSelection({
+      examTypeId: matchedExam?.id || examType,
+      examTypeTitle: matchedExam?.title || matchedExam?.name || matchedExam?.code || examType,
+      term: normalizeTermValue(term) || term,
+      year: academicYear,
+      grade,
+      stream: stream === "All Streams" ? "" : stream,
+      source: "enter-marks",
+    });
+    navigate("/analysis");
+  };
 
   // ====== Unified file-download state for CSV & PDF ======
   const csvExport = useFileDownload();
@@ -1369,6 +1388,15 @@ ${filteredStudents.length} learner(s) included.
             onClick={() => setHistoryMode(!historyMode)}
           >
             <ClipboardCheck size={16} /> {historyMode ? "Back to Live" : "View Marks History"}
+          </Button>
+
+          <Button
+            variant="outline"
+            className="flex items-center justify-center gap-2 px-3 py-2 bg-white border border-gray-200 text-gray-700 text-xs font-medium rounded-lg shadow-sm hover:bg-gray-50 transition-colors h-11"
+            onClick={handleViewResultsAnalysis}
+            disabled={isLocked || historyMode}
+          >
+            <BarChart3 size={16} /> View Results Analysis
           </Button>
 
           <Button
