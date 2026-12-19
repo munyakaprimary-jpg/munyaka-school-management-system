@@ -296,7 +296,7 @@ const ResultsAnalysis = () => {
   const [grade, setGrade] = useState('Grade 6');
   const [stream, setStream] = useState('East');
 
-  // Extract active exam types list with robust term normalization & fallback protection
+  // Extract active exam types list strictly from examTypesList (persisted Exam Types store) with no phantom mark history fallbacks
   const activeExamTypes = useMemo(() => {
     const normalizeTerm = (val: any): string => {
       return String(val || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -317,50 +317,6 @@ const ResultsAnalysis = () => {
         });
       }
     });
-
-    // 2. Also extract any exam types present in marks history / assessment scores storage
-    try {
-      const assessmentScores = localStorage.getItem('munyaka_assessment_scores');
-      if (assessmentScores) {
-        const parsed = JSON.parse(assessmentScores);
-        if (parsed && typeof parsed === 'object') {
-          Object.keys(parsed).forEach((key) => {
-            // Keys are typically formatted like `${year}_${term}_${grade}_${stream}_${subject}_${examType}` or similar
-            const parts = key.split('_');
-            if (parts.length >= 5) {
-              const possibleExamType = parts[parts.length - 1];
-              if (possibleExamType && possibleExamType.trim() && !map.has(possibleExamType.toLowerCase())) {
-                const title = possibleExamType.trim();
-                map.set(title.toLowerCase(), {
-                  id: title,
-                  title,
-                  name: title,
-                  term: term || 'Term 1',
-                  academicYear: academicYear,
-                });
-              }
-            }
-          });
-        }
-      }
-    } catch {}
-
-    // 3. Also include active exam type from shared context if present
-    try {
-      const sel = readAnalysisSelection();
-      if (sel?.examTypeTitle) {
-        const title = String(sel.examTypeTitle).trim();
-        if (title && !map.has(title.toLowerCase())) {
-          map.set(title.toLowerCase(), {
-            id: sel.examTypeId || title,
-            title,
-            name: title,
-            term: sel.term || term,
-            academicYear: sel.year || academicYear,
-          });
-        }
-      }
-    } catch {}
 
     const allList = Array.from(map.values());
     if (allList.length === 0) {
