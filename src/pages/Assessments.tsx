@@ -132,9 +132,94 @@ const Assessments = () => {
   // Control States bound to localStorage / defaults
   const [academicYear, setAcademicYear] = useState<string>(() => new Date().getFullYear().toString());
   const [academicYearOptions, setAcademicYearOptions] = useState<string[]>(() => {
-    const currentY = new Date().getFullYear();
-    return [String(currentY - 1), String(currentY), String(currentY + 1), String(currentY + 2)];
+    const yearsSet = new Set<string>();
+    try {
+      const examTypes = readLocalExamTypes();
+      examTypes.forEach((et: any) => {
+        const y = String(et.academicYear || et.year || '').trim();
+        if (/^\d{4}$/.test(y)) yearsSet.add(y);
+      });
+    } catch {}
+    try {
+      const marksRaw = localStorage.getItem('munyaka_marks') || localStorage.getItem('munyaka_marks_records') || localStorage.getItem('marks') || '[]';
+      const marks = JSON.parse(marksRaw);
+      if (Array.isArray(marks)) {
+        marks.forEach((m: any) => {
+          const y = String(m.academicYear || m.year || '').trim();
+          if (/^\d{4}$/.test(y)) yearsSet.add(y);
+        });
+      }
+    } catch {}
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && (key.includes('settings') || key.includes('academic') || key.includes('archive'))) {
+          const val = localStorage.getItem(key);
+          if (val) {
+            try {
+              const parsed = JSON.parse(val);
+              const y = String(parsed?.academicYear || parsed?.year || parsed?.activeYear || parsed?.academic?.activeYear || '').trim();
+              if (/^\d{4}$/.test(y)) yearsSet.add(y);
+            } catch {}
+          }
+        }
+      }
+    } catch {}
+    const sorted = Array.from(yearsSet).sort((a, b) => Number(b) - Number(a));
+    if (sorted.length > 0) return sorted;
+    return [new Date().getFullYear().toString()];
   });
+
+  useEffect(() => {
+    const updateYears = () => {
+      const yearsSet = new Set<string>();
+      try {
+        const examTypes = readLocalExamTypes();
+        examTypes.forEach((et: any) => {
+          const y = String(et.academicYear || et.year || '').trim();
+          if (/^\d{4}$/.test(y)) yearsSet.add(y);
+        });
+      } catch {}
+      try {
+        const marksRaw = localStorage.getItem('munyaka_marks') || localStorage.getItem('munyaka_marks_records') || localStorage.getItem('marks') || '[]';
+        const marks = JSON.parse(marksRaw);
+        if (Array.isArray(marks)) {
+          marks.forEach((m: any) => {
+            const y = String(m.academicYear || m.year || '').trim();
+            if (/^\d{4}$/.test(y)) yearsSet.add(y);
+          });
+        }
+      } catch {}
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && (key.includes('settings') || key.includes('academic') || key.includes('archive'))) {
+            const val = localStorage.getItem(key);
+            if (val) {
+              try {
+                const parsed = JSON.parse(val);
+                const y = String(parsed?.academicYear || parsed?.year || parsed?.activeYear || parsed?.academic?.activeYear || '').trim();
+                if (/^\d{4}$/.test(y)) yearsSet.add(y);
+              } catch {}
+            }
+          }
+        }
+      } catch {}
+      const sorted = Array.from(yearsSet).sort((a, b) => Number(b) - Number(a));
+      if (sorted.length > 0) {
+        setAcademicYearOptions(sorted);
+      }
+    };
+    updateYears();
+    window.addEventListener('storage', updateYears);
+    window.addEventListener('munyaka_data_changed', updateYears as EventListener);
+    window.addEventListener('exam_types_updated', updateYears as EventListener);
+    return () => {
+      window.removeEventListener('storage', updateYears);
+      window.removeEventListener('munyaka_data_changed', updateYears as EventListener);
+      window.removeEventListener('exam_types_updated', updateYears as EventListener);
+    };
+  }, []);
   
   const [grade, setGrade] = useState<string>(() => (isTeacher && allocatedGrades.length > 0 ? allocatedGrades[0] : "Grade 4"));
   const [stream, setStream] = useState<string>(() => (isTeacher && allocatedPairs.length > 0 && allocatedPairs[0].stream ? allocatedPairs[0].stream : "All Streams"));
