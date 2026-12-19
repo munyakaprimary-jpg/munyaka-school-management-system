@@ -142,6 +142,54 @@ export const ResultsAnalysis: React.FC = () => {
     }
   }, []);
 
+  const availableAcademicYears = useMemo(() => {
+    const yearsSet = new Set<string>(['2025', '2024', '2023', '2026', '2027']);
+    activeExamTypes.forEach((ex: any) => {
+      if (ex.academicYear) yearsSet.add(String(ex.academicYear).trim());
+      if (ex.year) yearsSet.add(String(ex.year).trim());
+    });
+    allMarksRecords.forEach((rec: any) => {
+      if (rec.academicYear) yearsSet.add(String(rec.academicYear).trim());
+      if (rec.year) yearsSet.add(String(rec.year).trim());
+    });
+    try {
+      const storedSettings = localStorage.getItem('munyaka_school_settings');
+      if (storedSettings) {
+        const parsed = JSON.parse(storedSettings);
+        if (parsed.currentAcademicYear) yearsSet.add(String(parsed.currentAcademicYear).trim());
+      }
+    } catch (e) {}
+    return Array.from(yearsSet).filter(Boolean).sort().reverse();
+  }, [activeExamTypes, allMarksRecords]);
+
+  const availableTerms = useMemo(() => {
+    const termsSet = new Set<string>([
+      'Term 1', 'Term 2', 'Term 3', 
+      'Term 1 (2025)', 'Term 2 (2025)', 'Term 3 (2025)',
+      'Term 1 (2026)', 'Term 2 (2026)', 'Term 3 (2026)',
+      'Semester 1', 'Semester 2', 'Trimester 1', 'Trimester 2', 'Trimester 3', 'Annual'
+    ]);
+    activeExamTypes.forEach((ex: any) => {
+      if (ex.term) termsSet.add(String(ex.term).trim());
+    });
+    allMarksRecords.forEach((rec: any) => {
+      if (rec.term) termsSet.add(String(rec.term).trim());
+    });
+    return Array.from(termsSet).filter(Boolean);
+  }, [activeExamTypes, allMarksRecords]);
+
+  const dynamicExamTypes = useMemo(() => {
+    if (!activeExamTypes || activeExamTypes.length === 0) {
+      return [
+        { id: 'exam-1', title: 'Mid Term Exam', term: term },
+        { id: 'exam-2', title: 'End Term Exam', term: term },
+        { id: 'exam-3', title: 'Opening Assessment', term: term },
+        { id: 'exam-4', title: 'Continuous Assessment Test (CAT)', term: term }
+      ];
+    }
+    return activeExamTypes;
+  }, [activeExamTypes, term]);
+
   const learningAreas = useMemo(() => {
     return [
       'Mathematics',
@@ -170,7 +218,7 @@ export const ResultsAnalysis: React.FC = () => {
   }, [students, grade, stream]);
 
   const studentResults = useMemo(() => {
-    const selectedExamObj = activeExamTypes.find((t: any) => t.title === examType || t.id === examType || t.name === examType);
+    const selectedExamObj = dynamicExamTypes.find((t: any) => t.title === examType || t.id === examType || t.name === examType);
     const selectedExamId = selectedExamObj?.id || examType;
 
     const rawResults = defensiveFiltered.map((student: any) => {
@@ -223,7 +271,7 @@ export const ResultsAnalysis: React.FC = () => {
 
     rawResults.sort((a, b) => b.meanScore - a.meanScore);
     return rawResults.map((res, idx) => ({ ...res, rank: idx + 1 }));
-  }, [defensiveFiltered, learningAreas, savedMarks, allMarksRecords, academicYear, term, examType, activeExamTypes]);
+  }, [defensiveFiltered, learningAreas, savedMarks, allMarksRecords, academicYear, term, examType, dynamicExamTypes]);
 
   const subjectRankings = useMemo(() => {
     return learningAreas.map((subject: string) => {
@@ -274,7 +322,7 @@ export const ResultsAnalysis: React.FC = () => {
             <BarChart3 className="h-7 w-7 text-indigo-600" /> Results &amp; Performance Analysis
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Strict assessment analysis filtered by academic year, term, exam type, grade, and stream.
+            Strict assessment analysis filtered by flexible academic years, terms, exam types, grades, and streams.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -293,23 +341,27 @@ export const ResultsAnalysis: React.FC = () => {
               <SelectValue placeholder="Academic Year" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="2025">2025</SelectItem>
-              <SelectItem value="2024">2024</SelectItem>
-              <SelectItem value="2023">2023</SelectItem>
+              {availableAcademicYears.map((yr: string) => (
+                <SelectItem key={yr} value={yr}>
+                  {yr}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
 
         <div>
-          <label className="text-xs font-semibold text-slate-500 mb-1 block">Term</label>
+          <label className="text-xs font-semibold text-slate-500 mb-1 block">Term / Period</label>
           <Select value={term} onValueChange={setTerm}>
             <SelectTrigger>
               <SelectValue placeholder="Term" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="Term 1">Term 1</SelectItem>
-              <SelectItem value="Term 2">Term 2</SelectItem>
-              <SelectItem value="Term 3">Term 3</SelectItem>
+              {availableTerms.map((t: string) => (
+                <SelectItem key={t} value={t}>
+                  {t}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -321,7 +373,7 @@ export const ResultsAnalysis: React.FC = () => {
               <SelectValue placeholder="Exam Type" />
             </SelectTrigger>
             <SelectContent>
-              {activeExamTypes.map((ex: any) => (
+              {dynamicExamTypes.map((ex: any) => (
                 <SelectItem key={ex.id || ex.title} value={ex.title || ex.id}>
                   {ex.title || ex.name}
                 </SelectItem>
@@ -342,6 +394,11 @@ export const ResultsAnalysis: React.FC = () => {
               <SelectItem value="Grade 6">Grade 6</SelectItem>
               <SelectItem value="Grade 7">Grade 7</SelectItem>
               <SelectItem value="Grade 8">Grade 8</SelectItem>
+              <SelectItem value="PP1">PP1</SelectItem>
+              <SelectItem value="PP2">PP2</SelectItem>
+              <SelectItem value="Grade 1">Grade 1</SelectItem>
+              <SelectItem value="Grade 2">Grade 2</SelectItem>
+              <SelectItem value="Grade 3">Grade 3</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -357,6 +414,7 @@ export const ResultsAnalysis: React.FC = () => {
               <SelectItem value="North">North</SelectItem>
               <SelectItem value="South">South</SelectItem>
               <SelectItem value="East">East</SelectItem>
+              <SelectItem value="West">West</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -364,7 +422,7 @@ export const ResultsAnalysis: React.FC = () => {
 
       {studentResults.length === 0 && (
         <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl p-6 text-center text-amber-800 dark:text-amber-200">
-          <p className="font-semibold text-base">No marks recorded for this academic year, term, and exam type.</p>
+          <p className="font-semibold text-base">No marks recorded for this academic year ({academicYear}), term ({term}), and exam type ({examType}).</p>
           <p className="text-sm mt-1 text-amber-600 dark:text-amber-400">Please enter marks in the Mark Entry section or select an academic year and exam type that has recorded assessments.</p>
         </div>
       )}
