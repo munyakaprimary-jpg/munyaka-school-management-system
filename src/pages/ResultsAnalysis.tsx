@@ -106,6 +106,55 @@ export const ResultsAnalysis: React.FC = () => {
   const [allMarksRecords, setAllMarksRecords] = useState<any[]>([]);
   const [gradesConfig, setGradesConfig] = useState(() => readGradesAndStreams());
 
+  // FULLY DYNAMIC TERMS EXTRACTED FROM CONFIGURED SETTINGS OR EXAMS
+  const availableTerms = useMemo(() => {
+    const termsSet = new Set<string>();
+    
+    try {
+      const storedSettings = localStorage.getItem('munyaka_school_settings');
+      if (storedSettings) {
+        const parsed = JSON.parse(storedSettings);
+        if (parsed.currentTerm) termsSet.add(normalizeTermValue(parsed.currentTerm));
+        if (parsed.activeTerm) termsSet.add(normalizeTermValue(parsed.activeTerm));
+        if (Array.isArray(parsed.terms)) {
+          parsed.terms.forEach((t: any) => termsSet.add(normalizeTermValue(typeof t === 'string' ? t : (t.name || t.term || ''))));
+        }
+      }
+    } catch (e) {}
+
+    const storedActiveTerm = localStorage.getItem('munyaka_active_term') || localStorage.getItem('activeTerm');
+    if (storedActiveTerm) termsSet.add(normalizeTermValue(storedActiveTerm));
+
+    activeExamTypes.forEach((ex: any) => {
+      if (ex.term) termsSet.add(normalizeTermValue(ex.term));
+    });
+
+    allMarksRecords.forEach((rec: any) => {
+      if (rec.term) termsSet.add(normalizeTermValue(rec.term));
+    });
+
+    // Also check munyaka_exam_types in localStorage directly
+    try {
+      const storedExams = localStorage.getItem('munyaka_exam_types');
+      if (storedExams) {
+        const parsedExams = JSON.parse(storedExams);
+        if (Array.isArray(parsedExams)) {
+          parsedExams.forEach((ex: any) => {
+            if (ex.term) termsSet.add(normalizeTermValue(ex.term));
+          });
+        }
+      }
+    } catch (e) {}
+
+    if (termsSet.size === 0) {
+      termsSet.add('Term 1');
+      termsSet.add('Term 2');
+      termsSet.add('Term 3');
+    }
+
+    return Array.from(termsSet).filter(Boolean);
+  }, [activeExamTypes, allMarksRecords]);
+
   useEffect(() => {
     try {
       const storedStudents = localStorage.getItem('munyaka_students');
@@ -148,10 +197,16 @@ export const ResultsAnalysis: React.FC = () => {
         }
         setAllMarksRecords(legacyRecords);
       }
+
+      // Initialize default term to the first available dynamic term if current is not in list
+      const termsList = Array.from(availableTerms);
+      if (termsList.length > 0 && !termsList.includes(term)) {
+        setTerm(termsList[0]);
+      }
     } catch (e) {
       console.error(e);
     }
-  }, []);
+  }, [availableTerms]);
 
   const availableGrades = useMemo(() => {
     if (gradesConfig && gradesConfig.grades && gradesConfig.grades.length > 0) {
@@ -189,46 +244,6 @@ export const ResultsAnalysis: React.FC = () => {
       }
     } catch (e) {}
     return Array.from(yearsSet).filter(Boolean).sort().reverse();
-  }, [activeExamTypes, allMarksRecords]);
-
-  // FULLY DYNAMIC TERMS EXTRACTED FROM CONFIGURED SETTINGS, EXAM DEFINITIONS, OR ACTIVE TERM
-  const availableTerms = useMemo(() => {
-    const termsSet = new Set<string>();
-    
-    // Check school settings for active term or term options
-    try {
-      const storedSettings = localStorage.getItem('munyaka_school_settings');
-      if (storedSettings) {
-        const parsed = JSON.parse(storedSettings);
-        if (parsed.currentTerm) termsSet.add(normalizeTermValue(parsed.currentTerm));
-        if (parsed.activeTerm) termsSet.add(normalizeTermValue(parsed.activeTerm));
-        if (Array.isArray(parsed.terms)) {
-          parsed.terms.forEach((t: any) => termsSet.add(normalizeTermValue(typeof t === 'string' ? t : (t.name || t.term || ''))));
-        }
-      }
-    } catch (e) {}
-
-    const storedActiveTerm = localStorage.getItem('munyaka_active_term') || localStorage.getItem('activeTerm');
-    if (storedActiveTerm) termsSet.add(normalizeTermValue(storedActiveTerm));
-
-    // Extract from active exam types / definitions
-    activeExamTypes.forEach((ex: any) => {
-      if (ex.term) termsSet.add(normalizeTermValue(ex.term));
-    });
-
-    // Extract from marks records
-    allMarksRecords.forEach((rec: any) => {
-      if (rec.term) termsSet.add(normalizeTermValue(rec.term));
-    });
-
-    // Fallback standard configured terms if none discovered
-    if (termsSet.size === 0) {
-      termsSet.add('Term 1');
-      termsSet.add('Term 2');
-      termsSet.add('Term 3');
-    }
-
-    return Array.from(termsSet).filter(Boolean);
   }, [activeExamTypes, allMarksRecords]);
 
   const dynamicExamTypes = useMemo(() => {
