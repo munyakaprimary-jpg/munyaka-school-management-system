@@ -95,7 +95,7 @@ export function readLocalExamTypes(): SharedExamTypeDoc[] {
       if (!Array.isArray(parsed) || parsed.length === 0) continue;
       const types = parsed
         .map((rec: any) => normalizeExamTypeDoc(rec))
-        .filter((t): t is SharedExamTypeDoc => t !== null && t.id !== 'mid_term' && t.id !== 'term_3');
+        .filter((t): t is SharedExamTypeDoc => t !== null);
       if (types.length > 0) return filterTombstoned('exam_types', types);
     }
   } catch {
