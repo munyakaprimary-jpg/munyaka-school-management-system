@@ -381,6 +381,7 @@ const ResultsAnalysis = () => {
       year: academicYear,
       grade: grade,
       stream: stream === 'Combined' ? 'all' : stream,
+      source: 'assessments-exams' as const,
     };
     writeAnalysisSelection(selection);
     window.dispatchEvent(new CustomEvent('munyaka:analysis-changed', { detail: selection }));
