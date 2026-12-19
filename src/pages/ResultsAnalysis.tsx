@@ -41,7 +41,7 @@ import { useFileDownload } from '@/utils/fileDownloader';
 import { subscribeSharedExamTypes, readLocalExamTypes } from '@/services/sharedFirestoreListeners';
 import { subscribeGranularMarks } from '@/services/granularFirestoreSync';
 import { marksKey } from '@/utils/firestoreKeys';
-import { readAnalysisSelection, type AnalysisSelection } from '@/lib/analysisContext';
+import { readAnalysisSelection, writeAnalysisSelection, type AnalysisSelection } from '@/lib/analysisContext';
 
 const STORAGE_KEY = 'munyaka_marks_records';
 
