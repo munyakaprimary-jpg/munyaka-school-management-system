@@ -411,6 +411,85 @@ export default function Settings() {
    * are protected and never touched. Old roll-call entries beyond the
    * most recent 20 are trimmed when there are more than 30.
    */
+  const handleClearAllEnteredMarks = () => {
+    if (!window.confirm("Are you sure you want to wipe all previously entered marks, score sheets, locked submissions, and cached analysis selection context? This will reset all exam marks to a clean slate while preserving all learners, subjects, grades/streams, exam types, and system configurations.")) {
+      return;
+    }
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k) continue;
+        const lk = k.toLowerCase();
+        if (
+          lk.includes('munyaka_marks') ||
+          lk.includes('munyaka_assessment_scores') ||
+          lk.includes('assessment_marks') ||
+          lk.includes('marked_student_submissions') ||
+          lk.includes('student_submissions') ||
+          lk.includes('exam_submission') ||
+          lk.includes('analysis_selection') ||
+          lk.includes('active_analysis_selection') ||
+          lk.includes('munyaka_completed_assessments') ||
+          (lk.includes('marks') && !lk.includes('remark') && !lk.includes('watermark')) ||
+          (lk.includes('score') && !lk.includes('school'))
+        ) {
+          keysToRemove.push(k);
+        }
+      }
+
+      const explicitKeys = [
+        'munyaka_marks',
+        'munyaka_marks_records',
+        'munyaka_assessment_scores',
+        'assessment_marks_data',
+        'assessment_marks',
+        'marked_student_submissions',
+        'student_submissions',
+        'munyaka_exam_submissions',
+        'active_analysis_selection',
+        'munyaka_completed_assessments',
+        'munyaka_selected_target_exam'
+      ];
+      for (const ek of explicitKeys) {
+        keysToRemove.push(ek);
+      }
+
+      const uniqueKeys = Array.from(new Set(keysToRemove));
+      for (const key of uniqueKeys) {
+        localStorage.removeItem(key);
+      }
+
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('munyaka_marks_') || k.startsWith('marks_') || k.startsWith('score_'))) {
+          localStorage.removeItem(k);
+        }
+      }
+
+      try {
+        if (typeof indexedDB !== 'undefined' && indexedDB.databases) {
+          indexedDB.databases().then(dbs => {
+            dbs.forEach(db => {
+              if (db.name && (db.name.toLowerCase().includes('mark') || db.name.toLowerCase().includes('score') || db.name.toLowerCase().includes('assessment'))) {
+                try { indexedDB.deleteDatabase(db.name); } catch {}
+              }
+            });
+          }).catch(() => {});
+        }
+      } catch {}
+
+      window.dispatchEvent(new Event('storage'));
+      window.dispatchEvent(new CustomEvent('munyaka_marks_cleared'));
+      window.dispatchEvent(new CustomEvent('analysis_selection_changed'));
+
+      showSuccess("Successfully cleared all entered marks, locked submissions, and analysis context. All exam score sheets are now clean.");
+    } catch (err: any) {
+      console.error('Failed to clear marks:', err);
+      showError("Failed to clear marks: " + (err?.message || String(err)));
+    }
+  };
+
   const handleClearOldLogs = () => {
     const confirmed = window.confirm(
       'Clear old logs & cache? This safely removes temporary log/cache keys to free up storage space. Core student, staff, fees, attendance and sync data will remain safe. Proceed?',
