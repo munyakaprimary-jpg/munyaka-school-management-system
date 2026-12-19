@@ -296,6 +296,78 @@ const ResultsAnalysis = () => {
   const [grade, setGrade] = useState('Grade 6');
   const [stream, setStream] = useState('East');
 
+  // Update internal grade name when selectedGradeId changes
+  useEffect(() => {
+    const found = storedGrades.find(g => g.id === selectedGradeId);
+    if (found) {
+      setGrade(found.name);
+    }
+  }, [selectedGradeId, storedGrades]);
+
+  // Update internal stream name when selectedStreamId changes
+  useEffect(() => {
+    if (selectedStreamId === "all") {
+      setStream("Combined");
+    } else {
+      const foundStream = availableStreams.find((s: any) => (s.id || s.name) === selectedStreamId);
+      if (foundStream) {
+        setStream(typeof foundStream === 'string' ? foundStream : foundStream.name);
+      } else {
+        setStream(selectedStreamId);
+      }
+    }
+  }, [selectedStreamId, availableStreams]);
+
+  // When academic year or term changes, re-evaluate examType against activeExamTypes for that term/year
+  useEffect(() => {
+    if (activeExamTypes.length > 0) {
+      if (!examType || !activeExamTypes.some(t => t.title === examType || t.name === examType || t.id === examType)) {
+        setExamType(activeExamTypes[0].title || activeExamTypes[0].name);
+      }
+    }
+  }, [term, academicYear, activeExamTypes]);
+
+  // Sync state changes to shared analysis selection and broadcast custom event
+  useEffect(() => {
+    if (!hydrated) return;
+    const selection = {
+      examTypeId: activeExamTypes.find(t => t.title === examType || t.name === examType)?.id || examType,
+      examTypeTitle: examType,
+      term: term === 'term1' ? 'Term 1' : term === 'term2' ? 'Term 2' : term === 'term3' ? 'Term 3' : term,
+      year: academicYear,
+      grade: grade,
+      stream: stream === 'Combined' ? 'all' : stream,
+    };
+    writeAnalysisSelection(selection);
+    window.dispatchEvent(new CustomEvent('munyaka:analysis-changed', { detail: selection }));
+    window.dispatchEvent(new Event('storage'));
+  }, [academicYear, selectedGradeId, selectedStreamId, examType, term, grade, stream, hydrated, activeExamTypes]);
+
+  // When academic year or term changes, re-evaluate examType against activeExamTypes for that term/year
+  useEffect(() => {
+    if (activeExamTypes.length > 0) {
+      if (!examType || !activeExamTypes.some(t => t.title === examType || t.name === examType || t.id === examType)) {
+        setExamType(activeExamTypes[0].title || activeExamTypes[0].name);
+      }
+    }
+  }, [term, academicYear, activeExamTypes]);
+
+  // Sync state changes to shared analysis selection and broadcast custom event
+  useEffect(() => {
+    if (!hydrated) return;
+    const selection = {
+      examTypeId: activeExamTypes.find(t => t.title === examType || t.name === examType)?.id || examType,
+      examTypeTitle: examType,
+      term: term === 'term1' ? 'Term 1' : term === 'term2' ? 'Term 2' : term === 'term3' ? 'Term 3' : term,
+      year: academicYear,
+      grade: grade,
+      stream: stream === 'Combined' ? 'all' : stream,
+    };
+    writeAnalysisSelection(selection);
+    window.dispatchEvent(new CustomEvent('munyaka:analysis-changed', { detail: selection }));
+    window.dispatchEvent(new Event('storage'));
+  }, [academicYear, selectedGradeId, selectedStreamId, examType, term, grade, stream, hydrated, activeExamTypes]);
+
   // Extract active exam types list strictly from examTypesList (persisted Exam Types store) with no phantom mark history fallbacks
   const activeExamTypes = useMemo(() => {
     const normalizeTerm = (val: any): string => {
@@ -523,7 +595,7 @@ const ResultsAnalysis = () => {
     }
 
     setHydrated(true);
-  }, [hydrated, storedGrades]);
+  }, [storedGrades]);
 
   // Listen for shared analysis context changes from other tabs/windows.
   useEffect(() => {
