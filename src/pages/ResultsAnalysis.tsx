@@ -635,13 +635,25 @@ const ResultsAnalysis = () => {
     const rawStreams = currentGrade.streams || [];
     const allStudents = getCanonicalLearners();
 
-    // Strict normalized grade match (aligns with Admissions filter)
     const selectedGradeNorm = normalizeGradeValue(currentGrade.name);
 
     const gradeStudents = allStudents.filter(s => {
       const studentGradeStr = normalizeGradeValue(s.grade || s.gradeLevel || s.class);
       return !selectedGradeNorm || studentGradeStr === selectedGradeNorm;
     });
+
+    // If rawStreams is empty/missing, extract unique streams from actual enrolled students in this grade
+    if (!rawStreams || rawStreams.length === 0) {
+      const uniqueStudentStreams = Array.from(new Set(gradeStudents.map(s => (s.stream || s.classStream || s.section || "").trim()).filter(Boolean)));
+      if (uniqueStudentStreams.length > 0) {
+        return uniqueStudentStreams.map(sName => ({
+          id: sName,
+          name: sName,
+          studentsCount: gradeStudents.filter(st => (st.stream || st.classStream || st.section || "").trim().toLowerCase() === sName.toLowerCase()).length
+        }));
+      }
+      return [];
+    }
 
     return rawStreams.map((sItem: any) => {
       const sName = typeof sItem === 'string' ? sItem : (sItem.name || '');
