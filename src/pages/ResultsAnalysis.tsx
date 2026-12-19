@@ -98,12 +98,14 @@ const getScoreForStudentSubject = (
   allMarksRecords: any[],
   selectedYear: string,
   selectedTerm: string,
-  selectedExamType: string
-): number => {
+  selectedExamType: string,
+  selectedExamTypeId: string
+): number | null => {
   // Normalize parameters
   const normYear = String(selectedYear || '').trim();
   const normTerm = String(selectedTerm || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const normExam = String(selectedExamType || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normExamTitle = String(selectedExamType || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normExamId = String(selectedExamTypeId || '').trim();
 
   // 1. Check direct localStorage key munyaka_marks_records format
   if (studentId && savedMarks[studentId]?.[subjectId]) {
@@ -115,9 +117,59 @@ const getScoreForStudentSubject = (
     if (!isNaN(parsed)) return parsed;
   }
 
-  // 2. Check matching mark records strictly by year, term, and examType
+  // 2. Strict Filter Matching on Marks Records:
+  // - academicYear (normalized 4-digit string)
+  // - examTypeId (exact match on record.examTypeId === selectedExam.id whenever mark record carries examTypeId) — never match by title alone across different terms.
+  // - term (normalized match, e.g. term_1 / term1 / Term 1 -> Term 1, strictly matching the selected exam's term).
+  // - For legacy marks without examTypeId, match only if both normalized term AND normalized examType title match the selected exam AND academicYear matches.
   for (const record of allMarksRecords) {
     if (!record) continue;
+
+    const rYear = String(record.academicYear || record.year || '').trim();
+    if (normYear && rYear && rYear !== normYear) continue;
+
+    const rTerm = String(record.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (normTerm && rTerm && !rTerm.includes(normTerm) && !normTerm.includes(rTerm)) continue;
+
+    const rExamId = String(record.examTypeId || record.examId || '').trim();
+    const rExamTitle = String(record.examType || record.examName || record.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    if (normExamId && rExamId) {
+      if (rExamId !== normExamId) continue;
+    } else {
+      if (normExamTitle && rExamTitle && !rExamTitle.includes(normExamTitle) && !normExamTitle.includes(rExamTitle)) {
+        continue;
+      }
+    }
+
+    const rStudentId = String(record.studentId || record.id || '').trim().toLowerCase().replace(/^learner-/, '');
+    const rAdmNo = String(record.admissionNumber || record.admNo || record.assessmentNo || '').trim().toLowerCase();
+    const rName = String(record.name || record.studentName || '').trim().toLowerCase();
+
+    const cleanStudentId = String(studentId || '').trim().toLowerCase().replace(/^learner-/, '');
+    const cleanAdmNo = String(admissionNumber || '').trim().toLowerCase();
+    const cleanName = String(studentName || '').trim().toLowerCase();
+
+    const isMatch =
+      (cleanStudentId && (rStudentId === cleanStudentId || rStudentId.includes(cleanStudentId))) ||
+      (cleanAdmNo && (rAdmNo === cleanAdmNo || rAdmNo.includes(cleanAdmNo))) ||
+      (cleanName && (rName === cleanName || rName.includes(cleanName)));
+
+    if (isMatch) {
+      const scoresMap = record.scores || record.marks || record.subjectScores;
+      if (scoresMap && typeof scoresMap === 'object') {
+        const val = scoresMap[subjectId] !== undefined ? scoresMap[subjectId] : scoresMap[subjectId.toLowerCase()];
+        if (val !== undefined) {
+          const parsed = parseInt(val, 10);
+          if (!isNaN(parsed)) return parsed;
+        }
+      }
+    }
+  }
+
+  // No cross-term pooling or fallback: Return null if zero matching marks found for this specific exam & term & year
+  return null;
+};
 
     // Check year/term/examType if present on record
     const rYear = String(record.academicYear || record.year || '').trim();
@@ -843,6 +895,10 @@ const ResultsAnalysis = () => {
     const rawResults = defensiveFiltered.map(student => {
       const scores: Record<string, number> = {};
       let total = 0;
+      let validScoresCount = 0;
+
+      const selectedExamObj = activeExamTypes.find(t => t.title === examType || t.id === examType || t.name === examType);
+      const selectedExamId = selectedExamObj?.id || examType;
       
       learningAreas.forEach(area => {
         const score = getScoreForStudentSubject(
@@ -854,31 +910,39 @@ const ResultsAnalysis = () => {
           allMarksRecords,
           academicYear,
           term,
-          examType
+          examType,
+          selectedExamId
         );
-        scores[area] = score;
-        total += score;
+        if (score !== null && !isNaN(score)) {
+          scores[area] = score;
+          total += score;
+          validScoresCount++;
+        }
       });
 
-      const mean = learningAreas.length > 0 ? Math.round((total / learningAreas.length) * 10) / 10 : 0;
+      // Strict isolation & zero fallback: If student has 0 marks recorded for this exact exam/term/year, skip or show 0
+      const mean = validScoresCount > 0 ? Math.round((total / validScoresCount) * 10) / 10 : 0;
       
       let level: 'EE' | 'ME' | 'AE' | 'BE' = 'BE';
-      if (mean >= 80) level = 'EE';
-      else if (mean >= 65) level = 'ME';
-      else if (mean >= 50) level = 'AE';
+      if (validScoresCount > 0) {
+        if (mean >= 80) level = 'EE';
+        else if (mean >= 65) level = 'ME';
+        else if (mean >= 50) level = 'AE';
+      }
 
       return {
         studentId: student.id,
         name: student.name,
-        assessmentNo: String((student as any).admissionNumber || (student as any).assessment || student.id),
+        assessmentNo: String((student as any).admissionNumber || (student as any).admNo || student.id),
         stream: student.stream,
         scores,
         totalMarks: total,
         meanScore: mean,
         level,
-        rank: 0
+        rank: 0,
+        hasMarks: validScoresCount > 0
       };
-    });
+    }).filter(res => res.hasMarks);
 
     // Sort descending by Total Marks to establish Rank (handle ties)
     rawResults.sort((a, b) => b.totalMarks - a.totalMarks);
@@ -893,7 +957,7 @@ const ResultsAnalysis = () => {
       }
       return { ...item, rank: currentRank };
     });
-  }, [filteredStudents, currentGrade, selectedStreamId, availableStreams, learningAreas, savedMarks, allMarksRecords, academicYear, term, examType]);
+  }, [filteredStudents, currentGrade, selectedStreamId, availableStreams, learningAreas, savedMarks, allMarksRecords, academicYear, term, examType, activeExamTypes]);
 
   // Overall Class Mean Score
   const classMeanScore = useMemo(() => {
