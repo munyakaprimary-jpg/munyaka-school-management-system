@@ -296,17 +296,91 @@ const ResultsAnalysis = () => {
   const [grade, setGrade] = useState('Grade 6');
   const [stream, setStream] = useState('East');
 
-  // Extract active exam types list
+  // Extract active exam types list with robust term normalization & fallback protection
   const activeExamTypes = useMemo(() => {
-    return examTypesList.filter(t => {
-      const tTerm = String(t.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const selTerm = String(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (tTerm && selTerm && !tTerm.includes(selTerm) && !selTerm.includes(tTerm)) {
-        return false;
+    const normalizeTerm = (val: any): string => {
+      return String(val || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    };
+    const selTermNorm = normalizeTerm(term);
+
+    // 1. Gather all exam types from examTypesList (persisted Exam Types store)
+    const map = new Map<string, any>();
+    examTypesList.forEach((t) => {
+      const title = String(t.title || t.name || t.code || t.id || 'Exam').trim();
+      if (title && !map.has(title.toLowerCase())) {
+        map.set(title.toLowerCase(), {
+          id: t.id || title,
+          title,
+          name: title,
+          term: t.term || 'Term 1',
+          academicYear: t.academicYear || t.year || new Date().getFullYear(),
+        });
       }
-      return true;
     });
-  }, [examTypesList, term]);
+
+    // 2. Also extract any exam types present in marks history / assessment scores storage
+    try {
+      const assessmentScores = localStorage.getItem('munyaka_assessment_scores');
+      if (assessmentScores) {
+        const parsed = JSON.parse(assessmentScores);
+        if (parsed && typeof parsed === 'object') {
+          Object.keys(parsed).forEach((key) => {
+            // Keys are typically formatted like `${year}_${term}_${grade}_${stream}_${subject}_${examType}` or similar
+            const parts = key.split('_');
+            if (parts.length >= 5) {
+              const possibleExamType = parts[parts.length - 1];
+              if (possibleExamType && possibleExamType.trim() && !map.has(possibleExamType.toLowerCase())) {
+                const title = possibleExamType.trim();
+                map.set(title.toLowerCase(), {
+                  id: title,
+                  title,
+                  name: title,
+                  term: term || 'Term 1',
+                  academicYear: academicYear,
+                });
+              }
+            }
+          });
+        }
+      }
+    } catch {}
+
+    // 3. Also include active exam type from shared context if present
+    try {
+      const sel = readAnalysisSelection();
+      if (sel?.examTypeTitle) {
+        const title = String(sel.examTypeTitle).trim();
+        if (title && !map.has(title.toLowerCase())) {
+          map.set(title.toLowerCase(), {
+            id: sel.examTypeId || title,
+            title,
+            name: title,
+            term: sel.term || term,
+            academicYear: sel.year || academicYear,
+          });
+        }
+      }
+    } catch {}
+
+    const allList = Array.from(map.values());
+    if (allList.length === 0) {
+      return [{ id: 'default-exam', title: 'Termly Exam', name: 'Termly Exam', term, academicYear }];
+    }
+
+    // Try filtering by normalized term
+    const filtered = allList.filter((t) => {
+      const tTermNorm = normalizeTerm(t.term);
+      if (!tTermNorm || !selTermNorm) return true;
+      return tTermNorm.includes(selTermNorm) || selTermNorm.includes(tTermNorm);
+    });
+
+    // If strict term filter leaves nothing, return all un-tombstoned exam types so the dropdown is never empty
+    if (filtered.length === 0) {
+      return allList;
+    }
+
+    return filtered;
+  }, [examTypesList, term, academicYear]);
 
   // Ensure examType defaults to the first available active exam type only when
   // a non-empty examType is set but no longer matches any option. Never force
