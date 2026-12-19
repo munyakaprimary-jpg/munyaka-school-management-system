@@ -208,7 +208,7 @@ const ResultsAnalysis = () => {
       const cfg = readGradesAndStreams();
       if (cfg && Array.isArray(cfg.grades) && cfg.grades.length > 0) {
         return cfg.grades.map((gName, idx) => {
-          const streamNames = cfg.gradeStreamMap?.[gName.toLowerCase().replace(/\s+/g, '')] || ['BLUE', 'RED', 'GREEN', 'YELLOW'];
+          const streamNames = getStreamsForGrade(gName, cfg);
           return {
             id: `grade-${idx + 1}`,
             name: gName,
@@ -223,10 +223,25 @@ const ResultsAnalysis = () => {
           };
         });
       }
-      const stored = localStorage.getItem("munyaka_grades");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      for (const k of ["munyaka_grades_streams", "grades_streams", "gradesStreams", "munyaka_grades"]) {
+        const raw = localStorage.getItem(k);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.grades) && parsed.grades.length > 0) {
+            return parsed.grades.map((gName: string, idx: number) => {
+              const streamNames = getStreamsForGrade(gName, parsed);
+              return {
+                id: `grade-${idx + 1}`,
+                name: gName,
+                category: 'Primary' as any,
+                streams: streamNames.map((s: string, sIdx: number) => ({ id: `stream-${idx}-${sIdx}`, name: s, studentsCount: 30 })),
+                studentsCount: streamNames.length * 30,
+                streamCount: streamNames.length
+              };
+            });
+          }
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
       }
     } catch (e) {
       console.error("Error loading grades:", e);
@@ -236,7 +251,24 @@ const ResultsAnalysis = () => {
 
   const [selectedGradeId, setSelectedGradeId] = useState<string>(storedGrades[0]?.id || '');
   const [selectedStreamId, setSelectedStreamId] = useState<string>("all");
-  const [examType, setExamType] = useState<string>("");
+  const [examType, setExamType] = useState<string>(() => {
+    try {
+      const stored = readLocalExamTypes();
+      if (Array.isArray(stored) && stored.length > 0) {
+        return stored[0].id || stored[0].name || stored[0].code || stored[0].title || "";
+      }
+      for (const k of ["munyaka_exam_types", "exam_types", "examTypes"]) {
+        const raw = localStorage.getItem(k);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed[0].id || parsed[0].name || parsed[0].code || parsed[0].title || "";
+          }
+        }
+      }
+    } catch {}
+    return "";
+  });
   const [term, setTerm] = useState<string>("term1");
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [showSavedBadge, setShowSavedBadge] = useState<boolean>(false);
