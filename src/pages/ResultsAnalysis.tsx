@@ -632,18 +632,18 @@ const ResultsAnalysis = () => {
 
   const availableStreams = useMemo(() => {
     if (!currentGrade) return [];
-    const rawStreams = currentGrade.streams || [];
+    const gradeName = currentGrade.name;
+    const config = readGradesAndStreams();
+    const streamNames = getStreamsForGrade(gradeName, config);
     const allStudents = getCanonicalLearners();
 
-    const selectedGradeNorm = normalizeGradeValue(currentGrade.name);
-
+    const selectedGradeNorm = normalizeGradeValue(gradeName);
     const gradeStudents = allStudents.filter(s => {
       const studentGradeStr = normalizeGradeValue(s.grade || s.gradeLevel || s.class);
       return !selectedGradeNorm || studentGradeStr === selectedGradeNorm;
     });
 
-    // If rawStreams is empty/missing, extract unique streams from actual enrolled students in this grade
-    if (!rawStreams || rawStreams.length === 0) {
+    if (!streamNames || streamNames.length === 0) {
       const uniqueStudentStreams = Array.from(new Set(gradeStudents.map(s => (s.stream || s.classStream || s.section || "").trim()).filter(Boolean)));
       if (uniqueStudentStreams.length > 0) {
         return uniqueStudentStreams.map(sName => ({
@@ -655,20 +655,17 @@ const ResultsAnalysis = () => {
       return [];
     }
 
-    return rawStreams.map((sItem: any) => {
-      const sName = typeof sItem === 'string' ? sItem : (sItem.name || '');
-      const sId = typeof sItem === 'string' ? sItem : (sItem.id || sItem.name);
+    return streamNames.map((sName, sIdx) => {
       const normalizedStreamName = normalizeStreamValue(sName);
-
       const matchedCount = gradeStudents.filter(st => {
         const studentStreamStr = normalizeStreamValue(st.stream || st.classStream || st.section);
         return !studentStreamStr || studentStreamStr === normalizedStreamName;
       }).length;
 
       return {
-        id: sId,
+        id: sName,
         name: sName,
-        studentsCount: Math.max(sItem.studentsCount || 0, matchedCount, gradeStudents.length > 0 && rawStreams.length === 1 ? gradeStudents.length : 0)
+        studentsCount: Math.max(matchedCount, gradeStudents.length > 0 && streamNames.length === 1 ? gradeStudents.length : 30)
       };
     });
   }, [currentGrade]);
