@@ -106,54 +106,10 @@ export const ResultsAnalysis: React.FC = () => {
   const [allMarksRecords, setAllMarksRecords] = useState<any[]>([]);
   const [gradesConfig, setGradesConfig] = useState(() => readGradesAndStreams());
 
-  // FULLY DYNAMIC TERMS EXTRACTED FROM CONFIGURED SETTINGS OR EXAMS
+  // EXACTLY THREE STANDARD ACADEMIC TERMS: Term 1, Term 2, Term 3
   const availableTerms = useMemo(() => {
-    const termsSet = new Set<string>();
-    
-    try {
-      const storedSettings = localStorage.getItem('munyaka_school_settings');
-      if (storedSettings) {
-        const parsed = JSON.parse(storedSettings);
-        if (parsed.currentTerm) termsSet.add(normalizeTermValue(parsed.currentTerm));
-        if (parsed.activeTerm) termsSet.add(normalizeTermValue(parsed.activeTerm));
-        if (Array.isArray(parsed.terms)) {
-          parsed.terms.forEach((t: any) => termsSet.add(normalizeTermValue(typeof t === 'string' ? t : (t.name || t.term || ''))));
-        }
-      }
-    } catch (e) {}
-
-    const storedActiveTerm = localStorage.getItem('munyaka_active_term') || localStorage.getItem('activeTerm');
-    if (storedActiveTerm) termsSet.add(normalizeTermValue(storedActiveTerm));
-
-    activeExamTypes.forEach((ex: any) => {
-      if (ex.term) termsSet.add(normalizeTermValue(ex.term));
-    });
-
-    allMarksRecords.forEach((rec: any) => {
-      if (rec.term) termsSet.add(normalizeTermValue(rec.term));
-    });
-
-    // Also check munyaka_exam_types in localStorage directly
-    try {
-      const storedExams = localStorage.getItem('munyaka_exam_types');
-      if (storedExams) {
-        const parsedExams = JSON.parse(storedExams);
-        if (Array.isArray(parsedExams)) {
-          parsedExams.forEach((ex: any) => {
-            if (ex.term) termsSet.add(normalizeTermValue(ex.term));
-          });
-        }
-      }
-    } catch (e) {}
-
-    if (termsSet.size === 0) {
-      termsSet.add('Term 1');
-      termsSet.add('Term 2');
-      termsSet.add('Term 3');
-    }
-
-    return Array.from(termsSet).filter(Boolean);
-  }, [activeExamTypes, allMarksRecords]);
+    return ['Term 1', 'Term 2', 'Term 3'];
+  }, []);
 
   useEffect(() => {
     try {
@@ -198,15 +154,14 @@ export const ResultsAnalysis: React.FC = () => {
         setAllMarksRecords(legacyRecords);
       }
 
-      // Initialize default term to the first available dynamic term if current is not in list
-      const termsList = Array.from(availableTerms);
-      if (termsList.length > 0 && !termsList.includes(term)) {
-        setTerm(termsList[0]);
+      // Ensure term is valid among Term 1, Term 2, Term 3
+      if (!availableTerms.includes(term)) {
+        setTerm('Term 1');
       }
     } catch (e) {
       console.error(e);
     }
-  }, [availableTerms]);
+  }, []);
 
   const availableGrades = useMemo(() => {
     if (gradesConfig && gradesConfig.grades && gradesConfig.grades.length > 0) {
@@ -390,7 +345,7 @@ export const ResultsAnalysis: React.FC = () => {
             <BarChart3 className="h-7 w-7 text-indigo-600" /> Results &amp; Performance Analysis
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Strict assessment analysis filtered by flexible academic years, terms, exam types, grades, and streams.
+            Strict assessment analysis filtered by academic year, term, exam type, grade, and stream.
           </p>
         </div>
         <div className="flex items-center gap-3">
