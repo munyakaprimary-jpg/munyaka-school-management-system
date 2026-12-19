@@ -662,6 +662,13 @@ const ResultsAnalysis = () => {
     return storedGrades.find(g => g.id === selectedGradeId) || storedGrades[0];
   }, [storedGrades, selectedGradeId]);
 
+  // Ensure selectedGradeId is initialized or valid without bouncing back
+  useEffect(() => {
+    if (storedGrades.length > 0 && !storedGrades.some(g => g.id === selectedGradeId)) {
+      setSelectedGradeId(storedGrades[0].id);
+    }
+  }, [storedGrades, selectedGradeId]);
+
   const availableStreams = useMemo(() => {
     if (!currentGrade) return [];
     const gradeName = currentGrade.name;
