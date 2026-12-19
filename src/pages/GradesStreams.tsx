@@ -30,27 +30,16 @@ const STORAGE_KEY = 'configured_streams';
 const LEGACY_STORAGE_KEY = 'munyaka_grades';
 const SCHOOL_INFO_KEY = 'munyaka_school_info';
 
-// Filter helper: detect "mock" grades and streams by checking against the
-// known-default seed data shipped in @/lib/mock-data. Anything that came
-// from GRADES_DATA — including the seeded stream objects like "ALPHA" /
-// "BETA" / "Blue" / "Green" — is treated as a placeholder and filtered
-// out. Real user-created entries (which have localStorage-only IDs and
-// were never part of the seed list) survive this filter untouched.
-//
-// IMPORTANT: seed detection matches by ID ONLY, never by name. Seed ids
-// are fixed ("pp1", "grade-1"…"grade-9", streams "s1"…"s30") while
-// user-created entries always get fresh "g-<timestamp>" / "s-<timestamp>"
-// ids. Matching by name (keysEqual) wrongly classified a user-created
-// "Grade 1" as seed data and filtered it straight back out of state —
-// the toast fired but the card never rendered.
+// Filter helper: if we want all user-created or configured streams,
+// we can keep them all. The user requested: "remove these hardcoded data
+// from result analysis menu and pull the configured streams in grades & stream menu".
+// In Grades & Stream menu, we show all configured grades and streams in the system (no mock data filtering unless empty).
 const isSeedGrade = (g: Grade): boolean => {
-  return GRADES_DATA.some((sg) => sg.id === g.id);
+  return false;
 };
 
 const isSeedStream = (g: Grade, s: Stream): boolean => {
-  const seedGrade = GRADES_DATA.find((sg) => sg.id === g.id);
-  if (!seedGrade) return false;
-  return seedGrade.streams.some((ss) => ss.id === s.id);
+  return false;
 };
 
 // Normalize a stream value that may be a plain string (e.g. "Blue") or a
@@ -106,12 +95,7 @@ const GradesStreams = () => {
   // stream stored as a plain string or an object with missing fields into
   // a full StreamInfo object with safe defaults.
   const stripSeedData = (rawGrades: Grade[]): Grade[] => {
-    const cleaned = rawGrades
-      .filter((g) => !isSeedGrade(g))
-      .map((g) => normalizeGrade({
-        ...g,
-        streams: (g.streams || []).filter((s) => !isSeedStream(g, s)),
-      }));
+    const cleaned = rawGrades.map((g) => normalizeGrade(g));
     // Non-destructive dedupe: merge any duplicate grade cards (same name,
     // different ids) into one, unioning their streams so nothing is lost.
     return mergeDuplicateGradeRecords(cleaned);
@@ -122,12 +106,22 @@ const GradesStreams = () => {
   // are missing or corrupted, falls through to an empty array (the page
   // will show its friendly empty state rather than crashing).
   const [gradesRaw, setGrades] = useState<Grade[]>(() => {
-    const keys = [STORAGE_KEY, LEGACY_STORAGE_KEY];
-    for (const k of keys) {
-      try {
-        const saved = localStorage.getItem(k);
-        if (saved) {
-          const parsed = JSON.parse(saved);
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return stripSeedData(parsed);
+        }
+        if (parsed && Array.isArray(parsed.grades) && parsed.grades.length > 0) {
+          return stripSeedData(parsed.grades);
+        }
+      }
+    } catch (e) {
+      console.error('Error loading grades from storage:', e);
+    }
+    // Fall back to GRADES_DATA if nothing is stored yet so the menu is populated
+    return stripSeedData(GRADES_DATA);
           if (Array.isArray(parsed) && parsed.length > 0) {
             return stripSeedData(parsed);
           }

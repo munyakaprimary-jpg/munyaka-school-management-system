@@ -1020,7 +1020,7 @@ const ResultsAnalysis = () => {
               <SelectContent>
                 <SelectItem value="all">Combined (All Streams)</SelectItem>
                 {availableStreams.map((s: any) => (
-                  <SelectItem key={s.id || s.name} value={s.id || s.name}>{typeof s === 'string' ? s : s.name} Stream ({s.studentsCount || 0} Students)</SelectItem>
+                  <SelectItem key={s.id || s.name} value={s.id || s.name}>{s.name} ({s.studentsCount || 0} Students)</SelectItem>
                 ))}
               </SelectContent>
             </Select>
