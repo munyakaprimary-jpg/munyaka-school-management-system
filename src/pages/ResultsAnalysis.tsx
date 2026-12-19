@@ -359,7 +359,7 @@ const ResultsAnalysis = () => {
   }, []);
 
   const [grade, setGrade] = useState('Grade 6');
-  const [stream, setStream] = useState('East');
+  const [stream, setStream] = useState('all');
 
   // Extract active exam types list strictly from examTypesList (persisted Exam Types store) with no phantom mark history fallbacks
   const activeExamTypes = useMemo(() => {
