@@ -538,43 +538,6 @@ const ResultsAnalysis = () => {
       setExamType(selection.examTypeTitle);
     }
 
-    // Hydrate term: shared context uses "Term 1"/"Term 2"/"Term 3";
-    // this page uses "term1"/"term2"/"term3".
-    if (selection.term) {
-      const termMap: Record<string, string> = {
-        'Term 1': 'term1', 'Term 2': 'term2', 'Term 3': 'term3',
-        'term1': 'term1', 'term2': 'term2', 'term3': 'term3',
-      };
-      setTerm(termMap[selection.term] || String(selection.term).toLowerCase().replace(/\s/g, ''));
-    }
-
-    // Hydrate academic year.
-    if (selection.year) {
-      setAcademicYear(String(selection.year));
-    }
-
-    // Hydrate grade: match the shared grade name to a configured grade id.
-    if (selection.grade && storedGrades.length > 0) {
-      const gradeObj = storedGrades.find((g) =>
-        String(g.name || '').toLowerCase() === String(selection.grade).toLowerCase()
-      ) || storedGrades.find((g) =>
-        String(g.name || '').toLowerCase().includes(String(selection.grade).toLowerCase())
-      );
-      if (gradeObj) {
-        setSelectedGradeId(gradeObj.id);
-        setGrade(gradeObj.name);
-      }
-    }
-
-    // Hydrate stream.
-    if (selection.stream) {
-      setStream(selection.stream);
-      setSelectedStreamId(selection.stream);
-    }
-
-    setHydrated(true);
-  }, [storedGrades]);
-
   // Listen for shared analysis context changes from other tabs/windows.
   useEffect(() => {
     const handleAnalysisChanged = (e: CustomEvent) => {
@@ -589,17 +552,6 @@ const ResultsAnalysis = () => {
         setTerm(termMap[selection.term] || String(selection.term).toLowerCase().replace(/\s/g, ''));
       }
       if (selection.year) setAcademicYear(String(selection.year));
-      if (selection.grade && storedGrades.length > 0) {
-        const gradeObj = storedGrades.find((g) =>
-          String(g.name || '').toLowerCase() === String(selection.grade).toLowerCase()
-        ) || storedGrades.find((g) =>
-          String(g.name || '').toLowerCase().includes(String(selection.grade).toLowerCase())
-        );
-        if (gradeObj) {
-          setSelectedGradeId(gradeObj.id);
-          setGrade(gradeObj.name);
-        }
-      }
       if (selection.stream) {
         setStream(selection.stream);
         setSelectedStreamId(selection.stream);
