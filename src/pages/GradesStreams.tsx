@@ -122,15 +122,6 @@ const GradesStreams = () => {
     }
     // Fall back to GRADES_DATA if nothing is stored yet so the menu is populated
     return stripSeedData(GRADES_DATA);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            return stripSeedData(parsed);
-          }
-        }
-      } catch {
-        // Corrupted JSON — skip this key and try the next one
-      }
-    }
-    return [];
   });
   // Reactive tombstone binding: deleted grades/streams vanish instantly
   // (including their learner totals) without a reload.
