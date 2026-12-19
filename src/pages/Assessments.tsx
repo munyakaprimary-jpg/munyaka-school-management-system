@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FileDown, FileText, Save, Loader2, Search, CheckCircle2, ClipboardCheck, ArrowLeft, BarChart3 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { subscribeSharedExamTypes } from "@/services/sharedFirestoreListeners";
+import { subscribeSharedExamTypes, readLocalExamTypes } from "@/services/sharedFirestoreListeners";
 import { useFileDownload, MUNYAKA_HEADERS } from "@/utils/fileDownloader";
 import { saveTeacherInputResult } from "@/utils/assessmentResults";
 import { cn } from "@/lib/utils";
