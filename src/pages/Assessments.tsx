@@ -138,7 +138,18 @@ const Assessments = () => {
   
   const [grade, setGrade] = useState<string>(() => (isTeacher && allocatedGrades.length > 0 ? allocatedGrades[0] : "Grade 4"));
   const [stream, setStream] = useState<string>(() => (isTeacher && allocatedPairs.length > 0 && allocatedPairs[0].stream ? allocatedPairs[0].stream : "All Streams"));
-  const [examType, setExamType] = useState<string>("Formative Assessment");
+  const [examType, setExamType] = useState<string>(() => {
+    try {
+      const stored = localStorage.getItem("munyaka_exam_types");
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed[0].id || parsed[0].name || parsed[0].code || parsed[0].title || "";
+        }
+      }
+    } catch {}
+    return "";
+  });
 
   const [maxMarks, setMaxMarks] = useState<number>(100);
   const [examTypesList, setExamTypesList] = useState<any[]>(() => {
@@ -174,18 +185,18 @@ const Assessments = () => {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed) && parsed.length > 0) {
           const first = parsed[0];
-          return first.name || first.code || first.id || "Formative Assessment";
+          return first.id || first.name || first.code || first.title || "";
         }
       }
     } catch {}
-    return "Formative Assessment";
+    return "";
   });
 
   // Ensure historyExamType defaults correctly if empty
   useEffect(() => {
     if (!historyExamType && Array.isArray(examTypesList) && examTypesList.length > 0) {
       const first = examTypesList[0];
-      setHistoryExamType(first.name || first.code || "Formative Assessment");
+      setHistoryExamType(first.id || first.name || first.code || first.title || "");
     }
   }, [examTypesList, historyExamType]);
 
@@ -554,14 +565,15 @@ const Assessments = () => {
 
   // Set initial exam type if available
     useEffect(() => {
-      if (examTypesList.length > 0 && (!examType || !examTypesList.some((et: any) => (et.name || et.code) === examType))) {
-        setExamType(examTypesList[0]?.name || examTypesList[0]?.code || "Formative Assessment");
+      if (examTypesList.length > 0 && (!examType || examType === "Formative Assessment" || !examTypesList.some((et: any) => et.id === examType || et.name === examType || et.code === examType || et.title === examType))) {
+        const first = examTypesList[0];
+        setExamType(first?.id || first?.name || first?.code || first?.title || "");
       }
     }, [examTypesList, examType]);
   
     // Sync Max Marks when the selected exam type changes
     useEffect(() => {
-      const match = examTypesList.find((et: any) => (et.name || et.code) === examType);
+      const match = examTypesList.find((et: any) => et.id === examType || et.name === examType || et.code === examType || et.title === examType);
       if (match && match.maxMarks) {
         setMaxMarks(Number(match.maxMarks) || 100);
       }
