@@ -140,11 +140,17 @@ const Assessments = () => {
   const [stream, setStream] = useState<string>(() => (isTeacher && allocatedPairs.length > 0 && allocatedPairs[0].stream ? allocatedPairs[0].stream : "All Streams"));
   const [examType, setExamType] = useState<string>(() => {
     try {
-      const stored = localStorage.getItem("munyaka_exam_types");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed[0].id || parsed[0].name || parsed[0].code || parsed[0].title || "";
+      const stored = readLocalExamTypes();
+      if (Array.isArray(stored) && stored.length > 0) {
+        return stored[0].id || "";
+      }
+      for (const k of ["munyaka_exam_types", "exam_types", "examTypes"]) {
+        const raw = localStorage.getItem(k);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed[0].id || parsed[0].title || parsed[0].name || "";
+          }
         }
       }
     } catch {}
@@ -1556,12 +1562,28 @@ ${filteredStudents.length} learner(s) included.
                           if (historyMode) {
                             setHistoryExamType(val);
                           } else {
+                            // val is strictly exam.id
                             setExamType(val);
-                            const matched = examTypesList.find((et: any) => et.id === val || (et.name || et.code || et.title) === val);
+                            const matched = examTypesList.find((et: any) => et.id === val);
                             if (matched) {
                               if (matched.maxMarks) setMaxMarks(Number(matched.maxMarks));
-                              if (matched.term) setTerm(matched.term);
-                              if (matched.academicYear || matched.year) setAcademicYear(String(matched.academicYear || matched.year));
+                              const resolvedTerm = normalizeTermValue(matched.term) || matched.term;
+                              if (resolvedTerm) {
+                                setTerm(resolvedTerm.toLowerCase().includes('term') ? resolvedTerm : `Term ${resolvedTerm}`);
+                              }
+                              if (matched.academicYear || matched.year) {
+                                setAcademicYear(String(matched.academicYear || matched.year));
+                              }
+                              // Publish updated selection to shared analysis context
+                              writeAnalysisSelection({
+                                examTypeId: matched.id,
+                                examTypeTitle: String(matched.title || matched.name || matched.code || matched.id).trim(),
+                                term: resolvedTerm ? (resolvedTerm.toLowerCase().includes('term') ? resolvedTerm : `Term ${resolvedTerm}`) : term,
+                                year: String(matched.academicYear || matched.year || academicYear),
+                                grade,
+                                stream: stream === "All Streams" ? "" : stream,
+                                source: "enter-marks",
+                              });
                             }
                           }
                         }}
@@ -1572,7 +1594,10 @@ ${filteredStudents.length} learner(s) included.
                               const currentVal = historyMode ? historyExamType : examType;
                               const found = examTypesList.find((et: any) => et.id === currentVal || (et.name || et.code || et.title) === currentVal);
                               if (found) {
-                                return String(found.title ?? found.name ?? found.code ?? found.id ?? currentVal).trim();
+                                const titleStr = String(found.title ?? found.name ?? found.code ?? found.id ?? currentVal).trim();
+                                const rawTerm = found.term;
+                                const normTerm = rawTerm ? (String(rawTerm).toLowerCase().includes('term') ? String(rawTerm) : `Term ${rawTerm}`) : 'Unspecified Term';
+                                return `${titleStr} — ${normTerm}`;
                               }
                               return currentVal;
                             })()}
@@ -1583,11 +1608,14 @@ ${filteredStudents.length} learner(s) included.
                             <SelectItem value="__empty__" disabled>No exam types configured</SelectItem>
                           ) : (
                             examTypesList.map((et: any) => {
-                              const displayLabel = String(et.title ?? et.name ?? et.code ?? et.id ?? 'Exam').trim();
-                              const val = et.id || et.name || et.code || displayLabel;
+                              const titleStr = String(et.title ?? et.name ?? et.code ?? et.id ?? 'Exam').trim();
+                              const rawTerm = et.term;
+                              const normTerm = rawTerm ? (String(rawTerm).toLowerCase().includes('term') ? String(rawTerm) : `Term ${rawTerm}`) : 'Unspecified Term';
+                              const label = `${titleStr} — ${normTerm}`;
+                              const valId = et.id || et.code || et.name || titleStr;
                               return (
-                                <SelectItem key={et.id || et.code || val} value={val}>
-                                  {displayLabel}
+                                <SelectItem key={et.id || et.code || valId} value={valId}>
+                                  {label}
                                 </SelectItem>
                               );
                             })
