@@ -34,7 +34,7 @@ import {
   Download
 } from 'lucide-react';
 import { GRADES_DATA, GradeInfo as Grade } from '@/lib/mock-data';
-import { readGradesAndStreams } from '@/services/gradesStreamsConfig';
+import { readGradesAndStreams, getStreamsForGrade } from '@/services/gradesStreamsConfig';
 import { showSuccess, showError } from '@/utils/toast';
 import { cn } from "@/lib/utils";
 import { useFileDownload } from '@/utils/fileDownloader';
