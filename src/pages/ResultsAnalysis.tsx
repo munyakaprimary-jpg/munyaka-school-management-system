@@ -100,6 +100,7 @@ export const ResultsAnalysis: React.FC = () => {
 
   const [students, setStudents] = useState<any[]>([]);
   const [activeExamTypes, setActiveExamTypes] = useState<any[]>([]);
+  const [configuredStreams, setConfiguredStreams] = useState<string[]>(['North', 'South', 'East', 'West']);
   const [savedMarks, setSavedMarks] = useState<Record<string, Record<string, string>>>({});
   const [allMarksRecords, setAllMarksRecords] = useState<any[]>([]);
 
@@ -107,6 +108,22 @@ export const ResultsAnalysis: React.FC = () => {
     try {
       const storedStudents = localStorage.getItem('munyaka_students');
       if (storedStudents) setStudents(JSON.parse(storedStudents));
+
+      const storedStreams = localStorage.getItem('munyaka_streams');
+      if (storedStreams) {
+        const parsedStreams = JSON.parse(storedStreams);
+        if (Array.isArray(parsedStreams) && parsedStreams.length > 0) {
+          setConfiguredStreams(parsedStreams.map((s: any) => typeof s === 'string' ? s : (s.name || s.stream || '')));
+        }
+      } else {
+        const storedGs = localStorage.getItem('grades_and_streams_config') || localStorage.getItem('grades_and_streams');
+        if (storedGs) {
+          const parsedGs = JSON.parse(storedGs);
+          if (parsedGs.streams && Array.isArray(parsedGs.streams)) {
+            setConfiguredStreams(parsedGs.streams.map((s: any) => typeof s === 'string' ? s : (s.name || s.stream || '')));
+          }
+        }
+      }
 
       const storedExams = localStorage.getItem('munyaka_exam_types');
       if (storedExams) {
@@ -411,10 +428,11 @@ export const ResultsAnalysis: React.FC = () => {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">Combined (All Streams)</SelectItem>
-              <SelectItem value="North">North</SelectItem>
-              <SelectItem value="South">South</SelectItem>
-              <SelectItem value="East">East</SelectItem>
-              <SelectItem value="West">West</SelectItem>
+              {configuredStreams.filter(Boolean).map((st: string) => (
+                <SelectItem key={st} value={st}>
+                  {st}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
