@@ -2066,7 +2066,6 @@ ${filteredStudents.length} learner(s) included.
           </table>
         </div>
       </Card>
-    </div>
 
       {/* Clear All Marks confirmation modal (overlay/portal — zero pixels when closed) */}
       <Modal
@@ -2134,6 +2133,7 @@ ${filteredStudents.length} learner(s) included.
           </div>
         </footer>
       </Modal>
+    </div>
   );
 };
 
