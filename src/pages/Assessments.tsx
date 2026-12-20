@@ -7,8 +7,10 @@ import { notifyDataChanged } from "@/utils/storage";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Modal } from "@/components/ui/Modal";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { FileDown, FileText, Save, Loader2, Search, CheckCircle2, ClipboardCheck, ArrowLeft, BarChart3 } from "lucide-react";
+import { FileDown, FileText, Save, Loader2, Search, CheckCircle2, ClipboardCheck, ArrowLeft, BarChart3, AlertCircle, Trash2, Lock, Eye, EyeOff } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { subscribeSharedExamTypes, readLocalExamTypes } from "@/services/sharedFirestoreListeners";
 import { useFileDownload, MUNYAKA_HEADERS } from "@/utils/fileDownloader";
@@ -17,11 +19,14 @@ import { cn } from "@/lib/utils";
 import { writeAnalysisSelection } from "@/lib/analysisContext";
 import { useBackToAssessmentsMenu } from "@/hooks/useBackToAssessmentsMenu";
 import { mergeStoredLearners } from "@/utils/learnerStorageMerge";
+import { idbStore } from "@/services/idbStore";
+import { addTombstones } from "@/utils/deletedTombstones";
 import { isAllKey, normalizeKey, dedupeCaseInsensitive } from "@/utils/caseNormalize";
 import { normalizeTermValue } from "@/utils/schoolSettings";
 import { useAuth } from "@/context/AuthContext";
 import { getStaffAllocationPairs } from "@/utils/classLockUtils";
 import { subscribeGranularMarks, saveGranularMarks } from "@/services/granularFirestoreSync";
+import { verifyActiveAdminPassword } from "@/services/adminCredentials";
 
 // Educational Tier Subject Mappings & Parsing Logic
 const TIER_SUBJECTS: Record<string, string[]> = {
@@ -408,6 +413,13 @@ const Assessments = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [showSavedBadge, setShowSavedBadge] = useState(false);
   const [isEditingMarks, setIsEditingMarks] = useState<boolean>(false);
+
+  // Clear All Marks confirmation modal + admin password gate state
+  const [showClearModal, setShowClearModal] = useState(false);
+  const [adminPassword, setAdminPassword] = useState("");
+  const [clearError, setClearError] = useState("");
+  const [isClearing, setIsClearing] = useState(false);
+  const [showPass, setShowPass] = useState(false);
 
   // Load system settings for default academic year and active term on mount and setup sync effect
   useEffect(() => {
@@ -1459,6 +1471,113 @@ ${filteredStudents.length} learner(s) included.
     });
   };
 
+  // ============================================
+  // CLEAR ALL MARKS — destructive wipe of marks + marks-history
+  // for the active school/tenant only. Students, Grades & Streams,
+  // Exam Types, and Subjects are left intact.
+  // ============================================
+  const handleClearAllMarks = async () => {
+    // 1. Admin password gate — verify against the app's active admin
+    //    credentials (never a hardcoded plaintext fallback).
+    if (!verifyActiveAdminPassword(adminPassword)) {
+      setClearError("Incorrect admin password");
+      return;
+    }
+
+    setIsClearing(true);
+    setClearError("");
+
+    try {
+      // 2. Wipe marks + marks-history from localStorage (marks keys only).
+      const keysToRemove: string[] = [
+        "munyaka_assessment_scores",
+        "munyaka_marks",
+        "munyaka_marks_records",
+        targetKey,
+      ];
+
+      // Subject-specific granular key (same shape used by handleMarkChange).
+      const streamPart =
+        stream && !isAllKey(stream) && normalizeKey(stream) !== "all streams"
+          ? `_${normalizeKey(stream)}`
+          : "";
+      const specificTargetKey = `${activeYear}_${activeTerm}_${activeGrade}${streamPart}_${subject}_${activeExamType}`;
+      keysToRemove.push(specificTargetKey);
+
+      // Also remove any munyaka_marks_* granular keys.
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith("munyaka_marks_")) {
+            keysToRemove.push(key);
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+
+      for (const key of keysToRemove) {
+        try {
+          localStorage.removeItem(key);
+        } catch {
+          /* ignore individual key failures */
+        }
+      }
+
+      // 3. Wipe marks from IndexedDB (assessment_scores + marks_records stores).
+      try {
+        await idbStore.clearStore("assessment_scores");
+        await idbStore.clearStore("marks_records");
+      } catch {
+        /* IDB unavailable — localStorage purge already applied */
+      }
+
+      // 4. Tombstone the marks collection so wiped rows don't resurrect
+      //    on reload / re-hydration / sync merge.
+      try {
+        const markIds: string[] = [];
+        filteredStudents.forEach((s) => {
+          const id = s.id || s.admissionNumber;
+          if (id) markIds.push(id);
+        });
+        if (markIds.length > 0) {
+          addTombstones("marks", markIds, new Date().toISOString());
+        }
+      } catch {
+        /* ignore */
+      }
+
+      // 5. Reset local marks state so the UI reflects the wipe immediately.
+      setMarksMatrix({});
+      setIsEditingMarks(false);
+
+      // 6. Emit existing marks refresh event + storage event so Results
+      //    Analysis and other open tabs update to 0 Students Ranked.
+      notifyDataChanged("munyaka_assessment_scores");
+      notifyDataChanged("munyaka_marks");
+      notifyDataChanged("munyaka_marks_records");
+      try {
+        window.dispatchEvent(new Event("storage"));
+      } catch {
+        /* ignore */
+      }
+
+      setShowClearModal(false);
+      setAdminPassword("");
+      setClearError("");
+
+      try {
+        showSuccess("All marks cleared for this school/tenant.");
+      } catch {
+        /* ignore toast errors */
+      }
+    } catch (e) {
+      setClearError("Failed to clear marks: " + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      setIsClearing(false);
+    }
+  };
+
   return (
     <div className="w-full min-w-0 max-w-full overflow-x-hidden px-4 sm:px-6 py-3 space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
       {/* Term Locked Warning Banner */}
@@ -1558,6 +1677,16 @@ ${filteredStudents.length} learner(s) included.
             disabled={isSaving || isLocked || historyMode}
           >
             {isSaving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />} {historyMode ? "Archive Mode (Read-Only)" : "Save All Marks & Lock"}
+          </Button>
+
+          {/* TEMP: remove before production launch */}
+          <Button
+            variant="destructive"
+            onClick={() => setShowClearModal(true)}
+            disabled={isClearing || isLocked || historyMode}
+            className="flex items-center justify-center gap-2 col-span-2 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium rounded-lg shadow-sm transition-colors h-11 disabled:opacity-50"
+          >
+            <Trash2 size={16} /> Clear All Marks
           </Button>
         </div>
       </div>
@@ -1938,6 +2067,73 @@ ${filteredStudents.length} learner(s) included.
         </div>
       </Card>
     </div>
+
+      {/* Clear All Marks confirmation modal (overlay/portal — zero pixels when closed) */}
+      <Modal
+        isOpen={showClearModal}
+        onClose={() => {
+          setShowClearModal(false);
+          setAdminPassword("");
+          setClearError("");
+          setShowPass(false);
+        }}
+        title="Clear All Marks"
+        description="This will permanently delete all marks and marks-history records for the current school/tenant. Students, Grades & Streams, Exam Types, and Subjects will NOT be affected. This action cannot be undone."
+      >
+        <div className="space-y-4">
+          <div className="p-3 bg-rose-50 border border-rose-100 rounded-2xl flex items-start gap-2 text-rose-700 text-sm font-medium">
+            <AlertCircle size={18} className="text-rose-600 shrink-0 mt-0.5" />
+            <span>Enter your admin password to confirm this destructive action.</span>
+          </div>
+          {clearError && (
+            <div className="p-3 bg-rose-50 border border-rose-100 rounded-2xl flex items-center gap-2 text-rose-600 text-xs font-bold animate-in slide-in-from-top-2">
+              <AlertCircle size={16} className="text-rose-600 shrink-0" />
+              <span>{clearError}</span>
+            </div>
+          )}
+          <div className="space-y-2">
+            <Label className="text-xs font-black uppercase text-slate-400 tracking-widest">Admin Password</Label>
+            <div className="relative">
+              <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+              <Input
+                type={showPass ? "text" : "password"}
+                value={adminPassword}
+                onChange={(e) => { setAdminPassword(e.target.value); setClearError(""); }}
+                placeholder="••••••••"
+                className="pl-11 pr-10 rounded-xl h-12 bg-slate-50 border-none font-bold text-lg"
+                autoFocus
+              />
+              <button
+                type="button"
+                onClick={() => setShowPass(!showPass)}
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 focus:outline-none"
+              >
+                {showPass ? <EyeOff className="w-5 h-5 text-slate-400" /> : <Eye className="w-5 h-5 text-slate-400" />}
+              </button>
+            </div>
+          </div>
+        </div>
+        <footer>
+          <div className="flex gap-2 justify-end w-full">
+            <Button variant="ghost" onClick={() => {
+              setShowClearModal(false);
+              setAdminPassword("");
+              setClearError("");
+              setShowPass(false);
+            }} className="rounded-xl font-bold h-11 px-6">
+              Cancel
+            </Button>
+            <Button
+              onClick={handleClearAllMarks}
+              disabled={isClearing}
+              className="rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold h-11 px-8 shadow-lg shadow-rose-100 gap-2"
+            >
+              {isClearing ? <Loader2 className="animate-spin" size={16} /> : <Trash2 size={16} />}
+              Clear All Marks
+            </Button>
+          </div>
+        </footer>
+      </Modal>
   );
 };
 
