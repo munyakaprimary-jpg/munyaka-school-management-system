@@ -94,6 +94,120 @@ const getScoreForStudentSubject = (
   return null;
 };
 
+/**
+ * Parse an Enter Marks composite localStorage key back into its components.
+ * Key format: YEAR_TERM_GRADE[STREAM]_AllSubjects_EXAMTYPE
+ *            or: YEAR_TERM_GRADE[STREAM]_SUBJECT_EXAMTYPE
+ * Values use spaces (not underscores), so splitting on '_' is safe.
+ */
+function parseCompositeKey(key: string): {
+  year: string;
+  term: string;
+  grade: string;
+  stream: string;
+  examType: string;
+  subject: string | null;
+  isAllSubjects: boolean;
+} | null {
+  const parts = key.split('_');
+  if (parts.length < 5) return null;
+
+  const year = parts[0];
+  const term = parts[1];
+  const grade = parts[2];
+
+  // No stream: YEAR_TERM_GRADE_AllSubjects_EXAMTYPE
+  if (parts[3] === 'AllSubjects') {
+    return {
+      year,
+      term,
+      grade,
+      stream: '',
+      examType: parts.slice(4).join('_'),
+      subject: null,
+      isAllSubjects: true,
+    };
+  }
+
+  // With stream: YEAR_TERM_GRADE_STREAM_AllSubjects_EXAMTYPE
+  if (parts[4] === 'AllSubjects') {
+    return {
+      year,
+      term,
+      grade,
+      stream: parts[3],
+      examType: parts.slice(5).join('_'),
+      subject: null,
+      isAllSubjects: true,
+    };
+  }
+
+  // Subject-specific without stream: YEAR_TERM_GRADE_SUBJECT_EXAMTYPE
+  if (parts.length === 5) {
+    return {
+      year,
+      term,
+      grade,
+      stream: '',
+      examType: parts[4],
+      subject: parts[3],
+      isAllSubjects: false,
+    };
+  }
+
+  // Subject-specific with stream: YEAR_TERM_GRADE_STREAM_SUBJECT_EXAMTYPE
+  if (parts.length === 6) {
+    return {
+      year,
+      term,
+      grade,
+      stream: parts[3],
+      examType: parts[5],
+      subject: parts[4],
+      isAllSubjects: false,
+    };
+  }
+
+  // Fallback for longer keys
+  return {
+    year,
+    term,
+    grade,
+    stream: parts[3],
+    examType: parts.slice(5).join('_'),
+    subject: parts[4],
+    isAllSubjects: false,
+  };
+}
+
+/** Normalize a grade value for comparison: "Grade 4 (Primary)" -> "Grade 4", "grade_4" -> "Grade 4". */
+function normalizeGradeForAnalysis(grade: string): string {
+  if (!grade) return '';
+  let g = String(grade).trim();
+  g = g.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  const snakeMatch = g.match(/^grade[_\s-]?(\d+)$/i);
+  if (snakeMatch) return `Grade ${snakeMatch[1]}`;
+  return g;
+}
+
+/** Check whether a student id is present in the deletion tombstone registry. */
+function isStudentTombstoned(studentId: string): boolean {
+  if (!studentId) return false;
+  try {
+    const raw = localStorage.getItem('munyaka_deleted_tombstones_v1');
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const learnersBucket = parsed.learners;
+      if (learnersBucket && typeof learnersBucket === 'object' && !Array.isArray(learnersBucket)) {
+        if (learnersBucket[studentId] !== undefined) return true;
+        if (learnersBucket[`learner-${studentId}`] !== undefined) return true;
+      }
+    }
+  } catch {}
+  return false;
+}
+
 export const ResultsAnalysis: React.FC = () => {
   const [academicYear, setAcademicYear] = useState('2025');
   const [term, setTerm] = useState('Term 1');
@@ -150,6 +264,61 @@ export const ResultsAnalysis: React.FC = () => {
               if (r) {
                 const k = `${r.academicYear || r.year || ''}_${r.term || ''}_${r.examTypeId || r.examType || ''}_${r.studentId || r.admissionNumber || ''}`;
                 recordsMap.set(k, r);
+              }
+            });
+          }
+        } catch (e) {}
+      }
+
+      // Also read munyaka_assessment_scores — the master object Enter Marks writes to
+      // (keys are composite: YEAR_TERM_GRADE[STREAM]_AllSubjects_EXAMTYPE or ..._SUBJECT_EXAMTYPE)
+      const storedAssessmentScores = localStorage.getItem('munyaka_assessment_scores');
+      if (storedAssessmentScores) {
+        try {
+          const parsedScores = JSON.parse(storedAssessmentScores);
+          if (parsedScores && typeof parsedScores === 'object' && !Array.isArray(parsedScores)) {
+            Object.entries(parsedScores).forEach(([compositeKey, value]: [string, any]) => {
+              const parsed = parseCompositeKey(compositeKey);
+              if (!parsed) return;
+
+              if (parsed.isAllSubjects && value && typeof value === 'object' && !Array.isArray(value)) {
+                Object.entries(value).forEach(([studentId, subjectScores]: [string, any]) => {
+                  if (isStudentTombstoned(studentId)) return;
+                  if (subjectScores && typeof subjectScores === 'object' && !Array.isArray(subjectScores)) {
+                    const k = `${parsed.year}_${parsed.term}_${parsed.examType}_${studentId}`;
+                    if (!recordsMap.has(k)) {
+                      recordsMap.set(k, {
+                        academicYear: parsed.year,
+                        term: parsed.term,
+                        examType: parsed.examType,
+                        grade: parsed.grade,
+                        stream: parsed.stream,
+                        studentId,
+                        scores: subjectScores,
+                      });
+                    }
+                  }
+                });
+              } else if (!parsed.isAllSubjects && parsed.subject && value && typeof value === 'object' && !Array.isArray(value)) {
+                Object.entries(value).forEach(([studentId, score]: [string, any]) => {
+                  if (isStudentTombstoned(studentId)) return;
+                  const k = `${parsed.year}_${parsed.term}_${parsed.examType}_${studentId}`;
+                  const existing = recordsMap.get(k);
+                  if (existing) {
+                    if (!existing.scores) existing.scores = {};
+                    existing.scores[parsed.subject] = score;
+                  } else {
+                    recordsMap.set(k, {
+                      academicYear: parsed.year,
+                      term: parsed.term,
+                      examType: parsed.examType,
+                      grade: parsed.grade,
+                      stream: parsed.stream,
+                      studentId,
+                      scores: { [parsed.subject]: score },
+                    });
+                  }
+                });
               }
             });
           }
@@ -280,8 +449,8 @@ export const ResultsAnalysis: React.FC = () => {
 
   const defensiveFiltered = useMemo(() => {
     return students.filter((s: any) => {
-      const sGrade = String(s.grade || s.class || '').toLowerCase();
-      const targetGrade = String(grade || '').toLowerCase();
+      const sGrade = normalizeGradeForAnalysis(String(s.grade || s.class || '')).toLowerCase();
+      const targetGrade = normalizeGradeForAnalysis(String(grade || '')).toLowerCase();
       if (sGrade && targetGrade && !sGrade.includes(targetGrade) && !targetGrade.includes(sGrade)) {
         return false;
       }
