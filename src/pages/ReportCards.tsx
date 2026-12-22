@@ -23,18 +23,46 @@ const SUBJECTS_BY_CATEGORY: Record<string, string[]> = {
 /** ─── Shared Mark Lookup (used by both preview and download) ─── */
 
 /**
- * Normalizes a subject name for flexible matching:
- * - trims whitespace
- * - lowercases
- * - maps common aliases (Science & Tech / Science and Technology, Agriculture & Nutrition / Agriculture)
+ * Normalizes a subject name or ID into one comparable key so every variant
+ * of the same learning area resolves to the same report-card row.
+ *
+ * - Strips `subject_` / `sub-` id prefixes
+ * - Lowercases and trims
+ * - Maps explicit alias buckets (Science & Technology, Religious Education,
+ *   plus legacy aliases) to a canonical display form
+ * - Falls back to a compact key with `&`, `and`, punctuation and spaces stripped
+ *
+ * Comparison-only: never replaces the stored/display string.
  */
-const normalizeSubjectName = (name: string): string => {
-  if (!name) return '';
-  let n = String(name).trim().toLowerCase();
-  // Common aliases
+const normalizeSubjectKey = (nameOrId: string): string => {
+  if (!nameOrId) return '';
+  let n = String(nameOrId).trim().toLowerCase();
+
+  // Strip id-ish prefixes sometimes stored alongside the subject name
+  n = n.replace(/^(subject[_-]?|sub[_-]?)/, '');
+
+  // 1. Exact alias buckets -> canonical display form
   const aliases: Record<string, string> = {
-    'science & tech': 'science & tech',
+    // Science & Technology: Enter Marks stores "Science & Technology";
+    // the report card lists "Science & Tech" — all variants resolve to one row.
+    'science & technology': 'science & tech',
     'science and technology': 'science & tech',
+    'science & tech': 'science & tech',
+    'science tech': 'science & tech',
+    'scitech': 'science & tech',
+    'sci_tech': 'science & tech',
+    'science': 'science & tech',
+    // Religious Education: plain "Religious Education" plus CRE/IRE
+    // abbreviations all resolve to the Religious Education row.
+    'religious education': 'religious education',
+    'religious studies': 'religious education',
+    'cre': 'religious education',
+    'c.r.e': 'religious education',
+    'ire': 'religious education',
+    'i.r.e': 'religious education',
+    're': 'religious education',
+    'r.e': 'religious education',
+    // Legacy aliases kept from the previous normalizer
     'integrated science': 'integrated science',
     'agriculture & nutrition': 'agriculture & nutrition',
     'agriculture': 'agriculture & nutrition',
@@ -42,7 +70,6 @@ const normalizeSubjectName = (name: string): string => {
     'creative arts': 'creative arts & sports',
     'pre-technical studies': 'pre-technical studies',
     'social studies': 'social studies',
-    'religious education': 'religious education',
     'english': 'english',
     'kiswahili': 'kiswahili',
     'mathematics': 'mathematics',
@@ -52,7 +79,29 @@ const normalizeSubjectName = (name: string): string => {
     'environmental activities': 'environmental activities',
     'psychomotor & creative': 'psychomotor & creative',
   };
-  return aliases[n] || n;
+  if (Object.prototype.hasOwnProperty.call(aliases, n)) return aliases[n];
+
+  // 2. Composite/substring matches for stored labels such as
+  //    "Religious Education (CRE/IRE/HRE)" (word boundaries avoid false
+  //    matches like "creative arts" containing "cre").
+  if (
+    /\breligious\b/.test(n) ||
+    /\bcre\b/.test(n) ||
+    /\bire\b/.test(n) ||
+    n === 're' ||
+    n === 'r.e'
+  ) {
+    return 'religious education';
+  }
+  if (/\bscience\b/.test(n) || n === 'scitech' || n === 'sci_tech') {
+    return 'science & tech';
+  }
+
+  // 3. Fallback: compact key (`&`, `and`, punctuation and spaces stripped)
+  let compact = n.replace(/[&]/g, ' ');
+  compact = compact.replace(/\band\b/g, ' ');
+  compact = compact.replace(/[^a-z0-9]+/g, '');
+  return compact || n;
 };
 
 /**
@@ -155,7 +204,7 @@ const resolveLearnerAllSubjectMarks = (
 ): Record<string, { mid?: string; end?: string; avg?: string; rubric?: string }> => {
   const subjectLookup: Record<string, string> = {};
   subjects.forEach(s => {
-    subjectLookup[normalizeSubjectName(s)] = s;
+    subjectLookup[normalizeSubjectKey(s)] = s;
   });
 
   const resolved: Record<string, { mid?: string; end?: string; avg?: string; rubric?: string }> = {};
@@ -201,7 +250,7 @@ const resolveLearnerAllSubjectMarks = (
     // Also check direct learner.marks object if present on learner object
     if (learner.marks && typeof learner.marks === 'object') {
       Object.entries(learner.marks).forEach(([subKey, val]) => {
-        const canonical = subjectLookup[normalizeSubjectName(subKey)];
+        const canonical = subjectLookup[normalizeSubjectKey(subKey)];
         if (canonical) {
           if (!resolved[canonical]) resolved[canonical] = {};
           if (val !== null && typeof val === 'object') {
@@ -270,7 +319,7 @@ const resolveLearnerAllSubjectMarks = (
         // If matrix is keyed by student ID and contains subject scores directly
         if (typeof studentData === 'object' && studentData !== null) {
           Object.entries(studentData).forEach(([subKey, val]) => {
-            const canonical = subjectLookup[normalizeSubjectName(subKey)] || subjectLookup[normalizeSubjectName(restSubjects)];
+            const canonical = subjectLookup[normalizeSubjectKey(subKey)] || subjectLookup[normalizeSubjectKey(restSubjects)];
             if (canonical) {
               if (!resolved[canonical]) resolved[canonical] = {};
               if (val !== null && typeof val === 'object') {
@@ -297,7 +346,7 @@ const resolveLearnerAllSubjectMarks = (
           });
         } else {
           // Scalar studentData
-          const canonical = subjectLookup[normalizeSubjectName(restSubjects)];
+          const canonical = subjectLookup[normalizeSubjectKey(restSubjects)];
           if (canonical) {
             if (!resolved[canonical]) resolved[canonical] = {};
             const num = Number(studentData);
@@ -316,7 +365,7 @@ const resolveLearnerAllSubjectMarks = (
 
       // Also check if matrix is structured as { [subject]: { [studentId]: score } }
       Object.entries(matrix).forEach(([subKey, subMatrix]) => {
-        const canonical = subjectLookup[normalizeSubjectName(subKey)];
+        const canonical = subjectLookup[normalizeSubjectKey(subKey)];
         if (canonical && subMatrix && typeof subMatrix === 'object') {
           for (const v of idVariants) {
             if ((subMatrix as any)[v] !== undefined) {
