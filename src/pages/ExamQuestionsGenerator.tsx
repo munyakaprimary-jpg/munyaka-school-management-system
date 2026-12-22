@@ -616,12 +616,12 @@ export default function ExamQuestionsGenerator() {
             </div>
             <div className="space-y-2">
               <Label className="text-xs font-semibold text-slate-600">Difficulty</Label>
-              <Select value={scope.difficulty} onValueChange={(v) => setScopeField("difficulty", v)}>
+              <Select value={scope.difficulty || "ALL"} onValueChange={(v) => setScopeField("difficulty", v === "ALL" ? "" : v)}>
                 <SelectTrigger className="h-10">
                   <SelectValue placeholder="Any" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem key="" value="">Any</SelectItem>
+                  <SelectItem value="ALL">Any</SelectItem>
                   {DIFFICULTIES.map((d) => (
                     <SelectItem key={d} value={d}>{DIFFICULTY_LABELS[d]}</SelectItem>
                   ))}
