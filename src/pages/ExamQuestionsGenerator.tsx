@@ -1,0 +1,1260 @@
+"use client";
+
+import React, {
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+} from "react";
+import {
+  FileText,
+  Printer,
+  Download,
+  Upload,
+  Bot,
+  Trash2,
+  Copy,
+  Edit3,
+  ToggleRight,
+  ToggleLeft,
+  List,
+  Check,
+  X,
+  ChevronUp,
+  ChevronDown,
+  Plus,
+  Eye,
+  EyeOff,
+  ShieldAlert,
+  WifiOff,
+  GraduationCap,
+  Save,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
+import { showSuccess, showWarning, showError } from "@/utils/toast";
+import { cn } from "@/lib/utils";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Types (isolated from the existing marks / questions modules)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type ExamQuestionType = "mcq" | "true_false" | "short_answer" | "structured";
+
+export interface ExamMCQOption {
+  id: "a" | "b" | "c" | "d";
+  label: "A" | "B" | "C" | "D";
+  text: string;
+}
+
+export interface ExamQuestion {
+  id: string;
+  type: ExamQuestionType;
+  academicYear: string;
+  term: string;
+  grade: string;
+  learningArea: string;
+  topic: string;
+  strand: string;
+  difficulty: "easy" | "medium" | "hard";
+  points: number;
+  prompt: string;
+  // MCQ
+  options?: ExamMCQOption[];
+  correctOptionId?: string;
+  // True / False
+  correctAnswer?: boolean;
+  // Short Answer / Structured — editable answer key + marking scheme / rubric
+  answerKey: string;
+  markingScheme: string;
+  // Toggle inclusion in the active generated paper
+  isIncludedInPaper: boolean;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExamScope {
+  academicYear: string;
+  term: string;
+  grade: string;
+  learningArea: string;
+  topic: string;
+  difficulty: string;
+  questionCount: number;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Constants
+// ─────────────────────────────────────────────────────────────────────────────
+
+const ACTIVE_TENANT_KEY = "munyaka_active_tenant_id";
+const DEFAULT_TENANT = "default";
+const Q_BANK_KEY_PREFIX = "munyaka_exam_qbank_";
+
+const ACADEMIC_YEARS = ["2024", "2025", "2026"];
+const TERMS = ["Term 1", "Term 2", "Term 3"];
+const GRADES = [
+  "PP1",
+  "PP2",
+  "Grade 1",
+  "Grade 2",
+  "Grade 3",
+  "Grade 4",
+  "Grade 5",
+  "Grade 6",
+  "Grade 7",
+  "Grade 8",
+  "Grade 9",
+];
+const LEARNING_AREAS = [
+  "Mathematics",
+  "English",
+  "Kiswahili",
+  "Science & Technology",
+  "Religious Education",
+  "Social Studies",
+  "Creative Arts",
+  "Pre-Technical Studies",
+  "Agriculture",
+  "Life Skills",
+];
+const DIFFICULTIES = ["easy", "medium", "hard"] as const;
+const DIFFICULTY_LABELS: Record<string, string> = {
+  easy: "Easy",
+  medium: "Medium",
+  hard: "Hard",
+};
+const QUESTION_TYPES: { value: ExamQuestionType; label: string; icon: React.ElementType }[] = [
+  { value: "mcq", label: "Multiple Choice (A–D)", icon: List },
+  { value: "true_false", label: "True / False", icon: ToggleRight },
+  { value: "short_answer", label: "Short Answer", icon: Edit3 },
+  { value: "structured", label: "Structured / Application", icon: GraduationCap },
+];
+
+const DIFFICULTY_BADGE: Record<string, string> = {
+  easy: "bg-emerald-100 text-emerald-700 border-emerald-200",
+  medium: "bg-amber-100 text-amber-700 border-amber-200",
+  hard: "bg-rose-100 text-rose-700 border-rose-200",
+};
+
+const TYPE_BADGE: Record<string, string> = {
+  mcq: "bg-indigo-100 text-indigo-700 border-indigo-200",
+  true_false: "bg-teal-100 text-teal-700 border-teal-200",
+  short_answer: "bg-violet-100 text-violet-700 border-violet-200",
+  structured: "bg-orange-100 text-orange-700 border-orange-200",
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+const qBankKey = (tenantId: string) => `${Q_BANK_KEY_PREFIX}${tenantId}`;
+
+const loadBank = (tenantId: string): ExamQuestion[] => {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(qBankKey(tenantId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed;
+  } catch {
+    return [];
+  }
+};
+
+const saveBank = (tenantId: string, questions: ExamQuestion[]): void => {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(qBankKey(tenantId), JSON.stringify(questions));
+    window.dispatchEvent(new Event("munyaka:exam-qbank-changed"));
+  } catch (err) {
+    console.error("[ExamQuestionsGenerator] Failed to persist question bank:", err);
+  }
+};
+
+const newId = () => `eq_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+const nowISO = () => new Date().toISOString();
+
+const createBlankQuestion = (type: ExamQuestionType, order: number): ExamQuestion => {
+  const base: ExamQuestion = {
+    id: newId(),
+    type,
+    academicYear: "",
+    term: "",
+    grade: "",
+    learningArea: "",
+    topic: "",
+    strand: "",
+    difficulty: "medium",
+    points: type === "mcq" ? 1 : 5,
+    prompt: "",
+    answerKey: "",
+    markingScheme: "",
+    isIncludedInPaper: true,
+    order,
+    createdAt: nowISO(),
+    updatedAt: nowISO(),
+  };
+  if (type === "mcq") {
+    base.options = [
+      { id: "a", label: "A", text: "" },
+      { id: "b", label: "B", text: "" },
+      { id: "c", label: "C", text: "" },
+      { id: "d", label: "D", text: "" },
+    ];
+    base.correctOptionId = undefined;
+  }
+  if (type === "true_false") {
+    base.correctAnswer = undefined;
+  }
+  return base;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Page
+// ─────────────────────────────────────────────────────────────────────────────
+
+export default function ExamQuestionsGenerator() {
+  // ── Tenant scope ─────────────────────────────────────────────────────────
+  const [tenantId, setTenantId] = useState<string>(() => {
+    if (typeof window === "undefined") return DEFAULT_TENANT;
+    return localStorage.getItem(ACTIVE_TENANT_KEY) || DEFAULT_TENANT;
+  });
+
+  useEffect(() => {
+    const handleStorage = () => {
+      setTenantId(localStorage.getItem(ACTIVE_TENANT_KEY) || DEFAULT_TENANT);
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
+
+  // ── Question bank state ──────────────────────────────────────────────────
+  const [questions, setQuestions] = useState<ExamQuestion[]>(() =>
+    loadBank(tenantId)
+  );
+
+  // Reload bank when tenant changes
+  useEffect(() => {
+    setQuestions(loadBank(tenantId));
+  }, [tenantId]);
+
+  // Persist on every change
+  useEffect(() => {
+    saveBank(tenantId, questions);
+  }, [tenantId, questions]);
+
+  // ── UI state ─────────────────────────────────────────────────────────────
+  const [viewMode, setViewMode] = useState<"bank" | "print">("bank");
+  const [showMarkingScheme, setShowMarkingScheme] = useState(false);
+  const [editing, setEditing] = useState<ExamQuestion | null>(null);
+  const [openEditDialog, setOpenEditDialog] = useState(false);
+  const [scope, setScope] = useState<ExamScope>({
+    academicYear: ACADEMIC_YEARS[ACADEMIC_YEARS.length - 1],
+    term: TERMS[0],
+    grade: "",
+    learningArea: "",
+    topic: "",
+    difficulty: "",
+    questionCount: 10,
+  });
+  const [activeType, setActiveType] = useState<ExamQuestionType>("mcq");
+
+  // ── Derived ──────────────────────────────────────────────────────────────
+  const filteredQuestions = useMemo(() => {
+    return questions.filter((q) => {
+      if (scope.academicYear && q.academicYear !== scope.academicYear) return false;
+      if (scope.term && q.term !== scope.term) return false;
+      if (scope.grade && q.grade !== scope.grade) return false;
+      if (scope.learningArea && q.learningArea !== scope.learningArea) return false;
+      if (scope.topic && !q.topic.toLowerCase().includes(scope.topic.toLowerCase())) return false;
+      if (scope.difficulty && q.difficulty !== scope.difficulty) return false;
+      return true;
+    });
+  }, [questions, scope]);
+
+  const includedQuestions = filteredQuestions.filter((q) => q.isIncludedInPaper);
+  const paperQuestions = includedQuestions.slice(0, scope.questionCount || includedQuestions.length);
+  const totalAvailable = includedQuestions.length;
+  const totalInBank = questions.length;
+
+  // ── Handlers ─────────────────────────────────────────────────────────────
+  const setScopeField = useCallback((key: keyof ExamScope, value: string | number) => {
+    setScope((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
+  const addQuestion = useCallback(() => {
+    const q = createBlankQuestion(activeType, questions.length + 1);
+    setQuestions((prev) => [...prev, q]);
+    setEditing(q);
+    setOpenEditDialog(true);
+  }, [questions.length, activeType]);
+
+  const saveQuestion = useCallback((updated: ExamQuestion) => {
+    setQuestions((prev) => {
+      const next = prev.map((q) => (q.id === updated.id ? { ...updated, updatedAt: nowISO() } : q));
+      return next.sort((a, b) => a.order - b.order);
+    });
+    setOpenEditDialog(false);
+    setEditing(null);
+  }, []);
+
+  const duplicateQuestion = useCallback((id: string) => {
+    const source = questions.find((q) => q.id === id);
+    if (!source) return;
+    const copy: ExamQuestion = {
+      ...source,
+      id: newId(),
+      prompt: source.prompt ? `[Copy] ${source.prompt}` : "",
+      order: questions.length + 1,
+      createdAt: nowISO(),
+      updatedAt: nowISO(),
+      isIncludedInPaper: true,
+    };
+    setQuestions((prev) => [...prev, copy]);
+    showSuccess("Question duplicated.");
+  }, [questions.length]);
+
+  const deleteQuestion = useCallback((id: string) => {
+    if (!window.confirm("Delete this question from the bank? This cannot be undone.")) return;
+    setQuestions((prev) => prev.filter((q) => q.id !== id));
+    showSuccess("Question deleted.");
+  }, []);
+
+  const toggleInclusion = useCallback((id: string) => {
+    setQuestions((prev) =>
+      prev.map((q) => (q.id === id ? { ...q, isIncludedInPaper: !q.isIncludedInPaper, updatedAt: nowISO() } : q))
+    );
+  }, []);
+
+  const clearBank = useCallback(() => {
+    if (!window.confirm("Clear the entire question bank for this tenant? This cannot be undone.")) return;
+    setQuestions([]);
+    showWarning("Question bank cleared.");
+  }, []);
+
+  // ── Import / Export ──────────────────────────────────────────────────────
+  const handleExportJSON = useCallback(() => {
+    const data = {
+      tenantId,
+      exportedAt: nowISO(),
+      questions,
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `exam-question-bank-${tenantId}-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showSuccess("Question bank exported as JSON.");
+  }, [tenantId, questions]);
+
+  const handleExportCSV = useCallback(() => {
+    const headers = [
+      "id", "type", "academicYear", "term", "grade", "learningArea", "topic", "strand",
+      "difficulty", "points", "prompt", "answerKey", "markingScheme", "isIncludedInPaper",
+    ];
+    const rows = questions.map((q) => [
+      q.id, q.type, q.academicYear, q.term, q.grade, q.learningArea, q.topic, q.strand,
+      q.difficulty, q.points, `"${q.prompt.replace(/"/g, '""')}"`,
+      `"${q.answerKey.replace(/"/g, '""')}"`, `"${q.markingScheme.replace(/"/g, '""')}"`,
+      q.isIncludedInPaper,
+    ]);
+    const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `exam-question-bank-${tenantId}-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showSuccess("Question bank exported as CSV.");
+  }, [tenantId, questions]);
+
+  const handleImportJSON = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const parsed = JSON.parse(ev.target?.result as string);
+        const imported: ExamQuestion[] = Array.isArray(parsed.questions) ? parsed.questions : Array.isArray(parsed) ? parsed : [];
+        const valid = imported.filter(
+          (q: any) => q && q.id && q.type && typeof q.prompt === "string"
+        );
+        if (valid.length === 0) {
+          showError("No valid questions found in the file.");
+          return;
+        }
+        setQuestions((prev) => {
+          const next = [...prev, ...valid.map((q) => ({ ...q, id: newId(), order: prev.length + 1 }))];
+          return next.sort((a, b) => a.order - b.order);
+        });
+        showSuccess(`Imported ${valid.length} question(s).`);
+      } catch {
+        showError("Failed to parse the import file.");
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  }, []);
+
+  // ── AI / Local LLM Draft ─────────────────────────────────────────────────
+  const isOffline = !navigator.onLine;
+  const aiConfigured = false; // No external LLM configured — stays disabled until wired
+
+  const handleAIDraft = useCallback(() => {
+    if (isOffline || !aiConfigured) {
+      showWarning(
+        isOffline
+          ? "AI drafting is unavailable while offline. Questions are saved locally and will sync when back online."
+          : "AI / Local LLM drafting is not configured on this device."
+      );
+      return;
+    }
+    showSuccess("AI draft placeholder — connect a local LLM to generate items.");
+  }, [isOffline, aiConfigured]);
+
+  // ── Print ────────────────────────────────────────────────────────────────
+  const handlePrint = useCallback(() => {
+    window.print();
+  }, []);
+
+  // ── Edit dialog form ─────────────────────────────────────────────────────
+  const [draft, setDraft] = useState<ExamQuestion | null>(null);
+
+  useEffect(() => {
+    setDraft(editing ? { ...editing } : null);
+  }, [editing]);
+
+  const handleDraftChange = (key: string, value: any) => {
+    if (!draft) return;
+    setDraft((prev) => ({ ...prev, [key]: value, updatedAt: nowISO() }));
+  };
+
+  const handleDraftOptionChange = (optionId: string, field: "text" | "label", value: string) => {
+    if (!draft || !draft.options) return;
+    setDraft((prev) => ({
+      ...prev,
+      options: prev.options!.map((o) => (o.id === optionId ? { ...o, [field]: value } : o)),
+      updatedAt: nowISO(),
+    }));
+  };
+
+  const handleDraftAddOption = () => {
+    if (!draft || !draft.options) return;
+    const nextLabel = String.fromCharCode(65 + draft.options.length) as "A" | "B" | "C" | "D";
+    setDraft((prev) => ({
+      ...prev,
+      options: [
+        ...(prev.options || []),
+        { id: nextLabel.toLowerCase() as "a" | "b" | "c" | "d", label: nextLabel, text: "" },
+      ],
+      updatedAt: nowISO(),
+    }));
+  };
+
+  const handleDraftRemoveOption = (optionId: string) => {
+    if (!draft || !draft.options || draft.options.length <= 2) return;
+    setDraft((prev) => ({
+      ...prev,
+      options: prev.options!.filter((o) => o.id !== optionId),
+      updatedAt: nowISO(),
+    }));
+  };
+
+  const handleSubmitDraft = () => {
+    if (!draft) return;
+    if (!draft.prompt.trim()) {
+      showError("Please enter a question prompt.");
+      return;
+    }
+    if (draft.type === "mcq") {
+      if (!draft.options || draft.options.some((o) => !o.text.trim())) {
+        showError("Please fill in all MCQ options.");
+        return;
+      }
+      if (!draft.correctOptionId) {
+        showError("Please select the correct MCQ option.");
+        return;
+      }
+    }
+    if (draft.type === "true_false" && draft.correctAnswer === undefined) {
+      showError("Please select True or False.");
+      return;
+    }
+    if (!draft.answerKey.trim()) {
+      showError("Please enter an answer key.");
+      return;
+    }
+    saveQuestion(draft);
+  };
+
+  const handleDraftSetCorrect = (optionId: string) => {
+    if (!draft) return;
+    setDraft((prev) => ({ ...prev, correctOptionId: optionId, updatedAt: nowISO() }));
+  };
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Render: Bank Manager
+  // ─────────────────────────────────────────────────────────────────────────
+  const renderBank = () => (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2 text-indigo-600">
+            <GraduationCap className="w-6 h-6" />
+            <h1 className="text-xl font-bold text-slate-900">Exam / Quiz Questions Generator</h1>
+          </div>
+          <p className="text-slate-500 text-sm mt-1">
+            Tenant-scoped, offline-first question bank. Data is kept under tenant-scoped
+            localStorage keys, completely separate from marks and marks history.
+          </p>
+        </div>
+        <Badge variant="outline" className="text-xs font-bold uppercase tracking-wider">
+          Tenant: {tenantId}
+        </Badge>
+      </div>
+
+      {/* Scope / filter controls */}
+      <Card className="border-slate-200 shadow-sm">
+        <CardHeader className="flex flex-row items-center justify-between gap-2 p-4">
+          <div className="flex items-center gap-2">
+            <List className="w-4 h-4 text-indigo-500" />
+            <span className="font-semibold text-slate-700">Scope &amp; Filter</span>
+          </div>
+          <p className="text-xs text-slate-400">
+            {totalInBank} in bank &middot; {totalAvailable} match scope &middot; {paperQuestions.length} in paper
+          </p>
+        </CardHeader>
+        <CardContent className="p-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-slate-600">Academic Year</Label>
+              <Select
+                value={scope.academicYear}
+                onValueChange={(v) => setScopeField("academicYear", v)}
+              >
+                <SelectTrigger className="h-10">
+                  <SelectValue placeholder="Year" />
+                </SelectTrigger>
+                <SelectContent>
+                  {ACADEMIC_YEARS.map((y) => (
+                    <SelectItem key={y} value={y}>{y}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-slate-600">Term</Label>
+              <Select value={scope.term} onValueChange={(v) => setScopeField("term", v)}>
+                <SelectTrigger className="h-10">
+                  <SelectValue placeholder="Term" />
+                </SelectTrigger>
+                <SelectContent>
+                  {TERMS.map((t) => (
+                    <SelectItem key={t} value={t}>{t}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-slate-600">Grade</Label>
+              <Select value={scope.grade} onValueChange={(v) => setScopeField("grade", v)}>
+                <SelectTrigger className="h-10">
+                  <SelectValue placeholder="Grade" />
+                </SelectTrigger>
+                <SelectContent>
+                  {GRADES.map((g) => (
+                    <SelectItem key={g} value={g}>{g}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-slate-600">Learning Area</Label>
+              <Select value={scope.learningArea} onValueChange={(v) => setScopeField("learningArea", v)}>
+                <SelectTrigger className="h-10">
+                  <SelectValue placeholder="Subject" />
+                </SelectTrigger>
+                <SelectContent>
+                  {LEARNING_AREAS.map((a) => (
+                    <SelectItem key={a} value={a}>{a}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-slate-600">Topic / Strand</Label>
+              <Input
+                value={scope.topic}
+                onChange={(e) => setScopeField("topic", e.target.value)}
+                placeholder="e.g. Algebra"
+                className="h-10"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-slate-600">Difficulty</Label>
+              <Select value={scope.difficulty} onValueChange={(v) => setScopeField("difficulty", v)}>
+                <SelectTrigger className="h-10">
+                  <SelectValue placeholder="Any" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem key="" value="">Any</SelectItem>
+                  {DIFFICULTIES.map((d) => (
+                    <SelectItem key={d} value={d}>{DIFFICULTY_LABELS[d]}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-slate-600">Question Count</Label>
+              <Input
+                type="number"
+                min={1}
+                value={scope.questionCount}
+                onChange={(e) => setScopeField("questionCount", Math.max(1, parseInt(e.target.value) || 1))}
+                className="h-10"
+              />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Question type selector + actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex gap-2 flex-wrap">
+          {QUESTION_TYPES.map((qt) => {
+            const active = activeType === qt.value;
+            return (
+              <button
+                key={qt.value}
+                type="button"
+                onClick={() => setActiveType(qt.value)}
+                className={cn(
+                  "flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium border transition-all",
+                  active
+                    ? "bg-indigo-600 text-white border-indigo-600 shadow-lg shadow-indigo-200/50"
+                    : "bg-white text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-600"
+                )}
+              >
+                <qt.icon className="w-4 h-4" />
+                {qt.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            onClick={addQuestion}
+            className="rounded-xl font-semibold bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700"
+          >
+            <Plus className="w-4 h-4 mr-2" />
+            Add {activeType.replace("_", " ").toUpperCase()} Question
+          </Button>
+          <Button
+            variant="outline"
+            onClick={clearBank}
+            disabled={totalInBank === 0}
+            className="rounded-xl text-red-500 border-red-200 hover:bg-red-50 hover:text-red-600"
+          >
+            <Trash2 className="w-4 h-4 mr-2" />
+            Clear Bank
+          </Button>
+        </div>
+      </div>
+
+      {/* Question bank list */}
+      {filteredQuestions.length === 0 ? (
+        <Card className="border-2 border-dashed border-slate-200 rounded-3xl">
+          <CardContent className="py-20 flex flex-col items-center justify-center text-center">
+            <div className="w-16 h-16 rounded-2xl bg-slate-100 flex items-center justify-center mb-4">
+              <List className="w-8 h-8 text-slate-400" />
+            </div>
+            <h3 className="text-lg font-semibold text-slate-700 mb-2">No questions match this scope</h3>
+            <p className="text-slate-500 mb-4">
+              Add your first question or broaden the filters above.
+            </p>
+            <Button onClick={addQuestion} className="rounded-xl">
+              <Plus className="w-4 h-4 mr-2" />
+              Add Question
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-3">
+          {filteredQuestions.map((q) => {
+            const isMCQ = q.type === "mcq";
+            return (
+              <Card
+                key={q.id}
+                className={cn(
+                  "border-0 shadow-sm rounded-2xl overflow-hidden transition-all",
+                  q.isIncludedInPaper
+                    ? "ring-1 ring-indigo-200 bg-indigo-50/40"
+                    : "bg-slate-50/30 border-slate-200/50"
+                )}
+              >
+                <div className="p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-2">
+                      <Badge variant="outline" className={TYPE_BADGE[q.type]}>[Q{q.order}]</Badge>
+                      <Badge variant="outline" className={DIFFICULTY_BADGE[q.difficulty]}>{DIFFICULTY_LABELS[q.difficulty]}</Badge>
+                      <Badge variant="outline" className="text-xs">{q.learningArea}</Badge>
+                      <Badge variant="outline" className="text-xs">{q.grade}</Badge>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="flex items-center gap-2 cursor-pointer text-sm font-medium text-slate-700 select-none">
+                        <input
+                          type="checkbox"
+                          checked={q.isIncludedInPaper}
+                          onChange={() => toggleInclusion(q.id)}
+                          className="w-4 h-4 rounded accent-indigo-600"
+                        />
+                        {q.isIncludedInPaper ? "Include in paper" : "Excluded from paper"}
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="mb-3">
+                    <Label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Prompt</Label>
+                    <p className="text-slate-800 text-sm leading-relaxed">{q.prompt || "<em>No prompt yet</em>"}</p>
+                  </div>
+
+                  {isMCQ && q.options && q.options.length > 0 && (
+                    <div className="mb-3">
+                      <Label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Options</Label>
+                      <div className="grid grid-cols-2 gap-2 text-sm">
+                        {q.options.map((o) => (
+                          <div
+                            key={o.id}
+                            className={cn(
+                              "p-2 rounded-lg border text-xs flex items-center gap-2",
+                              q.correctOptionId === o.id
+                                ? "border-emerald-400 bg-emerald-50 text-emerald-800"
+                                : "border-slate-200 bg-white text-slate-600"
+                            )}
+                          >
+                            <span className="font-bold">{o.label}.</span> {o.text || "<em>empty</em>"}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {q.type === "true_false" && (
+                    <div className="mb-3">
+                      <Label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Answer</Label>
+                      <span className={cn("text-sm font-medium", q.correctAnswer === true ? "text-emerald-600" : q.correctAnswer === false ? "text-rose-600" : "text-slate-400")}>
+                        {q.correctAnswer === true ? "True" : q.correctAnswer === false ? "False" : "<em>not set</em>"}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="mb-3">
+                    <Label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Answer Key</Label>
+                    <p className="text-sm text-slate-700">{q.answerKey || "<em>not set</em>"}</p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-100">
+                    <div className="text-xs text-slate-400">
+                      {q.term} &middot; {q.academicYear} &middot; {q.points} pts
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setEditing(q);
+                          setOpenEditDialog(true);
+                        }}
+                        className="rounded-lg text-indigo-600 border-indigo-200 hover:bg-indigo-50"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 mr-1" />
+                        Edit
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => duplicateQuestion(q.id)}
+                        className="rounded-lg text-slate-600 border-slate-200 hover:bg-slate-100"
+                      >
+                        <Copy className="w-3.5 h-3.5 mr-1" />
+                        Duplicate
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => deleteQuestion(q.id)}
+                        className="rounded-lg text-red-500 border-red-200 hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 mr-1" />
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Bottom action bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-4 border-t border-slate-200">
+        <div className="flex items-center gap-2 text-sm text-slate-500">
+          <span className="font-semibold">Offline-first:</span> all data persists in localStorage under tenant-scoped keys.
+        </div>
+        <div className="flex gap-3">
+          <Button
+            onClick={handleExportJSON}
+            variant="outline"
+            className="rounded-xl"
+          >
+            <Download className="w-4 h-4 mr-2" />
+            Export JSON
+          </Button>
+          <Button
+            onClick={handleExportCSV}
+            variant="outline"
+            className="rounded-xl"
+          >
+            <Download className="w-4 h-4 mr-2" />
+            Export CSV
+          </Button>
+          <input
+            type="file"
+            accept=".json"
+            className="hidden"
+            onChange={handleImportJSON}
+          />
+          <Button
+            variant="outline"
+            onClick={() => {
+              const hiddenInput = document.querySelector(
+                'input[type="file"][accept=".json"]'
+              ) as HTMLInputElement | null;
+              hiddenInput?.click();
+            }}
+            className="rounded-xl"
+          >
+            <Upload className="w-4 h-4 mr-2" />
+            Import JSON
+          </Button>
+          <Button
+            onClick={() => setViewMode("print")}
+            disabled={paperQuestions.length === 0}
+            className="rounded-xl font-semibold bg-indigo-600 text-white hover:bg-indigo-700"
+          >
+            <Printer className="w-4 h-4 mr-2" />
+            Print Exam Paper
+          </Button>
+          <Button
+            onClick={handleAIDraft}
+            disabled={isOffline || !aiConfigured}
+            className={cn(
+              "rounded-xl text-xs font-medium px-3 py-2 flex items-center gap-2",
+              isOffline || !aiConfigured
+                ? "bg-slate-200 text-slate-400 border-slate-300 cursor-not-allowed"
+                : "bg-amber-500 text-white hover:bg-amber-600"
+            )}
+            title={
+              isOffline
+                ? "AI drafting unavailable while offline"
+                : !aiConfigured
+                  ? "AI / Local LLM not configured"
+                  : "Generate AI draft questions"
+            }
+          >
+            <Bot className="w-3.5 h-3.5 mr-1" />
+            AI Draft
+            {isOffline && <span className="text-xs opacity-70">(offline)</span>}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Render: Print View
+  // ─────────────────────────────────────────────────────────────────────────
+  const renderPrint = () => (
+    <div className="print-view max-w-4xl mx-auto p-6">
+      <div className="flex items-center justify-between mb-8 border-b border-slate-300 pb-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Exam Paper</h1>
+          <p className="text-sm text-slate-500">
+            {tenantId} &middot; {scope.academicYear} &middot; {scope.term} &middot; {scope.grade} &middot; {scope.learningArea}
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 cursor-pointer text-sm font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={showMarkingScheme}
+              onChange={(e) => setShowMarkingScheme(e.target.checked)}
+              className="w-4 h-4 rounded accent-indigo-600"
+            />
+            Show Teacher Marking Scheme
+          </label>
+          <Button onClick={handlePrint} className="rounded-xl bg-slate-900 text-white hover:bg-slate-800">
+            <Printer className="w-4 h-4 mr-2" />
+            Print
+          </Button>
+          <Button
+            onClick={() => setViewMode("bank")}
+            variant="outline"
+            className="rounded-xl"
+          >
+            <X className="w-4 h-4 mr-2" />
+            Back to Bank
+          </Button>
+        </div>
+      </div>
+
+      <div className="space-y-6">
+        <div className="bg-slate-100 p-4 rounded-xl text-sm text-slate-600 mb-4">
+          <p className="font-bold mb-1">Instructions:</p>
+          <p>Answer all questions in the spaces provided. This paper contains {paperQuestions.length} question(s).</p>
+        </div>
+
+        {paperQuestions.map((q, index) => (
+          <div key={q.id} className="border border-slate-200 rounded-xl p-5 break-inside-auto">
+            <div className="flex items-center justify-between mb-3">
+              <span className="font-bold text-indigo-600">Question {index + 1}</span>
+              <span className={cn("text-xs font-bold px-2 py-0.5 rounded", TYPE_BADGE[q.type])}>
+                {q.type.replace("_", " ").toUpperCase()}
+              </span>
+              <span className="text-xs text-slate-500">{q.points} pts</span>
+            </div>
+            <p className="text-slate-800 text-sm leading-relaxed mb-3">{q.prompt}</p>
+
+            {q.type === "mcq" && q.options && (
+              <div className="space-y-2 mb-3">
+                {q.options.map((o) => (
+                  <div key={o.id} className="flex items-center gap-3 pl-4">
+                    <input
+                      type="radio"
+                      name={`print_q_${q.id}`}
+                      className="w-4 h-4 accent-indigo-600"
+                    />
+                    <span className="font-bold text-slate-700">{o.label}.</span>
+                    <span className="text-slate-600">{o.text}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {q.type === "true_false" && (
+              <div className="flex items-center gap-3 pl-4 mb-3">
+                <input type="radio" name={`print_q_${q.id}`} className="w-4 h-4 accent-indigo-600" />
+                <span className="font-bold text-slate-700">True</span>
+                <input type="radio" name={`print_q_${q.id}`} className="w-4 h-4 accent-indigo-600 ml-4" />
+                <span className="font-bold text-slate-700">False</span>
+              </div>
+            )}
+
+            {(q.type === "short_answer" || q.type === "structured") && (
+              <div className="mb-3">
+                <div className="h-24 border border-slate-200 rounded-lg text-slate-400 text-sm italic flex items-center justify-center">
+                  Answer space
+                </div>
+              </div>
+            )}
+
+            {showMarkingScheme && (
+              <div className="mt-4 pt-4 border-t border-slate-200 bg-amber-50 rounded-lg p-3">
+                <div className="flex items-center gap-2 mb-2">
+                  <ShieldAlert className="w-4 h-4 text-amber-600" />
+                  <span className="text-xs font-bold text-amber-800 uppercase tracking-wider">Marking Scheme</span>
+                </div>
+                <div className="space-y-1 text-sm">
+                  <p className="text-amber-700"><span className="font-bold">Answer Key:</span> {q.answerKey || "<em>not set</em>"}</p>
+                  <p className="text-amber-700"><span className="font-bold">Rubric / Notes:</span> {q.markingScheme || "<em>none</em>"}</p>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+
+        {paperQuestions.length === 0 && (
+          <div className="text-center py-12 text-slate-400">
+            No questions in the generated paper. Adjust scope or include questions in the bank.
+          </div>
+        )}
+      </div>
+
+      {/* Print-only styles */}
+      <style>{`
+        @media print {
+          .print-view .no-print, .print-view button, .print-view input[type="checkbox"]:not([data-print]) { display: none !important; }
+          .print-view { background: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          .print-view .border { border-color: #cbd5e1 !important; }
+        }
+      `}</style>
+    </div>
+  );
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Edit / Add dialog
+  // ─────────────────────────────────────────────────────────────────────────
+  const renderDialog = () => (
+    <Dialog open={openEditDialog} onOpenChange={setOpenEditDialog}>
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl">
+        <DialogHeader>
+          <DialogTitle>{editing ? "Edit Question" : "Add Question"}</DialogTitle>
+          <DialogDescription>
+            Configure the question, answer key, and marking scheme / rubric.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 p-4">
+          {!draft && <p className="text-slate-400 text-sm">Select a question to edit.</p>}
+          {draft && (
+            <>
+              <div className="space-y-2">
+                <Label className="text-sm font-semibold text-slate-700">Question Type</Label>
+                <div className="flex gap-2">
+                  {QUESTION_TYPES.map((qt) => (
+                    <button
+                      key={qt.value}
+                      type="button"
+                      onClick={() => {
+                        const next = createBlankQuestion(qt.value, draft.order);
+                        setDraft(next);
+                        setActiveType(qt.value);
+                      }}
+                      className={cn(
+                        "flex-1 px-3 py-2 rounded-lg text-sm font-medium border transition-all",
+                        draft.type === qt.value
+                          ? "bg-indigo-600 text-white border-indigo-600"
+                          : "bg-white text-slate-600 border-slate-200 hover:border-indigo-300"
+                      )}
+                    >
+                      {qt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label className="text-sm font-semibold text-slate-700">Academic Year</Label>
+                  <Select value={draft.academicYear} onValueChange={(v) => handleDraftChange("academicYear", v)}>
+                    <SelectTrigger className="h-10"><SelectValue placeholder="Year" /></SelectTrigger>
+                    <SelectContent>
+                      {ACADEMIC_YEARS.map((y) => (
+                        <SelectItem key={y} value={y}>{y}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-sm font-semibold text-slate-700">Term</Label>
+                  <Select value={draft.term} onValueChange={(v) => handleDraftChange("term", v)}>
+                    <SelectTrigger className="h-10"><SelectValue placeholder="Term" /></SelectTrigger>
+                    <SelectContent>
+                      {TERMS.map((t) => (
+                        <SelectItem key={t} value={t}>{t}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-sm font-semibold text-slate-700">Grade</Label>
+                  <Select value={draft.grade} onValueChange={(v) => handleDraftChange("grade", v)}>
+                    <SelectTrigger className="h-10"><SelectValue placeholder="Grade" /></SelectTrigger>
+                    <SelectContent>
+                      {GRADES.map((g) => (
+                        <SelectItem key={g} value={g}>{g}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-sm font-semibold text-slate-700">Learning Area</Label>
+                  <Select value={draft.learningArea} onValueChange={(v) => handleDraftChange("learningArea", v)}>
+                    <SelectTrigger className="h-10"><SelectValue placeholder="Subject" /></SelectTrigger>
+                    <SelectContent>
+                      {LEARNING_AREAS.map((a) => (
+                        <SelectItem key={a} value={a}>{a}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-sm font-semibold text-slate-700">Topic</Label>
+                  <Input value={draft.topic} onChange={(e) => handleDraftChange("topic", e.target.value)} className="h-10" />
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-sm font-semibold text-slate-700">Strand</Label>
+                  <Input value={draft.strand} onChange={(e) => handleDraftChange("strand", e.target.value)} className="h-10" />
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-sm font-semibold text-slate-700">Difficulty</Label>
+                  <Select value={draft.difficulty} onValueChange={(v) => handleDraftChange("difficulty", v)}>
+                    <SelectTrigger className="h-10"><SelectValue placeholder="Medium" /></SelectTrigger>
+                    <SelectContent>
+                      {DIFFICULTIES.map((d) => (
+                        <SelectItem key={d} value={d}>{DIFFICULTY_LABELS[d]}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-sm font-semibold text-slate-700">Points</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    value={draft.points}
+                    onChange={(e) => handleDraftChange("points", Math.max(1, parseInt(e.target.value) || 1))}
+                    className="h-10"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label className="text-sm font-semibold text-slate-700">Question Prompt</Label>
+                <Textarea
+                  value={draft.prompt}
+                  onChange={(e) => handleDraftChange("prompt", e.target.value)}
+                  placeholder="Enter the question prompt..."
+                  className="min-h-[120px] rounded-xl"
+                />
+              </div>
+
+              {draft.type === "mcq" && (
+                <div className="space-y-3">
+                  <Label className="text-sm font-semibold text-slate-700">Answer Options (A–D)</Label>
+                  <div className="space-y-2">
+                    {(draft.options || []).map((o) => (
+                      <div key={o.id} className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 bg-white">
+                        <span className="font-bold text-slate-600 w-6">{o.label}.</span>
+                        <Input
+                          value={o.text}
+                          onChange={(e) => handleDraftOptionChange(o.id, "text", e.target.value)}
+                          placeholder={`Option ${o.label}`}
+                          className="flex-1 h-9"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleDraftSetCorrect(o.id)}
+                          className={cn(
+                            "w-6 h-6 rounded-full border flex items-center justify-center text-xs font-bold",
+                            draft.correctOptionId === o.id
+                              ? "bg-emerald-500 text-white border-emerald-500"
+                              : "bg-white text-slate-400 border-slate-300 hover:border-indigo-400"
+                          )}
+                        >
+                          {draft.correctOptionId === o.id ? <Check className="w-3 h-3" /> : <X className="w-3 h-3" />}
+                        </button>
+                        {draft.options!.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => handleDraftRemoveOption(o.id)}
+                            className="text-slate-400 hover:text-red-500"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    <Button variant="outline" size="sm" onClick={handleDraftAddOption} className="rounded-lg">
+                      <Plus className="w-3 h-3 mr-1" />
+                      Add Option
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {draft.type === "true_false" && (
+                <div className="space-y-2">
+                  <Label className="text-sm font-semibold text-slate-700">Correct Answer</Label>
+                  <div className="flex gap-4">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="tf_answer"
+                        checked={draft.correctAnswer === true}
+                        onChange={() => handleDraftChange("correctAnswer", true)}
+                        className="w-4 h-4 accent-indigo-600"
+                      />
+                      True
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="tf_answer"
+                        checked={draft.correctAnswer === false}
+                        onChange={() => handleDraftChange("correctAnswer", false)}
+                        className="w-4 h-4 accent-indigo-600"
+                      />
+                      False
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <Label className="text-sm font-semibold text-slate-700">Answer Key</Label>
+                <Textarea
+                  value={draft.answerKey}
+                  onChange={(e) => handleDraftChange("answerKey", e.target.value)}
+                  placeholder="The correct answer / answer key..."
+                  className="min-h-[100px] rounded-xl font-mono text-sm"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label className="text-sm font-semibold text-slate-700">Marking Scheme / Rubric Note</Label>
+                <Textarea
+                  value={draft.markingScheme}
+                  onChange={(e) => handleDraftChange("markingScheme", e.target.value)}
+                  placeholder="Rubric notes, awarding guidance, partial credit..."
+                  className="min-h-[100px] rounded-xl"
+                />
+              </div>
+            </>
+          )}
+        </div>
+        <DialogFooter>
+          <Button onClick={() => setOpenEditDialog(false)} variant="outline" className="rounded-xl">
+            Cancel
+          </Button>
+          <Button onClick={handleSubmitDraft} className="rounded-xl bg-indigo-600 text-white hover:bg-indigo-700">
+            {editing ? "Save Changes" : "Add to Bank"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 py-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+        {viewMode === "bank" ? renderBank() : renderPrint()}
+        {renderDialog()}
+      </div>
+    </div>
+  );
+}

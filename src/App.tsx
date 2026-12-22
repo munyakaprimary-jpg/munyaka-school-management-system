@@ -142,6 +142,7 @@ import AssessmentImport from "./pages/AssessmentImport";
 import LearnerAssessmentPage from "./pages/LearnerAssessmentPage";
 import TeacherGradingPage from "./pages/TeacherGradingPage";
 import ExamCreatorPage from "./pages/ExamCreatorPage";
+import ExamQuestionsGenerator from "./pages/ExamQuestionsGenerator";
 import SetExamsListPage from "./pages/SetExamsListPage";
 import MarkedScriptsPage from "./pages/MarkedScriptsPage";
 import SchoolAnnouncements from "./pages/SchoolAnnouncements";
@@ -624,6 +625,7 @@ const App = () => {
                       <Route path="/assessments/student" element={<LearnerAssessmentPage />} />
                       <Route path="/assessments/grading" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><TeacherGradingPage /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/assessments/create" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><ExamCreatorPage /></Layout></AppUnlock></ProtectedRoute>} />
+                      <Route path="/exam-questions-generator" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><ExamQuestionsGenerator /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/assessments/list" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher', 'student']}><AppUnlock><Layout><SetExamsListPage /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/assessments/marked-scripts" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><MarkedScriptsPage /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/analysis" element={<ProtectedRoute allowedRoles={['admin', 'owner', 'developer', 'teacher', 'class_teacher', 'subject_teacher', 'head_teacher', 'senior_teacher']}><AppUnlock><Layout><ResultsAnalysis /></Layout></AppUnlock></ProtectedRoute>} />
