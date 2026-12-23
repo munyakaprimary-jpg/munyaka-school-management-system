@@ -50,7 +50,6 @@ import { Switch } from "@/components/ui/switch";
 import { showSuccess, showWarning, showError } from "@/utils/toast";
 import { cn } from "@/lib/utils";
 import { SavedExamPaper, loadSavedPapers, saveSavedPapers } from "@/types/savedExamPaper";
-import { SavedExamPaper, loadSavedPapers, saveSavedPapers } from "@/types/savedExamPaper";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types (isolated from the existing marks / questions modules)
