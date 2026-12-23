@@ -32,6 +32,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { BookmarkPlus, FolderOpen } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -48,6 +49,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Switch } from "@/components/ui/switch";
 import { showSuccess, showWarning, showError } from "@/utils/toast";
 import { cn } from "@/lib/utils";
+import { SavedExamPaper, loadSavedPapers, saveSavedPapers } from "@/types/savedExamPaper";
+import { SavedExamPaper, loadSavedPapers, saveSavedPapers } from "@/types/savedExamPaper";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types (isolated from the existing marks / questions modules)
@@ -776,6 +779,104 @@ const regenerateSingleQuestion = (
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function ExamQuestionsGenerator() {
+  // ── Saved papers state ───────────────────────────────────────────────────
+  const [savedPapers, setSavedPapers] = useState<SavedExamPaper[]>(() => loadSavedPapers(tenantId));
+  const [showSavedPapersModal, setShowSavedPapersModal] = useState(false);
+  const [savePaperTitle, setSavePaperTitle] = useState("");
+
+  useEffect(() => {
+    setSavedPapers(loadSavedPapers(tenantId));
+    const handleSavedExamsChanged = () => {
+      setSavedPapers(loadSavedPapers(tenantId));
+    };
+    window.addEventListener("munyaka:saved-exams-changed", handleSavedExamsChanged);
+    return () => {
+      window.removeEventListener("munyaka:saved-exams-changed", handleSavedExamsChanged);
+    };
+  }, [tenantId]);
+
+  const handleSaveExamQuiz = useCallback(() => {
+    if (questions.length === 0) {
+      showWarning("Question bank is empty. Add or generate questions before saving a quiz/exam.");
+      return;
+    }
+    const defaultTitle = `${scope.grade || "Grade"} ${scope.learningArea || "Subject"} ${scope.term || "Term"} Exam`.trim();
+    const titleInput = window.prompt("Enter a title for this saved exam / quiz:", defaultTitle);
+    if (!titleInput) return;
+
+    const totalMarks = paperQuestions.reduce((sum, q) => sum + (q.points || 0), 0);
+    const newPaper: SavedExamPaper = {
+      id: newId(),
+      title: titleInput.trim(),
+      schoolId: tenantId,
+      academicYear: scope.academicYear,
+      term: scope.term,
+      grade: scope.grade,
+      learningArea: scope.learningArea,
+      topic: scope.topic,
+      createdAt: nowISO(),
+      updatedAt: nowISO(),
+      questions: [...paperQuestions],
+      totalMarks,
+    };
+
+    const currentList = loadSavedPapers(tenantId);
+    const updatedList = [newPaper, ...currentList];
+    saveSavedPapers(tenantId, updatedList);
+    setSavedPapers(updatedList);
+    showSuccess(`Exam "${newPaper.title}" saved successfully!`);
+  }, [questions.length, scope, paperQuestions, tenantId]);
+
+  const handleLoadPaper = useCallback((paper: SavedExamPaper) => {
+    if (!window.confirm(`Load "${paper.title}" into the current question bank? Existing un-saved questions will be replaced or appended.`)) return;
+    setQuestions(paper.questions);
+    setScope((prev) => ({
+      ...prev,
+      academicYear: paper.academicYear || prev.academicYear,
+      term: paper.term || prev.term,
+      grade: paper.grade || prev.grade,
+      learningArea: paper.learningArea || prev.learningArea,
+      topic: paper.topic || prev.topic,
+    }));
+    setShowSavedPapersModal(false);
+    showSuccess(`Loaded "${paper.title}" into active workspace.`);
+  }, []);
+
+  const handleDuplicatePaper = useCallback((paper: SavedExamPaper) => {
+    const copy: SavedExamPaper = {
+      ...paper,
+      id: newId(),
+      title: `${paper.title} (Copy)`,
+      createdAt: nowISO(),
+      updatedAt: nowISO(),
+    };
+    const currentList = loadSavedPapers(tenantId);
+    const updatedList = [copy, ...currentList];
+    saveSavedPapers(tenantId, updatedList);
+    setSavedPapers(updatedList);
+    showSuccess(`Duplicated saved exam "${copy.title}".`);
+  }, [tenantId]);
+
+  const handleDeletePaper = useCallback((paperId: string) => {
+    if (!window.confirm("Delete this saved exam / quiz from your saved bank?")) return;
+    const currentList = loadSavedPapers(tenantId);
+    const updatedList = currentList.filter((p) => p.id !== paperId);
+    saveSavedPapers(tenantId, updatedList);
+    setSavedPapers(updatedList);
+    showSuccess("Saved exam deleted.");
+  }, [tenantId]);
+
+  const handleExportPaperJSON = useCallback((paper: SavedExamPaper) => {
+    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(paper, null, 2));
+    const a = document.createElement("a");
+    a.href = dataStr;
+    a.download = `exam-quiz-${paper.title.replace(/\s+/g, "_").toLowerCase()}-${tenantId}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showSuccess("Saved exam exported as JSON.");
+  }, [tenantId]);
+
   // ── Tenant scope ─────────────────────────────────────────────────────────
   const [tenantId, setTenantId] = useState<string>(() => {
     if (typeof window === "undefined") return DEFAULT_TENANT;
@@ -1297,6 +1398,22 @@ export default function ExamQuestionsGenerator() {
             Add {activeType.replace("_", " ").toUpperCase()} Question
           </Button>
           <Button
+            variant="outline"
+            onClick={handleSaveExamQuiz}
+            className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50"
+          >
+            <BookmarkPlus className="w-4 h-4 mr-2" />
+            Save Exam / Quiz
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setShowSavedPapersModal(true)}
+            className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50"
+          >
+            <FolderOpen className="w-4 h-4 mr-2" />
+            Saved Exams ({savedPapers.length})
+          </Button>
+          <Button
             onClick={handleAutoGenerate}
             disabled={isGenerating || !scope.grade || !scope.learningArea}
             className={cn(
@@ -1315,6 +1432,22 @@ export default function ExamQuestionsGenerator() {
                 Auto-Generate Questions
               </>
             )}
+          </Button>
+          <Button
+            variant="outline"
+            onClick={handleSaveExamQuiz}
+            className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50"
+          >
+            <BookmarkPlus className="w-4 h-4 mr-2" />
+            Save Exam / Quiz
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setShowSavedPapersModal(true)}
+            className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50"
+          >
+            <FolderOpen className="w-4 h-4 mr-2" />
+            Saved Exams ({savedPapers.length})
           </Button>
           <Button
             variant="outline"
