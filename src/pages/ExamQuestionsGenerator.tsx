@@ -807,6 +807,19 @@ export default function ExamQuestionsGenerator() {
     saveBank(tenantId, questions);
   }, [tenantId, questions]);
 
+  // ── UI scope state (must be initialized before saved papers or callbacks that reference scope) ──
+  const [scope, setScope] = useState<ExamScope>({
+    academicYear: ACADEMIC_YEARS[ACADEMIC_YEARS.length - 1],
+    term: TERMS[0],
+    grade: "",
+    learningArea: "",
+    topic: "",
+    strand: "",
+    difficulty: "ALL",
+    questionTypes: ["mcq"],
+    questionCount: 10,
+  });
+
   // ── Saved papers state ───────────────────────────────────────────────────
   const [savedPapers, setSavedPapers] = useState<SavedExamPaper[]>(() => loadSavedPapers(tenantId));
   const [showSavedPapersModal, setShowSavedPapersModal] = useState(false);
@@ -832,7 +845,16 @@ export default function ExamQuestionsGenerator() {
     const titleInput = window.prompt("Enter a title for this saved exam / quiz:", defaultTitle);
     if (!titleInput) return;
 
-    const totalMarks = paperQuestions.reduce((sum, q) => sum + (q.points || 0), 0);
+    const filtered = questions.filter((q) => {
+      if (scope.academicYear && q.academicYear !== scope.academicYear) return false;
+      if (scope.term && normalizeTerm(q.term) !== normalizeTerm(scope.term)) return false;
+      if (scope.grade && normalizeGrade(q.grade) !== normalizeGrade(scope.grade)) return false;
+      if (scope.learningArea && normalizeSubject(q.learningArea) !== normalizeSubject(scope.learningArea)) return false;
+      return true;
+    }).filter((q) => q.isIncludedInPaper);
+    const paperQList = filtered.slice(0, scope.questionCount || filtered.length);
+
+    const totalMarks = paperQList.reduce((sum, q) => sum + (q.points || 0), 0);
     const newPaper: SavedExamPaper = {
       id: newId(),
       title: titleInput.trim(),
@@ -844,7 +866,7 @@ export default function ExamQuestionsGenerator() {
       topic: scope.topic,
       createdAt: nowISO(),
       updatedAt: nowISO(),
-      questions: [...paperQuestions],
+      questions: [...paperQList],
       totalMarks,
     };
 
@@ -853,7 +875,7 @@ export default function ExamQuestionsGenerator() {
     saveSavedPapers(tenantId, updatedList);
     setSavedPapers(updatedList);
     showSuccess(`Exam "${newPaper.title}" saved successfully!`);
-  }, [questions.length, scope, tenantId]);
+  }, [questions, scope, tenantId]);
 
   const handleLoadPaper = useCallback((paper: SavedExamPaper) => {
     if (!window.confirm(`Load "${paper.title}" into the current question bank? Existing un-saved questions will be replaced or appended.`)) return;
@@ -910,17 +932,6 @@ export default function ExamQuestionsGenerator() {
   const [showMarkingScheme, setShowMarkingScheme] = useState(false);
   const [editing, setEditing] = useState<ExamQuestion | null>(null);
   const [openEditDialog, setOpenEditDialog] = useState(false);
-  const [scope, setScope] = useState<ExamScope>({
-    academicYear: ACADEMIC_YEARS[ACADEMIC_YEARS.length - 1],
-    term: TERMS[0],
-    grade: "",
-    learningArea: "",
-    topic: "",
-    strand: "",
-    difficulty: "ALL",
-    questionTypes: ["mcq"],
-    questionCount: 10,
-  });
   const [activeType, setActiveType] = useState<ExamQuestionType>("mcq");
   const [isGenerating, setIsGenerating] = useState(false);
   const [aiMode, setAiMode] = useState(false);
