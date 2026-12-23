@@ -817,7 +817,7 @@ export default function ExamQuestionsGenerator() {
     topic: "",
     strand: "",
     subStrand: "",
-    assessmentType: ASSESSMENT_TYPES[0],
+    assessmentType: "Exam",
     schoolName: "",
     teacherName: "",
     totalMarks: 50,
