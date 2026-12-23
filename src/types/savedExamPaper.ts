@@ -1,3 +1,5 @@
+import type { ExamQuestion } from "@/pages/ExamQuestionsGenerator";
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Saved Exam Papers Store (Tenant-scoped)
 // ─────────────────────────────────────────────────────────────────────────────

@@ -296,7 +296,7 @@ const makeMathMCQ = (
   topic: string,
   order: number,
 ): ExamQuestion => {
-  const opts = shuffle([
+  const opts: ExamMCQOption[] = shuffle([
     { id: "a", label: "A", text: String(correct) },
     { id: "b", label: "B", text: String(distractors[0]) },
     { id: "c", label: "C", text: String(distractors[1]) },
@@ -635,10 +635,10 @@ const generateQuestions = (
   const generated: ExamQuestion[] = [];
   let order = existing.length + 1;
 
-  const typePool = types.length > 0 ? types : ["mcq"];
+  const typePool = types.length > 0 ? types : ["mcq" as ExamQuestionType];
 
   for (let i = 0; i < count; i++) {
-    const type = randPick(typePool);
+    const type = randPick(typePool) as ExamQuestionType;
     let q: ExamQuestion | null = null;
 
     if (subject === "Mathematics") {
@@ -1041,7 +1041,7 @@ export default function ExamQuestionsGenerator() {
       showError("Please select Grade and Learning Area before generating.");
       return;
     }
-    const types = scope.questionTypes.length > 0 ? scope.questionTypes : ["mcq"];
+    const types: ExamQuestionType[] = scope.questionTypes.length > 0 ? scope.questionTypes : ["mcq"];
     const generated = generateQuestions(scope, scope.questionCount, types, questions);
     setQuestions((prev) => {
       const next = [...prev, ...generated];
@@ -1070,7 +1070,7 @@ export default function ExamQuestionsGenerator() {
     try {
       await new Promise((resolve) => setTimeout(resolve, 300));
 
-      const types = scope.questionTypes.length > 0 ? scope.questionTypes : ["mcq"];
+      const types: ExamQuestionType[] = scope.questionTypes.length > 0 ? scope.questionTypes : ["mcq"];
       const generated = generateQuestions(scope, scope.questionCount, types, questions);
 
       setQuestions((prev) => {
