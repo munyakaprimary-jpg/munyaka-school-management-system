@@ -5,6 +5,7 @@ import React, {
   useEffect,
   useCallback,
   useMemo,
+  useRef,
 } from "react";
 import {
   FileText,
@@ -778,6 +779,24 @@ const regenerateSingleQuestion = (
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function ExamQuestionsGenerator() {
+  const topScrollRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const topSpacerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const isSyncingScroll = useRef(false);
+
+  useEffect(() => {
+    const updateSpacer = () => {
+      if (contentRef.current && topSpacerRef.current) {
+        topSpacerRef.current.style.width = `${contentRef.current.scrollWidth}px`;
+      }
+    };
+    updateSpacer();
+    const observer = new ResizeObserver(() => updateSpacer());
+    if (contentRef.current) observer.observe(contentRef.current);
+    return () => observer.disconnect();
+  }, []);
+
   // ── Tenant scope ─────────────────────────────────────────────────────────
   const [tenantId, setTenantId] = useState<string>(() => {
     if (typeof window === "undefined") return DEFAULT_TENANT;
@@ -1405,11 +1424,44 @@ export default function ExamQuestionsGenerator() {
       </Card>
 
       {/* Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-4">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-col gap-2">
+        {/* Top Scroll Rail */}
+        <div
+          ref={topScrollRef}
+          onScroll={() => {
+            if (isSyncingScroll.current) return;
+            isSyncingScroll.current = true;
+            if (toolbarRef.current) {
+              toolbarRef.current.scrollLeft = topScrollRef.current?.scrollLeft || 0;
+            }
+            setTimeout(() => {
+              isSyncingScroll.current = false;
+            }, 50);
+          }}
+          className="overflow-x-auto w-full scrollbar-thin h-3 bg-slate-100 rounded-full"
+        >
+          <div ref={topSpacerRef} className="h-full" />
+        </div>
+
+        {/* Toolbar Container */}
+        <div
+          ref={toolbarRef}
+          onScroll={() => {
+            if (isSyncingScroll.current) return;
+            isSyncingScroll.current = true;
+            if (topScrollRef.current) {
+              topScrollRef.current.scrollLeft = toolbarRef.current?.scrollLeft || 0;
+            }
+            setTimeout(() => {
+              isSyncingScroll.current = false;
+            }, 50);
+          }}
+          className="flex items-center justify-end gap-2 overflow-x-auto pb-2 w-full"
+        >
+          <div ref={contentRef} className="flex items-center gap-2 shrink-0">
           <Button
             onClick={addQuestion}
-            className="rounded-xl font-semibold bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700"
+            className="rounded-xl font-semibold bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 shrink-0"
           >
             <Plus className="w-4 h-4 mr-2" />
             Add {activeType.replace("_", " ").toUpperCase()} Question
@@ -1417,7 +1469,7 @@ export default function ExamQuestionsGenerator() {
           <Button
             variant="outline"
             onClick={handleSaveExamQuiz}
-            className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50"
+            className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50 shrink-0"
           >
             <BookmarkPlus className="w-4 h-4 mr-2" />
             Save Exam / Quiz
@@ -1425,7 +1477,7 @@ export default function ExamQuestionsGenerator() {
           <Button
             variant="outline"
             onClick={() => setShowSavedPapersModal(true)}
-            className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50"
+            className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50 shrink-0"
           >
             <FolderOpen className="w-4 h-4 mr-2" />
             Saved Exams ({savedPapers.length})
@@ -1434,7 +1486,7 @@ export default function ExamQuestionsGenerator() {
             onClick={handleAutoGenerate}
             disabled={isGenerating || !scope.grade || !scope.learningArea}
             className={cn(
-              "rounded-xl font-semibold bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700",
+              "rounded-xl font-semibold bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 shrink-0",
               isGenerating ? "opacity-80 cursor-not-allowed" : ""
             )}
           >
@@ -1452,29 +1504,14 @@ export default function ExamQuestionsGenerator() {
           </Button>
           <Button
             variant="outline"
-            onClick={handleSaveExamQuiz}
-            className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50"
-          >
-            <BookmarkPlus className="w-4 h-4 mr-2" />
-            Save Exam / Quiz
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => setShowSavedPapersModal(true)}
-            className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50"
-          >
-            <FolderOpen className="w-4 h-4 mr-2" />
-            Saved Exams ({savedPapers.length})
-          </Button>
-          <Button
-            variant="outline"
             onClick={clearBank}
             disabled={totalInBank === 0}
-            className="rounded-xl text-red-500 border-red-200 hover:bg-red-50 hover:text-red-600"
+            className="rounded-xl text-red-500 border-red-200 hover:bg-red-50 hover:text-red-600 shrink-0"
           >
             <Trash2 className="w-4 h-4 mr-2" />
             Clear Bank
           </Button>
+          </div>
         </div>
       </div>
 
