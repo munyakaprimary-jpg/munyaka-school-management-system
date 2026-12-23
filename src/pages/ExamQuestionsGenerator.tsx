@@ -1472,7 +1472,7 @@ export default function ExamQuestionsGenerator() {
               isSyncingScroll.current = false;
             }, 50);
           }}
-          className="overflow-x-auto pb-2 w-full"
+          className="overflow-x-hidden pb-2 w-full"
         >
           <div ref={contentRef} className="flex items-center gap-2 w-max min-w-full">
             <Button
