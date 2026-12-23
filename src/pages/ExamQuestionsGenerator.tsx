@@ -778,6 +778,20 @@ const regenerateSingleQuestion = (
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function ExamQuestionsGenerator() {
+  // ── Tenant scope ─────────────────────────────────────────────────────────
+  const [tenantId, setTenantId] = useState<string>(() => {
+    if (typeof window === "undefined") return DEFAULT_TENANT;
+    return localStorage.getItem(ACTIVE_TENANT_KEY) || DEFAULT_TENANT;
+  });
+
+  useEffect(() => {
+    const handleStorage = () => {
+      setTenantId(localStorage.getItem(ACTIVE_TENANT_KEY) || DEFAULT_TENANT);
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
+
   // ── Saved papers state ───────────────────────────────────────────────────
   const [savedPapers, setSavedPapers] = useState<SavedExamPaper[]>(() => loadSavedPapers(tenantId));
   const [showSavedPapersModal, setShowSavedPapersModal] = useState(false);
@@ -875,20 +889,6 @@ export default function ExamQuestionsGenerator() {
     a.remove();
     showSuccess("Saved exam exported as JSON.");
   }, [tenantId]);
-
-  // ── Tenant scope ─────────────────────────────────────────────────────────
-  const [tenantId, setTenantId] = useState<string>(() => {
-    if (typeof window === "undefined") return DEFAULT_TENANT;
-    return localStorage.getItem(ACTIVE_TENANT_KEY) || DEFAULT_TENANT;
-  });
-
-  useEffect(() => {
-    const handleStorage = () => {
-      setTenantId(localStorage.getItem(ACTIVE_TENANT_KEY) || DEFAULT_TENANT);
-    };
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
-  }, []);
 
   // ── Question bank state ──────────────────────────────────────────────────
   const [questions, setQuestions] = useState<ExamQuestion[]>(() =>
