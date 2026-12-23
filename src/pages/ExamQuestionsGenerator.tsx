@@ -792,6 +792,21 @@ export default function ExamQuestionsGenerator() {
     return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
+  // ── Question bank state ──────────────────────────────────────────────────
+  const [questions, setQuestions] = useState<ExamQuestion[]>(() =>
+    loadBank(tenantId)
+  );
+
+  // Reload bank when tenant changes
+  useEffect(() => {
+    setQuestions(loadBank(tenantId));
+  }, [tenantId]);
+
+  // Persist on every change
+  useEffect(() => {
+    saveBank(tenantId, questions);
+  }, [tenantId, questions]);
+
   // ── Saved papers state ───────────────────────────────────────────────────
   const [savedPapers, setSavedPapers] = useState<SavedExamPaper[]>(() => loadSavedPapers(tenantId));
   const [showSavedPapersModal, setShowSavedPapersModal] = useState(false);
@@ -838,7 +853,7 @@ export default function ExamQuestionsGenerator() {
     saveSavedPapers(tenantId, updatedList);
     setSavedPapers(updatedList);
     showSuccess(`Exam "${newPaper.title}" saved successfully!`);
-  }, [questions.length, scope, paperQuestions, tenantId]);
+  }, [questions.length, scope, tenantId]);
 
   const handleLoadPaper = useCallback((paper: SavedExamPaper) => {
     if (!window.confirm(`Load "${paper.title}" into the current question bank? Existing un-saved questions will be replaced or appended.`)) return;
@@ -889,21 +904,6 @@ export default function ExamQuestionsGenerator() {
     a.remove();
     showSuccess("Saved exam exported as JSON.");
   }, [tenantId]);
-
-  // ── Question bank state ──────────────────────────────────────────────────
-  const [questions, setQuestions] = useState<ExamQuestion[]>(() =>
-    loadBank(tenantId)
-  );
-
-  // Reload bank when tenant changes
-  useEffect(() => {
-    setQuestions(loadBank(tenantId));
-  }, [tenantId]);
-
-  // Persist on every change
-  useEffect(() => {
-    saveBank(tenantId, questions);
-  }, [tenantId, questions]);
 
   // ── UI state ─────────────────────────────────────────────────────────────
   const [viewMode, setViewMode] = useState<"bank" | "print">("bank");
