@@ -919,8 +919,6 @@ export default function ExamQuestionsGenerator() {
       console.error("[ExamQuestionsGenerator] Error saving exam paper:", err);
       showError("Failed to save exam paper to storage.");
     }
-    }
-    }
   }, [questions, scope, tenantId]);
 
   const handleLoadPaper = useCallback((paper: SavedExamPaper) => {
