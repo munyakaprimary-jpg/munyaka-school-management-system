@@ -870,6 +870,40 @@ export default function ExamQuestionsGenerator() {
     showWarning("Question bank cleared.");
   }, []);
 
+  // ── AI / Local LLM Draft ─────────────────────────────────────────────────
+  const isOffline = !navigator.onLine;
+  const aiEndpoint = ""; // Configured via settings; empty = not configured
+  const aiConfigured = aiEndpoint.length > 0;
+
+  const handleAIDraft = useCallback(async () => {
+    // Try AI first if configured and online; otherwise fall back to offline generator
+    if (aiConfigured && !isOffline) {
+      try {
+        setIsGenerating(true);
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        // AI endpoint would be called here; not wired yet — fall through to offline
+        throw new Error("AI endpoint not implemented");
+      } catch {
+        showWarning("AI unavailable — falling back to offline generator.");
+      } finally {
+        setIsGenerating(false);
+      }
+    }
+
+    // Offline fallback
+    if (!scope.grade || !scope.learningArea) {
+      showError("Please select Grade and Learning Area before generating.");
+      return;
+    }
+    const types = scope.questionTypes.length > 0 ? scope.questionTypes : ["mcq"];
+    const generated = generateQuestions(scope, scope.questionCount, types, questions);
+    setQuestions((prev) => {
+      const next = [...prev, ...generated];
+      return next.sort((a, b) => a.order - b.order);
+    });
+    showSuccess(`Generated ${generated.length} question(s) (offline engine).`);
+  }, [aiConfigured, isOffline, scope, questions]);
+
   // ── Auto-Generate Questions ──────────────────────────────────────────────
   const handleAutoGenerate = useCallback(async () => {
     if (!scope.grade || !scope.learningArea) {
@@ -985,40 +1019,6 @@ export default function ExamQuestionsGenerator() {
     reader.readAsText(file);
     e.target.value = "";
   }, []);
-
-  // ── AI / Local LLM Draft ─────────────────────────────────────────────────
-  const isOffline = !navigator.onLine;
-  const aiEndpoint = ""; // Configured via settings; empty = not configured
-  const aiConfigured = aiEndpoint.length > 0;
-
-  const handleAIDraft = useCallback(async () => {
-    // Try AI first if configured and online; otherwise fall back to offline generator
-    if (aiConfigured && !isOffline) {
-      try {
-        setIsGenerating(true);
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        // AI endpoint would be called here; not wired yet — fall through to offline
-        throw new Error("AI endpoint not implemented");
-      } catch {
-        showWarning("AI unavailable — falling back to offline generator.");
-      } finally {
-        setIsGenerating(false);
-      }
-    }
-
-    // Offline fallback
-    if (!scope.grade || !scope.learningArea) {
-      showError("Please select Grade and Learning Area before generating.");
-      return;
-    }
-    const types = scope.questionTypes.length > 0 ? scope.questionTypes : ["mcq"];
-    const generated = generateQuestions(scope, scope.questionCount, types, questions);
-    setQuestions((prev) => {
-      const next = [...prev, ...generated];
-      return next.sort((a, b) => a.order - b.order);
-    });
-    showSuccess(`Generated ${generated.length} question(s) (offline engine).`);
-  }, [aiConfigured, isOffline, scope, questions]);
 
   // ── Print ────────────────────────────────────────────────────────────────
   const handlePrint = useCallback(() => {
