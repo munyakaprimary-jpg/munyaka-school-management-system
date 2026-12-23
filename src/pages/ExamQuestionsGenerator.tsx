@@ -1266,10 +1266,45 @@ export default function ExamQuestionsGenerator() {
         showError("Please fill in all MCQ options.");
         return;
       }
-      if (!draft.correctOptionId) {
+      let resolvedOptionId = draft.correctOptionId;
+      if (!resolvedOptionId && draft.answerKey && draft.options) {
+        const akTrimmed = draft.answerKey.trim();
+        const akUpper = akTrimmed.toUpperCase();
+        const akLower = akTrimmed.toLowerCase();
+        // Check if answerKey matches option id or label (e.g. "a", "A", "b", etc.)
+        const matchById = draft.options.find(
+          (o) => o.id.toLowerCase() === akLower || o.label.toUpperCase() === akUpper
+        );
+        if (matchById) {
+          resolvedOptionId = matchById.id;
+        } else {
+          // Check if answerKey matches numeric index 0-3 or 1-4
+          const num = parseInt(akTrimmed, 10);
+          if (!isNaN(num)) {
+            const idx = num >= 1 && num <= draft.options.length ? num - 1 : num;
+            if (idx >= 0 && idx < draft.options.length) {
+              resolvedOptionId = draft.options[idx].id;
+            }
+          } else {
+            // Check if answerKey matches option text value
+            const matchByText = draft.options.find(
+              (o) => o.text.trim().toLowerCase() === akLower || o.label.toUpperCase() === akUpper
+            );
+            if (matchByText) {
+              resolvedOptionId = matchByText.id;
+            }
+          }
+        }
+      }
+      if (!resolvedOptionId) {
         showError("Please select the correct MCQ option.");
         return;
       }
+      // Ensure both correctOptionId and answerKey are synchronized before save
+      const matchedOpt = draft.options.find((o) => o.id === resolvedOptionId);
+      const syncedAnswerKey = matchedOpt ? matchedOpt.label : draft.answerKey;
+      draft.correctOptionId = resolvedOptionId;
+      draft.answerKey = syncedAnswerKey;
     }
     if (draft.type === "true_false" && draft.correctAnswer === undefined) {
       showError("Please select True or False.");
