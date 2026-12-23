@@ -25,7 +25,15 @@ export const loadSavedPapers = (tenantId: string): SavedExamPaper[] => {
   if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(savedPapersKey(tenantId));
-    if (!raw) return [];
+    if (!raw) {
+      // Fallback check for default tenant or generic key
+      const fallbackRaw = tenantId !== "default_school" ? localStorage.getItem(savedPapersKey("default_school")) : null;
+      if (fallbackRaw) {
+        const parsedFallback = JSON.parse(fallbackRaw);
+        return Array.isArray(parsedFallback) ? parsedFallback : [];
+      }
+      return [];
+    }
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -36,7 +44,11 @@ export const loadSavedPapers = (tenantId: string): SavedExamPaper[] => {
 export const saveSavedPapers = (tenantId: string, papers: SavedExamPaper[]): void => {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(savedPapersKey(tenantId), JSON.stringify(papers));
+    const key = savedPapersKey(tenantId);
+    localStorage.setItem(key, JSON.stringify(papers));
+    if (tenantId !== "default_school") {
+      localStorage.setItem(savedPapersKey("default_school"), JSON.stringify(papers));
+    }
     window.dispatchEvent(new Event("munyaka:saved-exams-changed"));
   } catch (err) {
     console.error("[ExamQuestionsGenerator] Failed to persist saved exams:", err);

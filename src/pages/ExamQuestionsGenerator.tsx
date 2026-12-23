@@ -846,19 +846,21 @@ export default function ExamQuestionsGenerator() {
     if (!titleInput) return;
 
     const filtered = questions.filter((q) => {
-      if (scope.academicYear && q.academicYear !== scope.academicYear) return false;
-      if (scope.term && normalizeTerm(q.term) !== normalizeTerm(scope.term)) return false;
-      if (scope.grade && normalizeGrade(q.grade) !== normalizeGrade(scope.grade)) return false;
-      if (scope.learningArea && normalizeSubject(q.learningArea) !== normalizeSubject(scope.learningArea)) return false;
+      if (scope.academicYear && q.academicYear && q.academicYear !== scope.academicYear) return false;
+      if (scope.term && q.term && normalizeTerm(q.term) !== normalizeTerm(scope.term)) return false;
+      if (scope.grade && q.grade && normalizeGrade(q.grade) !== normalizeGrade(scope.grade)) return false;
+      if (scope.learningArea && q.learningArea && normalizeSubject(q.learningArea) !== normalizeSubject(scope.learningArea)) return false;
       return true;
-    }).filter((q) => q.isIncludedInPaper);
-    const paperQList = filtered.slice(0, scope.questionCount || filtered.length);
+    });
+    // If filtering leaves nothing (e.g. scope mismatches), fall back to all questions in the bank or scoped preview
+    const paperQList = (filtered.length > 0 ? filtered : questions).slice(0, scope.questionCount || questions.length);
 
     const totalMarks = paperQList.reduce((sum, q) => sum + (q.points || 0), 0);
+    const cleanTenantId = tenantId || DEFAULT_TENANT;
     const newPaper: SavedExamPaper = {
       id: newId(),
       title: titleInput.trim(),
-      schoolId: tenantId,
+      schoolId: cleanTenantId,
       academicYear: scope.academicYear,
       term: scope.term,
       grade: scope.grade,
@@ -870,11 +872,16 @@ export default function ExamQuestionsGenerator() {
       totalMarks,
     };
 
-    const currentList = loadSavedPapers(tenantId);
-    const updatedList = [newPaper, ...currentList];
-    saveSavedPapers(tenantId, updatedList);
-    setSavedPapers(updatedList);
-    showSuccess(`Exam "${newPaper.title}" saved successfully!`);
+    try {
+      const currentList = loadSavedPapers(cleanTenantId);
+      const updatedList = [newPaper, ...currentList];
+      saveSavedPapers(cleanTenantId, updatedList);
+      setSavedPapers(updatedList);
+      showSuccess(`Exam "${newPaper.title}" saved successfully! (${paperQList.length} questions)`);
+    } catch (err) {
+      console.error("[ExamQuestionsGenerator] Error saving exam paper:", err);
+      showError("Failed to save exam paper to storage.");
+    }
   }, [questions, scope, tenantId]);
 
   const handleLoadPaper = useCallback((paper: SavedExamPaper) => {
