@@ -779,24 +779,6 @@ const regenerateSingleQuestion = (
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function ExamQuestionsGenerator() {
-  const topScrollRef = useRef<HTMLDivElement>(null);
-  const toolbarRef = useRef<HTMLDivElement>(null);
-  const topSpacerRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const isSyncingScroll = useRef(false);
-
-  useEffect(() => {
-    const updateSpacer = () => {
-      if (contentRef.current && topSpacerRef.current) {
-        topSpacerRef.current.style.width = `${contentRef.current.scrollWidth}px`;
-      }
-    };
-    updateSpacer();
-    const observer = new ResizeObserver(() => updateSpacer());
-    if (contentRef.current) observer.observe(contentRef.current);
-    return () => observer.disconnect();
-  }, []);
-
   // ── Tenant scope ─────────────────────────────────────────────────────────
   const [tenantId, setTenantId] = useState<string>(() => {
     if (typeof window === "undefined") return DEFAULT_TENANT;
@@ -804,6 +786,75 @@ export default function ExamQuestionsGenerator() {
   });
 
   useEffect(() => {
+    const handleStorage = () => {
+      setTenantId(localStorage.getItem(ACTIVE_TENANT_KEY) || DEFAULT_TENANT);
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
+
+  // ── Question bank state ──────────────────────────────────────────────────
+  const [questions, setQuestions] = useState<ExamQuestion[]>(() =>
+    loadBank(tenantId)
+  );
+
+  // Reload bank when tenant changes
+  useEffect(() => {
+    setQuestions(loadBank(tenantId));
+  }, [tenantId]);
+
+  // Persist on every change
+  useEffect(() => {
+    saveBank(tenantId, questions);
+  }, [tenantId, questions]);
+
+  // ── UI scope state (must be initialized before saved papers or callbacks that reference scope) ──
+  const [scope, setScope] = useState<ExamScope>({
+    academicYear: ACADEMIC_YEARS[ACADEMIC_YEARS.length - 1],
+    term: TERMS[0],
+    grade: "",
+    learningArea: "",
+    topic: "",
+    strand: "",
+    subStrand: "",
+    assessmentType: ASSESSMENT_TYPES[0],
+    schoolName: "",
+    teacherName: "",
+    totalMarks: 50,
+    durationMinutes: 60,
+    instructions: "Answer all questions in the spaces provided.",
+    questionCount: 10,
+    questionTypes: ["mcq"],
+    difficultyDistribution: { easy: 30, medium: 50, hard: 20 },
+  });
+
+  const [activeTab, setActiveTab] = useState<"builder" | "results" | "report">("builder");
+
+  const [savedPapers, setSavedPapers] = useState<SavedExamPaper[]>([]);
+  const totalInBank = questions.length;
+  const [activeType, setActiveType] = useState<ExamQuestionType>("mcq");
+
+  const topScrollRef = useRef<HTMLDivElement>(null);
+  const bottomScrollRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const topSpacerRef = useRef<HTMLDivElement>(null);
+  const bottomSpacerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const isSyncingScroll = useRef(false);
+
+  useEffect(() => {
+    const updateSpacers = () => {
+      if (contentRef.current) {
+        const w = `${contentRef.current.scrollWidth}px`;
+        if (topSpacerRef.current) topSpacerRef.current.style.width = w;
+        if (bottomSpacerRef.current) bottomSpacerRef.current.style.width = w;
+      }
+    };
+    updateSpacers();
+    const observer = new ResizeObserver(() => updateSpacers());
+    if (contentRef.current) observer.observe(contentRef.current);
+    return () => observer.disconnect();
+  }, [savedPapers.length, totalInBank, activeType]);
     const handleStorage = () => {
       setTenantId(localStorage.getItem(ACTIVE_TENANT_KEY) || DEFAULT_TENANT);
     };
@@ -1431,9 +1482,9 @@ export default function ExamQuestionsGenerator() {
           onScroll={() => {
             if (isSyncingScroll.current) return;
             isSyncingScroll.current = true;
-            if (toolbarRef.current) {
-              toolbarRef.current.scrollLeft = topScrollRef.current?.scrollLeft || 0;
-            }
+            const left = topScrollRef.current?.scrollLeft || 0;
+            if (toolbarRef.current) toolbarRef.current.scrollLeft = left;
+            if (bottomScrollRef.current) bottomScrollRef.current.scrollLeft = left;
             setTimeout(() => {
               isSyncingScroll.current = false;
             }, 50);
@@ -1449,69 +1500,87 @@ export default function ExamQuestionsGenerator() {
           onScroll={() => {
             if (isSyncingScroll.current) return;
             isSyncingScroll.current = true;
-            if (topScrollRef.current) {
-              topScrollRef.current.scrollLeft = toolbarRef.current?.scrollLeft || 0;
-            }
+            const left = toolbarRef.current?.scrollLeft || 0;
+            if (topScrollRef.current) topScrollRef.current.scrollLeft = left;
+            if (bottomScrollRef.current) bottomScrollRef.current.scrollLeft = left;
             setTimeout(() => {
               isSyncingScroll.current = false;
             }, 50);
           }}
-          className="flex items-center justify-end gap-2 overflow-x-auto pb-2 w-full"
+          className="overflow-x-auto pb-2 w-full"
         >
-          <div ref={contentRef} className="flex items-center gap-2 shrink-0">
-          <Button
-            onClick={addQuestion}
-            className="rounded-xl font-semibold bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 shrink-0"
-          >
-            <Plus className="w-4 h-4 mr-2" />
-            Add {activeType.replace("_", " ").toUpperCase()} Question
-          </Button>
-          <Button
-            variant="outline"
-            onClick={handleSaveExamQuiz}
-            className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50 shrink-0"
-          >
-            <BookmarkPlus className="w-4 h-4 mr-2" />
-            Save Exam / Quiz
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => setShowSavedPapersModal(true)}
-            className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50 shrink-0"
-          >
-            <FolderOpen className="w-4 h-4 mr-2" />
-            Saved Exams ({savedPapers.length})
-          </Button>
-          <Button
-            onClick={handleAutoGenerate}
-            disabled={isGenerating || !scope.grade || !scope.learningArea}
-            className={cn(
-              "rounded-xl font-semibold bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 shrink-0",
-              isGenerating ? "opacity-80 cursor-not-allowed" : ""
-            )}
-          >
-            {isGenerating ? (
-              <>
-                <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin mr-2" />
-                Generating...
-              </>
-            ) : (
-              <>
-                <Bot className="w-4 h-4 mr-2" />
-                Auto-Generate Questions
-              </>
-            )}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={clearBank}
-            disabled={totalInBank === 0}
-            className="rounded-xl text-red-500 border-red-200 hover:bg-red-50 hover:text-red-600 shrink-0"
-          >
-            <Trash2 className="w-4 h-4 mr-2" />
-            Clear Bank
-          </Button>
+          <div ref={contentRef} className="flex items-center gap-2 w-max min-w-full">
+            <Button
+              onClick={addQuestion}
+              className="rounded-xl font-semibold bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 shrink-0"
+            >
+              <Plus className="w-4 h-4 mr-2" />
+              Add {activeType.replace("_", " ").toUpperCase()} Question
+            </Button>
+            <Button
+              variant="outline"
+              onClick={handleSaveExamQuiz}
+              className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50 shrink-0"
+            >
+              <BookmarkPlus className="w-4 h-4 mr-2" />
+              Save Exam / Quiz
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => setShowSavedPapersModal(true)}
+              className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50 shrink-0"
+            >
+              <FolderOpen className="w-4 h-4 mr-2" />
+              Saved Exams ({savedPapers.length})
+            </Button>
+            <Button
+              onClick={handleAutoGenerate}
+              disabled={isGenerating || !scope.grade || !scope.learningArea}
+              className={cn(
+                "rounded-xl font-semibold bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 shrink-0",
+                isGenerating ? "opacity-80 cursor-not-allowed" : ""
+              )}
+            >
+              {isGenerating ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin mr-2" />
+                  Generating...
+                </>
+              ) : (
+                <>
+                  <Bot className="w-4 h-4 mr-2" />
+                  Auto-Generate Questions
+                </>
+              )}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={clearBank}
+              disabled={totalInBank === 0}
+              className="rounded-xl text-red-500 border-red-200 hover:bg-red-50 hover:text-red-600 shrink-0"
+            >
+              <Trash2 className="w-4 h-4 mr-2" />
+              Clear Bank
+            </Button>
           </div>
+        </div>
+
+        {/* Bottom Scroll Rail */}
+        <div
+          ref={bottomScrollRef}
+          onScroll={() => {
+            if (isSyncingScroll.current) return;
+            isSyncingScroll.current = true;
+            const left = bottomScrollRef.current?.scrollLeft || 0;
+            if (toolbarRef.current) toolbarRef.current.scrollLeft = left;
+            if (topScrollRef.current) topScrollRef.current.scrollLeft = left;
+            setTimeout(() => {
+              isSyncingScroll.current = false;
+            }, 50);
+          }}
+          className="overflow-x-auto w-full scrollbar-thin h-3 bg-slate-100 rounded-full"
+        >
+          <div ref={bottomSpacerRef} className="h-full" />
         </div>
       </div>
 
