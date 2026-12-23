@@ -830,7 +830,6 @@ export default function ExamQuestionsGenerator() {
 
   const [activeTab, setActiveTab] = useState<"builder" | "results" | "report">("builder");
 
-  const [savedPapers, setSavedPapers] = useState<SavedExamPaper[]>([]);
   const totalInBank = questions.length;
   const [activeType, setActiveType] = useState<ExamQuestionType>("mcq");
 
@@ -841,6 +840,11 @@ export default function ExamQuestionsGenerator() {
   const bottomSpacerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const isSyncingScroll = useRef(false);
+
+  // ── Saved papers state ───────────────────────────────────────────────────
+  const [savedPapers, setSavedPapers] = useState<SavedExamPaper[]>(() => loadSavedPapers(tenantId));
+  const [showSavedPapersModal, setShowSavedPapersModal] = useState(false);
+  const [savePaperTitle, setSavePaperTitle] = useState("");
 
   useEffect(() => {
     const updateSpacers = () => {
@@ -855,45 +859,6 @@ export default function ExamQuestionsGenerator() {
     if (contentRef.current) observer.observe(contentRef.current);
     return () => observer.disconnect();
   }, [savedPapers.length, totalInBank, activeType]);
-    const handleStorage = () => {
-      setTenantId(localStorage.getItem(ACTIVE_TENANT_KEY) || DEFAULT_TENANT);
-    };
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
-  }, []);
-
-  // ── Question bank state ──────────────────────────────────────────────────
-  const [questions, setQuestions] = useState<ExamQuestion[]>(() =>
-    loadBank(tenantId)
-  );
-
-  // Reload bank when tenant changes
-  useEffect(() => {
-    setQuestions(loadBank(tenantId));
-  }, [tenantId]);
-
-  // Persist on every change
-  useEffect(() => {
-    saveBank(tenantId, questions);
-  }, [tenantId, questions]);
-
-  // ── UI scope state (must be initialized before saved papers or callbacks that reference scope) ──
-  const [scope, setScope] = useState<ExamScope>({
-    academicYear: ACADEMIC_YEARS[ACADEMIC_YEARS.length - 1],
-    term: TERMS[0],
-    grade: "",
-    learningArea: "",
-    topic: "",
-    strand: "",
-    difficulty: "ALL",
-    questionTypes: ["mcq"],
-    questionCount: 10,
-  });
-
-  // ── Saved papers state ───────────────────────────────────────────────────
-  const [savedPapers, setSavedPapers] = useState<SavedExamPaper[]>(() => loadSavedPapers(tenantId));
-  const [showSavedPapersModal, setShowSavedPapersModal] = useState(false);
-  const [savePaperTitle, setSavePaperTitle] = useState("");
 
   useEffect(() => {
     setSavedPapers(loadSavedPapers(tenantId));
