@@ -1286,29 +1286,8 @@ export default function ExamQuestionsGenerator() {
         </CardContent>
       </Card>
 
-      {/* Question type selector + actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex gap-2 flex-wrap">
-          {QUESTION_TYPES.map((qt) => {
-            const active = activeType === qt.value;
-            return (
-              <button
-                key={qt.value}
-                type="button"
-                onClick={() => setActiveType(qt.value)}
-                className={cn(
-                  "flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-medium border transition-all",
-                  active
-                    ? "bg-indigo-600 text-white border-indigo-600 shadow-lg shadow-indigo-200/50"
-                    : "bg-white text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-600"
-                )}
-              >
-                <qt.icon className="w-4 h-4" />
-                {qt.label}
-              </button>
-            );
-          })}
-        </div>
+      {/* Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-4">
         <div className="flex items-center gap-2">
           <Button
             onClick={addQuestion}
