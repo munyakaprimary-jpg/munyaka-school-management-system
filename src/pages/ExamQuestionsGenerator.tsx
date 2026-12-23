@@ -193,6 +193,8 @@ const saveBank = (tenantId: string, questions: ExamQuestion[]): void => {
 const newId = () => `eq_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 const nowISO = () => new Date().toISOString();
 
+// ─── Scope normalization helpers ────────────────────────────────────────────\n\nconst normalizeSubject = (s: string): string => {\n  const s2 = s.trim();\n  if (/science\\s*&\\s*tech/i.test(s2)) return "Science & Technology";\n  if (/science\\s*&\\s*technology/i.test(s2)) return "Science & Technology";\n  if (/cre/i.test(s2) || /ire/i.test(s2) || /religious/i.test(s2)) return "Religious Education";\n  return s2;\n};\n\nconst normalizeTerm = (t: string): string => t.trim();\n\nconst normalizeGrade = (g: string): string => g.trim();\n\nconst normalizeType = (t: string): string => t.trim().toLowerCase();
+
 const createBlankQuestion = (type: ExamQuestionType, order: number): ExamQuestion => {
   const base: ExamQuestion = {
     id: newId(),
@@ -716,6 +718,8 @@ const generateQuestions = (
     if (q) {
       q.academicYear = scope.academicYear;
       q.term = scope.term;
+      q.grade = normalizeGrade(scope.grade);
+      q.learningArea = normalizeSubject(scope.learningArea);
       generated.push(q);
       order++;
     }
@@ -801,11 +805,11 @@ export default function ExamQuestionsGenerator() {
   const filteredQuestions = useMemo(() => {
     return questions.filter((q) => {
       if (scope.academicYear && q.academicYear !== scope.academicYear) return false;
-      if (scope.term && q.term !== scope.term) return false;
-      if (scope.grade && q.grade !== scope.grade) return false;
-      if (scope.learningArea && q.learningArea !== scope.learningArea) return false;
+      if (scope.term && normalizeTerm(q.term) !== normalizeTerm(scope.term)) return false;
+      if (scope.grade && normalizeGrade(q.grade) !== normalizeGrade(scope.grade)) return false;
+      if (scope.learningArea && normalizeSubject(q.learningArea) !== normalizeSubject(scope.learningArea)) return false;
       if (scope.topic && !q.topic.toLowerCase().includes(scope.topic.toLowerCase())) return false;
-      if (scope.difficulty && q.difficulty !== scope.difficulty) return false;
+      if (scope.difficulty && scope.difficulty !== "ALL" && q.difficulty !== scope.difficulty) return false;
       return true;
     });
   }, [questions, scope]);
@@ -932,6 +936,12 @@ export default function ExamQuestionsGenerator() {
         return next.sort((a, b) => a.order - b.order);
       });
       showSuccess(`Auto-generated ${generated.length} question(s) for ${scope.learningArea}.`);
+
+      // Auto-switch active type if current tab has no generated matches
+      const generatedTypes = [...new Set(generated.map((g) => g.type))];
+      if (!generatedTypes.includes(activeType) && generatedTypes.length > 0) {
+        setActiveType(generatedTypes[0]);
+      }
     } catch {
       showError("Failed to generate questions. Please try again.");
     } finally {
