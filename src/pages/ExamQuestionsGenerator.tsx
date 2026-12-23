@@ -29,6 +29,7 @@ import {
   WifiOff,
   GraduationCap,
   Save,
+  RotateCcw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -93,7 +94,9 @@ export interface ExamScope {
   grade: string;
   learningArea: string;
   topic: string;
+  strand: string;
   difficulty: string;
+  questionTypes: ExamQuestionType[];
   questionCount: number;
 }
 
@@ -226,6 +229,521 @@ const createBlankQuestion = (type: ExamQuestionType, order: number): ExamQuestio
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Offline Parametric Question Generation Engine
+// ─────────────────────────────────────────────────────────────────────────────
+
+const randInt = (min: number, max: number): number =>
+  Math.floor(Math.random() * (max - min + 1)) + min;
+
+function randPick<T>(arr: T[]): T {
+  return arr[randInt(0, arr.length - 1)];
+}
+
+function shuffle<T>(arr: T[]): T[] {
+  return [...arr].sort(() => Math.random() - 0.5);
+}
+
+const resolveDifficulty = (d: string): "easy" | "medium" | "hard" => {
+  if (d === "easy" || d === "medium" || d === "hard") return d;
+  return "medium";
+};
+
+const gradeNumberRange = (grade: string): { min: number; max: number } => {
+  if (grade === "PP1" || grade === "PP2") return { min: 1, max: 10 };
+  if (grade === "Grade 1" || grade === "Grade 2") return { min: 1, max: 20 };
+  if (grade === "Grade 3") return { min: 1, max: 100 };
+  if (grade === "Grade 4" || grade === "Grade 5") return { min: 1, max: 500 };
+  if (grade === "Grade 6") return { min: 1, max: 1000 };
+  return { min: 1, max: 100 };
+};
+
+// ─── Mathematics parametric generator ───────────────────────────────────────
+
+const makeMathMCQ = (
+  prompt: string,
+  correct: number | string,
+  distractors: (number | string)[],
+  grade: string,
+  difficulty: string,
+  topic: string,
+  order: number,
+): ExamQuestion => {
+  const opts = shuffle([
+    { id: "a", label: "A", text: String(correct) },
+    { id: "b", label: "B", text: String(distractors[0]) },
+    { id: "c", label: "C", text: String(distractors[1]) },
+    { id: "d", label: "D", text: String(distractors[2]) },
+  ]);
+  const correctId = opts.find((o) => o.text === String(correct))!.id;
+  return {
+    id: newId(),
+    type: "mcq",
+    academicYear: "",
+    term: "",
+    grade,
+    learningArea: "Mathematics",
+    topic,
+    strand: topic,
+    difficulty: resolveDifficulty(difficulty),
+    points: 1,
+    prompt,
+    options: opts,
+    correctOptionId: correctId,
+    answerKey: String(correct),
+    markingScheme: `Correct answer: ${correct}. Award 1 mark for the correct option.`,
+    isIncludedInPaper: true,
+    order,
+    createdAt: nowISO(),
+    updatedAt: nowISO(),
+  };
+};
+
+const generateMathQuestion = (
+  type: ExamQuestionType,
+  grade: string,
+  difficulty: string,
+  topic: string,
+  order: number,
+): ExamQuestion => {
+  const diff = resolveDifficulty(difficulty);
+  const range = gradeNumberRange(grade);
+  const isLower = grade === "PP1" || grade === "PP2" || grade === "Grade 1" || grade === "Grade 2";
+  const isMid = grade === "Grade 3" || grade === "Grade 4" || grade === "Grade 5";
+  const isUpper = grade === "Grade 6" || grade === "Grade 7" || grade === "Grade 8" || grade === "Grade 9";
+
+  if (type === "mcq") {
+    if (isLower) {
+      const a = randInt(range.min, range.max);
+      const b = randInt(range.min, range.max);
+      const op = randPick(["+", "-"]);
+      const correct = op === "+" ? a + b : a - b;
+      const d1 = correct + randInt(1, 5);
+      const d2 = correct - randInt(1, 5);
+      const d3 = correct + randInt(6, 12);
+      return makeMathMCQ(
+        `What is ${a} ${op} ${b}?`,
+        correct,
+        [d1, d2, d3],
+        grade,
+        difficulty,
+        topic,
+        order,
+      );
+    }
+    if (isMid) {
+      const a = randInt(range.min, range.max);
+      const b = randInt(range.min, range.max);
+      const op = randPick(["+", "-", "×"]);
+      const correct = op === "+" ? a + b : op === "-" ? a - b : a * b;
+      const d1 = correct + randInt(5, 20);
+      const d2 = correct - randInt(5, 20);
+      const d3 = correct * 2;
+      return makeMathMCQ(
+        `Calculate: ${a} ${op === "×" ? "×" : op} ${b}`,
+        correct,
+        [d1, d2, d3],
+        grade,
+        difficulty,
+        topic,
+        order,
+      );
+    }
+    // Upper primary / junior secondary
+    const a = randInt(range.min, range.max);
+    const b = randInt(range.min, range.max);
+    const op = randPick(["+", "-", "×", "÷"]);
+    let correct: number | string;
+    let expr: string;
+    if (op === "+") { correct = a + b; expr = `${a} + ${b}`; }
+    else if (op === "-") { correct = a - b; expr = `${a} - ${b}`; }
+    else if (op === "×") { correct = a * b; expr = `${a} × ${b}`; }
+    else { correct = Math.round((a / b) * 10) / 10; expr = `${a} ÷ ${b}`; }
+    const d1 = correct + randInt(10, 50);
+    const d2 = correct - randInt(10, 50);
+    const d3 = correct * 2;
+    return makeMathMCQ(
+      `Evaluate: ${expr}`,
+      correct,
+      [d1, d2, d3],
+      grade,
+      difficulty,
+      topic,
+      order,
+    );
+  }
+
+  if (type === "true_false") {
+    const a = randInt(range.min, range.max);
+    const b = randInt(range.min, range.max);
+    const correct = a + b;
+    const statement = `${a} + ${b} = ${correct + randInt(1, 5)}`;
+    return {
+      id: newId(),
+      type: "true_false",
+      academicYear: "",
+      term: "",
+      grade,
+      learningArea: "Mathematics",
+      topic,
+      strand: topic,
+      difficulty: resolveDifficulty(difficulty),
+      points: 1,
+      prompt: `True or False: ${statement}`,
+      correctAnswer: false,
+      answerKey: "False",
+      markingScheme: `The correct sum is ${a} + ${b} = ${correct}, not ${correct + randInt(1, 5)}. Award 1 mark for "False".`,
+      isIncludedInPaper: true,
+      order,
+      createdAt: nowISO(),
+      updatedAt: nowISO(),
+    };
+  }
+
+  if (type === "short_answer") {
+    const a = randInt(range.min, range.max);
+    const b = randInt(range.min, range.max);
+    const correct = a * b;
+    return {
+      id: newId(),
+      type: "short_answer",
+      academicYear: "",
+      term: "",
+      grade,
+      learningArea: "Mathematics",
+      topic,
+      strand: topic,
+      difficulty: resolveDifficulty(difficulty),
+      points: 2,
+      prompt: `What is ${a} × ${b}?`,
+      answerKey: String(correct),
+      markingScheme: `Correct answer: ${correct}. Award 2 marks for the correct product; 1 mark for showing the multiplication setup.`,
+      isIncludedInPaper: true,
+      order,
+      createdAt: nowISO(),
+      updatedAt: nowISO(),
+    };
+  }
+
+  // structured
+  const a = randInt(range.min, range.max);
+  const b = randInt(range.min, range.max);
+  return {
+    id: newId(),
+    type: "structured",
+    academicYear: "",
+    term: "",
+    grade,
+    learningArea: "Mathematics",
+    topic,
+    strand: topic,
+    difficulty: resolveDifficulty(difficulty),
+    points: 5,
+    prompt: `A shopkeeper has ${a} items and sells ${b} of them. How many items remain? Show your working.`,
+    answerKey: String(a - b),
+    markingScheme: `Working: ${a} − ${b} = ${a - b}. Award 2 marks for correct subtraction setup, 2 marks for correct answer ${a - b}, 1 mark for units/labeling.`,
+    isIncludedInPaper: true,
+    order,
+    createdAt: nowISO(),
+    updatedAt: nowISO(),
+  };
+};
+
+// ─── Template bank for non-math subjects ────────────────────────────────────
+
+type Template = {
+  stem: string;
+  answer: string;
+  rubric: string;
+  options?: string[];
+};
+
+const SUBJECT_TEMPLATES: Record<string, Template[]> = {
+  English: [
+    {
+      stem: "Choose the correct word to complete the sentence: The cat {{blank}} on the mat.",
+      answer: "sat",
+      rubric: "Correct word: 'sat'. Award 1 mark for correct past-tense verb.",
+      options: ["sat", "sit", "sits", "sitting"],
+    },
+    {
+      stem: "Which of the following is a noun? {{blank}}",
+      answer: "Teacher",
+      rubric: "Correct answer: 'Teacher' (a person/place/thing). Award 1 mark.",
+      options: ["Teacher", "Run", "Happy", "Quickly"],
+    },
+    {
+      stem: "Complete the sentence: The sun {{blank}} in the east.",
+      answer: "rises",
+      rubric: "Correct verb: 'rises'. Award 1 mark for subject-verb agreement.",
+      options: ["rise", "rises", "rising", "raised"],
+    },
+    {
+      stem: "Identify the punctuation error: 'where is my book'",
+      answer: "Missing capital letter and question mark",
+      rubric: "Should be: 'Where is my book?' Award 1 mark for identifying both errors.",
+    },
+    {
+      stem: "Write a synonym for the word 'big': {{blank}}",
+      answer: "large",
+      rubric: "Accept: large, huge, enormous, giant. Award 1 mark for any valid synonym.",
+    },
+  ],
+  Kiswahili: [
+    {
+      stem: "Chagua neno sahihi: Mtu {{blank}} shuleni.",
+      answer: "analipi",
+      rubric: "Sahihi: 'analipi'. Mark 1 kwa neno sahihi.",
+      options: ["analipi", "lala", "cheza", "la"],
+    },
+    {
+      stem: "Neno linalosemwa: 'Safari' ni {{blank}}.",
+      answer: "Journey",
+      rubric: "Safari = Journey. Mark 1.",
+    },
+    {
+      stem: "Complete: Asubuhi {{blank}} ni jambo la kwanza.",
+      answer: "chai",
+      rubric: "Accept: chai, uji. Mark 1.",
+    },
+  ],
+  "Science & Technology": [
+    {
+      stem: "Which part of the plant absorbs water from the soil? {{blank}}",
+      answer: "Roots",
+      rubric: "Correct answer: Roots. Award 1 mark.",
+      options: ["Roots", "Leaves", "Flowers", "Stem"],
+    },
+    {
+      stem: "The process by which plants make food is called {{blank}}.",
+      answer: "Photosynthesis",
+      rubric: "Correct answer: Photosynthesis. Award 1 mark.",
+    },
+    {
+      stem: "Which of these is a source of light? {{blank}}",
+      answer: "Sun",
+      rubric: "Correct answer: Sun. Award 1 mark.",
+      options: ["Sun", "Moon", "Mirror", "Glass"],
+    },
+  ],
+  "Religious Education": [
+    {
+      stem: "Who is considered the founder of Christianity? {{blank}}",
+      answer: "Jesus Christ",
+      rubric: "Correct answer: Jesus Christ. Award 1 mark.",
+    },
+    {
+      stem: "The holy book of Christianity is the {{blank}}.",
+      answer: "Bible",
+      rubric: "Correct answer: Bible. Award 1 mark.",
+    },
+  ],
+  "Social Studies": [
+    {
+      stem: "The capital city of Kenya is {{blank}}.",
+      answer: "Nairobi",
+      rubric: "Correct answer: Nairobi. Award 1 mark.",
+    },
+    {
+      stem: "Which of these is a natural resource? {{blank}}",
+      answer: "Water",
+      rubric: "Correct answer: Water. Award 1 mark.",
+      options: ["Water", "Car", "Phone", "Building"],
+    },
+  ],
+  Agriculture: [
+    {
+      stem: "Which tool is used for digging the soil? {{blank}}",
+      answer: "Hoe",
+      rubric: "Correct answer: Hoe. Award 1 mark.",
+      options: ["Hoe", "Pen", "Spoon", "Book"],
+    },
+    {
+      stem: "Plants need {{blank}}, water, and sunlight to grow.",
+      answer: "Soil",
+      rubric: "Correct answer: Soil. Award 1 mark.",
+    },
+  ],
+  "Creative Arts": [
+    {
+      stem: "The primary colors are {{blank}}, {{blank}}, and {{blank}}.",
+      answer: "Red, Blue, Yellow",
+      rubric: "Correct: Red, Blue, Yellow. Award 1 mark for all three.",
+    },
+    {
+      stem: "Which of these is a musical instrument? {{blank}}",
+      answer: "Drum",
+      rubric: "Correct answer: Drum. Award 1 mark.",
+      options: ["Drum", "Table", "Chair", "Spoon"],
+    },
+  ],
+  "Pre-Technical Studies": [
+    {
+      stem: "A computer is an example of {{blank}} technology.",
+      answer: "digital",
+      rubric: "Correct answer: digital. Award 1 mark.",
+    },
+  ],
+  "Life Skills": [
+    {
+      stem: "Washing hands before eating helps prevent {{blank}}.",
+      answer: "disease",
+      rubric: "Correct answer: disease/germs. Award 1 mark.",
+    },
+  ],
+};
+
+// ─── Main generation entry point ────────────────────────────────────────────
+
+const generateQuestions = (
+  scope: ExamScope,
+  count: number,
+  types: ExamQuestionType[],
+  existing: ExamQuestion[],
+): ExamQuestion[] => {
+  const diff = resolveDifficulty(scope.difficulty);
+  const grade = scope.grade || "Grade 4";
+  const topic = scope.topic || "General";
+  const subject = scope.learningArea;
+  const generated: ExamQuestion[] = [];
+  let order = existing.length + 1;
+
+  const typePool = types.length > 0 ? types : ["mcq"];
+
+  for (let i = 0; i < count; i++) {
+    const type = randPick(typePool);
+    let q: ExamQuestion | null = null;
+
+    if (subject === "Mathematics") {
+      q = generateMathQuestion(type, grade, diff, topic, order);
+    } else {
+      const templates = SUBJECT_TEMPLATES[subject] || SUBJECT_TEMPLATES["English"];
+      const t = randPick(templates);
+
+      if (type === "mcq" && t.options) {
+        const opts = shuffle(t.options.map((txt, idx) => ({
+          id: String.fromCharCode(97 + idx) as "a" | "b" | "c" | "d",
+          label: String.fromCharCode(65 + idx) as "A" | "B" | "C" | "D",
+          text: txt,
+        })));
+        const correctId = opts.find((o) => o.text === t.answer)!.id;
+        q = {
+          id: newId(),
+          type: "mcq",
+          academicYear: "",
+          term: "",
+          grade,
+          learningArea: subject,
+          topic,
+          strand: topic,
+          difficulty: diff,
+          points: 1,
+          prompt: t.stem.replace("{{blank}}", "______"),
+          options: opts,
+          correctOptionId: correctId,
+          answerKey: t.answer,
+          markingScheme: t.rubric,
+          isIncludedInPaper: true,
+          order,
+          createdAt: nowISO(),
+          updatedAt: nowISO(),
+        };
+      } else if (type === "true_false") {
+        const isTrue = Math.random() > 0.5;
+        q = {
+          id: newId(),
+          type: "true_false",
+          academicYear: "",
+          term: "",
+          grade,
+          learningArea: subject,
+          topic,
+          strand: topic,
+          difficulty: diff,
+          points: 1,
+          prompt: `True or False: ${t.stem}`,
+          correctAnswer: isTrue,
+          answerKey: t.answer,
+          markingScheme: t.rubric,
+          isIncludedInPaper: true,
+          order,
+          createdAt: nowISO(),
+          updatedAt: nowISO(),
+        };
+      } else if (type === "short_answer") {
+        q = {
+          id: newId(),
+          type: "short_answer",
+          academicYear: "",
+          term: "",
+          grade,
+          learningArea: subject,
+          topic,
+          strand: topic,
+          difficulty: diff,
+          points: 2,
+          prompt: t.stem,
+          answerKey: t.answer,
+          markingScheme: t.rubric,
+          isIncludedInPaper: true,
+          order,
+          createdAt: nowISO(),
+          updatedAt: nowISO(),
+        };
+      } else {
+        // structured
+        q = {
+          id: newId(),
+          type: "structured",
+          academicYear: "",
+          term: "",
+          grade,
+          learningArea: subject,
+          topic,
+          strand: topic,
+          difficulty: diff,
+          points: 5,
+          prompt: t.stem,
+          answerKey: t.answer,
+          markingScheme: t.rubric,
+          isIncludedInPaper: true,
+          order,
+          createdAt: nowISO(),
+          updatedAt: nowISO(),
+        };
+      }
+    }
+
+    if (q) {
+      q.academicYear = scope.academicYear;
+      q.term = scope.term;
+      generated.push(q);
+      order++;
+    }
+  }
+
+  return generated;
+};
+
+const regenerateSingleQuestion = (
+  q: ExamQuestion,
+  scope: ExamScope,
+): ExamQuestion => {
+  const types: ExamQuestionType[] = [q.type];
+  const generated = generateQuestions(scope, 1, types, [q]);
+  if (generated.length > 0) {
+    const g = generated[0];
+    return {
+      ...g,
+      id: q.id,
+      order: q.order,
+      createdAt: q.createdAt,
+      isIncludedInPaper: q.isIncludedInPaper,
+    };
+  }
+  return q;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Page
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -270,10 +788,14 @@ export default function ExamQuestionsGenerator() {
     grade: "",
     learningArea: "",
     topic: "",
-    difficulty: "",
+    strand: "",
+    difficulty: "ALL",
+    questionTypes: ["mcq"],
     questionCount: 10,
   });
   const [activeType, setActiveType] = useState<ExamQuestionType>("mcq");
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [aiMode, setAiMode] = useState(false);
 
   // ── Derived ──────────────────────────────────────────────────────────────
   const filteredQuestions = useMemo(() => {
@@ -294,7 +816,7 @@ export default function ExamQuestionsGenerator() {
   const totalInBank = questions.length;
 
   // ── Handlers ─────────────────────────────────────────────────────────────
-  const setScopeField = useCallback((key: keyof ExamScope, value: string | number) => {
+  const setScopeField = useCallback((key: keyof ExamScope, value: string | number | string[]) => {
     setScope((prev) => ({ ...prev, [key]: value }));
   }, []);
 
@@ -347,6 +869,51 @@ export default function ExamQuestionsGenerator() {
     setQuestions([]);
     showWarning("Question bank cleared.");
   }, []);
+
+  // ── Auto-Generate Questions ──────────────────────────────────────────────
+  const handleAutoGenerate = useCallback(async () => {
+    if (!scope.grade || !scope.learningArea) {
+      showError("Please select Grade and Learning Area before generating.");
+      return;
+    }
+    if (scope.questionCount < 1) {
+      showError("Question count must be at least 1.");
+      return;
+    }
+
+    if (aiMode) {
+      await handleAIDraft();
+      return;
+    }
+
+    setIsGenerating(true);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      const types = scope.questionTypes.length > 0 ? scope.questionTypes : ["mcq"];
+      const generated = generateQuestions(scope, scope.questionCount, types, questions);
+
+      setQuestions((prev) => {
+        const next = [...prev, ...generated];
+        return next.sort((a, b) => a.order - b.order);
+      });
+      showSuccess(`Auto-generated ${generated.length} question(s) for ${scope.learningArea}.`);
+    } catch {
+      showError("Failed to generate questions. Please try again.");
+    } finally {
+      setIsGenerating(false);
+    }
+  }, [scope, questions, aiMode, handleAIDraft]);
+
+  const handleRegenerateSingle = useCallback((id: string) => {
+    const source = questions.find((q) => q.id === id);
+    if (!source) return;
+    const regenerated = regenerateSingleQuestion(source, scope);
+    setQuestions((prev) =>
+      prev.map((q) => (q.id === id ? regenerated : q)),
+    );
+    showSuccess("Question regenerated.");
+  }, [questions, scope]);
 
   // ── Import / Export ──────────────────────────────────────────────────────
   const handleExportJSON = useCallback(() => {
@@ -421,19 +988,37 @@ export default function ExamQuestionsGenerator() {
 
   // ── AI / Local LLM Draft ─────────────────────────────────────────────────
   const isOffline = !navigator.onLine;
-  const aiConfigured = false; // No external LLM configured — stays disabled until wired
+  const aiEndpoint = ""; // Configured via settings; empty = not configured
+  const aiConfigured = aiEndpoint.length > 0;
 
-  const handleAIDraft = useCallback(() => {
-    if (isOffline || !aiConfigured) {
-      showWarning(
-        isOffline
-          ? "AI drafting is unavailable while offline. Questions are saved locally and will sync when back online."
-          : "AI / Local LLM drafting is not configured on this device."
-      );
+  const handleAIDraft = useCallback(async () => {
+    // Try AI first if configured and online; otherwise fall back to offline generator
+    if (aiConfigured && !isOffline) {
+      try {
+        setIsGenerating(true);
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        // AI endpoint would be called here; not wired yet — fall through to offline
+        throw new Error("AI endpoint not implemented");
+      } catch {
+        showWarning("AI unavailable — falling back to offline generator.");
+      } finally {
+        setIsGenerating(false);
+      }
+    }
+
+    // Offline fallback
+    if (!scope.grade || !scope.learningArea) {
+      showError("Please select Grade and Learning Area before generating.");
       return;
     }
-    showSuccess("AI draft placeholder — connect a local LLM to generate items.");
-  }, [isOffline, aiConfigured]);
+    const types = scope.questionTypes.length > 0 ? scope.questionTypes : ["mcq"];
+    const generated = generateQuestions(scope, scope.questionCount, types, questions);
+    setQuestions((prev) => {
+      const next = [...prev, ...generated];
+      return next.sort((a, b) => a.order - b.order);
+    });
+    showSuccess(`Generated ${generated.length} question(s) (offline engine).`);
+  }, [aiConfigured, isOffline, scope, questions]);
 
   // ── Print ────────────────────────────────────────────────────────────────
   const handlePrint = useCallback(() => {
@@ -549,7 +1134,7 @@ export default function ExamQuestionsGenerator() {
           </p>
         </CardHeader>
         <CardContent className="p-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3">
             <div className="space-y-2">
               <Label className="text-xs font-semibold text-slate-600">Academic Year</Label>
               <Select
@@ -616,7 +1201,7 @@ export default function ExamQuestionsGenerator() {
             </div>
             <div className="space-y-2">
               <Label className="text-xs font-semibold text-slate-600">Difficulty</Label>
-              <Select value={scope.difficulty || "ALL"} onValueChange={(v) => setScopeField("difficulty", v === "ALL" ? "" : v)}>
+              <Select value={scope.difficulty || "ALL"} onValueChange={(v) => setScopeField("difficulty", v)}>
                 <SelectTrigger className="h-10">
                   <SelectValue placeholder="Any" />
                 </SelectTrigger>
@@ -637,6 +1222,31 @@ export default function ExamQuestionsGenerator() {
                 onChange={(e) => setScopeField("questionCount", Math.max(1, parseInt(e.target.value) || 1))}
                 className="h-10"
               />
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs font-semibold text-slate-600">Question Types</Label>
+              <div className="flex gap-1">
+                {QUESTION_TYPES.map((qt) => (
+                  <button
+                    key={qt.value}
+                    type="button"
+                    onClick={() => {
+                      const selected = scope.questionTypes.includes(qt.value)
+                        ? scope.questionTypes.filter((t) => t !== qt.value)
+                        : [...scope.questionTypes, qt.value];
+                      setScopeField("questionTypes", selected.length > 0 ? selected : ["mcq"]);
+                    }}
+                    className={cn(
+                      "px-2 py-1.5 rounded-lg text-xs font-medium border transition-all",
+                      scope.questionTypes.includes(qt.value)
+                        ? "bg-indigo-600 text-white border-indigo-600"
+                        : "bg-white text-slate-600 border-slate-200 hover:border-indigo-300"
+                    )}
+                  >
+                    {qt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </CardContent>
@@ -672,6 +1282,26 @@ export default function ExamQuestionsGenerator() {
           >
             <Plus className="w-4 h-4 mr-2" />
             Add {activeType.replace("_", " ").toUpperCase()} Question
+          </Button>
+          <Button
+            onClick={handleAutoGenerate}
+            disabled={isGenerating || !scope.grade || !scope.learningArea}
+            className={cn(
+              "rounded-xl font-semibold bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700",
+              isGenerating ? "opacity-80 cursor-not-allowed" : ""
+            )}
+          >
+            {isGenerating ? (
+              <>
+                <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin mr-2" />
+                Generating...
+              </>
+            ) : (
+              <>
+                <Bot className="w-4 h-4 mr-2" />
+                Auto-Generate Questions
+              </>
+            )}
           </Button>
           <Button
             variant="outline"
@@ -797,6 +1427,15 @@ export default function ExamQuestionsGenerator() {
                       <Button
                         variant="outline"
                         size="sm"
+                        onClick={() => handleRegenerateSingle(q.id)}
+                        className="rounded-lg text-teal-600 border-teal-200 hover:bg-teal-50"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                        Regenerate
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
                         onClick={() => duplicateQuestion(q.id)}
                         className="rounded-lg text-slate-600 border-slate-200 hover:bg-slate-100"
                       >
@@ -823,8 +1462,16 @@ export default function ExamQuestionsGenerator() {
 
       {/* Bottom action bar */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-4 border-t border-slate-200">
-        <div className="flex items-center gap-2 text-sm text-slate-500">
+        <div className="flex items-center gap-3 text-sm text-slate-500">
           <span className="font-semibold">Offline-first:</span> all data persists in localStorage under tenant-scoped keys.
+          <div className="flex items-center gap-2">
+            <Switch
+              checked={aiMode}
+              onCheckedChange={setAiMode}
+              className="w-8 h-4"
+            />
+            <span className="text-xs font-medium">{aiMode ? "AI Mode" : "Offline Mode"}</span>
+          </div>
         </div>
         <div className="flex gap-3">
           <Button
