@@ -193,7 +193,31 @@ const saveBank = (tenantId: string, questions: ExamQuestion[]): void => {
 const newId = () => `eq_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 const nowISO = () => new Date().toISOString();
 
-// ─── Scope normalization helpers ────────────────────────────────────────────\n\nconst normalizeSubject = (s: string): string => {\n  const s2 = s.trim();\n  if (/science\\s*&\\s*tech/i.test(s2)) return "Science & Technology";\n  if (/science\\s*&\\s*technology/i.test(s2)) return "Science & Technology";\n  if (/cre/i.test(s2) || /ire/i.test(s2) || /religious/i.test(s2)) return "Religious Education";\n  return s2;\n};\n\nconst normalizeTerm = (t: string): string => t.trim();\n\nconst normalizeGrade = (g: string): string => g.trim();\n\nconst normalizeType = (t: string): string => t.trim().toLowerCase();
+// ─── Scope normalization helpers ────────────────────────────────────────────
+
+const normalizeSubject = (s: string): string => {
+  const s2 = s.trim();
+  if (/science\s*&\s*tech/i.test(s2)) return "Science & Technology";
+  if (/science\s*&\s*technology/i.test(s2)) return "Science & Technology";
+  if (/cre/i.test(s2) || /ire/i.test(s2) || /religious/i.test(s2)) return "Religious Education";
+  return s2;
+};
+
+const normalizeTerm = (value?: string | null): string => {
+  if (!value) return "";
+  const t = value.trim();
+  if (!t) return "";
+  const m = t.match(/^term\s*[_\-\s]?\s*([123])$/i);
+  if (m) return `Term ${m[1]}`;
+  if (/^term\s*1$/i.test(t)) return "Term 1";
+  if (/^term\s*2$/i.test(t)) return "Term 2";
+  if (/^term\s*3$/i.test(t)) return "Term 3";
+  return t;
+};
+
+const normalizeGrade = (g: string): string => g.trim();
+
+const normalizeType = (t: string): string => t.trim().toLowerCase();
 
 const createBlankQuestion = (type: ExamQuestionType, order: number): ExamQuestion => {
   const base: ExamQuestion = {
