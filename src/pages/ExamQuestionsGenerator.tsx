@@ -830,6 +830,11 @@ export default function ExamQuestionsGenerator() {
 
   const [activeTab, setActiveTab] = useState<"builder" | "results" | "report">("builder");
 
+  // ── Saved papers state ───────────────────────────────────────────────────
+  const [savedPapers, setSavedPapers] = useState<SavedExamPaper[]>(() => loadSavedPapers(tenantId));
+  const [showSavedPapersModal, setShowSavedPapersModal] = useState(false);
+  const [savePaperTitle, setSavePaperTitle] = useState("");
+
   const totalInBank = questions.length;
   const [activeType, setActiveType] = useState<ExamQuestionType>("mcq");
 
@@ -840,11 +845,6 @@ export default function ExamQuestionsGenerator() {
   const bottomSpacerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const isSyncingScroll = useRef(false);
-
-  // ── Saved papers state ───────────────────────────────────────────────────
-  const [savedPapers, setSavedPapers] = useState<SavedExamPaper[]>(() => loadSavedPapers(tenantId));
-  const [showSavedPapersModal, setShowSavedPapersModal] = useState(false);
-  const [savePaperTitle, setSavePaperTitle] = useState("");
 
   useEffect(() => {
     const updateSpacers = () => {
@@ -974,7 +974,6 @@ export default function ExamQuestionsGenerator() {
   const [showMarkingScheme, setShowMarkingScheme] = useState(false);
   const [editing, setEditing] = useState<ExamQuestion | null>(null);
   const [openEditDialog, setOpenEditDialog] = useState(false);
-  const [activeType, setActiveType] = useState<ExamQuestionType>("mcq");
   const [isGenerating, setIsGenerating] = useState(false);
   const [aiMode, setAiMode] = useState(false);
 
@@ -994,7 +993,6 @@ export default function ExamQuestionsGenerator() {
   const includedQuestions = filteredQuestions.filter((q) => q.isIncludedInPaper);
   const paperQuestions = includedQuestions.slice(0, scope.questionCount || includedQuestions.length);
   const totalAvailable = includedQuestions.length;
-  const totalInBank = questions.length;
 
   // ── Handlers ─────────────────────────────────────────────────────────────
   const setScopeField = useCallback((key: keyof ExamScope, value: string | number | string[]) => {
