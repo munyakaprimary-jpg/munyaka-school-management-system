@@ -908,10 +908,12 @@ export default function ExamQuestionsGenerator() {
     };
 
     try {
+      const cleanTenantId = tenantId || DEFAULT_TENANT;
       const currentList = loadSavedPapers(cleanTenantId);
       const updatedList = [newPaper, ...currentList];
       saveSavedPapers(cleanTenantId, updatedList);
       setSavedPapers(updatedList);
+      window.dispatchEvent(new Event("munyaka:saved-exams-changed"));
       showSuccess(`Exam "${newPaper.title}" saved successfully! (${paperQList.length} questions)`);
     } catch (err) {
       console.error("[ExamQuestionsGenerator] Error saving exam paper:", err);
