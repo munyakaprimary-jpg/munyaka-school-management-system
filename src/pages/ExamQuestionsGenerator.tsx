@@ -880,8 +880,9 @@ export default function ExamQuestionsGenerator() {
     const titleInput = window.prompt("Enter a title for this saved exam / quiz:", defaultTitle);
     if (!titleInput) return;
 
-    // Build from checked "Include in paper" questions, fall back to all current questions if none are checked
-    const included = questions.filter((q) => q.isIncludedInPaper);
+    // Build from checked "Include in paper" questions (includeInPaper !== false),
+    // fall back to all current questions if none are checked
+    const included = questions.filter((q) => q.isIncludedInPaper !== false);
     const paperQList = (included.length > 0 ? included : questions).slice(0, scope.questionCount || questions.length);
 
     const cleanTenantId = tenantId || DEFAULT_TENANT;
@@ -900,6 +901,8 @@ export default function ExamQuestionsGenerator() {
       setSavedPapers(updatedList);
       window.dispatchEvent(new Event("munyaka:saved-exams-changed"));
       showSuccess(`Exam "${newPaper.title}" saved successfully! (${paperQList.length} questions)`);
+      // Switch into the Saved Exams view so the newly saved paper is immediately visible
+      setShowSavedPapersModal(true);
     } catch (err) {
       console.error("[ExamQuestionsGenerator] Error saving exam paper:", err);
       showError("Failed to save exam paper to storage.");
@@ -909,13 +912,14 @@ export default function ExamQuestionsGenerator() {
   const handleLoadPaper = useCallback((paper: SavedExamPaper) => {
     if (!window.confirm(`Load "${paper.title}" into the current question bank? Existing un-saved questions will be replaced or appended.`)) return;
     setQuestions(paper.questions);
+    const paperScope = paper.scope || {};
     setScope((prev) => ({
       ...prev,
-      academicYear: paper.academicYear || prev.academicYear,
-      term: paper.term || prev.term,
-      grade: paper.grade || prev.grade,
-      learningArea: paper.learningArea || prev.learningArea,
-      topic: paper.topic || prev.topic,
+      academicYear: paperScope.academicYear || prev.academicYear,
+      term: paperScope.term || prev.term,
+      grade: paperScope.grade || prev.grade,
+      learningArea: paperScope.learningArea || prev.learningArea,
+      topic: paperScope.topic || prev.topic,
     }));
     setShowSavedPapersModal(false);
     showSuccess(`Loaded "${paper.title}" into active workspace.`);
