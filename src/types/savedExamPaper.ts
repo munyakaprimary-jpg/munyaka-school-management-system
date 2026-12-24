@@ -108,15 +108,14 @@ export const loadSavedPapers = (tenantId: string): SavedExamPaper[] => {
       const raw = localStorage.getItem(key);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          for (const p of parsed) {
-            if (p && p.id && !seenIds.has(p.id)) {
-              seenIds.add(p.id);
-              collected.push({
-                ...p,
-                scope: p.scope ? normalizePaperScope(p.scope) : p.scope,
-              });
-            }
+        const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.savedExamPapers) ? parsed.savedExamPapers : [];
+        for (const p of list) {
+          if (p && p.id && !seenIds.has(p.id)) {
+            seenIds.add(p.id);
+            collected.push({
+              ...p,
+              scope: p.scope ? normalizePaperScope(p.scope) : p.scope,
+            });
           }
         }
       }
@@ -125,16 +124,12 @@ export const loadSavedPapers = (tenantId: string): SavedExamPaper[] => {
     }
   }
 
-  // If we collected papers from legacy/alternative keys and canonical key was empty,
-  // persist them to the canonical key so future reads are instantaneous and clean.
+  // Always ensure canonical key is populated if we have collected papers
   if (collected.length > 0) {
     try {
-      const canonicalRaw = localStorage.getItem(canonicalKey);
-      if (!canonicalRaw || JSON.parse(canonicalRaw).length === 0) {
-        localStorage.setItem(canonicalKey, JSON.stringify(collected));
-      }
+      localStorage.setItem(canonicalKey, JSON.stringify(collected));
     } catch {
-      // ignore write error on migration
+      // ignore
     }
   }
 
@@ -146,9 +141,10 @@ export const saveSavedPapers = (tenantId: string, papers: SavedExamPaper[]): voi
   try {
     const canonicalId = normalizeTenantId(tenantId);
     const key = getSavedPapersKey(canonicalId);
-    localStorage.setItem(key, JSON.stringify(papers));
-    // Also mirror to legacy uppercase key just in case other components read uppercase
-    localStorage.setItem(`munyaka_saved_exam_papers:${canonicalId.toUpperCase()}`, JSON.stringify(papers));
+    const payload = Array.isArray(papers) ? papers : [];
+    localStorage.setItem(key, JSON.stringify(payload));
+    // Also mirror to legacy uppercase key
+    localStorage.setItem(`munyaka_saved_exam_papers:${canonicalId.toUpperCase()}`, JSON.stringify(payload));
   } catch (err) {
     console.error("Failed to save exam papers:", err);
   }
