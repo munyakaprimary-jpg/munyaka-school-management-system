@@ -20,6 +20,8 @@ export const normalizeTenantId = (id: string): string => {
   return s || DEFAULT_TENANT;
 };
 
+export const getSavedPapersKey = (tenantId: string) => `munyaka_saved_exam_papers:${normalizeTenantId(tenantId)}`;
+
 export const getSavedExamPapersKey = (tenantId: string) => getSavedPapersKey(tenantId);
 
 export const loadSavedExamPapers = (tenantId: string): SavedExamPaper[] => loadSavedPapers(tenantId);
