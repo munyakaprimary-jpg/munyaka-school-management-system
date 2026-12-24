@@ -880,35 +880,20 @@ export default function ExamQuestionsGenerator() {
     const titleInput = window.prompt("Enter a title for this saved exam / quiz:", defaultTitle);
     if (!titleInput) return;
 
-    const filtered = questions.filter((q) => {
-      if (scope.academicYear && q.academicYear && q.academicYear !== scope.academicYear) return false;
-      if (scope.term && q.term && normalizeTerm(q.term) !== normalizeTerm(scope.term)) return false;
-      if (scope.grade && q.grade && normalizeGrade(q.grade) !== normalizeGrade(scope.grade)) return false;
-      if (scope.learningArea && q.learningArea && normalizeSubject(q.learningArea) !== normalizeSubject(scope.learningArea)) return false;
-      return true;
-    });
-    // If filtering leaves nothing (e.g. scope mismatches), fall back to all questions in the bank or scoped preview
-    const paperQList = (filtered.length > 0 ? filtered : questions).slice(0, scope.questionCount || questions.length);
+    // Build from checked "Include in paper" questions, fall back to all current questions if none are checked
+    const included = questions.filter((q) => q.isIncludedInPaper);
+    const paperQList = (included.length > 0 ? included : questions).slice(0, scope.questionCount || questions.length);
 
-    const totalMarks = paperQList.reduce((sum, q) => sum + (q.points || 0), 0);
     const cleanTenantId = tenantId || DEFAULT_TENANT;
     const newPaper: SavedExamPaper = {
       id: newId(),
       title: titleInput.trim(),
-      schoolId: cleanTenantId,
-      academicYear: scope.academicYear,
-      term: scope.term,
-      grade: scope.grade,
-      learningArea: scope.learningArea,
-      topic: scope.topic,
       createdAt: nowISO(),
-      updatedAt: nowISO(),
+      scope,
       questions: [...paperQList],
-      totalMarks,
     };
 
     try {
-      const cleanTenantId = tenantId || DEFAULT_TENANT;
       const currentList = loadSavedPapers(cleanTenantId);
       const updatedList = [newPaper, ...currentList];
       saveSavedPapers(cleanTenantId, updatedList);
@@ -2165,11 +2150,103 @@ export default function ExamQuestionsGenerator() {
     </Dialog>
   );
 
+  // ─────────────────────────────────────────────────────────────────────────
+  // Render: Saved Exams Modal
+  // ─────────────────────────────────────────────────────────────────────────
+  const renderSavedPapersModal = () => (
+    <Dialog open={showSavedPapersModal} onOpenChange={setShowSavedPapersModal}>
+      <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto rounded-2xl">
+        <DialogHeader>
+          <DialogTitle>Saved Exams / Quizzes</DialogTitle>
+          <DialogDescription>
+            {savedPapers.length} saved paper(s) for tenant "{tenantId}". Load, preview, or delete a saved paper.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="p-4 space-y-4">
+          {savedPapers.length === 0 ? (
+            <Card className="border-2 border-dashed border-slate-200 rounded-2xl">
+              <CardContent className="py-12 flex flex-col items-center justify-center text-center">
+                <FolderOpen className="w-12 h-12 text-slate-400 mb-3" />
+                <h3 className="text-lg font-semibold text-slate-700">No saved exams yet</h3>
+                <p className="text-slate-500 text-sm">
+                  Generate questions and click "Save Exam / Quiz" to save a paper here.
+                </p>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="space-y-3">
+              {savedPapers.map((paper) => {
+                const qCount = Array.isArray(paper.questions) ? paper.questions.length : 0;
+                const paperScope = paper.scope || {};
+                return (
+                  <Card key={paper.id} className="border-slate-200 rounded-xl overflow-hidden">
+                    <CardContent className="p-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div>
+                          <h3 className="font-semibold text-slate-800">{paper.title || "Untitled Exam"}</h3>
+                          <p className="text-xs text-slate-500">
+                            {qCount} question(s) &middot; {paperScope.grade || "—"} &middot; {paperScope.learningArea || "—"} &middot; {paperScope.term || "—"}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              handleLoadPaper(paper);
+                              setShowSavedPapersModal(false);
+                            }}
+                            className="rounded-lg text-indigo-600 border-indigo-200 hover:bg-indigo-50"
+                          >
+                            <List className="w-3.5 h-3.5 mr-1" />
+                            Load
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              handleLoadPaper(paper);
+                              setViewMode("print");
+                              setShowSavedPapersModal(false);
+                            }}
+                            className="rounded-lg text-teal-600 border-teal-200 hover:bg-teal-50"
+                          >
+                            <Printer className="w-3.5 h-3.5 mr-1" />
+                            Preview
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleDeletePaper(paper.id)}
+                            className="rounded-lg text-red-500 border-red-200 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 mr-1" />
+                            Delete
+                          </Button>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <DialogFooter>
+          <Button onClick={() => setShowSavedPapersModal(false)} variant="outline" className="rounded-xl">
+            Close
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 py-8">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
         {viewMode === "bank" ? renderBank() : renderPrint()}
         {renderDialog()}
+        {renderSavedPapersModal()}
       </div>
     </div>
   );
