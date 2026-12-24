@@ -163,10 +163,10 @@ const LearnerFeePaymentModal: React.FC<LearnerFeePaymentModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
-  // Learners from localStorage
+  // Learners from localStorage or central store
   const [learnersList, setLearnersList] = useState<Learner[]>([]);
 
-  // Load learners when modal opens
+  // Load learners when modal opens with comprehensive multi-key fallback & normalization
   useEffect(() => {
     if (!isOpen) return;
 
@@ -181,27 +181,101 @@ const LearnerFeePaymentModal: React.FC<LearnerFeePaymentModalProps> = ({
 
     let loaded: Learner[] = [];
     try {
-      const raw = localStorage.getItem(LEARNER_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          loaded = parsed.map((item: any) => ({
-            id: item.id || item.admNo || '',
-            admNo: item.admNo || item.id || '',
-            name: item.name || item.studentName || '',
-            grade: item.grade || item.gradeLevel || '',
-            stream: item.stream || '',
-            gender: item.gender || 'Other',
-            guardian: item.guardian || item.parentName || '',
-            phone: item.phone || item.parentPhone || '',
-          }));
+      // Check all possible learner storage keys and central DB structures
+      const candidateKeys = [
+        'munyaka_learners',
+        'munyaka_learners_directory',
+        'munyaka_learners_v2',
+        'munyaka_students',
+        'school_learners_data',
+        'learners',
+        'students',
+        'school_students',
+        'cached_learners'
+      ];
+
+      let rawData: any[] = [];
+
+      // 1. Check munyaka_central_db first
+      try {
+        const centralDbRaw = localStorage.getItem('munyaka_central_db');
+        if (centralDbRaw) {
+          const parsedDb = JSON.parse(centralDbRaw);
+          if (Array.isArray(parsedDb) && parsedDb.length > 0) rawData = parsedDb;
+          else if (parsedDb && Array.isArray(parsedDb.learners) && parsedDb.learners.length > 0) rawData = parsedDb.learners;
+          else if (parsedDb && parsedDb.data && Array.isArray(parsedDb.data.learners) && parsedDb.data.learners.length > 0) rawData = parsedDb.data.learners;
+        }
+      } catch {}
+
+      // 2. Check munyaka_master_state
+      if (rawData.length === 0) {
+        try {
+          const masterStateRaw = localStorage.getItem('munyaka_master_state');
+          if (masterStateRaw) {
+            const parsedMaster = JSON.parse(masterStateRaw);
+            if (Array.isArray(parsedMaster.learners) && parsedMaster.learners.length > 0) rawData = parsedMaster.learners;
+            else if (Array.isArray(parsedMaster.students) && parsedMaster.students.length > 0) rawData = parsedMaster.students;
+          }
+        } catch {}
+      }
+
+      // 3. Fallback through candidate keys
+      if (rawData.length === 0) {
+        for (const key of candidateKeys) {
+          const raw = localStorage.getItem(key);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              rawData = parsed;
+              break;
+            }
+          }
         }
       }
+
+      // Filter out transferred/archived learners
+      const archivedIds = new Set<string>();
+      const archivedAdmNos = new Set<string>();
+      try {
+        const archiveRaw = localStorage.getItem('munyaka_transferred_archive');
+        if (archiveRaw) {
+          const parsedArchive = JSON.parse(archiveRaw);
+          if (Array.isArray(parsedArchive)) {
+            parsedArchive.forEach((r: any) => {
+              if (r.id) archivedIds.add(String(r.id).trim().toLowerCase());
+              if (r.admNo) archivedAdmNos.add(String(r.admNo).trim().toLowerCase());
+              if (r.admissionNumber) archivedAdmNos.add(String(r.admissionNumber).trim().toLowerCase());
+            });
+          }
+        }
+      } catch {}
+
+      loaded = rawData
+        .filter((item: any) => {
+          if (!item) return false;
+          const idStr = String(item.id || '').trim().toLowerCase();
+          const admStr = String(item.admNo || item.admissionNumber || '').trim().toLowerCase();
+          if (archivedIds.has(idStr) || (admStr && archivedAdmNos.has(admStr))) return false;
+          const st = String(item.status || '').toLowerCase();
+          if (st === 'transferred' || st === 'transferred_out' || st === 'archived' || item.archived) return false;
+          return true;
+        })
+        .map((item: any) => ({
+          id: item.id || item.admNo || item.admissionNumber || '',
+          admNo: item.admNo || item.admissionNumber || item.id || '',
+          name: item.name || item.fullName || `${item.firstName || ''} ${item.lastName || ''}`.trim() || '',
+          grade: item.grade || item.gradeLevel || '',
+          stream: item.stream || '',
+          gender: item.gender || 'Other',
+          guardian: item.guardian || item.parentName || '',
+          phone: item.phone || item.parentPhone || item.phoneNumber || '',
+        }));
     } catch {}
+
     setLearnersList(loaded);
 
     // Reset filters & fields
-    setSelectedGradeFilter("all");
+    setSelectedGradeFilter(initialGrade || "all");
     setSelectedStreamFilter("all");
     setSelectedStudentId("");
     setSearchQuery("");
@@ -212,12 +286,57 @@ const LearnerFeePaymentModal: React.FC<LearnerFeePaymentModalProps> = ({
     setPaymentDate(new Date().toISOString().slice(0, 10));
     setErrorMsg("");
     setIsSaving(false);
-  }, [isOpen, activeAcademicYear, activeTerm]);
+  }, [isOpen, initialGrade, initialTerm, initialYear, activeAcademicYear, activeTerm, academicCalendar.activeYear, academicCalendar.activeTerm]);
 
-  // Normalization helpers
+  // Listen for storage updates / data change events in same tab & across tabs
+  useEffect(() => {
+    const handleStorageChange = (e: Event) => {
+      if (!isOpen) return;
+      try {
+        let loaded: Learner[] = [];
+        const candidateKeys = ['munyaka_learners', 'munyaka_learners_directory', 'munyaka_learners_v2', 'munyaka_students', 'school_learners_data', 'learners', 'students', 'school_students'];
+        for (const key of candidateKeys) {
+          const raw = localStorage.getItem(key);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              loaded = parsed.map((item: any) => ({
+                id: item.id || item.admNo || item.admissionNumber || '',
+                admNo: item.admNo || item.admissionNumber || item.id || '',
+                name: item.name || item.fullName || `${item.firstName || ''} ${item.lastName || ''}`.trim() || '',
+                grade: item.grade || item.gradeLevel || '',
+                stream: item.stream || '',
+                gender: item.gender || 'Other',
+                guardian: item.guardian || item.parentName || '',
+                phone: item.phone || item.parentPhone || item.phoneNumber || '',
+              }));
+              break;
+            }
+          }
+        }
+        if (loaded.length > 0) setLearnersList(loaded);
+      } catch {}
+    };
+
+    window.addEventListener('munyaka_learners_updated', handleStorageChange);
+    window.addEventListener('munyaka:data-changed', handleStorageChange as EventListener);
+    window.addEventListener('storage', handleStorageChange);
+    return () => {
+      window.removeEventListener('munyaka_learners_updated', handleStorageChange);
+      window.removeEventListener('munyaka:data-changed', handleStorageChange as EventListener);
+      window.removeEventListener('storage', handleStorageChange);
+    };
+  }, [isOpen]);
+
+  // Normalization helpers (robust tenant grade/stream normalization)
   const normalize = (val: unknown): string => {
     if (!val) return "";
-    return String(val || "").toLowerCase().trim().replace(/[^a-z0-9]/g, "");
+    return String(val || "")
+      .toLowerCase()
+      .trim()
+      .replace(/^grade\s*/i, "")
+      .replace(/^stream\s*/i, "")
+      .replace(/[^a-z0-9]/g, "");
   };
 
   const getGradeLabel = (gradeVal: string): string => {
