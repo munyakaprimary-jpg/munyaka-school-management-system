@@ -917,7 +917,6 @@ export default function ExamQuestionsGenerator() {
       
       window.dispatchEvent(new Event("munyaka:saved-exams-changed"));
       window.dispatchEvent(new Event("munyaka:saved-exams-updated"));
-      window.dispatchEvent(new StorageEvent("storage", { key: getSavedExamPapersKey(cleanTenantId) }));
       
       showSuccess(`Exam "${newPaper.title}" saved successfully! (${paperQList.length} questions, total saved: ${verifiedList.length})`);
       // Switch into the Saved Exams view so the newly saved paper is immediately visible
@@ -2180,12 +2179,7 @@ export default function ExamQuestionsGenerator() {
   // Render: Saved Exams Modal
   // ─────────────────────────────────────────────────────────────────────────
   const renderSavedPapersModal = () => (
-    <Dialog open={showSavedPapersModal} onOpenChange={(open) => {
-      setShowSavedPapersModal(open);
-      if (open) {
-        setSavedPapers(loadSavedPapers(tenantId));
-      }
-    }}>
+    <Dialog open={showSavedPapersModal} onOpenChange={setShowSavedPapersModal}>
       <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto rounded-2xl">
         <DialogHeader>
           <div className="flex items-center justify-between">
