@@ -870,13 +870,17 @@ export default function ExamQuestionsGenerator() {
   }, [savedPapers.length, totalInBank, activeType]);
 
   useEffect(() => {
-    setSavedPapers(loadSavedPapers(tenantId));
-    const handleSavedExamsChanged = () => {
+    const refreshPapers = () => {
       setSavedPapers(loadSavedPapers(tenantId));
     };
-    window.addEventListener("munyaka:saved-exams-changed", handleSavedExamsChanged);
+    refreshPapers();
+    window.addEventListener("munyaka:saved-exams-changed", refreshPapers);
+    window.addEventListener("munyaka:saved-exams-updated", refreshPapers);
+    window.addEventListener("storage", refreshPapers);
     return () => {
-      window.removeEventListener("munyaka:saved-exams-changed", handleSavedExamsChanged);
+      window.removeEventListener("munyaka:saved-exams-changed", refreshPapers);
+      window.removeEventListener("munyaka:saved-exams-updated", refreshPapers);
+      window.removeEventListener("storage", refreshPapers);
     };
   }, [tenantId]);
 
@@ -889,8 +893,7 @@ export default function ExamQuestionsGenerator() {
     const titleInput = window.prompt("Enter a title for this saved exam / quiz:", defaultTitle);
     if (!titleInput) return;
 
-    // Build from checked "Include in paper" questions (includeInPaper !== false),
-    // fall back to all current questions if none are checked
+    // Fall back to all current questions in generator if no questions are explicitly marked included
     const included = questions.filter((q) => q.isIncludedInPaper !== false);
     const paperQList = (included.length > 0 ? included : questions).slice(0, scope.questionCount || questions.length);
 
@@ -913,7 +916,8 @@ export default function ExamQuestionsGenerator() {
       setSavedPapers(verifiedList);
       
       window.dispatchEvent(new Event("munyaka:saved-exams-changed"));
-      window.dispatchEvent(new StorageEvent("storage", { key: `munyaka_saved_exam_papers:${cleanTenantId}` }));
+      window.dispatchEvent(new Event("munyaka:saved-exams-updated"));
+      window.dispatchEvent(new StorageEvent("storage", { key: getSavedExamPapersKey(cleanTenantId) }));
       
       showSuccess(`Exam "${newPaper.title}" saved successfully! (${paperQList.length} questions, total saved: ${verifiedList.length})`);
       // Switch into the Saved Exams view so the newly saved paper is immediately visible
@@ -946,12 +950,13 @@ export default function ExamQuestionsGenerator() {
       id: newId(),
       title: `${paper.title} (Copy)`,
       createdAt: nowISO(),
-      updatedAt: nowISO(),
     };
     const currentList = loadSavedPapers(tenantId);
     const updatedList = [copy, ...currentList];
     saveSavedPapers(tenantId, updatedList);
     setSavedPapers(updatedList);
+    window.dispatchEvent(new Event("munyaka:saved-exams-changed"));
+    window.dispatchEvent(new Event("munyaka:saved-exams-updated"));
     showSuccess(`Duplicated saved exam "${copy.title}".`);
   }, [tenantId]);
 
@@ -961,6 +966,8 @@ export default function ExamQuestionsGenerator() {
     const updatedList = currentList.filter((p) => p.id !== paperId);
     saveSavedPapers(tenantId, updatedList);
     setSavedPapers(updatedList);
+    window.dispatchEvent(new Event("munyaka:saved-exams-changed"));
+    window.dispatchEvent(new Event("munyaka:saved-exams-updated"));
     showSuccess("Saved exam deleted.");
   }, [tenantId]);
 
@@ -2173,7 +2180,12 @@ export default function ExamQuestionsGenerator() {
   // Render: Saved Exams Modal
   // ─────────────────────────────────────────────────────────────────────────
   const renderSavedPapersModal = () => (
-    <Dialog open={showSavedPapersModal} onOpenChange={setShowSavedPapersModal}>
+    <Dialog open={showSavedPapersModal} onOpenChange={(open) => {
+      setShowSavedPapersModal(open);
+      if (open) {
+        setSavedPapers(loadSavedPapers(tenantId));
+      }
+    }}>
       <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto rounded-2xl">
         <DialogHeader>
           <div className="flex items-center justify-between">
