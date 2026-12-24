@@ -50,7 +50,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Switch } from "@/components/ui/switch";
 import { showSuccess, showWarning, showError } from "@/utils/toast";
 import { cn } from "@/lib/utils";
-import { SavedExamPaper, loadSavedPapers, saveSavedPapers } from "@/types/savedExamPaper";
+import { SavedExamPaper, loadSavedPapers, saveSavedPapers, normalizeTenantId } from "@/types/savedExamPaper";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types (isolated from the existing marks / questions modules)
@@ -885,7 +885,7 @@ export default function ExamQuestionsGenerator() {
     const included = questions.filter((q) => q.isIncludedInPaper !== false);
     const paperQList = (included.length > 0 ? included : questions).slice(0, scope.questionCount || questions.length);
 
-    const cleanTenantId = tenantId || DEFAULT_TENANT;
+    const cleanTenantId = normalizeTenantId(tenantId);
     const newPaper: SavedExamPaper = {
       id: newId(),
       title: titleInput.trim(),
@@ -898,14 +898,20 @@ export default function ExamQuestionsGenerator() {
       const currentList = loadSavedPapers(cleanTenantId);
       const updatedList = [newPaper, ...currentList];
       saveSavedPapers(cleanTenantId, updatedList);
-      setSavedPapers(updatedList);
+      
+      // Immediate re-read verification
+      const verifiedList = loadSavedPapers(cleanTenantId);
+      setSavedPapers(verifiedList);
+      
       window.dispatchEvent(new Event("munyaka:saved-exams-changed"));
-      showSuccess(`Exam "${newPaper.title}" saved successfully! (${paperQList.length} questions)`);
+      window.dispatchEvent(new StorageEvent("storage", { key: `munyaka_saved_exam_papers:${cleanTenantId}` }));
+      
+      showSuccess(`Exam "${newPaper.title}" saved successfully! (${paperQList.length} questions, total saved: ${verifiedList.length})`);
       // Switch into the Saved Exams view so the newly saved paper is immediately visible
       setShowSavedPapersModal(true);
     } catch (err) {
       console.error("[ExamQuestionsGenerator] Error saving exam paper:", err);
-      showError("Failed to save exam paper to storage.");
+      showError(`Failed to save exam paper to storage: ${err instanceof Error ? err.message : String(err)}`);
     }
   }, [questions, scope, tenantId]);
 
