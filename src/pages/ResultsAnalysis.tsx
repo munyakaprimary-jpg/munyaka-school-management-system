@@ -24,8 +24,13 @@ const getScoreForStudentSubject = (
   selectedExamTypeId: string
 ): number | null => {
   const normYear = String(selectedYear || '').trim();
+  const rawTermClean = String(selectedTerm || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const termNumberMatch = rawTermClean.match(/term\s*([1-3])|t([1-3])/);
+  const termDigit = termNumberMatch ? (termNumberMatch[1] || termNumberMatch[2]) : '';
   const normTerm = normalizeTermValue(selectedTerm).toLowerCase().replace(/[^a-z0-9]/g, '');
+
   const normExamTitle = String(selectedExamType || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const isEndTermRequested = normExamTitle.includes('end') || normExamTitle.includes('final') || normExamTitle.includes('term3');
   const normExamId = String(selectedExamTypeId || '').trim();
 
   // 1. Check direct munyaka_marks records or direct student-id object in savedMarks
@@ -48,23 +53,42 @@ const getScoreForStudentSubject = (
       continue;
     }
 
-    const rTermClean = normalizeTermValue(record.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (normTerm && rTermClean && !rTermClean.includes(normTerm) && !normTerm.includes(rTermClean)) {
-      continue;
+    const rTermStr = String(record.term || '').toLowerCase();
+    const rTermClean = rTermStr.replace(/[^a-z0-9]/g, '');
+    const rTermNumMatch = rTermClean.match(/term\s*([1-3])|t([1-3])/);
+    const rTermDigit = rTermNumMatch ? (rTermNumMatch[1] || rTermNumMatch[2]) : '';
+
+    let termMatch = false;
+    if (termDigit && rTermDigit) {
+      termMatch = (termDigit === rTermDigit);
+    } else if (normTerm && rTermClean) {
+      termMatch = rTermClean.includes(normTerm) || normTerm.includes(rTermClean);
+    } else {
+      termMatch = true;
     }
+
+    if (!termMatch) continue;
 
     const rExamId = String(record.examTypeId || record.examId || '').trim();
-    const rExamTitle = String(record.examType || record.examName || record.title || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const rExamTitleRaw = String(record.examType || record.examName || record.title || '');
+    const rExamTitle = rExamTitleRaw.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const rIsEndTermRecord = rExamTitle.includes('end') || rExamTitle.includes('final') || rExamTitle.includes('term3');
 
-    if (normExamId && rExamId) {
-      if (rExamId !== normExamId) {
-        continue;
+    let examMatch = false;
+    if (normExamId && rExamId && rExamId === normExamId) {
+      examMatch = true;
+    } else if (normExamTitle && rExamTitle) {
+      if (rExamTitle === normExamTitle || rExamTitle.includes(normExamTitle) || normExamTitle.includes(rExamTitle)) {
+        examMatch = true;
+      } else if (isEndTermRequested && rIsEndTermRecord) {
+        // Tolerant match for End Term aliases (e.g. "End Term Exam" vs "End Term 3 2026")
+        examMatch = true;
       }
     } else {
-      if (normExamTitle && rExamTitle && !rExamTitle.includes(normExamTitle) && !normExamTitle.includes(rExamTitle)) {
-        continue;
-      }
+      examMatch = true;
     }
+
+    if (!examMatch) continue;
 
     const rStudentId = String(record.studentId || record.id || '').trim().toLowerCase().replace(/^learner-/, '');
     const rAdmNo = String(record.admissionNumber || record.admNo || record.assessmentNo || '').trim().toLowerCase();
@@ -100,7 +124,7 @@ const getScoreForStudentSubject = (
  *            or: YEAR_TERM_GRADE[STREAM]_SUBJECT_EXAMTYPE
  * Values use spaces (not underscores), so splitting on '_' is safe.
  */
-function parseCompositeKey(key: string): {
+const parseCompositeKey = (key: string): {
   year: string;
   term: string;
   grade: string;
@@ -108,7 +132,7 @@ function parseCompositeKey(key: string): {
   examType: string;
   subject: string | null;
   isAllSubjects: boolean;
-} | null {
+} | null => {
   const parts = key.split('_');
   if (parts.length < 5) return null;
 
@@ -178,20 +202,20 @@ function parseCompositeKey(key: string): {
     subject: parts[4],
     isAllSubjects: false,
   };
-}
+};
 
 /** Normalize a grade value for comparison: "Grade 4 (Primary)" -> "Grade 4", "grade_4" -> "Grade 4". */
-function normalizeGradeForAnalysis(grade: string): string {
+const normalizeGradeForAnalysis = (grade: string): string => {
   if (!grade) return '';
   let g = String(grade).trim();
   g = g.replace(/\s*\([^)]*\)\s*$/, '').trim();
   const snakeMatch = g.match(/^grade[_\s-]?(\d+)$/i);
   if (snakeMatch) return `Grade ${snakeMatch[1]}`;
   return g;
-}
+};
 
 /** Check whether a student id is present in the deletion tombstone registry. */
-function isStudentTombstoned(studentId: string): boolean {
+const isStudentTombstoned = (studentId: string): boolean => {
   if (!studentId) return false;
   try {
     const raw = localStorage.getItem('munyaka_deleted_tombstones_v1');
@@ -206,7 +230,7 @@ function isStudentTombstoned(studentId: string): boolean {
     }
   } catch {}
   return false;
-}
+};
 
 export const ResultsAnalysis: React.FC = () => {
   const [academicYear, setAcademicYear] = useState('2025');
