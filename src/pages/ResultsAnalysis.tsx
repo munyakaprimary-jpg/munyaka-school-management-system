@@ -302,45 +302,85 @@ export const ResultsAnalysis: React.FC = () => {
           const parsedScores = JSON.parse(storedAssessmentScores);
           if (parsedScores && typeof parsedScores === 'object' && !Array.isArray(parsedScores)) {
             Object.entries(parsedScores).forEach(([compositeKey, value]: [string, any]) => {
+              // 1. Direct record entry check (e.g. compositeKey is a marks record or object map)
               const parsed = parseCompositeKey(compositeKey);
-              if (!parsed) return;
-
-              if (parsed.isAllSubjects && value && typeof value === 'object' && !Array.isArray(value)) {
-                Object.entries(value).forEach(([studentId, subjectScores]: [string, any]) => {
-                  if (isStudentTombstoned(studentId)) return;
-                  if (subjectScores && typeof subjectScores === 'object' && !Array.isArray(subjectScores)) {
-                    const k = `${parsed.year}_${parsed.term}_${parsed.examType}_${studentId}`;
-                    if (!recordsMap.has(k)) {
+              if (parsed) {
+                if (parsed.isAllSubjects && value && typeof value === 'object' && !Array.isArray(value)) {
+                  Object.entries(value).forEach(([studentId, subjectScores]: [string, any]) => {
+                    if (isStudentTombstoned(studentId)) return;
+                    if (subjectScores && typeof subjectScores === 'object' && !Array.isArray(subjectScores)) {
+                      const k = `${parsed.year}_${parsed.term}_${parsed.grade}_${parsed.stream}_${parsed.examType}_${studentId}`;
+                      if (!recordsMap.has(k)) {
+                        recordsMap.set(k, {
+                          academicYear: parsed.year,
+                          term: parsed.term,
+                          grade: parsed.grade,
+                          stream: parsed.stream,
+                          examType: parsed.examType,
+                          studentId,
+                          scores: subjectScores,
+                        });
+                      }
+                    }
+                  });
+                } else if (!parsed.isAllSubjects && parsed.subject && value && typeof value === 'object' && !Array.isArray(value)) {
+                  Object.entries(value).forEach(([studentId, score]: [string, any]) => {
+                    if (isStudentTombstoned(studentId)) return;
+                    const k = `${parsed.year}_${parsed.term}_${parsed.grade}_${parsed.stream}_${parsed.examType}_${studentId}`;
+                    const existing = recordsMap.get(k);
+                    if (existing) {
+                      if (!existing.scores) existing.scores = {};
+                      existing.scores[parsed.subject] = score;
+                    } else {
                       recordsMap.set(k, {
                         academicYear: parsed.year,
                         term: parsed.term,
-                        examType: parsed.examType,
                         grade: parsed.grade,
                         stream: parsed.stream,
+                        examType: parsed.examType,
                         studentId,
-                        scores: subjectScores,
+                        scores: { [parsed.subject]: score },
                       });
                     }
-                  }
-                });
-              } else if (!parsed.isAllSubjects && parsed.subject && value && typeof value === 'object' && !Array.isArray(value)) {
-                Object.entries(value).forEach(([studentId, score]: [string, any]) => {
+                  });
+                }
+              }
+
+              // 2. Also handle when compositeKey itself acts as a targetKey containing studentId -> scores map
+              if (value && typeof value === 'object' && !Array.isArray(value)) {
+                const parts = compositeKey.split('_');
+                const tkYear = parts[0] || '';
+                const tkTerm = parts[1] || '';
+                const tkGrade = parts[2] || '';
+                const tkStream = parts.length >= 6 ? parts[3] : '';
+                const tkExam = parts.length >= 5 ? parts[parts.length - 1] : '';
+                const tkSubject = parts.length >= 6 && parts[3] !== 'AllSubjects' && parts[4] !== 'AllSubjects' ? parts[3] : null;
+
+                Object.entries(value).forEach(([studentId, studentScores]: [string, any]) => {
                   if (isStudentTombstoned(studentId)) return;
-                  const k = `${parsed.year}_${parsed.term}_${parsed.examType}_${studentId}`;
-                  const existing = recordsMap.get(k);
-                  if (existing) {
-                    if (!existing.scores) existing.scores = {};
-                    existing.scores[parsed.subject] = score;
-                  } else {
-                    recordsMap.set(k, {
-                      academicYear: parsed.year,
-                      term: parsed.term,
-                      examType: parsed.examType,
-                      grade: parsed.grade,
-                      stream: parsed.stream,
-                      studentId,
-                      scores: { [parsed.subject]: score },
-                    });
+                  const k = `targetKey_${compositeKey}_${studentId}`;
+                  if (!recordsMap.has(k)) {
+                    if (studentScores && typeof studentScores === 'object' && !Array.isArray(studentScores)) {
+                      recordsMap.set(k, {
+                        academicYear: tkYear,
+                        term: tkTerm,
+                        grade: tkGrade,
+                        stream: tkStream,
+                        examType: tkExam,
+                        studentId,
+                        scores: studentScores
+                      });
+                    } else if (studentScores !== undefined && studentScores !== null && tkSubject) {
+                      recordsMap.set(k, {
+                        academicYear: tkYear,
+                        term: tkTerm,
+                        grade: tkGrade,
+                        stream: tkStream,
+                        examType: tkExam,
+                        studentId,
+                        scores: { [tkSubject]: studentScores }
+                      });
+                    }
                   }
                 });
               }
@@ -478,7 +518,7 @@ export const ResultsAnalysis: React.FC = () => {
       if (sGrade && targetGrade && !sGrade.includes(targetGrade) && !targetGrade.includes(sGrade)) {
         return false;
       }
-      if (stream && stream !== 'all') {
+      if (stream && stream !== 'all' && stream !== 'All Streams') {
         const sStream = String(s.stream || '').toLowerCase();
         if (sStream && !sStream.includes(stream.toLowerCase())) return false;
       }
