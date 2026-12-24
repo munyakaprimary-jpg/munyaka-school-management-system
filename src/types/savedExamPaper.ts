@@ -20,7 +20,61 @@ export const normalizeTenantId = (id: string): string => {
   return s || DEFAULT_TENANT;
 };
 
-export const getSavedPapersKey = (tenantId: string) => `munyaka_saved_exam_papers:${normalizeTenantId(tenantId)}`;
+export const getSavedExamPapersKey = (tenantId: string) => getSavedPapersKey(tenantId);
+
+export const loadSavedExamPapers = (tenantId: string): SavedExamPaper[] => loadSavedPapers(tenantId);
+
+export const exportTenantSavedPapersJSON = (tenantId: string): void => {
+  if (typeof window === "undefined") return;
+  const canonicalId = normalizeTenantId(tenantId);
+  const papers = loadSavedPapers(canonicalId);
+  const data = {
+    tenantId: canonicalId,
+    exportedAt: new Date().toISOString(),
+    savedExamPapers: papers,
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `saved-exam-papers-${canonicalId}-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+};
+
+export const importTenantSavedPapersJSON = (tenantId: string, jsonString: string): { success: boolean; count: number; error?: string } => {
+  if (typeof window === "undefined") return { success: false, count: 0, error: "Window undefined" };
+  try {
+    const canonicalId = normalizeTenantId(tenantId);
+    const parsed = JSON.parse(jsonString);
+    const incoming = Array.isArray(parsed.savedExamPapers)
+      ? parsed.savedExamPapers
+      : Array.isArray(parsed)
+      ? parsed
+      : [];
+    const valid = incoming.filter((p: any) => p && p.id && typeof p.title === "string" && Array.isArray(p.questions));
+    if (valid.length === 0) {
+      return { success: false, count: 0, error: "No valid saved exam papers found in file." };
+    }
+    const existing = loadSavedPapers(canonicalId);
+    const existingIds = new Set(existing.map((e) => e.id));
+    const merged = [...existing];
+    let addedCount = 0;
+    for (const paper of valid) {
+      if (!existingIds.has(paper.id)) {
+        merged.push(paper);
+        existingIds.add(paper.id);
+        addedCount++;
+      }
+    }
+    saveSavedPapers(canonicalId, merged);
+    return { success: true, count: addedCount };
+  } catch (err) {
+    return { success: false, count: 0, error: err instanceof Error ? err.message : String(err) };
+  }
+};
 
 // Normalize term / academicYear casing on load so hydration never drops
 // saved papers due to casing mismatches (e.g. "Term 1" vs "term-1").

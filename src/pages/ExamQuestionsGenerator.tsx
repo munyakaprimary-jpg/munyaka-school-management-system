@@ -50,7 +50,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Switch } from "@/components/ui/switch";
 import { showSuccess, showWarning, showError } from "@/utils/toast";
 import { cn } from "@/lib/utils";
-import { SavedExamPaper, loadSavedPapers, saveSavedPapers, normalizeTenantId } from "@/types/savedExamPaper";
+import {
+  SavedExamPaper,
+  loadSavedPapers,
+  saveSavedPapers,
+  normalizeTenantId,
+  getSavedExamPapersKey,
+  loadSavedExamPapers,
+  exportTenantSavedPapersJSON,
+  importTenantSavedPapersJSON,
+} from "@/types/savedExamPaper";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types (isolated from the existing marks / questions modules)
@@ -2167,9 +2176,56 @@ export default function ExamQuestionsGenerator() {
     <Dialog open={showSavedPapersModal} onOpenChange={setShowSavedPapersModal}>
       <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto rounded-2xl">
         <DialogHeader>
-          <DialogTitle>Saved Exams / Quizzes</DialogTitle>
+          <div className="flex items-center justify-between">
+            <DialogTitle>Saved Exams / Quizzes</DialogTitle>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => exportTenantSavedPapersJSON(tenantId)}
+                className="rounded-lg text-indigo-600 border-indigo-200 hover:bg-indigo-50 text-xs"
+              >
+                <Download className="w-3.5 h-3.5 mr-1" />
+                Export Bank JSON
+              </Button>
+              <input
+                type="file"
+                accept=".json"
+                id="import-saved-papers-file"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = (ev) => {
+                    const text = ev.target?.result as string;
+                    const res = importTenantSavedPapersJSON(tenantId, text);
+                    if (res.success) {
+                      setSavedPapers(loadSavedPapers(tenantId));
+                      showSuccess(`Successfully imported ${res.count} saved exam paper(s).`);
+                    } else {
+                      showError(res.error || "Failed to import saved exam papers.");
+                    }
+                  };
+                  reader.readAsText(file);
+                  e.target.value = "";
+                }}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  document.getElementById("import-saved-papers-file")?.click();
+                }}
+                className="rounded-lg text-indigo-600 border-indigo-200 hover:bg-indigo-50 text-xs"
+              >
+                <Upload className="w-3.5 h-3.5 mr-1" />
+                Import Bank JSON
+              </Button>
+            </div>
+          </div>
           <DialogDescription>
-            {savedPapers.length} saved paper(s) for tenant "{tenantId}". Load, preview, or delete a saved paper.
+            {savedPapers.length} saved paper(s) for tenant "{normalizeTenantId(tenantId)}" (storage key: <code className="text-xs bg-slate-100 px-1 py-0.5 rounded">{getSavedExamPapersKey(tenantId)}</code>). Load, preview, or delete a saved paper.
           </DialogDescription>
         </DialogHeader>
         <div className="p-4 space-y-4">
