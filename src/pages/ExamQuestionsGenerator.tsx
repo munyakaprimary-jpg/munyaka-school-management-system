@@ -986,14 +986,28 @@ export default function ExamQuestionsGenerator() {
       }
       // ──────────────────────────────────────────────────────────────────────
 
-      showSuccess(`Saved "${newPaper.title}" — View in Saved Exams (${verifiedList.length} total)`);
-      // Do NOT force-open the Saved Exams modal here; the user can open it via the
-      // "Saved Exams (N)" button or the toast hint.
+      // ─── 1. Persist First, Then Reset Draft Preview Only ──────────────────
+      // Clear active working preview / draft state so editor is ready for fresh subject exam creation
+      setQuestions([]);
+      setScope((prev) => ({
+        ...prev,
+        topic: "",
+        strand: "",
+        subStrand: "",
+      }));
+
+      // Show brief confirmation toast/banner with saved paper title and one-click Open Saved Exams action
+      showSuccess(`Saved "${newPaper.title}"! Working canvas auto-cleared for fresh subject exam creation.`);
+      setTimeout(() => {
+        if (window.confirm(`Paper "${newPaper.title}" saved successfully!\n\nWould you like to open Saved Exams now to view it?`)) {
+          setShowSavedPapersModal(true);
+        }
+      }, 300);
     } catch (err) {
       console.error("[ExamQuestionsGenerator] Error saving exam paper:", err);
       showError(`Failed to save exam paper to storage: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [questions, scope, tenantId]);
+  }, [questions, scope, tenantId, includedQuestions, filteredQuestions]);
 
   const handleLoadPaper = useCallback((paper: SavedExamPaper) => {
     if (!window.confirm(`Load "${paper.title}" into the current question bank? Existing un-saved questions will be replaced or appended.`)) return;
@@ -1599,7 +1613,11 @@ export default function ExamQuestionsGenerator() {
               type="button"
               variant="outline"
               onClick={handleSaveExamQuiz}
-              className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50 shrink-0"
+              disabled={questions.length === 0}
+              className={cn(
+                "rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50 shrink-0",
+                questions.length === 0 && "opacity-50 cursor-not-allowed"
+              )}
             >
               <BookmarkPlus className="w-4 h-4 mr-2" />
               Save Exam / Quiz
