@@ -1084,6 +1084,18 @@ export default function ExamQuestionsGenerator() {
     });
   }, [questions, scope]);
 
+  const filteredQuestions = useMemo(() => {
+    return questions.filter((q) => {
+      if (scope.academicYear && q.academicYear !== scope.academicYear) return false;
+      if (scope.term && normalizeTerm(q.term) !== normalizeTerm(scope.term)) return false;
+      if (scope.grade && normalizeGrade(q.grade) !== normalizeGrade(scope.grade)) return false;
+      if (scope.learningArea && normalizeSubject(q.learningArea) !== normalizeSubject(scope.learningArea)) return false;
+      if (scope.topic && !q.topic.toLowerCase().includes(scope.topic.toLowerCase())) return false;
+      if (scope.difficulty && scope.difficulty !== "ALL" && q.difficulty !== scope.difficulty) return false;
+      return true;
+    });
+  }, [questions, scope]);
+
   const includedQuestions = filteredQuestions.filter((q) => q.isIncludedInPaper);
   const paperQuestions = includedQuestions.slice(0, scope.questionCount || includedQuestions.length);
   const totalAvailable = includedQuestions.length;
