@@ -555,6 +555,30 @@ const SUBJECT_TEMPLATES: Record<string, Template[]> = {
   ],
   "Science & Technology": [
     {
+      stem: "Vertebrates are animals that have a {{blank}}.",
+      answer: "backbone",
+      rubric: "Correct answer: backbone/spinal column. Award 1 mark.",
+      options: ["backbone", "shell", "feather", "scales only"],
+    },
+    {
+      stem: "Which of the following is an example of an invertebrate? {{blank}}",
+      answer: "Earthworm",
+      rubric: "Correct answer: Earthworm/insect/spider. Award 1 mark.",
+      options: ["Earthworm", "Cow", "Tilapia", "Frog"],
+    },
+    {
+      stem: "Animals that live both in water and on land are called {{blank}}.",
+      answer: "amphibians",
+      rubric: "Correct answer: amphibians. Award 1 mark.",
+      options: ["amphibians", "mammals", "reptiles", "birds"],
+    },
+    {
+      stem: "The natural home or environment of an animal is known as its {{blank}}.",
+      answer: "habitat",
+      rubric: "Correct answer: habitat. Award 1 mark.",
+      options: ["habitat", "nest", "shed", "burrow"],
+    },
+    {
       stem: "Which part of the plant absorbs water from the soil? {{blank}}",
       answer: "Roots",
       rubric: "Correct answer: Roots. Award 1 mark.",
@@ -850,12 +874,20 @@ export default function ExamQuestionsGenerator() {
   // ── Derived filter state (must be initialized before handlers that reference filteredQuestions or includedQuestions) ──
   const filteredQuestions = useMemo(() => {
     return questions.filter((q) => {
-      if (scope.academicYear && q.academicYear !== scope.academicYear) return false;
-      if (scope.term && normalizeTerm(q.term) !== normalizeTerm(scope.term)) return false;
-      if (scope.grade && normalizeGrade(q.grade) !== normalizeGrade(scope.grade)) return false;
-      if (scope.learningArea && normalizeSubject(q.learningArea) !== normalizeSubject(scope.learningArea)) return false;
-      if (scope.topic && !q.topic.toLowerCase().includes(scope.topic.toLowerCase())) return false;
-      if (scope.difficulty && scope.difficulty !== "ALL" && q.difficulty !== scope.difficulty) return false;
+      if (scope.academicYear && q.academicYear && q.academicYear !== scope.academicYear) return false;
+      if (scope.term && q.term && normalizeTerm(q.term) !== normalizeTerm(scope.term)) return false;
+      if (scope.grade && q.grade && normalizeGrade(q.grade) !== normalizeGrade(scope.grade)) return false;
+      if (scope.learningArea && q.learningArea && normalizeSubject(q.learningArea) !== normalizeSubject(scope.learningArea)) return false;
+      if (scope.topic && scope.topic !== "All Topics") {
+        const targetTopic = scope.topic.toLowerCase().trim();
+        const qTopic = (q.topic || "").toLowerCase();
+        const qStrand = (q.strand || "").toLowerCase();
+        const qSubStrand = (q.subStrand || "").toLowerCase();
+        const qTags = Array.isArray(q.tags) ? q.tags.map(t => t.toLowerCase()) : [];
+        const matchesTopic = qTopic.includes(targetTopic) || qStrand.includes(targetTopic) || qSubStrand.includes(targetTopic) || qTags.some(t => t.includes(targetTopic));
+        if (!matchesTopic) return false;
+      }
+      if (scope.difficulty && scope.difficulty !== "ALL" && q.difficulty && q.difficulty !== scope.difficulty) return false;
       return true;
     });
   }, [questions, scope]);
