@@ -60,6 +60,7 @@ import {
   exportTenantSavedPapersJSON,
   importTenantSavedPapersJSON,
 } from "@/types/savedExamPaper";
+import type { Assessment } from "@/types/questions";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types (isolated from the existing marks / questions modules)
@@ -918,6 +919,65 @@ export default function ExamQuestionsGenerator() {
       window.dispatchEvent(new Event("munyaka:saved-exams-changed"));
       window.dispatchEvent(new Event("munyaka:saved-exams-updated"));
       
+      // ─── Also mirror to the unified all_set_exams key ─────────────────────
+      // This is the same key read by the All Set Exams page (/assessments/list),
+      // so the saved exam/quiz appears there and can be previewed via its View
+      // button (ExamViewModal). Mirrors what ExamCreator + CSVImporter already do.
+      const ALL_SET_EXAMS_KEY = "all_set_exams";
+      const totalMarks = paperQList.reduce((s, q) => s + (q.points || 0), 0);
+      const scopeExt = scope as ExamScope & {
+        assessmentType?: string;
+        durationMinutes?: number;
+        schoolName?: string;
+        teacherName?: string;
+        instructions?: string;
+        subStrand?: string;
+      };
+
+      const assessment: Assessment & { grade?: string; stream?: string } = {
+        id: newPaper.id,
+        title: newPaper.title,
+        category: (scopeExt.assessmentType || "formative") as string,
+        classLevel: scope.grade || "—",
+        grade: scope.grade || "",
+        stream: "all",
+        subject: scope.learningArea || "—",
+        duration: scopeExt.durationMinutes || 60,
+        totalMarks,
+        randomizeQuestions: false,
+        showImmediateFeedback: false,
+        status: "published",
+        questions: paperQList.map((q) => ({
+          id: q.id,
+          type: q.type === "mcq" ? "mcq" : "structured",
+          prompt: q.prompt,
+          points: q.points,
+          order: q.order,
+          ...(q.type === "mcq" && q.options ? { options: q.options } : {}),
+          ...(q.correctOptionId ? { correctOptionId: q.correctOptionId } : {}),
+          ...(q.type !== "mcq" ? { modelAnswer: q.answerKey } : {}),
+          ...(q.type === "true_false" ? { correctAnswer: String(q.correctAnswer ?? false) } : {}),
+          ...(q.markingScheme ? { rubric: q.markingScheme } : {}),
+        })),
+        createdAt: newPaper.createdAt,
+        updatedAt: newPaper.createdAt,
+      };
+
+      try {
+        let allSetExams: Array<Assessment & { grade?: string; stream?: string }> = [];
+        const raw = localStorage.getItem(ALL_SET_EXAMS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) allSetExams = parsed;
+        }
+        const withoutAll = allSetExams.filter((a) => a.id !== assessment.id);
+        localStorage.setItem(ALL_SET_EXAMS_KEY, JSON.stringify([...withoutAll, assessment]));
+        window.dispatchEvent(new Event("assessments_updated"));
+      } catch (mirrorErr) {
+        console.error("[ExamQuestionsGenerator] Failed to mirror exam to all_set_exams:", mirrorErr);
+      }
+      // ──────────────────────────────────────────────────────────────────────
+
       showSuccess(`Exam "${newPaper.title}" saved successfully! (${paperQList.length} questions, total saved: ${verifiedList.length})`);
       // Switch into the Saved Exams view so the newly saved paper is immediately visible
       setShowSavedPapersModal(true);
