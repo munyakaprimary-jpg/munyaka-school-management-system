@@ -826,7 +826,7 @@ export default function ExamQuestionsGenerator() {
     saveBank(tenantId, questions);
   }, [tenantId, questions]);
 
-  // ── UI scope state (must be initialized before saved papers or callbacks that reference scope) ──
+  // ── UI scope state ───────────────────────────────────────────────────────
   const [scope, setScope] = useState<ExamScope>({
     academicYear: ACADEMIC_YEARS[ACADEMIC_YEARS.length - 1],
     term: TERMS[0],
@@ -863,34 +863,6 @@ export default function ExamQuestionsGenerator() {
   const includedQuestions = filteredQuestions.filter((q) => q.isIncludedInPaper);
   const paperQuestions = includedQuestions.slice(0, scope.questionCount || includedQuestions.length);
   const totalAvailable = includedQuestions.length;
-
-  const [activeTab, setActiveTab] = useState<"builder" | "results" | "report">("builder");
-
-  // ── Saved papers state ───────────────────────────────────────────────────
-  const [savedPapers, setSavedPapers] = useState<SavedExamPaper[]>(() => loadSavedPapers(tenantId));
-  const [showSavedPapersModal, setShowSavedPapersModal] = useState(false);
-  const [savePaperTitle, setSavePaperTitle] = useState("");
-
-  const totalInBank = questions.length;
-  const [activeType, setActiveType] = useState<ExamQuestionType>("mcq");
-    academicYear: ACADEMIC_YEARS[ACADEMIC_YEARS.length - 1],
-    term: TERMS[0],
-    grade: "",
-    learningArea: "",
-    topic: "",
-    strand: "",
-    subStrand: "",
-    difficulty: "medium",
-    assessmentType: "Exam",
-    schoolName: "",
-    teacherName: "",
-    totalMarks: 50,
-    durationMinutes: 60,
-    instructions: "Answer all questions in the spaces provided.",
-    questionCount: 10,
-    questionTypes: ["mcq"],
-    difficultyDistribution: { easy: 30, medium: 50, hard: 20 },
-  });
 
   const [activeTab, setActiveTab] = useState<"builder" | "results" | "report">("builder");
 
