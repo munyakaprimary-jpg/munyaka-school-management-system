@@ -811,6 +811,44 @@ export default function ExamQuestionsGenerator() {
     return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
+  // ── UI scope state (must be initialized before saved papers or callbacks that reference scope) ──
+  const [scope, setScope] = useState<ExamScope>({
+    academicYear: ACADEMIC_YEARS[ACADEMIC_YEARS.length - 1],
+    term: TERMS[0],
+    grade: "",
+    learningArea: "",
+    topic: "",
+    strand: "",
+    subStrand: "",
+    difficulty: "medium",
+    assessmentType: "Exam",
+    schoolName: "",
+    teacherName: "",
+    totalMarks: 50,
+    durationMinutes: 60,
+    instructions: "Answer all questions in the spaces provided.",
+    questionCount: 10,
+    questionTypes: ["mcq"],
+    difficultyDistribution: { easy: 30, medium: 50, hard: 20 },
+  });
+
+  // ── Derived filter state (must be initialized before handlers that reference filteredQuestions or includedQuestions) ──
+  const filteredQuestions = useMemo(() => {
+    return questions.filter((q) => {
+      if (scope.academicYear && q.academicYear !== scope.academicYear) return false;
+      if (scope.term && normalizeTerm(q.term) !== normalizeTerm(scope.term)) return false;
+      if (scope.grade && normalizeGrade(q.grade) !== normalizeGrade(scope.grade)) return false;
+      if (scope.learningArea && normalizeSubject(q.learningArea) !== normalizeSubject(scope.learningArea)) return false;
+      if (scope.topic && !q.topic.toLowerCase().includes(scope.topic.toLowerCase())) return false;
+      if (scope.difficulty && scope.difficulty !== "ALL" && q.difficulty !== scope.difficulty) return false;
+      return true;
+    });
+  }, [questions, scope]);
+
+  const includedQuestions = filteredQuestions.filter((q) => q.isIncludedInPaper);
+  const paperQuestions = includedQuestions.slice(0, scope.questionCount || includedQuestions.length);
+  const totalAvailable = includedQuestions.length;
+
   // ── Question bank state ──────────────────────────────────────────────────
   const [questions, setQuestions] = useState<ExamQuestion[]>(() =>
     loadBank(tenantId)
@@ -826,8 +864,15 @@ export default function ExamQuestionsGenerator() {
     saveBank(tenantId, questions);
   }, [tenantId, questions]);
 
-  // ── UI scope state (must be initialized before saved papers or callbacks that reference scope) ──
-  const [scope, setScope] = useState<ExamScope>({
+  const [activeTab, setActiveTab] = useState<"builder" | "results" | "report">("builder");
+
+  // ── Saved papers state ───────────────────────────────────────────────────
+  const [savedPapers, setSavedPapers] = useState<SavedExamPaper[]>(() => loadSavedPapers(tenantId));
+  const [showSavedPapersModal, setShowSavedPapersModal] = useState(false);
+  const [savePaperTitle, setSavePaperTitle] = useState("");
+
+  const totalInBank = questions.length;
+  const [activeType, setActiveType] = useState<ExamQuestionType>("mcq");
     academicYear: ACADEMIC_YEARS[ACADEMIC_YEARS.length - 1],
     term: TERMS[0],
     grade: "",
@@ -1070,23 +1115,6 @@ export default function ExamQuestionsGenerator() {
   const [openEditDialog, setOpenEditDialog] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [aiMode, setAiMode] = useState(false);
-
-  // ── Derived ──────────────────────────────────────────────────────────────
-  const filteredQuestions = useMemo(() => {
-    return questions.filter((q) => {
-      if (scope.academicYear && q.academicYear !== scope.academicYear) return false;
-      if (scope.term && normalizeTerm(q.term) !== normalizeTerm(scope.term)) return false;
-      if (scope.grade && normalizeGrade(q.grade) !== normalizeGrade(scope.grade)) return false;
-      if (scope.learningArea && normalizeSubject(q.learningArea) !== normalizeSubject(scope.learningArea)) return false;
-      if (scope.topic && !q.topic.toLowerCase().includes(scope.topic.toLowerCase())) return false;
-      if (scope.difficulty && scope.difficulty !== "ALL" && q.difficulty !== scope.difficulty) return false;
-      return true;
-    });
-  }, [questions, scope]);
-
-  const includedQuestions = filteredQuestions.filter((q) => q.isIncludedInPaper);
-  const paperQuestions = includedQuestions.slice(0, scope.questionCount || includedQuestions.length);
-  const totalAvailable = includedQuestions.length;
 
   // ── Handlers ─────────────────────────────────────────────────────────────
   const setScopeField = useCallback((key: keyof ExamScope, value: string | number | string[]) => {
