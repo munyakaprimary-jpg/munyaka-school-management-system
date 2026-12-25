@@ -899,18 +899,17 @@ export default function ExamQuestionsGenerator() {
       showWarning("Question bank is empty. Add or generate questions before saving a quiz/exam.");
       return;
     }
-    const defaultTitle = `${scope.grade || "Grade"} ${scope.learningArea || "Subject"} ${scope.term || "Term"} Exam`.trim();
+    const defaultTitle = `${scope.grade || "Grade"} ${scope.learningArea || "Subject"} ${scope.term || "Term"} Exam - ${new Date().toISOString().slice(0, 10)}`.trim();
     const titleInput = window.prompt("Enter a title for this saved exam / quiz:", defaultTitle);
-    if (!titleInput) return;
+    const title = titleInput?.trim() || defaultTitle;
 
-    // Fall back to all current questions in generator if no questions are explicitly marked included
-    const included = questions.filter((q) => q.isIncludedInPaper !== false);
-    const paperQList = (included.length > 0 ? included : questions).slice(0, scope.questionCount || questions.length);
+    // Fall back: scope-filtered included > scope-filtered all > all questions
+    const paperQList = (includedQuestions.length > 0 ? includedQuestions : (filteredQuestions.length > 0 ? filteredQuestions : questions)).slice(0, scope.questionCount || questions.length);
 
     const cleanTenantId = normalizeTenantId(tenantId);
     const newPaper: SavedExamPaper = {
       id: newId(),
-      title: titleInput.trim(),
+      title,
       createdAt: nowISO(),
       scope,
       questions: [...paperQList],
@@ -1570,7 +1569,7 @@ export default function ExamQuestionsGenerator() {
           }}
           className="overflow-x-auto w-full scrollbar-thin h-3 bg-slate-100 rounded-full"
         >
-          <div ref={topSpacerRef} className="h-full" />
+          <div ref={topSpacerRef} className="h-full pointer-events-none" />
         </div>
 
         {/* Toolbar Container */}
@@ -1597,6 +1596,7 @@ export default function ExamQuestionsGenerator() {
               Add {activeType.replace("_", " ").toUpperCase()} Question
             </Button>
             <Button
+              type="button"
               variant="outline"
               onClick={handleSaveExamQuiz}
               className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50 shrink-0"
@@ -1605,8 +1605,12 @@ export default function ExamQuestionsGenerator() {
               Save Exam / Quiz
             </Button>
             <Button
+              type="button"
               variant="outline"
-              onClick={() => setShowSavedPapersModal(true)}
+              onClick={() => {
+                setSavedPapers(loadSavedPapers(tenantId));
+                setShowSavedPapersModal(true);
+              }}
               className="rounded-xl border-indigo-200 text-indigo-600 hover:bg-indigo-50 shrink-0"
             >
               <FolderOpen className="w-4 h-4 mr-2" />
@@ -1659,7 +1663,7 @@ export default function ExamQuestionsGenerator() {
           }}
           className="overflow-x-auto w-full scrollbar-thin h-3 bg-slate-100 rounded-full"
         >
-          <div ref={bottomSpacerRef} className="h-full" />
+          <div ref={bottomSpacerRef} className="h-full pointer-events-none" />
         </div>
       </div>
 
@@ -2249,7 +2253,7 @@ export default function ExamQuestionsGenerator() {
   // ─────────────────────────────────────────────────────────────────────────
   const renderSavedPapersModal = () => (
     <Dialog open={showSavedPapersModal} onOpenChange={setShowSavedPapersModal}>
-      <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto rounded-2xl">
+      <DialogContent className="z-50 max-w-2xl max-h-[80vh] overflow-y-auto rounded-2xl">
         <DialogHeader>
           <div className="flex items-center justify-between">
             <DialogTitle>Saved Exams / Quizzes</DialogTitle>
