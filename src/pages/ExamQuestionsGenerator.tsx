@@ -811,6 +811,21 @@ export default function ExamQuestionsGenerator() {
     return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
+  // ── Question bank state ──────────────────────────────────────────────────
+  const [questions, setQuestions] = useState<ExamQuestion[]>(() =>
+    loadBank(tenantId)
+  );
+
+  // Reload bank when tenant changes
+  useEffect(() => {
+    setQuestions(loadBank(tenantId));
+  }, [tenantId]);
+
+  // Persist on every change
+  useEffect(() => {
+    saveBank(tenantId, questions);
+  }, [tenantId, questions]);
+
   // ── UI scope state (must be initialized before saved papers or callbacks that reference scope) ──
   const [scope, setScope] = useState<ExamScope>({
     academicYear: ACADEMIC_YEARS[ACADEMIC_YEARS.length - 1],
@@ -848,21 +863,6 @@ export default function ExamQuestionsGenerator() {
   const includedQuestions = filteredQuestions.filter((q) => q.isIncludedInPaper);
   const paperQuestions = includedQuestions.slice(0, scope.questionCount || includedQuestions.length);
   const totalAvailable = includedQuestions.length;
-
-  // ── Question bank state ──────────────────────────────────────────────────
-  const [questions, setQuestions] = useState<ExamQuestion[]>(() =>
-    loadBank(tenantId)
-  );
-
-  // Reload bank when tenant changes
-  useEffect(() => {
-    setQuestions(loadBank(tenantId));
-  }, [tenantId]);
-
-  // Persist on every change
-  useEffect(() => {
-    saveBank(tenantId, questions);
-  }, [tenantId, questions]);
 
   const [activeTab, setActiveTab] = useState<"builder" | "results" | "report">("builder");
 
