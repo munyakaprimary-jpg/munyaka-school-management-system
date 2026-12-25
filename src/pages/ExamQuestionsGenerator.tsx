@@ -108,9 +108,17 @@ export interface ExamScope {
   learningArea: string;
   topic: string;
   strand: string;
+  subStrand: string;
+  assessmentType: string;
+  schoolName: string;
+  teacherName: string;
+  totalMarks: number;
+  durationMinutes: number;
+  instructions: string;
   difficulty: string;
   questionTypes: ExamQuestionType[];
   questionCount: number;
+  difficultyDistribution: { easy: number; medium: number; hard: number };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -827,6 +835,7 @@ export default function ExamQuestionsGenerator() {
     topic: "",
     strand: "",
     subStrand: "",
+    difficulty: "medium",
     assessmentType: "Exam",
     schoolName: "",
     teacherName: "",
@@ -990,7 +999,7 @@ export default function ExamQuestionsGenerator() {
   const handleLoadPaper = useCallback((paper: SavedExamPaper) => {
     if (!window.confirm(`Load "${paper.title}" into the current question bank? Existing un-saved questions will be replaced or appended.`)) return;
     setQuestions(paper.questions);
-    const paperScope = paper.scope || {};
+    const paperScope: ExamScope = paper.scope || ({} as ExamScope);
     setScope((prev) => ({
       ...prev,
       academicYear: paperScope.academicYear || prev.academicYear,
@@ -2309,7 +2318,7 @@ export default function ExamQuestionsGenerator() {
             <div className="space-y-3">
               {savedPapers.map((paper) => {
                 const qCount = Array.isArray(paper.questions) ? paper.questions.length : 0;
-                const paperScope = paper.scope || {};
+                const paperScope: ExamScope = paper.scope || ({} as ExamScope);
                 return (
                   <Card key={paper.id} className="border-slate-200 rounded-xl overflow-hidden">
                     <CardContent className="p-4">
