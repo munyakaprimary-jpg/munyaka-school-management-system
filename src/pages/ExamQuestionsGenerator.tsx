@@ -899,7 +899,7 @@ export default function ExamQuestionsGenerator() {
       showWarning("Question bank is empty. Add or generate questions before saving a quiz/exam.");
       return;
     }
-    const defaultTitle = `${scope.grade || "Grade"} ${scope.learningArea || "Subject"} ${scope.term || "Term"} Exam - ${new Date().toISOString().slice(0, 10)}`.trim();
+    const defaultTitle = `${scope.grade || "Untitled Grade"} ${scope.learningArea || "Untitled Subject"} ${scope.term || "Untitled Term"} Exam - ${new Date().toISOString().slice(0, 10)}`.trim();
     const titleInput = window.prompt("Enter a title for this saved exam / quiz:", defaultTitle);
     const title = titleInput?.trim() || defaultTitle;
 
@@ -986,9 +986,9 @@ export default function ExamQuestionsGenerator() {
       }
       // ──────────────────────────────────────────────────────────────────────
 
-      showSuccess(`Exam "${newPaper.title}" saved successfully! (${paperQList.length} questions, total saved: ${verifiedList.length})`);
-      // Switch into the Saved Exams view so the newly saved paper is immediately visible
-      setShowSavedPapersModal(true);
+      showSuccess(`Saved "${newPaper.title}" — View in Saved Exams (${verifiedList.length} total)`);
+      // Do NOT force-open the Saved Exams modal here; the user can open it via the
+      // "Saved Exams (N)" button or the toast hint.
     } catch (err) {
       console.error("[ExamQuestionsGenerator] Error saving exam paper:", err);
       showError(`Failed to save exam paper to storage: ${err instanceof Error ? err.message : String(err)}`);
