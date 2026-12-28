@@ -83,6 +83,8 @@ export interface ExamQuestion {
   learningArea: string;
   topic: string;
   strand: string;
+  subStrand?: string;
+  tags?: string[];
   difficulty: "easy" | "medium" | "hard";
   points: number;
   prompt: string;
