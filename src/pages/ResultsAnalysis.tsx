@@ -214,6 +214,19 @@ const normalizeGradeForAnalysis = (grade: string): string => {
   return g;
 };
 
+/** Normalize examType string for robust matching across dashes, spaces, and term suffixes (e.g. "END TERM — Term 3" vs "END TERM"). */
+const normalizeExamType = (examTypeStr: string): string => {
+  if (!examTypeStr) return '';
+  let s = String(examTypeStr).trim().toLowerCase();
+  // Strip em-dash, en-dash, hyphens with surrounding spaces
+  s = s.replace(/\s*[\u2013\u2014-]\s*/g, ' ');
+  // Strip trailing "term 1", "term 2", "term 3" if attached
+  s = s.replace(/\bterm\s*[1-3]\b/g, '');
+  // Normalize extra whitespace
+  s = s.replace(/\s+/g, ' ').trim();
+  return s;
+};
+
 /** Check whether a student id is present in the deletion tombstone registry. */
 const isStudentTombstoned = (studentId: string): boolean => {
   if (!studentId) return false;
