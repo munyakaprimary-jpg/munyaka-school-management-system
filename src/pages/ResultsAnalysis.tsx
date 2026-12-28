@@ -11,6 +11,43 @@ import { Progress } from '@/components/ui/progress';
 import { readGradesAndStreams, getStreamsForGrade } from '@/services/gradesStreamsConfig';
 import { normalizeTermValue } from '@/utils/schoolSettings';
 
+const resolveSubjectMarkWithFallback = (scoresObj: Record<string, any>, subjectId: string): number | null => {
+  if (!scoresObj || typeof scoresObj !== 'object') return null;
+  const normSubject = subjectId.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  // Aliases map for exact matching
+  const aliases: Record<string, string[]> = {
+    mathematics: ['mathematics', 'maths', 'math'],
+    englishlanguage: ['englishlanguage', 'english_language', 'english', 'eng', 'composition', 'grammar'],
+    kiswahili: ['kiswahili', 'swahili', 'kisw', 'insha', 'lugha'],
+    sciencetechnology: ['sciencetechnology', 'science_technology', 'science', 'sci', 'integratescience'],
+    socialstudies: ['socialstudies', 'social_studies', 'social', 'sst'],
+    creativearts: ['creativearts', 'creative_arts', 'creative', 'art', 'craft'],
+    religiouseducation: ['religiouseducation', 'religious_education', 'religious', 'cre', 'christianreligiouseducation', 'christian_religious_education', 'ire', 'islamicreligiouseducation', 'hre']
+  };
+
+  const targetAliases = aliases[normSubject] || [normSubject];
+
+  for (const [k, v] of Object.entries(scoresObj)) {
+    const kNorm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (targetAliases.includes(kNorm)) {
+      if (v !== undefined && v !== null && v !== '') {
+        if (typeof v === 'object' && v !== null) {
+          const innerVal = v.marks !== undefined ? v.marks : (v.score !== undefined ? v.score : null);
+          if (innerVal !== null) {
+            const parsed = parseInt(innerVal, 10);
+            if (!isNaN(parsed)) return parsed;
+          }
+        } else {
+          const parsed = parseInt(v, 10);
+          if (!isNaN(parsed)) return parsed;
+        }
+      }
+    }
+  }
+  return null;
+};
+
 const getScoreForStudentSubject = (
   studentId: string,
   studentName: string,
@@ -766,15 +803,22 @@ export const ResultsAnalysis: React.FC = () => {
               (cleanName && (rName === cleanName || rName.includes(cleanName)));
 
             if (isMatch) {
-              const resolved = resolveSubjectMark(rec, area) ?? resolveSubjectMark(rec.scores, area) ?? resolveSubjectMark(rec.marks, area);
-              if (resolved !== undefined && resolved !== null && resolved !== '') {
-                const parsed = parseInt(resolved, 10);
-                if (!isNaN(parsed)) {
-                  score = parsed;
-                  break;
-                }
+              const scoresContainer = rec.scores || rec.marks || rec.subjectScores || rec;
+              const resolved = resolveSubjectMarkWithFallback(scoresContainer, area) ?? resolveSubjectMark(rec, area);
+              if (resolved !== null && !isNaN(resolved)) {
+                score = resolved;
+                break;
               }
             }
+          }
+        }
+
+        if (score === null || isNaN(score)) {
+          // Check student object itself or student.marks / student.scores
+          const studentScoresContainer = student.scores || student.marks || student.subjectScores || student;
+          const resolvedStudentScore = resolveSubjectMarkWithFallback(studentScoresContainer, area);
+          if (resolvedStudentScore !== null && !isNaN(resolvedStudentScore)) {
+            score = resolvedStudentScore;
           }
         }
 
