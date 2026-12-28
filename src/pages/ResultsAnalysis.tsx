@@ -11,6 +11,64 @@ import { Progress } from '@/components/ui/progress';
 import { readGradesAndStreams, getStreamsForGrade } from '@/services/gradesStreamsConfig';
 import { normalizeTermValue } from '@/utils/schoolSettings';
 
+/** Normalize subject lookup and alias for English, Religious, and all learning areas. */
+const resolveSubjectMark = (
+  record: any,
+  columnKey: string,
+  savedMarks: Record<string, Record<string, string>> = {},
+  studentId?: string,
+  admissionNumber?: string
+): number | null => {
+  if (!columnKey) return null;
+  const cleanKey = columnKey.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  // 1. Direct record / marks lookup with key aliases
+  const scoresMap = record?.scores || record?.marks || record?.subjectScores || record;
+  if (scoresMap && typeof scoresMap === 'object') {
+    // Check exact or normalized keys in map
+    for (const [k, v] of Object.entries(scoresMap)) {
+      if (!k) continue;
+      const ck = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (ck === cleanKey || areSubjectsEquivalent(ck, cleanKey)) {
+        const parsed = parseInt(v as any, 10);
+        if (!isNaN(parsed)) return parsed;
+      }
+    }
+  }
+
+  // 2. Check savedMarks store for student if provided
+  if (studentId && savedMarks[studentId]) {
+    for (const [k, v] of Object.entries(savedMarks[studentId])) {
+      const ck = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (ck === cleanKey || areSubjectsEquivalent(ck, cleanKey)) {
+        const parsed = parseInt(v as any, 10);
+        if (!isNaN(parsed)) return parsed;
+      }
+    }
+  }
+  if (admissionNumber && savedMarks[admissionNumber]) {
+    for (const [k, v] of Object.entries(savedMarks[admissionNumber])) {
+      const ck = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (ck === cleanKey || areSubjectsEquivalent(ck, cleanKey)) {
+        const parsed = parseInt(v as any, 10);
+        if (!isNaN(parsed)) return parsed;
+      }
+    }
+  }
+
+  return null;
+};
+
+const areSubjectsEquivalent = (keyA: string, keyB: string): boolean => {
+  if (keyA === keyB) return true;
+  const englishAliases = new Set(['english', 'eng', 'englishlanguage', 'english_language', 'composition', 'grammar']);
+  const religiousAliases = new Set(['religious', 'cre', 'christianreligiouseducation', 'christian_religious_education', 'ire', 'islamicreligiouseducation', 'hre', 'religiouseducation']);
+
+  if (englishAliases.has(keyA) && englishAliases.has(keyB)) return true;
+  if (religiousAliases.has(keyA) && religiousAliases.has(keyB)) return true;
+  return false;
+};
+
 const getScoreForStudentSubject = (
   studentId: string,
   studentName: string,
@@ -27,7 +85,7 @@ const getScoreForStudentSubject = (
   const normYear = String(selectedYear || '').trim();
   const rawTermClean = String(selectedTerm || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const termNumberMatch = rawTermClean.match(/term\s*([1-3])|t([1-3])/);
-  const termDigit = termNumberMatch ? (termNumberMatch[1] || termNumberMatch[2]) : '';
+  const rTermDigit = termNumberMatch ? (termNumberMatch[1] || termNumberMatch[2]) : '';
   const normTerm = normalizeTermValue(selectedTerm).toLowerCase().replace(/[^a-z0-9]/g, '');
 
   const normExamId = String(selectedExamTypeId || '').trim();
@@ -81,15 +139,62 @@ const getScoreForStudentSubject = (
     examAliasSet.add('term2midterm');
   }
 
-  // 1. Check direct munyaka_marks records or direct student-id object in savedMarks
-  if (studentId && savedMarks[studentId]?.[subjectId]) {
-    const parsed = parseInt(savedMarks[studentId][subjectId], 10);
-    if (!isNaN(parsed)) return parsed;
+  // Check direct subject or via resolveSubjectMark across matching records
+  const direct = resolveSubjectMark(savedMarks[studentId] || {}, subjectId, savedMarks, studentId, admissionNumber);
+  if (direct !== null) return direct;
+  if (admissionNumber) {
+    const admDirect = resolveSubjectMark(savedMarks[admissionNumber] || {}, subjectId, savedMarks, studentId, admissionNumber);
+    if (admDirect !== null) return admDirect;
   }
-  if (admissionNumber && savedMarks[admissionNumber]?.[subjectId]) {
-    const parsed = parseInt(savedMarks[admissionNumber][subjectId], 10);
-    if (!isNaN(parsed)) return parsed;
+
+  // Check allMarksRecords
+  const matchingRecords = allMarksRecords.filter((rec: any) => {
+    if (!rec) return false;
+    const rStudentId = String(rec.studentId || rec.learnerId || '').trim();
+    const rAdm = String(rec.admissionNumber || rec.admNo || rec.admission || '').trim();
+    const matchesStudent = (studentId && rStudentId === studentId) ||
+                           (admissionNumber && (rAdm === admissionNumber || rStudentId === admissionNumber));
+    if (!matchesStudent) return false;
+
+    // Check year and term matching
+    const rYear = String(rec.year || rec.academicYear || '').trim();
+    if (normYear && rYear && rYear !== normYear) return false;
+
+    const rTerm = String(rec.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const rTermNumMatch = rTerm.match(/term\s*([1-3])|t([1-3])/);
+    const rTermDig = rTermNumMatch ? (rTermNumMatch[1] || rTermNumMatch[2]) : '';
+    if (normTerm && rTerm && rTerm !== normTerm && (!rTermDigit || !rTermDig || rTermDig !== rTermDigit)) {
+      if (!rTerm.includes(normTerm) && !normTerm.includes(rTerm)) return false;
+    }
+
+    // Exam type check
+    const rExam = String(rec.examType || rec.examName || rec.exam || '').trim();
+    const rExamNorm = rExam.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const rExamId = String(rec.examTypeId || '').trim();
+
+    if (examAliasSet.size > 0) {
+      let matchedExam = false;
+      if (rExamId && examAliasSet.has(rExamId)) matchedExam = true;
+      if (rExamNorm && examAliasSet.has(rExamNorm)) matchedExam = true;
+      for (const alias of examAliasSet) {
+        if (rExamNorm.includes(alias) || alias.includes(rExamNorm)) {
+          matchedExam = true;
+          break;
+        }
+      }
+      if (!matchedExam) return false;
+    }
+
+    return true;
+  });
+
+  for (const rec of matchingRecords) {
+    const val = resolveSubjectMark(rec, subjectId, savedMarks, studentId, admissionNumber);
+    if (val !== null) return val;
   }
+
+  return null;
+};
 
   // 2. Strict Filter Matching on Marks Records (allMarksRecords synchronized with Enter Marks)
   for (let i = 0; i < allMarksRecords.length; i++) {
