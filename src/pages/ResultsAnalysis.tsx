@@ -245,10 +245,22 @@ const isStudentTombstoned = (studentId: string): boolean => {
   return false;
 };
 
+/** localStorage key scoping the user's last-selected exam type to tenant-001. */
+const EXAM_TYPE_STORAGE_KEY = 'munyaka_selected_exam_type_tenant-001';
+
+/** Read the persisted exam type for tenant-001, falling back to the default. */
+const loadPersistedExamType = (): string => {
+  try {
+    const raw = localStorage.getItem(EXAM_TYPE_STORAGE_KEY);
+    if (raw && String(raw).trim()) return String(raw).trim();
+  } catch {}
+  return 'Mid Term Exam';
+};
+
 export const ResultsAnalysis: React.FC = () => {
   const [academicYear, setAcademicYear] = useState('2025');
   const [term, setTerm] = useState('Term 1');
-  const [examType, setExamType] = useState('Mid Term Exam');
+  const [examType, setExamType] = useState(loadPersistedExamType);
   const [grade, setGrade] = useState('Grade 4');
   const [stream, setStream] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
@@ -523,6 +535,32 @@ export const ResultsAnalysis: React.FC = () => {
     return activeExamTypes;
   }, [activeExamTypes, term]);
 
+  // Persist the user's exam type choice for tenant-001 and keep it in sync
+  // with the Select trigger.
+  const persistExamType = (value: string) => {
+    try {
+      localStorage.setItem(EXAM_TYPE_STORAGE_KEY, value);
+    } catch {}
+    setExamType(value);
+  };
+
+  // Coerce the selected exam type to a valid option value on mount, on
+  // academicYear/term change, and on localStorage hydration. This guarantees
+  // a stale value (e.g. "MID TERMMID TERM") can never linger in state or
+  // render in the Select trigger.
+  useEffect(() => {
+    const validValues = dynamicExamTypes.map(
+      (ex: any) => String(ex.title || ex.id || '')
+    );
+    if (examType && !validValues.includes(examType)) {
+      const next = validValues[0] || 'Mid Term Exam';
+      setExamType(next);
+      try {
+        localStorage.setItem(EXAM_TYPE_STORAGE_KEY, next);
+      } catch {}
+    }
+  }, [academicYear, term, dynamicExamTypes]);
+
   const learningAreas = useMemo(() => {
     return [
       'Mathematics',
@@ -701,7 +739,7 @@ export const ResultsAnalysis: React.FC = () => {
 
         <div>
           <label className="text-xs font-semibold text-slate-500 mb-1 block">Exam Type</label>
-          <Select value={examType} onValueChange={setExamType}>
+          <Select value={examType} onValueChange={persistExamType}>
             <SelectTrigger>
               <SelectValue placeholder="Exam Type" />
             </SelectTrigger>
