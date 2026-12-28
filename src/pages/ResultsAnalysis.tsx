@@ -266,63 +266,6 @@ const normalizeGradeForAnalysis = (grade: string): string => {
   return g;
 };
 
-/** Resolve a subject mark from a record/student object supporting aliases and flattened keys */
-const resolveSubjectMark = (record: any, subjectKey: string): any => {
-  if (!record) return undefined;
-  const keyNorm = subjectKey.toLowerCase().replace(/[^a-z0-9]/g, '');
-  
-  // Define aliases for standard subjects
-  const aliases: Record<string, string[]> = {
-    english: ['english', 'eng', 'englishlanguage', 'english_language', 'composition', 'grammar'],
-    religious: ['religious', 'cre', 'christianreligiouseducation', 'christian_religious_education', 'ire', 'islamicreligiouseducation', 'hre'],
-    kiswahili: ['kiswahili', 'swahili', 'kisw', 'insha', 'lugha'],
-    mathematics: ['mathematics', 'maths', 'math'],
-    science: ['science', 'sci', 'integratescience'],
-    social: ['social', 'socialstudies', 'sst'],
-    creative: ['creative', 'creativearts', 'art', 'craft', 'creative_arts']
-  };
-
-  const targetAliases = aliases[keyNorm] || [keyNorm];
-
-  // 1. Check direct fields on record (case-insensitive & stripped)
-  for (const k of Object.keys(record)) {
-    const kNorm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (targetAliases.includes(kNorm)) {
-      const val = record[k];
-      if (val !== undefined && val !== null && val !== '') return val;
-    }
-  }
-
-  // 2. Check record.marks dictionary if present
-  if (record.marks && typeof record.marks === 'object') {
-    for (const k of Object.keys(record.marks)) {
-      const kNorm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (targetAliases.includes(kNorm)) {
-        const val = record.marks[k];
-        if (val !== undefined && val !== null && val !== '') return val;
-      }
-    }
-  }
-
-  // 3. Check record.subjects dictionary if present
-  if (record.subjects && typeof record.subjects === 'object') {
-    for (const k of Object.keys(record.subjects)) {
-      const kNorm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (targetAliases.includes(kNorm)) {
-        const val = record.subjects[k];
-        if (val !== undefined && val !== null && val !== '') {
-          if (typeof val === 'object' && val !== null) {
-            return val.marks !== undefined ? val.marks : (val.score !== undefined ? val.score : val);
-          }
-          return val;
-        }
-      }
-    }
-  }
-
-  return undefined;
-};
-
 /** Normalize examType string for robust matching across dashes, spaces, and term suffixes (e.g. "END TERM — Term 3" vs "END TERM"). */
 const normalizeExamType = (examTypeStr: string): string => {
   if (!examTypeStr) return '';
@@ -735,7 +678,7 @@ export const ResultsAnalysis: React.FC = () => {
       let validScoresCount = 0;
       
       learningAreas.forEach((area: string) => {
-        let score = getScoreForStudentSubject(
+        const score = getScoreForStudentSubject(
           student.id,
           student.name,
           String(student.admissionNumber || student.admNo || ''),
@@ -748,42 +691,11 @@ export const ResultsAnalysis: React.FC = () => {
           selectedExamId,
           dynamicExamTypes
         );
-
-        if (score === null || isNaN(score)) {
-          for (let i = 0; i < allMarksRecords.length; i++) {
-            const rec = allMarksRecords[i];
-            if (!rec) continue;
-            const rStudentId = String(rec.studentId || rec.id || '').trim().toLowerCase().replace(/^learner-/, '');
-            const rAdmNo = String(rec.admissionNumber || rec.admNo || '').trim().toLowerCase();
-            const rName = String(rec.name || rec.studentName || '').trim().toLowerCase();
-            const cleanStudentId = String(student.id || '').trim().toLowerCase().replace(/^learner-/, '');
-            const cleanAdmNo = String(student.admissionNumber || student.admNo || '').trim().toLowerCase();
-            const cleanName = String(student.name || '').trim().toLowerCase();
-
-            const isMatch =
-              (cleanStudentId && (rStudentId === cleanStudentId || rStudentId.includes(cleanStudentId))) ||
-              (cleanAdmNo && (rAdmNo === cleanAdmNo || rAdmNo.includes(cleanAdmNo))) ||
-              (cleanName && (rName === cleanName || rName.includes(cleanName)));
-
-            if (isMatch) {
-              const resolved = resolveSubjectMark(rec, area) ?? resolveSubjectMark(rec.scores, area) ?? resolveSubjectMark(rec.marks, area);
-              if (resolved !== undefined && resolved !== null && resolved !== '') {
-                const parsed = parseInt(resolved, 10);
-                if (!isNaN(parsed)) {
-                  score = parsed;
-                  break;
-                }
-              }
-            }
-          }
-        }
-
         if (score !== null && !isNaN(score)) {
           scores[area] = score;
           total += score;
           validScoresCount++;
         }
-      });
       });
 
       const mean = validScoresCount > 0 ? Math.round((total / validScoresCount) * 10) / 10 : 0;
