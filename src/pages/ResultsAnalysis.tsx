@@ -23,14 +23,26 @@ const resolveSubjectMarkWithFallback = (scoresObj: Record<string, any>, subjectI
     sciencetechnology: ['sciencetechnology', 'science_technology', 'science', 'sci', 'integratescience'],
     socialstudies: ['socialstudies', 'social_studies', 'social', 'sst'],
     creativearts: ['creativearts', 'creative_arts', 'creative', 'art', 'craft'],
-    religiouseducation: ['religiouseducation', 'religious_education', 'religious', 'cre', 'christianreligiouseducation', 'christian_religious_education', 'ire', 'islamicreligiouseducation', 'hre']
+    religiouseducation: [
+      'religiouseducation', 'religious_education', 'religious',
+      'cre', 'c.r.e', 'c r e',
+      'christian_religious_education', 'christianreligiouseducation',
+      'christian_religious_education_(cre)', 'cre_activities',
+      'ire', 'islamic_religious_education', 'islamicreligiouseducation', 'hre'
+    ]
   };
 
   const targetAliases = aliases[normSubject] || [normSubject];
 
   for (const [k, v] of Object.entries(scoresObj)) {
     const kNorm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (targetAliases.includes(kNorm)) {
+    let isMatch = targetAliases.includes(kNorm);
+    if (!isMatch && normSubject === 'religiouseducation') {
+      if (kNorm.includes('cre') || kNorm.includes('religious') || kNorm.includes('ire') || kNorm.includes('hre')) {
+        isMatch = true;
+      }
+    }
+    if (isMatch) {
       if (v !== undefined && v !== null && v !== '') {
         if (typeof v === 'object' && v !== null) {
           const innerVal = v.marks !== undefined ? v.marks : (v.score !== undefined ? v.score : null);
