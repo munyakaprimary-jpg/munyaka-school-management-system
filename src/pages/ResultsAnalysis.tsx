@@ -248,13 +248,13 @@ const isStudentTombstoned = (studentId: string): boolean => {
 /** localStorage key scoping the user's last-selected exam type to tenant-001. */
 const EXAM_TYPE_STORAGE_KEY = 'munyaka_selected_exam_type_tenant-001';
 
-/** Read the persisted exam type for tenant-001, falling back to the default. */
+/** Read the persisted exam type id for tenant-001. Returns '' when nothing is stored. */
 const loadPersistedExamType = (): string => {
   try {
     const raw = localStorage.getItem(EXAM_TYPE_STORAGE_KEY);
     if (raw && String(raw).trim()) return String(raw).trim();
   } catch {}
-  return 'Mid Term Exam';
+  return '';
 };
 
 export const ResultsAnalysis: React.FC = () => {
@@ -525,15 +525,27 @@ export const ResultsAnalysis: React.FC = () => {
 
   const dynamicExamTypes = useMemo(() => {
     if (!activeExamTypes || activeExamTypes.length === 0) {
-      return [
-        { id: 'exam-1', title: 'Mid Term Exam', term: term },
-        { id: 'exam-2', title: 'End Term Exam', term: term },
-        { id: 'exam-3', title: 'Opening Assessment', term: term },
-        { id: 'exam-4', title: 'Continuous Assessment Test (CAT)', term: term }
-      ];
+      return [];
     }
-    return activeExamTypes;
-  }, [activeExamTypes, term]);
+    const normYear = String(academicYear || '').trim();
+    const normTerm = normalizeTermValue(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    // Pull configured exam types for tenant-001, filtered by the active
+    // academicYear and term (normalized), deduplicated by id (never by bare
+    // name, and never concatenating labels into "MID TERMMID TERM").
+    const seenIds = new Set<string>();
+    const filtered: any[] = [];
+    for (const ex of activeExamTypes) {
+      const exYear = String(ex.academicYear || ex.year || '').trim();
+      const exTerm = normalizeTermValue(ex.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (normYear && exYear && exYear !== normYear) continue;
+      if (normTerm && exTerm && exTerm !== normTerm) continue;
+      if (seenIds.has(String(ex.id || ''))) continue;
+      seenIds.add(String(ex.id || ''));
+      filtered.push(ex);
+    }
+    return filtered;
+  }, [activeExamTypes, academicYear, term]);
 
   // Persist the user's exam type choice for tenant-001 and keep it in sync
   // with the Select trigger.
@@ -544,16 +556,31 @@ export const ResultsAnalysis: React.FC = () => {
     setExamType(value);
   };
 
-  // Coerce the selected exam type to a valid option value on mount, on
-  // academicYear/term change, and on localStorage hydration. This guarantees
-  // a stale value (e.g. "MID TERMMID TERM") can never linger in state or
-  // render in the Select trigger.
+  // Coerce the selected exam type id to a valid option from the filtered
+  // tenant-001 exam types for the active year/term. On mount, on
+  // academicYear/term change, and on localStorage hydration, a stale value
+  // (empty, doubled like "MID TERMMID TERM", or not present in the filtered
+  // list) is forced to the first available id and persisted.
   useEffect(() => {
-    const validValues = dynamicExamTypes.map(
-      (ex: any) => String(ex.title || ex.id || '')
-    );
-    if (examType && !validValues.includes(examType)) {
-      const next = validValues[0] || 'Mid Term Exam';
+    const validIds = dynamicExamTypes.map((ex: any) => String(ex.id || ''));
+    let next = examType;
+
+    if (!next || !validIds.includes(next)) {
+      // Try to resolve a stored title to its id (migration from older values)
+      if (next) {
+        const match = dynamicExamTypes.find(
+          (ex: any) =>
+            String(ex.title || ex.name || '').toLowerCase() === String(next).toLowerCase()
+        );
+        if (match) next = String(match.id || '');
+      }
+      // Fall back to the first available id
+      if (!next || !validIds.includes(next)) {
+        next = validIds[0] || '';
+      }
+    }
+
+    if (next !== examType) {
       setExamType(next);
       try {
         localStorage.setItem(EXAM_TYPE_STORAGE_KEY, next);
@@ -589,7 +616,8 @@ export const ResultsAnalysis: React.FC = () => {
   }, [students, grade, stream]);
 
   const studentResults = useMemo(() => {
-    const selectedExamObj = dynamicExamTypes.find((t: any) => t.title === examType || t.id === examType || t.name === examType);
+    const selectedExamObj = dynamicExamTypes.find((t: any) => t.id === examType);
+    const selectedExamTitle = selectedExamObj?.title || selectedExamObj?.name || examType;
     const selectedExamId = selectedExamObj?.id || examType;
 
     const rawResults = defensiveFiltered.map((student: any) => {
@@ -607,7 +635,7 @@ export const ResultsAnalysis: React.FC = () => {
           allMarksRecords,
           academicYear,
           term,
-          examType,
+          selectedExamTitle,
           selectedExamId
         );
         if (score !== null && !isNaN(score)) {
@@ -745,7 +773,7 @@ export const ResultsAnalysis: React.FC = () => {
             </SelectTrigger>
             <SelectContent>
               {dynamicExamTypes.map((ex: any) => (
-                <SelectItem key={ex.id || ex.title} value={ex.title || ex.id}>
+                <SelectItem key={ex.id} value={ex.id}>
                   {ex.title || ex.name}
                 </SelectItem>
               ))}
