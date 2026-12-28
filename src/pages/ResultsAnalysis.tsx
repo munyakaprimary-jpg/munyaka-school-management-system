@@ -784,7 +784,6 @@ export const ResultsAnalysis: React.FC = () => {
           validScoresCount++;
         }
       });
-      });
 
       const mean = validScoresCount > 0 ? Math.round((total / validScoresCount) * 10) / 10 : 0;
       
