@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+﻿import React, { useState, useMemo, useEffect } from 'react';
 import { Award, BarChart3, FileText, Download, Printer, Filter, Search, CheckCircle2, AlertCircle, TrendingUp, Users, BookOpen, GraduationCap, Calendar, ChevronDown, ExternalLink, Sparkles, ArrowUpDown, Layers } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -260,20 +260,20 @@ const getScoreForStudentSubject = (
       (cleanAdmNo && (rAdmNo === cleanAdmNo || rAdmNo.includes(cleanAdmNo))) ||
       (cleanName && (rName === cleanName || rName.includes(cleanName)));
 
-    if (isMatch) {
-      const scoresMap = record.scores || record.marks || record.subjectScores;
-      if (scoresMap && typeof scoresMap === 'object') {
-        const val = scoresMap[subjectId] !== undefined ? scoresMap[subjectId] : scoresMap[subjectId.toLowerCase()];
-        if (val !== undefined) {
-          const parsed = parseInt(val, 10);
-          if (!isNaN(parsed)) return parsed;
+        if (isMatch) {
+          const scoresMap = record.scores || record.marks || record.subjectScores;
+          if (scoresMap && typeof scoresMap === 'object') {
+            const rawVal =
+              scoresMap[subjectId] !== undefined
+                ? scoresMap[subjectId]
+                : scoresMap[subjectId.toLowerCase()];
+            if (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '') {
+              const parsed = Number(rawVal);
+              if (Number.isFinite(parsed)) return parsed;
+            }
+          }
         }
-      }
-    }
-  }
-
-  return null;
-};
+      });
 
 /**
  * Parse an Enter Marks composite localStorage key back into its components.
@@ -371,7 +371,7 @@ const normalizeGradeForAnalysis = (grade: string): string => {
   return g;
 };
 
-/** Normalize examType string for robust matching across dashes, spaces, and term suffixes (e.g. "END TERM — Term 3" vs "END TERM"). */
+/** Normalize examType string for robust matching across dashes, spaces, and term suffixes (e.g. "END TERM â€” Term 3" vs "END TERM"). */
 const normalizeExamType = (examTypeStr: string): string => {
   if (!examTypeStr) return '';
   let s = String(examTypeStr).trim().toLowerCase();
@@ -487,7 +487,7 @@ export const ResultsAnalysis: React.FC = () => {
         } catch (e) {}
       }
 
-      // Also read munyaka_assessment_scores — the master object Enter Marks writes to
+      // Also read munyaka_assessment_scores â€” the master object Enter Marks writes to
       // (keys are composite: YEAR_TERM_GRADE[STREAM]_AllSubjects_EXAMTYPE or ..._SUBJECT_EXAMTYPE)
       const storedAssessmentScores = localStorage.getItem('munyaka_assessment_scores');
       if (storedAssessmentScores) {
