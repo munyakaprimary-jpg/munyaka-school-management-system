@@ -257,19 +257,30 @@ export const ResultsAnalysis: React.FC = () => {
 
       setGradesConfig(readGradesAndStreams());
 
-      const storedExams = localStorage.getItem('munyaka_exam_types');
-      if (storedExams) {
-        try {
-          const parsedExams = JSON.parse(storedExams);
-          if (Array.isArray(parsedExams) && parsedExams.length > 0) {
-            setActiveExamTypes(parsedExams);
-          }
-        } catch (e) {}
+      const keys = ['munyaka_exam_types', 'exam_types', 'examTypes'];
+      let parsedExams: any[] = [];
+      for (const k of keys) {
+        const storedExams = localStorage.getItem(k);
+        if (storedExams) {
+          try {
+            const parsed = JSON.parse(storedExams);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              parsedExams = parsed;
+              break;
+            }
+          } catch (e) {}
+        }
       }
-      if (!activeExamTypes || activeExamTypes.length === 0) {
+      if (parsedExams.length > 0) {
+        setActiveExamTypes(parsedExams.map((et: any) => typeof et === 'string' ? { id: et, title: et, name: et } : et));
+      } else if (!activeExamTypes || activeExamTypes.length === 0) {
         setActiveExamTypes([
-          { id: 'exam-1', title: 'Mid Term Exam', term: 'Term 1' },
-          { id: 'exam-2', title: 'End Term Exam', term: 'Term 1' }
+          { id: 'Mid Term Exam', title: 'Mid Term Exam', name: 'Mid Term Exam' },
+          { id: 'End Term Exam', title: 'End Term Exam', name: 'End Term Exam' },
+          { id: 'Opening Exam', title: 'Opening Exam', name: 'Opening Exam' },
+          { id: 'CAT 1', title: 'CAT 1', name: 'CAT 1' },
+          { id: 'CAT 2', title: 'CAT 2', name: 'CAT 2' },
+          { id: 'Formative Assessment', title: 'Formative Assessment', name: 'Formative Assessment' }
         ]);
       }
 
