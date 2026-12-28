@@ -774,11 +774,30 @@ export const ResultsAnalysis: React.FC = () => {
   }, [students, grade, stream]);
 
   const studentResults = useMemo(() => {
+    if (!examType) {
+      return [];
+    }
+
     const selectedExamObj = dynamicExamTypes.find((t: any) => t.id === examType);
     const selectedExamTitle = selectedExamObj?.title || selectedExamObj?.name || examType;
     const selectedExamId = selectedExamObj?.id || examType;
 
+    const normYear = String(academicYear || '').trim();
+    const normTerm = normalizeTermValue(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const targetGradeNorm = normalizeGradeForAnalysis(String(grade || '')).toLowerCase();
+
     const rawResults = defensiveFiltered.map((student: any) => {
+      // Strict student grade check
+      const sGrade = normalizeGradeForAnalysis(String(student.grade || student.class || '')).toLowerCase();
+      if (sGrade && targetGradeNorm && !sGrade.includes(targetGradeNorm) && !targetGradeNorm.includes(sGrade)) {
+        return null;
+      }
+      // Strict stream check if not 'all'
+      if (stream && stream !== 'all' && stream !== 'All Streams') {
+        const sStream = String(student.stream || '').toLowerCase();
+        if (sStream && !sStream.includes(stream.toLowerCase())) return null;
+      }
+
       const scores: Record<string, number> = {};
       let total = 0;
       let validScoresCount = 0;
@@ -802,6 +821,13 @@ export const ResultsAnalysis: React.FC = () => {
           for (let i = 0; i < allMarksRecords.length; i++) {
             const rec = allMarksRecords[i];
             if (!rec) continue;
+
+            const rYear = String(rec.academicYear || rec.year || '').trim();
+            if (normYear && rYear && rYear !== normYear) continue;
+
+            const rTermStr = String(rec.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            if (normTerm && rTermStr && !rTermStr.includes(normTerm) && !normTerm.includes(rTermStr)) continue;
+
             const rStudentId = String(rec.studentId || rec.id || '').trim().toLowerCase().replace(/^learner-/, '');
             const rAdmNo = String(rec.admissionNumber || rec.admNo || '').trim().toLowerCase();
             const rName = String(rec.name || rec.studentName || '').trim().toLowerCase();
@@ -825,21 +851,14 @@ export const ResultsAnalysis: React.FC = () => {
           }
         }
 
-        if (score === null || isNaN(score)) {
-          // Check student object itself or student.marks / student.scores
-          const studentScoresContainer = student.scores || student.marks || student.subjectScores || student;
-          const resolvedStudentScore = resolveSubjectMarkWithFallback(studentScoresContainer, area);
-          if (resolvedStudentScore !== null && !isNaN(resolvedStudentScore)) {
-            score = resolvedStudentScore;
-          }
-        }
-
         if (score !== null && !isNaN(score)) {
           scores[area] = score;
           total += score;
           validScoresCount++;
         }
       });
+
+      if (validScoresCount === 0) return null;
 
       const mean = validScoresCount > 0 ? Math.round((total / validScoresCount) * 10) / 10 : 0;
       
@@ -862,11 +881,11 @@ export const ResultsAnalysis: React.FC = () => {
         rank: 0,
         hasMarks: validScoresCount > 0
       };
-    }).filter((res: any) => res.hasMarks);
+    }).filter(Boolean);
 
-    rawResults.sort((a, b) => b.meanScore - a.meanScore);
-    return rawResults.map((res, idx) => ({ ...res, rank: idx + 1 }));
-  }, [defensiveFiltered, learningAreas, savedMarks, allMarksRecords, academicYear, term, examType, dynamicExamTypes]);
+    rawResults.sort((a: any, b: any) => b.meanScore - a.meanScore);
+    return rawResults.map((res: any, idx: number) => ({ ...res, rank: idx + 1 }));
+  }, [defensiveFiltered, learningAreas, savedMarks, allMarksRecords, academicYear, term, examType, dynamicExamTypes, grade, stream]);
 
   const subjectRankings = useMemo(() => {
     return learningAreas.map((subject: string) => {
