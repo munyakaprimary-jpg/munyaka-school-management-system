@@ -987,8 +987,8 @@ export const ResultsAnalysis: React.FC = () => {
                 csvRows.push(`"Grade","${grade || 'All'}"`);
                 csvRows.push(`"Stream","${stream || 'All'}"`);
                 csvRows.push(`"Students Ranked","${studentResults.length}"`);
-                csvRows.push(`"Class Mean Score","${classPerformance.meanScore || '0'}"`);
-                csvRows.push(`"Class Mean Grade","${classPerformance.meanGrade || 'N/A'}"`);
+                csvRows.push(`"Class Mean Score","${overallStats?.meanScore || '0'}"`);
+                csvRows.push(`"Class Mean Grade","${overallStats?.meanGrade || 'N/A'}"`);
                 csvRows.push(`"Top Student","${studentResults.length > 0 ? studentResults[0].name : 'N/A'}"`);
                 csvRows.push('');
 
@@ -1001,15 +1001,15 @@ export const ResultsAnalysis: React.FC = () => {
                 csvRows.push('');
 
                 csvRows.push('"--- CLASS RESULTS BREAKDOWN ---"');
-                const subHeaders = (availableSubjects || []).map((sub: any) => {
-                  const name = (sub.id === 'english' || sub.id === 'englishlanguage') ? 'English' : (sub.id === 'cre' || sub.id === 'religiouscre') ? 'Religious (CRE)' : (sub.name || sub.id);
+                const subHeaders = (subjectsList || []).map((sub: any) => {
+                  const name = (sub === 'english' || sub === 'englishlanguage') ? 'English' : (sub === 'cre' || sub === 'religiouscre') ? 'Religious (CRE)' : sub;
                   return name;
                 });
                 csvRows.push(`"Rank","Assessment No","Student Name","Grade","Stream",${subHeaders.map(h => `"${h}"`).join(',')},"Total Marks","Mean Score","Mean Grade"`);
 
                 filteredStudentResults.forEach((st: any) => {
-                  const subMarks = (availableSubjects || []).map((sub: any) => {
-                    const val = st.scores?.[sub.id] ?? '';
+                  const subMarks = (subjectsList || []).map((sub: any) => {
+                    const val = st.scores?.[sub] ?? '';
                     return `"${val}"`;
                   });
                   csvRows.push(`"${st.rank || ''}","${st.assessmentNo || ''}","${st.name || ''}","${st.grade || ''}","${st.stream || ''}",${subMarks.join(',')},"${st.totalMarks || ''}","${st.meanScore || ''}","${st.meanGrade || ''}"`);
