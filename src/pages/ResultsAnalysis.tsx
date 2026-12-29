@@ -969,6 +969,69 @@ export const ResultsAnalysis: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-3">
+          <Button
+            variant="outline"
+            onClick={() => {
+              try {
+                const csvRows: string[] = [];
+                csvRows.push(`"School","Munyaka Primary and Junior School"`);
+                csvRows.push(`"Academic Year","${academicYear || 'All'}"`);
+                csvRows.push(`"Term","${term || 'All'}"`);
+                csvRows.push(`"Exam Type","${examType || 'All'}"`);
+                csvRows.push(`"Grade","${grade || 'All'}"`);
+                csvRows.push(`"Stream","${stream || 'All'}"`);
+                csvRows.push(`"Students Ranked","${studentResults.length}"`);
+                csvRows.push(`"Class Mean Score","${classPerformance.meanScore || '0'}"`);
+                csvRows.push(`"Class Mean Grade","${classPerformance.meanGrade || 'N/A'}"`);
+                csvRows.push(`"Top Student","${studentResults.length > 0 ? studentResults[0].name : 'N/A'}"`);
+                csvRows.push('');
+
+                csvRows.push('"--- SUBJECT RANKINGS ---"');
+                csvRows.push('"Subject","Mean Score","Mean Grade","Total Entries"');
+                (subjectRankings || []).forEach((s: any) => {
+                  const subName = (s.subjectId === 'english' || s.subjectId === 'englishlanguage') ? 'English' : (s.subjectId === 'cre' || s.subjectId === 'religiouscre') ? 'Religious (CRE)' : (s.subjectName || s.subjectId);
+                  csvRows.push(`"${subName}","${s.meanScore ?? ''}","${s.meanGrade ?? ''}","${s.totalEntries ?? ''}"`);
+                });
+                csvRows.push('');
+
+                csvRows.push('"--- CLASS RESULTS BREAKDOWN ---"');
+                const subHeaders = (availableSubjects || []).map((sub: any) => {
+                  const name = (sub.id === 'english' || sub.id === 'englishlanguage') ? 'English' : (sub.id === 'cre' || sub.id === 'religiouscre') ? 'Religious (CRE)' : (sub.name || sub.id);
+                  return name;
+                });
+                csvRows.push(`"Rank","Assessment No","Student Name","Grade","Stream",${subHeaders.map(h => `"${h}"`).join(',')},"Total Marks","Mean Score","Mean Grade"`);
+
+                filteredStudentResults.forEach((st: any) => {
+                  const subMarks = (availableSubjects || []).map((sub: any) => {
+                    const val = st.scores?.[sub.id] ?? '';
+                    return `"${val}"`;
+                  });
+                  csvRows.push(`"${st.rank || ''}","${st.assessmentNo || ''}","${st.name || ''}","${st.grade || ''}","${st.stream || ''}",${subMarks.join(',')},"${st.totalMarks || ''}","${st.meanScore || ''}","${st.meanGrade || ''}"`);
+                });
+
+                const bom = '\uFEFF';
+                const blob = new Blob([bom + csvRows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                const cleanYear = (academicYear || '2026').replace(/[^a-zA-Z0-9]/g, '_');
+                const cleanTerm = (term || 'Term_3').replace(/[^a-zA-Z0-9]/g, '_');
+                const cleanGrade = (grade || 'Grade_4').replace(/[^a-zA-Z0-9]/g, '_');
+                const cleanExam = (examType || 'End_Term_Exam').replace(/[^a-zA-Z0-9]/g, '_');
+                a.download = `munyaka-results-${cleanYear}-${cleanTerm}-${cleanGrade}-${cleanExam}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+              } catch (err) {
+                console.error('Failed to export CSV results:', err);
+              }
+            }}
+            disabled={studentResults.length === 0}
+            className="gap-2"
+          >
+            <Download className="h-4 w-4" /> Download Results
+          </Button>
           <Button variant="outline" onClick={() => window.print()} className="gap-2">
             <Printer className="h-4 w-4" /> Print Report
           </Button>
