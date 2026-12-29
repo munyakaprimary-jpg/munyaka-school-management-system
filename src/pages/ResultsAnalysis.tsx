@@ -11,6 +11,7 @@ import { Progress } from '@/components/ui/progress';
 import { readGradesAndStreams, getStreamsForGrade } from '@/services/gradesStreamsConfig';
 import { normalizeTermValue } from '@/utils/schoolSettings';
 import { readAnalysisSelection } from '@/lib/analysisContext';
+import { showSuccess, showError } from '@/utils/toast';
 
 const resolveSubjectMarkWithFallback = (scoresObj: Record<string, any>, subjectId: string, depth = 0): number | null => {
   if (depth > 8) return null; // cycle protection against re-entrant alias resolution
@@ -970,9 +971,14 @@ export const ResultsAnalysis: React.FC = () => {
         </div>
         <div className="flex items-center gap-3">
           <Button
+            type="button"
             variant="outline"
             onClick={() => {
               try {
+                if (studentResults.length === 0) {
+                  showError("No results to export for the current filter.");
+                  return;
+                }
                 const csvRows: string[] = [];
                 csvRows.push(`"School","Munyaka Primary and Junior School"`);
                 csvRows.push(`"Academic Year","${academicYear || 'All'}"`);
@@ -1023,8 +1029,10 @@ export const ResultsAnalysis: React.FC = () => {
                 a.click();
                 document.body.removeChild(a);
                 URL.revokeObjectURL(url);
-              } catch (err) {
+                showSuccess("Results exported successfully as CSV.");
+              } catch (err: any) {
                 console.error('Failed to export CSV results:', err);
+                showError(`Failed to export results: ${err?.message || 'Unknown error'}`);
               }
             }}
             disabled={studentResults.length === 0}
