@@ -864,10 +864,27 @@ export const ResultsAnalysis: React.FC = () => {
     }
   }, [academicYear, term, dynamicExamTypes]);
 
+  // Log diagnostic shape information for troubleshooting blank score keys
+  useEffect(() => {
+    try {
+      console.log("[ResultsAnalysis Tenant-001 Debug] activeAcademicYear:", academicYear, "term:", term, "examType:", examType, "grade:", grade, "stream:", stream);
+      console.log("[ResultsAnalysis Tenant-001 Debug] allMarksRecords count:", allMarksRecords?.length || 0);
+      if (allMarksRecords && allMarksRecords.length > 0) {
+        console.log("[ResultsAnalysis Tenant-001 Debug] Sample marks record keys/shape:", Object.keys(allMarksRecords[0] || {}), allMarksRecords[0]);
+      }
+      const sampleStudent = studentResults?.[0];
+      if (sampleStudent) {
+        console.log("[ResultsAnalysis Tenant-001 Debug] Sample student resolved scores:", sampleStudent.name, sampleStudent.scores);
+      }
+    } catch (e) {
+      console.error("[ResultsAnalysis Tenant-001 Debug] Error during debug inspection:", e);
+    }
+  }, [academicYear, term, examType, grade, stream, allMarksRecords, studentResults]);
+
   const learningAreas = useMemo(() => {
     return [
       'Mathematics',
-      'English Language',
+      'English',
       'Kiswahili',
       'Science & Technology',
       'Social Studies',
@@ -936,8 +953,37 @@ export const ResultsAnalysis: React.FC = () => {
         );
 
         if (score === null || isNaN(score)) {
-          // Strict isolated check without cross-bucket fallback
-          score = null;
+          // Also try direct resolveSubjectMark on matching records for tenant-001
+          for (let rIdx = 0; rIdx < allMarksRecords.length; rIdx++) {
+            const rec = allMarksRecords[rIdx];
+            if (!rec) continue;
+            const rStudentId = String(rec.studentId || rec.id || '').trim().toLowerCase().replace(/^learner-/, '');
+            const rAdmNo = String(rec.admissionNumber || rec.admNo || rec.assessmentNo || '').trim().toLowerCase();
+            const rName = String(rec.name || rec.studentName || '').trim().toLowerCase();
+            const cleanStudentId = String(student.id || '').trim().toLowerCase().replace(/^learner-/, '');
+            const cleanAdmNo = String(student.admissionNumber || student.admNo || '').trim().toLowerCase();
+            const cleanName = String(student.name || '').trim().toLowerCase();
+
+            const isMatch =
+              (cleanStudentId && (rStudentId === cleanStudentId || rStudentId.includes(cleanStudentId))) ||
+              (cleanAdmNo && (rAdmNo === cleanAdmNo || rAdmNo.includes(cleanAdmNo))) ||
+              (cleanName && (rName === cleanName || rName.includes(cleanName)));
+
+            if (isMatch) {
+              const directResolved = resolveSubjectMark(rec, area);
+              if (directResolved !== undefined && directResolved !== null && !isNaN(Number(directResolved))) {
+                score = Number(directResolved);
+                break;
+              }
+              if (rec.scores && typeof rec.scores === 'object') {
+                const innerResolved = resolveSubjectMark(rec.scores, area);
+                if (innerResolved !== undefined && innerResolved !== null && !isNaN(Number(innerResolved))) {
+                  score = Number(innerResolved);
+                  break;
+                }
+              }
+            }
+          }
         }
 
         if (score !== null && !isNaN(score)) {
@@ -1068,7 +1114,7 @@ export const ResultsAnalysis: React.FC = () => {
                 csvRows.push('"Subject","Mean Score","Mean Grade","Total Entries"');
                 (subjectRankings || []).forEach((s: any) => {
                   const rawSub = s.subjectName || s.name || s.subject || s.label || 'Unknown Subject';
-                  const subName = (rawSub.toLowerCase() === 'english' || rawSub.toLowerCase() === 'englishlanguage') ? 'English' : (rawSub.toLowerCase() === 'cre' || rawSub.toLowerCase() === 'religiouscre' || rawSub.toLowerCase() === 'religious education') ? 'Religious (CRE)' : rawSub;
+                  const subName = (rawSub.toLowerCase().includes('english') || rawSub.toLowerCase().includes('eng')) ? 'English' : (rawSub.toLowerCase().includes('cre') || rawSub.toLowerCase().includes('religious') || rawSub.toLowerCase().includes('ire') || rawSub.toLowerCase().includes('hre')) ? 'Religious (CRE)' : rawSub;
                   csvRows.push(`"${subName}","${s.meanScore ?? ''}","${s.grade ?? ''}","${s.studentsCount ?? ''}"`);
                 });
                 csvRows.push('');
@@ -1076,7 +1122,7 @@ export const ResultsAnalysis: React.FC = () => {
                 csvRows.push('"--- CLASS RESULTS BREAKDOWN ---"');
                 const subHeaders = (subjectsList || []).map((sub: any) => {
                   const rawSub = typeof sub === 'string' ? sub : (sub.subjectName || sub.name || sub.subject || sub.label || '');
-                  const name = (rawSub.toLowerCase() === 'english' || rawSub.toLowerCase() === 'englishlanguage') ? 'English' : (rawSub.toLowerCase() === 'cre' || rawSub.toLowerCase() === 'religiouscre' || rawSub.toLowerCase() === 'religious education') ? 'Religious (CRE)' : rawSub;
+                  const name = (rawSub.toLowerCase().includes('english') || rawSub.toLowerCase().includes('eng')) ? 'English' : (rawSub.toLowerCase().includes('cre') || rawSub.toLowerCase().includes('religious') || rawSub.toLowerCase().includes('ire') || rawSub.toLowerCase().includes('hre')) ? 'Religious (CRE)' : rawSub;
                   return name;
                 });
                 csvRows.push(`"Rank","Assessment No","Student Name","Grade","Stream",${subHeaders.map(h => `"${h}"`).join(',')},"Total Marks","Mean Score","Mean Grade"`);
@@ -1268,18 +1314,22 @@ export const ResultsAnalysis: React.FC = () => {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {subjectRankings.map((sr: any) => (
-                    <TableRow key={sr.subject}>
-                      <TableCell className="font-semibold text-slate-800 dark:text-white">{sr.subject}</TableCell>
-                      <TableCell>{sr.studentsCount}</TableCell>
-                      <TableCell>{sr.topStudent}</TableCell>
-                      <TableCell className="font-medium text-indigo-600 dark:text-indigo-400">{sr.topScore}%</TableCell>
-                      <TableCell className="font-bold">{sr.meanScore}%</TableCell>
-                      <TableCell>
-                        <Badge variant={sr.grade === 'EE' ? 'default' : 'secondary'}>{sr.grade}</Badge>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {(subjectRankings || []).map((sr: any) => {
+                    const rawSub = sr.subjectName || sr.name || sr.subject || sr.label || '';
+                    const dispSub = (rawSub.toLowerCase().includes('english') || rawSub.toLowerCase().includes('eng')) ? 'English' : (rawSub.toLowerCase().includes('cre') || rawSub.toLowerCase().includes('religious') || rawSub.toLowerCase().includes('ire') || rawSub.toLowerCase().includes('hre')) ? 'Religious (CRE)' : rawSub;
+                    return (
+                      <TableRow key={sr.subject}>
+                        <TableCell className="font-semibold text-slate-800 dark:text-white">{dispSub}</TableCell>
+                        <TableCell>{sr.studentsCount}</TableCell>
+                        <TableCell>{sr.topStudent}</TableCell>
+                        <TableCell className="font-medium text-indigo-600 dark:text-indigo-400">{sr.topScore}%</TableCell>
+                        <TableCell className="font-bold">{sr.meanScore}%</TableCell>
+                        <TableCell>
+                          <Badge variant={sr.grade === 'EE' ? 'default' : 'secondary'}>{sr.grade}</Badge>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </div>
@@ -1307,9 +1357,12 @@ export const ResultsAnalysis: React.FC = () => {
                     <TableHead className="w-16">Rank</TableHead>
                     <TableHead>Student Name</TableHead>
                     <TableHead>Adm No</TableHead>
-                    {learningAreas.map((subject: string) => (
-                      <TableHead key={subject} className="text-center">{subject.split(' ')[0]}</TableHead>
-                    ))}
+                    {learningAreas.map((subject: string) => {
+                      const dispSub = (subject.toLowerCase().includes('english') || subject.toLowerCase().includes('eng')) ? 'English' : (subject.toLowerCase().includes('cre') || subject.toLowerCase().includes('religious') || subject.toLowerCase().includes('ire') || subject.toLowerCase().includes('hre')) ? 'Religious (CRE)' : subject;
+                      return (
+                        <TableHead key={subject} className="text-center">{dispSub.split(' ')[0]}</TableHead>
+                      );
+                    })}
                     <TableHead className="text-center font-bold">Total</TableHead>
                     <TableHead className="text-center font-bold">Mean</TableHead>
                     <TableHead className="text-center">Level</TableHead>
