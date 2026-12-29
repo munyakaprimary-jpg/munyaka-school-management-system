@@ -69,163 +69,56 @@ const getScoreForStudentSubject = (
   studentName: string,
   admissionNumber: string,
   subjectId: string,
-  savedMarks: Record<string, Record<string, string>>,
   allMarksRecords: any[],
   selectedYear: string,
   selectedTerm: string,
   selectedExamType: string,
   selectedExamTypeId: string,
-  configuredExamTypes: any[] = [],
-  depth = 0
+  configuredExamTypes: any[] = []
 ): number | null => {
-  if (depth > 8) return null; // cycle protection against re-entrant score resolution
   const normYear = String(selectedYear || '').trim();
-  const rawTermClean = String(selectedTerm || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const termNumberMatch = rawTermClean.match(/term\s*([1-3])|t([1-3])/);
-  const termDigit = termNumberMatch ? (termNumberMatch[1] || termNumberMatch[2]) : '';
   const normTerm = normalizeTermValue(selectedTerm).toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normExamId = String(selectedExamTypeId || '').trim().toLowerCase();
+  const rawExamInput = String(selectedExamType || '').trim().toLowerCase();
+  const normExamInput = rawExamInput.replace(/[^a-z0-9]/g, '');
 
-  const normExamId = String(selectedExamTypeId || '').trim();
-  const rawExamInput = String(selectedExamType || '').trim();
-  const normExamInput = rawExamInput.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const isMidTermSelection = normExamInput.includes('mid') || normExamInput.includes('cat') || normExamId.includes('mid');
+  const isEndTermSelection = normExamInput.includes('end') || normExamInput.includes('term3') || normExamInput.includes('final') || normExamId.includes('end');
 
-  // Build robust alias set for exam matching (ID, title, normalized, and config aliases)
-  const examAliasSet = new Set<string>();
-  if (normExamId) {
-    examAliasSet.add(normExamId);
-    examAliasSet.add(normExamId.toLowerCase());
-  }
-  if (rawExamInput) {
-    examAliasSet.add(rawExamInput);
-    examAliasSet.add(rawExamInput.toLowerCase());
-    examAliasSet.add(normExamInput);
-  }
-
-  // Find matching configured exam type record(s) if any
-  const matchedConfigExams = configuredExamTypes.filter((ex: any) => {
-    const exId = String(ex.id || '').trim();
-    const exTitle = String(ex.title || ex.name || '').trim();
-    const exNormId = exId.toLowerCase();
-    const exNormTitle = exTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
-    return (
-      (normExamId && (exId === normExamId || exNormId === normExamId.toLowerCase())) ||
-      (normExamInput && (exNormId === normExamInput || exNormTitle === normExamInput || exNormTitle.includes(normExamInput) || normExamInput.includes(exNormTitle))) ||
-      (normExamId && exId.includes(normExamId))
-    );
-  });
-
-  matchedConfigExams.forEach((ex: any) => {
-    const exId = String(ex.id || '').trim();
-    const exTitle = String(ex.title || ex.name || '').trim();
-    const exTerm = String(ex.term || '').trim();
-    if (exId) {
-      examAliasSet.add(exId);
-      examAliasSet.add(exId.toLowerCase());
-    }
-    if (exTitle) {
-      examAliasSet.add(exTitle);
-      examAliasSet.add(exTitle.toLowerCase());
-      const cleanTitle = exTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
-      examAliasSet.add(cleanTitle);
-      if (exTerm) {
-        const cleanTerm = exTerm.toLowerCase().replace(/[^a-z0-9]/g, '');
-        examAliasSet.add(`${cleanTitle}${cleanTerm}`);
-        examAliasSet.add(`${cleanTitle}term${cleanTerm}`);
-      }
-    }
-  });
-
-  // Strict isolation between Mid Term and End Term buckets:
-  const isMidTermSelection = normExamInput.includes('mid') || normExamInput.includes('term2') || normExamInput.includes('assessment') || normExamInput.includes('cat');
-  const isEndTermSelection = normExamInput.includes('end') || normExamInput.includes('term3') || normExamInput.includes('final') || normExamInput.includes('exam_1797');
-
-  if (isMidTermSelection) {
-    examAliasSet.add('midterm');
-    examAliasSet.add('mid term');
-    examAliasSet.add('term2midterm');
-    examAliasSet.add('cat');
-  }
-  if (isEndTermSelection) {
-    examAliasSet.add('endterm');
-    examAliasSet.add('end term');
-    examAliasSet.add('endterm3');
-    examAliasSet.add('term3endterm');
-    examAliasSet.add('exam_1797741756872');
-  }
-
-  // 1. Check direct munyaka_marks records or direct student-id object in savedMarks
-  // Only use savedMarks if the record matches the requested academicYear, term, and examType context.
-  if (studentId && savedMarks[studentId]?.[subjectId]) {
-    // savedMarks global map doesn't store term/exam metadata directly per entry; verify via allMarksRecords
-  }
-  if (admissionNumber && savedMarks[admissionNumber]?.[subjectId]) {
-    // verified via allMarksRecords
-  }
-
-  // 2. Strict Filter Matching on Marks Records (allMarksRecords synchronized with Enter Marks)
+  // Strict search through allMarksRecords with ZERO fallback across years, terms, or exam buckets
   for (let i = 0; i < allMarksRecords.length; i++) {
     const record = allMarksRecords[i];
     if (!record) continue;
 
+    // 1. Strict Year Check
     const rYear = String(record.academicYear || record.year || '').trim();
-    if (normYear && rYear && rYear !== normYear) {
-      continue;
-    }
+    if (normYear && rYear && rYear !== normYear) continue;
 
-    const rTermStr = String(record.term || '').toLowerCase();
-    const rTermClean = rTermStr.replace(/[^a-z0-9]/g, '');
-    const rTermNumMatch = rTermClean.match(/term\s*([1-3])|t([1-3])/);
-    const rTermDigit = rTermNumMatch ? (rTermNumMatch[1] || rTermNumMatch[2]) : '';
+    // 2. Strict Term Check
+    const rTermStr = String(record.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const rTermNum = rTermStr.match(/([1-3])/)?.[1] || '';
+    const targetTermNum = normTerm.match(/([1-3])/)?.[1] || '';
+    if (targetTermNum && rTermNum && targetTermNum !== rTermNum) continue;
 
-    let termMatch = false;
-    if (termDigit && rTermDigit) {
-      termMatch = (termDigit === rTermDigit);
-    } else if (normTerm && rTermClean) {
-      termMatch = rTermClean.includes(normTerm) || normTerm.includes(rTermClean);
-    } else {
-      termMatch = true;
-    }
+    // 3. Strict Exam Type / Bucket Isolation Check
+    const rExamId = String(record.examTypeId || record.examId || '').trim().toLowerCase();
+    const rExamTitle = String(record.examType || record.examName || record.title || '').trim().toLowerCase();
+    const rExamClean = rExamTitle.replace(/[^a-z0-9]/g, '');
 
-    if (!termMatch) continue;
+    const isRecMid = rExamClean.includes('mid') || rExamClean.includes('cat') || rExamId.includes('mid');
+    const isRecEnd = rExamClean.includes('end') || rExamClean.includes('term3') || rExamClean.includes('final') || rExamId.includes('end');
 
-    const rExamId = String(record.examTypeId || record.examId || '').trim();
-    const rExamTitleRaw = String(record.examType || record.examName || record.title || '');
-    const rExamTitleClean = rExamTitleRaw.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (isMidTermSelection && isRecEnd) continue;
+    if (isEndTermSelection && isRecMid) continue;
 
-    let examMatch = false;
-    if (examAliasSet.size > 0) {
-      if (rExamId && (examAliasSet.has(rExamId) || examAliasSet.has(rExamId.toLowerCase()))) examMatch = true;
-      if (rExamTitleRaw && examAliasSet.has(rExamTitleRaw)) examMatch = true;
-      if (rExamTitleRaw && examAliasSet.has(rExamTitleRaw.trim())) examMatch = true;
-      if (rExamTitleClean && examAliasSet.has(rExamTitleClean)) examMatch = true;
+    const examMatches =
+      (normExamId && (rExamId === normExamId || rExamId.includes(normExamId) || normExamId.includes(rExamId))) ||
+      (normExamInput && (rExamClean === normExamInput || rExamClean.includes(normExamInput) || normExamInput.includes(rExamClean))) ||
+      (rExamTitle && rawExamInput.includes(rExamTitle));
 
-      // Check strict category isolation (never cross-match mid term records into end term or vice-versa)
-      const rIsMid = rExamTitleClean.includes('mid') || rExamTitleClean.includes('cat') || rExamId.includes('mid');
-      const rIsEnd = rExamTitleClean.includes('end') || rExamTitleClean.includes('term3') || rExamTitleClean.includes('final') || rExamId.includes('end');
+    if (!examMatches) continue;
 
-      if (isMidTermSelection && rIsEnd) examMatch = false;
-      if (isEndTermSelection && rIsMid) examMatch = false;
-
-      // Check fuzzy inclusion against alias set if not yet matched
-      if (!examMatch && !((isMidTermSelection && rIsEnd) || (isEndTermSelection && rIsMid))) {
-        for (const alias of examAliasSet) {
-          if (alias.length > 1 && (
-            rExamTitleClean.includes(alias) ||
-            alias.includes(rExamTitleClean) ||
-            (rExamId && rExamId.toLowerCase().includes(alias)) ||
-            (alias.includes(rExamId.toLowerCase()) && rExamId.length > 2)
-          )) {
-            examMatch = true;
-            break;
-          }
-        }
-      }
-    } else {
-      examMatch = true;
-    }
-
-    if (!examMatch) continue;
-
+    // 4. Strict Student Match
     const rStudentId = String(record.studentId || record.id || '').trim().toLowerCase().replace(/^learner-/, '');
     const rAdmNo = String(record.admissionNumber || record.admNo || record.assessmentNo || '').trim().toLowerCase();
     const rName = String(record.name || record.studentName || '').trim().toLowerCase();
@@ -234,19 +127,29 @@ const getScoreForStudentSubject = (
     const cleanAdmNo = String(admissionNumber || '').trim().toLowerCase();
     const cleanName = String(studentName || '').trim().toLowerCase();
 
-    const isMatch =
+    const isStudentMatch =
       (cleanStudentId && (rStudentId === cleanStudentId || rStudentId.includes(cleanStudentId))) ||
       (cleanAdmNo && (rAdmNo === cleanAdmNo || rAdmNo.includes(cleanAdmNo))) ||
       (cleanName && (rName === cleanName || rName.includes(cleanName)));
 
-    if (isMatch) {
-      const scoresMap = record.scores || record.marks || record.subjectScores;
-      if (scoresMap && typeof scoresMap === 'object') {
-        const val = scoresMap[subjectId] !== undefined ? scoresMap[subjectId] : scoresMap[subjectId.toLowerCase()];
-        if (val !== undefined) {
-          const parsed = parseInt(val, 10);
-          if (!isNaN(parsed)) return parsed;
-        }
+    if (!isStudentMatch) continue;
+
+    // Extract score via resolveSubjectMark
+    const scoresMap = record.scores || record.marks || record.subjectScores;
+    if (scoresMap && typeof scoresMap === 'object') {
+      const resolvedVal = resolveSubjectMark(scoresMap, subjectId);
+      if (resolvedVal !== undefined && resolvedVal !== null && !isNaN(Number(resolvedVal))) {
+        return Number(resolvedVal);
+      }
+    }
+    const directResolved = resolveSubjectMark(record, subjectId);
+    if (directResolved !== undefined && directResolved !== null && !isNaN(Number(directResolved))) {
+      return Number(directResolved);
+    }
+  }
+
+  return null;
+};
       }
     }
   }
@@ -1076,7 +979,7 @@ export const ResultsAnalysis: React.FC = () => {
         studentsCount: subjectScoresList.length
       };
     }).sort((a, b) => b.meanScore - a.meanScore);
-  }, [learningAreas, studentResults, academicYear, term, examType, grade, stream]);
+  }, [learningAreas, studentResults]);
 
   const filteredStudentResults = useMemo(() => {
     if (!searchTerm) return studentResults;
