@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Award, BarChart3, FileText, Download, Printer, Filter, Search, CheckCircle2, AlertCircle, TrendingUp, Users, BookOpen, GraduationCap, Calendar, ChevronDown, ExternalLink, Sparkles, ArrowUpDown, Layers } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,8 +10,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Progress } from '@/components/ui/progress';
 import { readGradesAndStreams, getStreamsForGrade } from '@/services/gradesStreamsConfig';
 import { normalizeTermValue } from '@/utils/schoolSettings';
+import { readAnalysisSelection } from '@/lib/analysisContext';
 
-const resolveSubjectMarkWithFallback = (scoresObj: Record<string, any>, subjectId: string): number | null => {
+const resolveSubjectMarkWithFallback = (scoresObj: Record<string, any>, subjectId: string, depth = 0): number | null => {
+  if (depth > 8) return null; // cycle protection against re-entrant alias resolution
   if (!scoresObj || typeof scoresObj !== 'object') return null;
   const normSubject = subjectId.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -71,8 +73,10 @@ const getScoreForStudentSubject = (
   selectedTerm: string,
   selectedExamType: string,
   selectedExamTypeId: string,
-  configuredExamTypes: any[] = []
+  configuredExamTypes: any[] = [],
+  depth = 0
 ): number | null => {
+  if (depth > 8) return null; // cycle protection against re-entrant score resolution
   const normYear = String(selectedYear || '').trim();
   const rawTermClean = String(selectedTerm || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const termNumberMatch = rawTermClean.match(/term\s*([1-3])|t([1-3])/);
@@ -316,7 +320,8 @@ const normalizeGradeForAnalysis = (grade: string): string => {
 };
 
 /** Resolve a subject mark from a record/student object supporting aliases and flattened keys */
-const resolveSubjectMark = (record: any, subjectKey: string): any => {
+const resolveSubjectMark = (record: any, subjectKey: string, depth = 0): any => {
+  if (depth > 8) return undefined; // cycle protection against re-entrant alias resolution
   if (!record) return undefined;
   const keyNorm = subjectKey.toLowerCase().replace(/[^a-z0-9]/g, '');
   
@@ -416,11 +421,16 @@ const loadPersistedExamType = (): string => {
 };
 
 export const ResultsAnalysis: React.FC = () => {
-  const [academicYear, setAcademicYear] = useState('2025');
-  const [term, setTerm] = useState('Term 1');
-  const [examType, setExamType] = useState(loadPersistedExamType);
-  const [grade, setGrade] = useState('Grade 4');
-  const [stream, setStream] = useState('all');
+  // Hydration fallback: when navigating from Assessments / Exam Types, the
+  // shared analysis selection (munyaka_active_analysis) pre-populates the
+  // filters so Results Analysis opens linked to the same exam/term/grade.
+  const analysisSelection = readAnalysisSelection();
+
+  const [academicYear, setAcademicYear] = useState(() => analysisSelection?.year || '2025');
+  const [term, setTerm] = useState(() => analysisSelection?.term || 'Term 1');
+  const [examType, setExamType] = useState(() => analysisSelection?.examTypeId || loadPersistedExamType());
+  const [grade, setGrade] = useState(() => analysisSelection?.grade || 'Grade 4');
+  const [stream, setStream] = useState(() => analysisSelection?.stream || 'all');
   const [searchTerm, setSearchTerm] = useState('');
 
   const [students, setStudents] = useState<any[]>([]);
@@ -429,11 +439,20 @@ export const ResultsAnalysis: React.FC = () => {
   const [allMarksRecords, setAllMarksRecords] = useState<any[]>([]);
   const [gradesConfig, setGradesConfig] = useState(() => readGradesAndStreams());
 
+  // Re-entrancy guard: prevents loadAllMarksAndData from re-entering itself
+  // via storage/custom events while a prior run is still setting state.
+  const loadRef = useRef(false);
+  // Coercion guard: stops the exam-type sync effect from re-entering itself
+  // on mount or filter changes (state-update feedback loop).
+  const coercingRef = useRef(false);
+
   const availableTerms = useMemo(() => {
     return ['Term 1', 'Term 2', 'Term 3'];
   }, []);
 
   const loadAllMarksAndData = () => {
+    if (loadRef.current) return; // prevent re-entrant hydration loops
+    loadRef.current = true;
     try {
       const storedStudents = localStorage.getItem('munyaka_students');
       if (storedStudents) setStudents(JSON.parse(storedStudents));
@@ -615,6 +634,8 @@ export const ResultsAnalysis: React.FC = () => {
       setAllMarksRecords(Array.from(recordsMap.values()));
     } catch (e) {
       console.error(e);
+    } finally {
+      loadRef.current = false;
     }
   };
 
@@ -719,30 +740,38 @@ export const ResultsAnalysis: React.FC = () => {
   // academicYear/term change, and on localStorage hydration, a stale value
   // (empty, doubled like "MID TERMMID TERM", or not present in the filtered
   // list) is forced to the first available id and persisted.
+  // The coercingRef guard stops any state-update feedback loop on mount or
+  // filter changes: once coercion begins, re-entry is blocked until it settles.
   useEffect(() => {
-    const validIds = dynamicExamTypes.map((ex: any) => String(ex.id || ''));
-    let next = examType;
+    if (coercingRef.current) return;
+    coercingRef.current = true;
+    try {
+      const validIds = dynamicExamTypes.map((ex: any) => String(ex.id || ''));
+      let next = examType;
 
-    if (!next || !validIds.includes(next)) {
-      // Try to resolve a stored title to its id (migration from older values)
-      if (next) {
-        const match = dynamicExamTypes.find(
-          (ex: any) =>
-            String(ex.title || ex.name || '').toLowerCase() === String(next).toLowerCase()
-        );
-        if (match) next = String(match.id || '');
-      }
-      // Fall back to the first available id
       if (!next || !validIds.includes(next)) {
-        next = validIds[0] || '';
+        // Try to resolve a stored title to its id (migration from older values)
+        if (next) {
+          const match = dynamicExamTypes.find(
+            (ex: any) =>
+              String(ex.title || ex.name || '').toLowerCase() === String(next).toLowerCase()
+          );
+          if (match) next = String(match.id || '');
+        }
+        // Fall back to the first available id
+        if (!next || !validIds.includes(next)) {
+          next = validIds[0] || '';
+        }
       }
-    }
 
-    if (next !== examType) {
-      setExamType(next);
-      try {
-        localStorage.setItem(EXAM_TYPE_STORAGE_KEY, next);
-      } catch {}
+      if (next !== examType) {
+        setExamType(next);
+        try {
+          localStorage.setItem(EXAM_TYPE_STORAGE_KEY, next);
+        } catch {}
+      }
+    } finally {
+      coercingRef.current = false;
     }
   }, [academicYear, term, dynamicExamTypes]);
 
