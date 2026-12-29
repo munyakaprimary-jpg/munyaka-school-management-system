@@ -355,52 +355,107 @@ const normalizeGradeForAnalysis = (grade: string): string => {
 const resolveSubjectMark = (record: any, subjectKey: string, depth = 0): any => {
   if (depth > 8) return undefined; // cycle protection against re-entrant alias resolution
   if (!record) return undefined;
-  const keyNorm = subjectKey.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const keyNorm = String(subjectKey || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   
   // Define aliases for standard subjects
   const aliases: Record<string, string[]> = {
-    english: ['english', 'eng', 'englishlanguage', 'english_language', 'composition', 'grammar'],
-    religious: ['religious', 'cre', 'christianreligiouseducation', 'christian_religious_education', 'ire', 'islamicreligiouseducation', 'hre'],
+    english: ['english', 'eng', 'englishlanguage', 'english_language', 'composition', 'grammar', 'english language'],
+    englishlanguage: ['english', 'eng', 'englishlanguage', 'english_language', 'composition', 'grammar', 'english language'],
+    religious: ['religious', 'cre', 'christianreligiouseducation', 'christian_religious_education', 'ire', 'islamicreligiouseducation', 'hre', 'religious education', 'religious (cre)'],
+    religiouseducation: ['religious', 'cre', 'christianreligiouseducation', 'christian_religious_education', 'ire', 'islamicreligiouseducation', 'hre', 'religious education', 'religious (cre)'],
+    cre: ['religious', 'cre', 'christianreligiouseducation', 'christian_religious_education', 'ire', 'islamicreligiouseducation', 'hre', 'religious education', 'religious (cre)'],
     kiswahili: ['kiswahili', 'swahili', 'kisw', 'insha', 'lugha'],
     mathematics: ['mathematics', 'maths', 'math'],
-    science: ['science', 'sci', 'integratescience'],
-    social: ['social', 'socialstudies', 'sst'],
-    creative: ['creative', 'creativearts', 'art', 'craft', 'creative_arts']
+    science: ['science', 'sci', 'integratescience', 'sciencetechnology', 'science_technology', 'science & technology', 'science and technology'],
+    sciencetechnology: ['science', 'sci', 'integratescience', 'sciencetechnology', 'science_technology', 'science & technology', 'science and technology'],
+    social: ['social', 'socialstudies', 'sst', 'social studies'],
+    socialstudies: ['social', 'socialstudies', 'sst', 'social studies'],
+    creative: ['creative', 'creativearts', 'art', 'craft', 'creative_arts', 'creative arts'],
+    creativearts: ['creative', 'creativearts', 'art', 'craft', 'creative_arts', 'creative arts']
   };
 
   const targetAliases = aliases[keyNorm] || [keyNorm];
 
   // 1. Check direct fields on record (case-insensitive & stripped)
-  for (const k of Object.keys(record)) {
+  for (const [k, val] of Object.entries(record)) {
     const kNorm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (targetAliases.includes(kNorm)) {
-      const val = record[k];
-      if (val !== undefined && val !== null && val !== '') return val;
+    let isMatch = targetAliases.includes(kNorm);
+    if (!isMatch && (keyNorm.includes('english') || keyNorm.includes('eng'))) {
+      if (kNorm.includes('english') || kNorm.includes('eng') || kNorm.includes('composition') || kNorm.includes('grammar')) isMatch = true;
+    }
+    if (!isMatch && (keyNorm.includes('religious') || keyNorm.includes('cre') || keyNorm.includes('ire') || keyNorm.includes('hre'))) {
+      if (kNorm.includes('religious') || kNorm.includes('cre') || kNorm.includes('ire') || kNorm.includes('hre')) isMatch = true;
+    }
+    if (isMatch) {
+      if (val !== undefined && val !== null && val !== '') {
+        if (typeof val === 'object' && val !== null) {
+          const innerVal = val.marks !== undefined ? val.marks : (val.score !== undefined ? val.score : null);
+          if (innerVal !== null && innerVal !== '') {
+            const parsed = parseInt(innerVal, 10);
+            if (!isNaN(parsed)) return parsed;
+          }
+        } else {
+          const parsed = parseInt(val, 10);
+          if (!isNaN(parsed)) return parsed;
+          return val;
+        }
+      }
     }
   }
 
   // 2. Check record.marks dictionary if present
   if (record.marks && typeof record.marks === 'object') {
-    for (const k of Object.keys(record.marks)) {
+    for (const [k, val] of Object.entries(record.marks)) {
       const kNorm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (targetAliases.includes(kNorm)) {
-        const val = record.marks[k];
-        if (val !== undefined && val !== null && val !== '') return val;
+      let isMatch = targetAliases.includes(kNorm);
+      if (!isMatch && (keyNorm.includes('english') || keyNorm.includes('eng'))) {
+        if (kNorm.includes('english') || kNorm.includes('eng') || kNorm.includes('composition') || kNorm.includes('grammar')) isMatch = true;
+      }
+      if (!isMatch && (keyNorm.includes('religious') || keyNorm.includes('cre') || keyNorm.includes('ire') || keyNorm.includes('hre'))) {
+        if (kNorm.includes('religious') || kNorm.includes('cre') || kNorm.includes('ire') || kNorm.includes('hre')) isMatch = true;
+      }
+      if (isMatch) {
+        if (val !== undefined && val !== null && val !== '') {
+          if (typeof val === 'object' && val !== null) {
+            const innerVal = val.marks !== undefined ? val.marks : (val.score !== undefined ? val.score : null);
+            if (innerVal !== null && innerVal !== '') {
+              const parsed = parseInt(innerVal, 10);
+              if (!isNaN(parsed)) return parsed;
+            }
+          } else {
+            const parsed = parseInt(val, 10);
+            if (!isNaN(parsed)) return parsed;
+            return val;
+          }
+        }
       }
     }
   }
 
   // 3. Check record.subjects dictionary if present
   if (record.subjects && typeof record.subjects === 'object') {
-    for (const k of Object.keys(record.subjects)) {
+    for (const [k, val] of Object.entries(record.subjects)) {
       const kNorm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (targetAliases.includes(kNorm)) {
-        const val = record.subjects[k];
+      let isMatch = targetAliases.includes(kNorm);
+      if (!isMatch && (keyNorm.includes('english') || keyNorm.includes('eng'))) {
+        if (kNorm.includes('english') || kNorm.includes('eng') || kNorm.includes('composition') || kNorm.includes('grammar')) isMatch = true;
+      }
+      if (!isMatch && (keyNorm.includes('religious') || keyNorm.includes('cre') || keyNorm.includes('ire') || keyNorm.includes('hre'))) {
+        if (kNorm.includes('religious') || kNorm.includes('cre') || kNorm.includes('ire') || kNorm.includes('hre')) isMatch = true;
+      }
+      if (isMatch) {
         if (val !== undefined && val !== null && val !== '') {
           if (typeof val === 'object' && val !== null) {
-            return val.marks !== undefined ? val.marks : (val.score !== undefined ? val.score : val);
+            const innerVal = val.marks !== undefined ? val.marks : (val.score !== undefined ? val.score : null);
+            if (innerVal !== null && innerVal !== '') {
+              const parsed = parseInt(innerVal, 10);
+              if (!isNaN(parsed)) return parsed;
+            }
+          } else {
+            const parsed = parseInt(val, 10);
+            if (!isNaN(parsed)) return parsed;
+            return val;
           }
-          return val;
         }
       }
     }
