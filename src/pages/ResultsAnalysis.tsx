@@ -1011,14 +1011,16 @@ export const ResultsAnalysis: React.FC = () => {
                 csvRows.push('"--- SUBJECT RANKINGS ---"');
                 csvRows.push('"Subject","Mean Score","Mean Grade","Total Entries"');
                 (subjectRankings || []).forEach((s: any) => {
-                  const subName = (s.subjectId === 'english' || s.subjectId === 'englishlanguage') ? 'English' : (s.subjectId === 'cre' || s.subjectId === 'religiouscre') ? 'Religious (CRE)' : (s.subjectName || s.subjectId);
-                  csvRows.push(`"${subName}","${s.meanScore ?? ''}","${s.meanGrade ?? ''}","${s.totalEntries ?? ''}"`);
+                  const rawSub = s.subjectName || s.name || s.subject || s.label || 'Unknown Subject';
+                  const subName = (rawSub.toLowerCase() === 'english' || rawSub.toLowerCase() === 'englishlanguage') ? 'English' : (rawSub.toLowerCase() === 'cre' || rawSub.toLowerCase() === 'religiouscre' || rawSub.toLowerCase() === 'religious education') ? 'Religious (CRE)' : rawSub;
+                  csvRows.push(`"${subName}","${s.meanScore ?? ''}","${s.grade ?? ''}","${s.studentsCount ?? ''}"`);
                 });
                 csvRows.push('');
 
                 csvRows.push('"--- CLASS RESULTS BREAKDOWN ---"');
                 const subHeaders = (subjectsList || []).map((sub: any) => {
-                  const name = (sub === 'english' || sub === 'englishlanguage') ? 'English' : (sub === 'cre' || sub === 'religiouscre') ? 'Religious (CRE)' : sub;
+                  const rawSub = typeof sub === 'string' ? sub : (sub.subjectName || sub.name || sub.subject || sub.label || '');
+                  const name = (rawSub.toLowerCase() === 'english' || rawSub.toLowerCase() === 'englishlanguage') ? 'English' : (rawSub.toLowerCase() === 'cre' || rawSub.toLowerCase() === 'religiouscre' || rawSub.toLowerCase() === 'religious education') ? 'Religious (CRE)' : rawSub;
                   return name;
                 });
                 csvRows.push(`"Rank","Assessment No","Student Name","Grade","Stream",${subHeaders.map(h => `"${h}"`).join(',')},"Total Marks","Mean Score","Mean Grade"`);
@@ -1028,7 +1030,7 @@ export const ResultsAnalysis: React.FC = () => {
                     const val = st.scores?.[sub] ?? '';
                     return `"${val}"`;
                   });
-                  csvRows.push(`"${st.rank || ''}","${st.assessmentNo || ''}","${st.name || ''}","${st.grade || ''}","${st.stream || ''}",${subMarks.join(',')},"${st.totalMarks || ''}","${st.meanScore || ''}","${st.meanGrade || ''}"`);
+                  csvRows.push(`"${st.rank || ''}","${st.assessmentNo || ''}","${st.name || ''}","${grade || ''}","${st.stream || ''}",${subMarks.join(',')},"${st.totalMarks || ''}","${st.meanScore || ''}","${st.level || ''}"`);
                 });
 
                 const bom = '\uFEFF';
