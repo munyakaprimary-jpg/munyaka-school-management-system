@@ -20,18 +20,19 @@ const resolveSubjectMarkWithFallback = (scoresObj: Record<string, any>, subjectI
 
   // Aliases map for exact matching
   const aliases: Record<string, string[]> = {
-    mathematics: ['mathematics', 'maths', 'math'],
-    englishlanguage: ['englishlanguage', 'english_language', 'english', 'eng', 'composition', 'grammar'],
-    kiswahili: ['kiswahili', 'swahili', 'kisw', 'insha', 'lugha'],
-    sciencetechnology: ['sciencetechnology', 'science_technology', 'science', 'sci', 'integratescience'],
+    mathematics: ['mathematics', 'maths', 'math', 'mathematical activities', 'maths activities'],
+    englishlanguage: ['englishlanguage', 'english_language', 'english', 'eng', 'composition', 'grammar', 'english language', 'literacy'],
+    kiswahili: ['kiswahili', 'swahili', 'kisw', 'insha', 'lugha', 'kiswahili language'],
+    sciencetechnology: ['sciencetechnology', 'science_technology', 'science', 'sci', 'integratescience', 'science & technology', 'science and technology', 'environmental activities'],
     socialstudies: ['socialstudies', 'social_studies', 'social', 'sst'],
-    creativearts: ['creativearts', 'creative_arts', 'creative', 'art', 'craft'],
+    creativearts: ['creativearts', 'creative_arts', 'creative', 'art', 'craft', 'creative arts', 'creative arts & sports'],
     religiouseducation: [
       'religiouseducation', 'religious_education', 'religious',
       'cre', 'c.r.e', 'c r e',
       'christian_religious_education', 'christianreligiouseducation',
       'christian_religious_education_(cre)', 'cre_activities',
-      'ire', 'islamic_religious_education', 'islamicreligiouseducation', 'hre'
+      'ire', 'islamic_religious_education', 'islamicreligiouseducation', 'hre',
+      'religious (cre)', 'religious education'
     ]
   };
 
