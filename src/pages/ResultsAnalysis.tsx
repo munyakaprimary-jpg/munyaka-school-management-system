@@ -88,10 +88,17 @@ const getScoreForStudentSubject = (
   const rawExamInput = String(selectedExamType || '').trim();
   const normExamInput = rawExamInput.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-  // 1. Build an Exam-Type Alias Set for the active selection
+  // Build robust alias set for exam matching (ID, title, normalized, and config aliases)
   const examAliasSet = new Set<string>();
-  if (normExamId) examAliasSet.add(normExamId);
-  if (normExamInput) examAliasSet.add(normExamInput);
+  if (normExamId) {
+    examAliasSet.add(normExamId);
+    examAliasSet.add(normExamId.toLowerCase());
+  }
+  if (rawExamInput) {
+    examAliasSet.add(rawExamInput);
+    examAliasSet.add(rawExamInput.toLowerCase());
+    examAliasSet.add(normExamInput);
+  }
 
   // Find matching configured exam type record(s) if any
   const matchedConfigExams = configuredExamTypes.filter((ex: any) => {
@@ -100,8 +107,9 @@ const getScoreForStudentSubject = (
     const exNormId = exId.toLowerCase();
     const exNormTitle = exTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
     return (
-      (normExamId && exId === normExamId) ||
-      (normExamInput && (exNormId === normExamInput || exNormTitle === normExamInput || exNormTitle.includes(normExamInput) || normExamInput.includes(exNormTitle)))
+      (normExamId && (exId === normExamId || exNormId === normExamId.toLowerCase())) ||
+      (normExamInput && (exNormId === normExamInput || exNormTitle === normExamInput || exNormTitle.includes(normExamInput) || normExamInput.includes(exNormTitle))) ||
+      (normExamId && exId.includes(normExamId))
     );
   });
 
@@ -114,6 +122,8 @@ const getScoreForStudentSubject = (
       examAliasSet.add(exId.toLowerCase());
     }
     if (exTitle) {
+      examAliasSet.add(exTitle);
+      examAliasSet.add(exTitle.toLowerCase());
       const cleanTitle = exTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
       examAliasSet.add(cleanTitle);
       if (exTerm) {
@@ -124,14 +134,17 @@ const getScoreForStudentSubject = (
     }
   });
 
-  // Also add common variations if End Term / Mid Term
-  if (normExamInput.includes('end') || normExamInput.includes('term3') || normExamInput.includes('final')) {
+  // Also add common variations if End Term / Mid Term / Term 3 / Term 2
+  if (normExamInput.includes('end') || normExamInput.includes('term3') || normExamInput.includes('final') || normExamInput.includes('exam_1797')) {
     examAliasSet.add('endterm');
+    examAliasSet.add('end term');
     examAliasSet.add('endterm3');
     examAliasSet.add('term3endterm');
+    examAliasSet.add('exam_1797741756872');
   }
-  if (normExamInput.includes('mid') || normExamInput.includes('term2')) {
+  if (normExamInput.includes('mid') || normExamInput.includes('term2') || normExamInput.includes('assessment')) {
     examAliasSet.add('midterm');
+    examAliasSet.add('mid term');
     examAliasSet.add('term2midterm');
   }
 
@@ -177,14 +190,20 @@ const getScoreForStudentSubject = (
 
     let examMatch = false;
     if (examAliasSet.size > 0) {
-      if (rExamId && examAliasSet.has(rExamId)) examMatch = true;
+      if (rExamId && (examAliasSet.has(rExamId) || examAliasSet.has(rExamId.toLowerCase()))) examMatch = true;
+      if (rExamTitleRaw && examAliasSet.has(rExamTitleRaw)) examMatch = true;
       if (rExamTitleRaw && examAliasSet.has(rExamTitleRaw.trim())) examMatch = true;
       if (rExamTitleClean && examAliasSet.has(rExamTitleClean)) examMatch = true;
 
       // Check fuzzy inclusion against alias set
       if (!examMatch) {
         for (const alias of examAliasSet) {
-          if (alias.length > 2 && (rExamTitleClean.includes(alias) || alias.includes(rExamTitleClean) || (rExamId && rExamId.toLowerCase().includes(alias)))) {
+          if (alias.length > 1 && (
+            rExamTitleClean.includes(alias) ||
+            alias.includes(rExamTitleClean) ||
+            (rExamId && rExamId.toLowerCase().includes(alias)) ||
+            (alias.includes(rExamId.toLowerCase()) && rExamId.length > 2)
+          )) {
             examMatch = true;
             break;
           }
@@ -657,11 +676,13 @@ export const ResultsAnalysis: React.FC = () => {
     window.addEventListener('storage', handleStorageChange);
     window.addEventListener('munyaka_marks_updated', handleCustomMarksUpdate);
     window.addEventListener('munyaka:data-changed', handleCustomMarksUpdate);
+    window.addEventListener('munyaka:assessments-updated', handleCustomMarksUpdate);
 
     return () => {
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('munyaka_marks_updated', handleCustomMarksUpdate);
       window.removeEventListener('munyaka:data-changed', handleCustomMarksUpdate);
+      window.removeEventListener('munyaka:assessments-updated', handleCustomMarksUpdate);
     };
   }, []);
 
