@@ -980,6 +980,19 @@ export const ResultsAnalysis: React.FC = () => {
                   return;
                 }
                 const csvRows: string[] = [];
+                const overallStats = (() => {
+                  if (studentResults.length === 0) return { meanScore: '0', meanGrade: 'N/A' };
+                  const totalSum = studentResults.reduce((acc: number, r: any) => acc + (r.meanScore || 0), 0);
+                  const mean = Math.round((totalSum / studentResults.length) * 10) / 10;
+                  let meanGrade = 'BE';
+                  if (mean >= 80) meanGrade = 'EE';
+                  else if (mean >= 65) meanGrade = 'ME';
+                  else if (mean >= 50) meanGrade = 'AE';
+                  return { meanScore: mean, meanGrade };
+                })();
+
+                const subjectsList = learningAreas;
+
                 csvRows.push(`"School","Munyaka Primary and Junior School"`);
                 csvRows.push(`"Academic Year","${academicYear || 'All'}"`);
                 csvRows.push(`"Term","${term || 'All'}"`);
