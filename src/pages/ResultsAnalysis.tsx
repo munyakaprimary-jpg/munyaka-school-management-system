@@ -134,18 +134,22 @@ const getScoreForStudentSubject = (
     }
   });
 
-  // Also add common variations if End Term / Mid Term / Term 3 / Term 2
-  if (normExamInput.includes('end') || normExamInput.includes('term3') || normExamInput.includes('final') || normExamInput.includes('exam_1797')) {
+  // Strict isolation between Mid Term and End Term buckets:
+  const isMidTermSelection = normExamInput.includes('mid') || normExamInput.includes('term2') || normExamInput.includes('assessment') || normExamInput.includes('cat');
+  const isEndTermSelection = normExamInput.includes('end') || normExamInput.includes('term3') || normExamInput.includes('final') || normExamInput.includes('exam_1797');
+
+  if (isMidTermSelection) {
+    examAliasSet.add('midterm');
+    examAliasSet.add('mid term');
+    examAliasSet.add('term2midterm');
+    examAliasSet.add('cat');
+  }
+  if (isEndTermSelection) {
     examAliasSet.add('endterm');
     examAliasSet.add('end term');
     examAliasSet.add('endterm3');
     examAliasSet.add('term3endterm');
     examAliasSet.add('exam_1797741756872');
-  }
-  if (normExamInput.includes('mid') || normExamInput.includes('term2') || normExamInput.includes('assessment')) {
-    examAliasSet.add('midterm');
-    examAliasSet.add('mid term');
-    examAliasSet.add('term2midterm');
   }
 
   // 1. Check direct munyaka_marks records or direct student-id object in savedMarks
@@ -195,8 +199,15 @@ const getScoreForStudentSubject = (
       if (rExamTitleRaw && examAliasSet.has(rExamTitleRaw.trim())) examMatch = true;
       if (rExamTitleClean && examAliasSet.has(rExamTitleClean)) examMatch = true;
 
-      // Check fuzzy inclusion against alias set
-      if (!examMatch) {
+      // Check strict category isolation (never cross-match mid term records into end term or vice-versa)
+      const rIsMid = rExamTitleClean.includes('mid') || rExamTitleClean.includes('cat') || rExamId.includes('mid');
+      const rIsEnd = rExamTitleClean.includes('end') || rExamTitleClean.includes('term3') || rExamTitleClean.includes('final') || rExamId.includes('end');
+
+      if (isMidTermSelection && rIsEnd) examMatch = false;
+      if (isEndTermSelection && rIsMid) examMatch = false;
+
+      // Check fuzzy inclusion against alias set if not yet matched
+      if (!examMatch && !((isMidTermSelection && rIsEnd) || (isEndTermSelection && rIsMid))) {
         for (const alias of examAliasSet) {
           if (alias.length > 1 && (
             rExamTitleClean.includes(alias) ||
@@ -869,37 +880,8 @@ export const ResultsAnalysis: React.FC = () => {
         );
 
         if (score === null || isNaN(score)) {
-          for (let i = 0; i < allMarksRecords.length; i++) {
-            const rec = allMarksRecords[i];
-            if (!rec) continue;
-
-            const rYear = String(rec.academicYear || rec.year || '').trim();
-            if (normYear && rYear && rYear !== normYear) continue;
-
-            const rTermStr = String(rec.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-            if (normTerm && rTermStr && !rTermStr.includes(normTerm) && !normTerm.includes(rTermStr)) continue;
-
-            const rStudentId = String(rec.studentId || rec.id || '').trim().toLowerCase().replace(/^learner-/, '');
-            const rAdmNo = String(rec.admissionNumber || rec.admNo || '').trim().toLowerCase();
-            const rName = String(rec.name || rec.studentName || '').trim().toLowerCase();
-            const cleanStudentId = String(student.id || '').trim().toLowerCase().replace(/^learner-/, '');
-            const cleanAdmNo = String(student.admissionNumber || student.admNo || '').trim().toLowerCase();
-            const cleanName = String(student.name || '').trim().toLowerCase();
-
-            const isMatch =
-              (cleanStudentId && (rStudentId === cleanStudentId || rStudentId.includes(cleanStudentId))) ||
-              (cleanAdmNo && (rAdmNo === cleanAdmNo || rAdmNo.includes(cleanAdmNo))) ||
-              (cleanName && (rName === cleanName || rName.includes(cleanName)));
-
-            if (isMatch) {
-              const scoresContainer = rec.scores || rec.marks || rec.subjectScores || rec;
-              const resolved = resolveSubjectMarkWithFallback(scoresContainer, area) ?? resolveSubjectMark(rec, area);
-              if (resolved !== null && !isNaN(resolved)) {
-                score = resolved;
-                break;
-              }
-            }
-          }
+          // Strict isolated check without cross-bucket fallback
+          score = null;
         }
 
         if (score !== null && !isNaN(score)) {
