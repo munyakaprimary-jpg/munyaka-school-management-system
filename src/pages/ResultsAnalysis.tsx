@@ -864,23 +864,6 @@ export const ResultsAnalysis: React.FC = () => {
     }
   }, [academicYear, term, dynamicExamTypes]);
 
-  // Log diagnostic shape information for troubleshooting blank score keys
-  useEffect(() => {
-    try {
-      console.log("[ResultsAnalysis Tenant-001 Debug] activeAcademicYear:", academicYear, "term:", term, "examType:", examType, "grade:", grade, "stream:", stream);
-      console.log("[ResultsAnalysis Tenant-001 Debug] allMarksRecords count:", allMarksRecords?.length || 0);
-      if (allMarksRecords && allMarksRecords.length > 0) {
-        console.log("[ResultsAnalysis Tenant-001 Debug] Sample marks record keys/shape:", Object.keys(allMarksRecords[0] || {}), allMarksRecords[0]);
-      }
-      const sampleStudent = studentResults?.[0];
-      if (sampleStudent) {
-        console.log("[ResultsAnalysis Tenant-001 Debug] Sample student resolved scores:", sampleStudent.name, sampleStudent.scores);
-      }
-    } catch (e) {
-      console.error("[ResultsAnalysis Tenant-001 Debug] Error during debug inspection:", e);
-    }
-  }, [academicYear, term, examType, grade, stream, allMarksRecords, studentResults]);
-
   const learningAreas = useMemo(() => {
     return [
       'Mathematics',
@@ -1021,6 +1004,23 @@ export const ResultsAnalysis: React.FC = () => {
     rawResults.sort((a: any, b: any) => b.meanScore - a.meanScore);
     return rawResults.map((res: any, idx: number) => ({ ...res, rank: idx + 1 }));
   }, [defensiveFiltered, learningAreas, savedMarks, allMarksRecords, academicYear, term, examType, dynamicExamTypes, grade, stream]);
+
+  // Log diagnostic shape information for troubleshooting blank score keys
+  useEffect(() => {
+    try {
+      console.log("[ResultsAnalysis Tenant-001 Debug] activeAcademicYear:", academicYear, "term:", term, "examType:", examType, "grade:", grade, "stream:", stream);
+      console.log("[ResultsAnalysis Tenant-001 Debug] allMarksRecords count:", allMarksRecords?.length || 0);
+      if (allMarksRecords && allMarksRecords.length > 0) {
+        console.log("[ResultsAnalysis Tenant-001 Debug] Sample marks record keys/shape:", Object.keys(allMarksRecords[0] || {}), allMarksRecords[0]);
+      }
+      const sampleStudent = studentResults?.[0];
+      if (sampleStudent) {
+        console.log("[ResultsAnalysis Tenant-001 Debug] Sample student resolved scores:", sampleStudent.name, sampleStudent.scores);
+      }
+    } catch (e) {
+      console.error("[ResultsAnalysis Tenant-001 Debug] Error during debug inspection:", e);
+    }
+  }, [academicYear, term, examType, grade, stream, allMarksRecords, studentResults]);
 
   const subjectRankings = useMemo(() => {
     return learningAreas.map((subject: string) => {
