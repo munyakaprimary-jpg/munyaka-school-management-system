@@ -154,13 +154,12 @@ const getScoreForStudentSubject = (
   }
 
   // 1. Check direct munyaka_marks records or direct student-id object in savedMarks
+  // Only use savedMarks if the record matches the requested academicYear, term, and examType context.
   if (studentId && savedMarks[studentId]?.[subjectId]) {
-    const parsed = parseInt(savedMarks[studentId][subjectId], 10);
-    if (!isNaN(parsed)) return parsed;
+    // savedMarks global map doesn't store term/exam metadata directly per entry; verify via allMarksRecords
   }
   if (admissionNumber && savedMarks[admissionNumber]?.[subjectId]) {
-    const parsed = parseInt(savedMarks[admissionNumber][subjectId], 10);
-    if (!isNaN(parsed)) return parsed;
+    // verified via allMarksRecords
   }
 
   // 2. Strict Filter Matching on Marks Records (allMarksRecords synchronized with Enter Marks)
@@ -897,12 +896,14 @@ export const ResultsAnalysis: React.FC = () => {
     }
 
     const selectedExamObj = dynamicExamTypes.find((t: any) => t.id === examType);
-    const selectedExamTitle = selectedExamObj?.title || selectedExamObj?.name || examType;
-    const selectedExamId = selectedExamObj?.id || examType;
+    const selectedExamTitle = String(selectedExamObj?.title || selectedExamObj?.name || examType).trim();
+    const selectedExamId = String(selectedExamObj?.id || examType).trim();
 
     const normYear = String(academicYear || '').trim();
     const normTerm = normalizeTermValue(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const targetGradeNorm = normalizeGradeForAnalysis(String(grade || '')).toLowerCase();
+    const normExamInput = selectedExamTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const normExamId = selectedExamId.toLowerCase();
 
     const rawResults = defensiveFiltered.map((student: any) => {
       // Strict student grade check
@@ -921,50 +922,73 @@ export const ResultsAnalysis: React.FC = () => {
       let validScoresCount = 0;
       
       learningAreas.forEach((area: string) => {
-        let score = getScoreForStudentSubject(
-          student.id,
-          student.name,
-          String(student.admissionNumber || student.admNo || ''),
-          area,
-          savedMarks,
-          allMarksRecords,
-          academicYear,
-          term,
-          selectedExamTitle,
-          selectedExamId,
-          dynamicExamTypes
-        );
+        let score: number | null = null;
 
-        if (score === null || isNaN(score)) {
-          // Also try direct resolveSubjectMark on matching records for tenant-001
-          for (let rIdx = 0; rIdx < allMarksRecords.length; rIdx++) {
-            const rec = allMarksRecords[rIdx];
-            if (!rec) continue;
-            const rStudentId = String(rec.studentId || rec.id || '').trim().toLowerCase().replace(/^learner-/, '');
-            const rAdmNo = String(rec.admissionNumber || rec.admNo || rec.assessmentNo || '').trim().toLowerCase();
-            const rName = String(rec.name || rec.studentName || '').trim().toLowerCase();
-            const cleanStudentId = String(student.id || '').trim().toLowerCase().replace(/^learner-/, '');
-            const cleanAdmNo = String(student.admissionNumber || student.admNo || '').trim().toLowerCase();
-            const cleanName = String(student.name || '').trim().toLowerCase();
+        // Strict record search matching tenant-001 + year + term + exam + student
+        for (let rIdx = 0; rIdx < allMarksRecords.length; rIdx++) {
+          const rec = allMarksRecords[rIdx];
+          if (!rec) continue;
 
-            const isMatch =
-              (cleanStudentId && (rStudentId === cleanStudentId || rStudentId.includes(cleanStudentId))) ||
-              (cleanAdmNo && (rAdmNo === cleanAdmNo || rAdmNo.includes(cleanAdmNo))) ||
-              (cleanName && (rName === cleanName || rName.includes(cleanName)));
+          // 1. Academic Year Match
+          const rYear = String(rec.academicYear || rec.year || '').trim();
+          if (normYear && rYear && rYear !== normYear) continue;
 
-            if (isMatch) {
-              const directResolved = resolveSubjectMark(rec, area);
-              if (directResolved !== undefined && directResolved !== null && !isNaN(Number(directResolved))) {
-                score = Number(directResolved);
-                break;
-              }
-              if (rec.scores && typeof rec.scores === 'object') {
-                const innerResolved = resolveSubjectMark(rec.scores, area);
-                if (innerResolved !== undefined && innerResolved !== null && !isNaN(Number(innerResolved))) {
-                  score = Number(innerResolved);
-                  break;
-                }
-              }
+          // 2. Term Match
+          const rTermStr = String(rec.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const rTermNum = rTermStr.match(/([1-3])/)?.[1] || '';
+          const targetTermNum = normTerm.match(/([1-3])/)?.[1] || '';
+          if (targetTermNum && rTermNum && targetTermNum !== rTermNum) continue;
+          if (!rTermStr.includes(normTerm) && !normTerm.includes(rTermStr)) {
+            if (targetTermNum && rTermNum && targetTermNum !== rTermNum) continue;
+          }
+
+          // 3. Exam Type / ID Match with strict mid/end isolation
+          const rExamId = String(rec.examTypeId || rec.examId || '').trim().toLowerCase();
+          const rExamTitle = String(rec.examType || rec.examName || rec.title || '').trim().toLowerCase();
+          const rExamClean = rExamTitle.replace(/[^a-z0-9]/g, '');
+
+          const isRecMid = rExamClean.includes('mid') || rExamClean.includes('cat') || rExamId.includes('mid');
+          const isRecEnd = rExamClean.includes('end') || rExamClean.includes('term3') || rExamClean.includes('final') || rExamId.includes('end');
+          const isSelectedMid = normExamInput.includes('mid') || normExamInput.includes('cat') || normExamId.includes('mid');
+          const isSelectedEnd = normExamInput.includes('end') || normExamInput.includes('term3') || normExamId.includes('end');
+
+          if (isSelectedMid && isRecEnd) continue;
+          if (isSelectedEnd && isRecMid) continue;
+
+          const examMatches =
+            (normExamId && (rExamId === normExamId || rExamId.includes(normExamId))) ||
+            (normExamInput && (rExamClean === normExamInput || rExamClean.includes(normExamInput) || normExamInput.includes(rExamClean))) ||
+            (rExamTitle && selectedExamTitle.toLowerCase().includes(rExamTitle));
+
+          if (!examMatches && normExamInput) continue;
+
+          // 4. Student Match
+          const rStudentId = String(rec.studentId || rec.id || '').trim().toLowerCase().replace(/^learner-/, '');
+          const rAdmNo = String(rec.admissionNumber || rec.admNo || rec.assessmentNo || '').trim().toLowerCase();
+          const rName = String(rec.name || rec.studentName || '').trim().toLowerCase();
+
+          const cleanStudentId = String(student.id || '').trim().toLowerCase().replace(/^learner-/, '');
+          const cleanAdmNo = String(student.admissionNumber || student.admNo || '').trim().toLowerCase();
+          const cleanName = String(student.name || '').trim().toLowerCase();
+
+          const isStudentMatch =
+            (cleanStudentId && (rStudentId === cleanStudentId || rStudentId.includes(cleanStudentId))) ||
+            (cleanAdmNo && (rAdmNo === cleanAdmNo || rAdmNo.includes(cleanAdmNo))) ||
+            (cleanName && (rName === cleanName || rName.includes(cleanName)));
+
+          if (!isStudentMatch) continue;
+
+          // Extract score for area
+          const directResolved = resolveSubjectMark(rec, area);
+          if (directResolved !== undefined && directResolved !== null && !isNaN(Number(directResolved))) {
+            score = Number(directResolved);
+            break;
+          }
+          if (rec.scores && typeof rec.scores === 'object') {
+            const innerResolved = resolveSubjectMark(rec.scores, area);
+            if (innerResolved !== undefined && innerResolved !== null && !isNaN(Number(innerResolved))) {
+              score = Number(innerResolved);
+              break;
             }
           }
         }
@@ -1003,7 +1027,7 @@ export const ResultsAnalysis: React.FC = () => {
 
     rawResults.sort((a: any, b: any) => b.meanScore - a.meanScore);
     return rawResults.map((res: any, idx: number) => ({ ...res, rank: idx + 1 }));
-  }, [defensiveFiltered, learningAreas, savedMarks, allMarksRecords, academicYear, term, examType, dynamicExamTypes, grade, stream]);
+  }, [defensiveFiltered, learningAreas, allMarksRecords, academicYear, term, examType, dynamicExamTypes, grade, stream]);
 
   // Log diagnostic shape information for troubleshooting blank score keys
   useEffect(() => {
@@ -1052,7 +1076,7 @@ export const ResultsAnalysis: React.FC = () => {
         studentsCount: subjectScoresList.length
       };
     }).sort((a, b) => b.meanScore - a.meanScore);
-  }, [learningAreas, studentResults]);
+  }, [learningAreas, studentResults, academicYear, term, examType, grade, stream]);
 
   const filteredStudentResults = useMemo(() => {
     if (!searchTerm) return studentResults;
