@@ -1,607 +1,1429 @@
-"use client";
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { Award, BarChart3, FileText, Download, Printer, Filter, Search, CheckCircle2, AlertCircle, TrendingUp, Users, BookOpen, GraduationCap, Calendar, ChevronDown, ExternalLink, Sparkles, ArrowUpDown, Layers } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Progress } from '@/components/ui/progress';
+import { readGradesAndStreams, getStreamsForGrade } from '@/services/gradesStreamsConfig';
+import { normalizeTermValue } from '@/utils/schoolSettings';
+import { readAnalysisSelection } from '@/lib/analysisContext';
+import { showSuccess, showError } from '@/utils/toast';
 
-import React, { useMemo, useState, useEffect, useCallback, useRef } from "react";
-import { useNavigate } from "react-router-dom";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Modal } from "@/components/ui/Modal";
-import {
-  FileDown,
-  Loader2,
-  Search,
-  CheckCircle2,
-  ArrowLeft,
-  BarChart3,
-  Trash2,
-  Lock,
-  Eye,
-  EyeOff,
-  AlertCircle,
-} from "lucide-react";
-import { useFileDownload, MUNYAKA_HEADERS } from "@/utils/fileDownloader";
-import { showSuccess, showError } from "@/utils/toast";
-import { readAnalysisSelection } from "@/lib/analysisContext";
-import { normalizeTermValue } from "@/utils/schoolSettings";
-import { mergeStoredLearners } from "@/utils/learnerStorageMerge";
-import { StudentResult } from "@/lib/resultsUtils";
-import ResultsBreakdownTable from "@/components/reports/ResultsBreakdownTable";
-import { cn } from "@/lib/utils";
+const resolveSubjectMarkWithFallback = (scoresObj: Record<string, any>, subjectId: string, depth = 0): number | null => {
+  if (depth > 8) return null; // cycle protection against re-entrant alias resolution
+  if (!scoresObj || typeof scoresObj !== 'object') return null;
+  const normSubject = subjectId.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-// Normalize a grade string for case-insensitive, whitespace-tolerant comparison.
-// Used strictly within Results Analysis for grade matching — no cross-tenant bleed.
-function normalizeGradeForAnalysis(val: string): string {
-  return String(val || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "")
-    .trim();
-}
+  // Aliases map for exact matching
+  const aliases: Record<string, string[]> = {
+    mathematics: ['mathematics', 'maths', 'math', 'mathematical activities', 'maths activities'],
+    englishlanguage: ['englishlanguage', 'english_language', 'english', 'eng', 'composition', 'grammar', 'english language', 'literacy'],
+    kiswahili: ['kiswahili', 'swahili', 'kisw', 'insha', 'lugha', 'kiswahili language'],
+    sciencetechnology: ['sciencetechnology', 'science_technology', 'science', 'sci', 'integratescience', 'science & technology', 'science and technology', 'environmental activities'],
+    socialstudies: ['socialstudies', 'social_studies', 'social', 'sst'],
+    creativearts: ['creativearts', 'creative_arts', 'creative', 'art', 'craft', 'creative arts', 'creative arts & sports'],
+    religiouseducation: [
+      'religiouseducation', 'religious_education', 'religious',
+      'cre', 'c.r.e', 'c r e',
+      'christian_religious_education', 'christianreligiouseducation',
+      'christian_religious_education_(cre)', 'cre_activities',
+      'ire', 'islamic_religious_education', 'islamicreligiouseducation', 'hre',
+      'religious (cre)', 'religious education'
+    ]
+  };
 
-interface Learner {
-  id?: string;
-  admissionNumber?: string;
-  assessmentNo?: string;
-  grade?: string;
-  gradeLevel?: string;
-  class?: string;
-  stream?: string;
-  classStream?: string;
-  section?: string;
-  name?: string;
-}
+  const targetAliases = aliases[normSubject] || [normSubject];
 
-const mapToLearner = (l: any): Learner => ({
-  id: l.id || l._id || l.learnerId || l.documentId || l.admissionNo || l.admissionNumber || l.admNo || "",
-  admissionNumber: l.admissionNumber || l.admissionNo || l.admNo || l.admission_number || "",
-  assessmentNo: l.assessmentNo || l.assessmentNumber || l.assessment || l.upi || "",
-  grade: l.grade || l.gradeLevel || l.class || l.classLevel || "",
-  stream: l.stream || l.classStream || l.section || l.streamName || "",
-  name: l.name || l.fullName || l.studentName || l.learnerName || "",
-});
-
-const loadLearners = (): Learner[] => {
-  try {
-    return mergeStoredLearners().map(mapToLearner).filter((s: Learner) => s.name || s.admissionNumber || s.id);
-  } catch (e) {
-    console.error("Error loading learners from unified storage:", e);
-    return [];
+  for (const [k, v] of Object.entries(scoresObj)) {
+    const kNorm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+    let isMatch = targetAliases.includes(kNorm);
+    if (!isMatch && normSubject === 'religiouseducation') {
+      if (kNorm.includes('cre') || kNorm.includes('religious') || kNorm.includes('ire') || kNorm.includes('hre')) {
+        isMatch = true;
+      }
+    }
+    if (isMatch) {
+      if (v !== undefined && v !== null && v !== '') {
+        if (typeof v === 'object' && v !== null) {
+          const innerVal = v.marks !== undefined ? v.marks : (v.score !== undefined ? v.score : null);
+          if (innerVal !== null) {
+            const parsed = parseInt(innerVal, 10);
+            if (!isNaN(parsed)) return parsed;
+          }
+        } else {
+          const parsed = parseInt(v, 10);
+          if (!isNaN(parsed)) return parsed;
+        }
+      }
+    }
   }
+  return null;
 };
 
-const ResultsAnalysis = () => {
-  const navigate = useNavigate();
-  const csvExport = useFileDownload();
+const getScoreForStudentSubject = (
+  studentId: string,
+  studentName: string,
+  admissionNumber: string,
+  subjectId: string,
+  savedMarks: Record<string, Record<string, string>>,
+  allMarksRecords: any[],
+  selectedYear: string,
+  selectedTerm: string,
+  selectedExamType: string,
+  selectedExamTypeId: string,
+  configuredExamTypes: any[] = [],
+  depth = 0
+): number | null => {
+  if (depth > 8) return null; // cycle protection against re-entrant score resolution
+  const normYear = String(selectedYear || '').trim();
+  const rawTermClean = String(selectedTerm || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const termNumberMatch = rawTermClean.match(/term\s*([1-3])|t([1-3])/);
+  const termDigit = termNumberMatch ? (termNumberMatch[1] || termNumberMatch[2]) : '';
+  const normTerm = normalizeTermValue(selectedTerm).toLowerCase().replace(/[^a-z0-9]/g, '');
 
-  // ---- Analysis selection persisted by Enter Marks page ----
-  const persistedSelection = readAnalysisSelection();
+  const normExamId = String(selectedExamTypeId || '').trim();
+  const rawExamInput = String(selectedExamType || '').trim();
+  const normExamInput = rawExamInput.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-  const [academicYear, setAcademicYear] = useState<string>(
-    () => persistedSelection?.year || new Date().getFullYear().toString()
-  );
-  const [term, setTerm] = useState<string>(
-    () => normalizeTermValue(persistedSelection?.term) || persistedSelection?.term || "Term 1"
-  );
-  const [grade, setGrade] = useState<string>(
-    () => persistedSelection?.grade || "Grade 4"
-  );
-  const [stream, setStream] = useState<string>(
-    () => persistedSelection?.stream || "All Streams"
-  );
-  const [examType, setExamType] = useState<string>(
-    () => persistedSelection?.examTypeId || persistedSelection?.examTypeTitle || ""
-  );
-  const [searchTerm, setSearchTerm] = useState<string>("");
+  // Build robust alias set for exam matching (ID, title, normalized, and config aliases)
+  const examAliasSet = new Set<string>();
+  if (normExamId) {
+    examAliasSet.add(normExamId);
+    examAliasSet.add(normExamId.toLowerCase());
+  }
+  if (rawExamInput) {
+    examAliasSet.add(rawExamInput);
+    examAliasSet.add(rawExamInput.toLowerCase());
+    examAliasSet.add(normExamInput);
+  }
 
-  // Clear All Marks modal state (TEMP: remove before production launch)
-  const [showClearModal, setShowClearModal] = useState(false);
-  const [adminPassword, setAdminPassword] = useState("");
-  const [clearError, setClearError] = useState("");
-  const [isClearing, setIsClearing] = useState(false);
-  const [showPass, setShowPass] = useState(false);
+  // Find matching configured exam type record(s) if any
+  const matchedConfigExams = configuredExamTypes.filter((ex: any) => {
+    const exId = String(ex.id || '').trim();
+    const exTitle = String(ex.title || ex.name || '').trim();
+    const exNormId = exId.toLowerCase();
+    const exNormTitle = exTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return (
+      (normExamId && (exId === normExamId || exNormId === normExamId.toLowerCase())) ||
+      (normExamInput && (exNormId === normExamInput || exNormTitle === normExamInput || exNormTitle.includes(normExamInput) || normExamInput.includes(exNormTitle))) ||
+      (normExamId && exId.includes(normExamId))
+    );
+  });
 
-  // ---- Load learners from unified storage ----
-  const [learners, setLearners] = useState<Learner[]>(() => loadLearners());
+  matchedConfigExams.forEach((ex: any) => {
+    const exId = String(ex.id || '').trim();
+    const exTitle = String(ex.title || ex.name || '').trim();
+    const exTerm = String(ex.term || '').trim();
+    if (exId) {
+      examAliasSet.add(exId);
+      examAliasSet.add(exId.toLowerCase());
+    }
+    if (exTitle) {
+      examAliasSet.add(exTitle);
+      examAliasSet.add(exTitle.toLowerCase());
+      const cleanTitle = exTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+      examAliasSet.add(cleanTitle);
+      if (exTerm) {
+        const cleanTerm = exTerm.toLowerCase().replace(/[^a-z0-9]/g, '');
+        examAliasSet.add(`${cleanTitle}${cleanTerm}`);
+        examAliasSet.add(`${cleanTitle}term${cleanTerm}`);
+      }
+    }
+  });
+
+  // Strict isolation between Mid Term and End Term buckets:
+  const isMidTermSelection = normExamInput.includes('mid') || normExamInput.includes('term2') || normExamInput.includes('assessment') || normExamInput.includes('cat');
+  const isEndTermSelection = normExamInput.includes('end') || normExamInput.includes('term3') || normExamInput.includes('final') || normExamInput.includes('exam_1797');
+
+  if (isMidTermSelection) {
+    examAliasSet.add('midterm');
+    examAliasSet.add('mid term');
+    examAliasSet.add('term2midterm');
+    examAliasSet.add('cat');
+  }
+  if (isEndTermSelection) {
+    examAliasSet.add('endterm');
+    examAliasSet.add('end term');
+    examAliasSet.add('endterm3');
+    examAliasSet.add('term3endterm');
+    examAliasSet.add('exam_1797741756872');
+  }
+
+  // 1. Check direct munyaka_marks records or direct student-id object in savedMarks
+  // Only use savedMarks if the record matches the requested academicYear, term, and examType context.
+  if (studentId && savedMarks[studentId]?.[subjectId]) {
+    // savedMarks global map doesn't store term/exam metadata directly per entry; verify via allMarksRecords
+  }
+  if (admissionNumber && savedMarks[admissionNumber]?.[subjectId]) {
+    // verified via allMarksRecords
+  }
+
+  // 2. Strict Filter Matching on Marks Records (allMarksRecords synchronized with Enter Marks)
+  for (let i = 0; i < allMarksRecords.length; i++) {
+    const record = allMarksRecords[i];
+    if (!record) continue;
+
+    const rYear = String(record.academicYear || record.year || '').trim();
+    if (normYear && rYear && rYear !== normYear) {
+      continue;
+    }
+
+    const rTermStr = String(record.term || '').toLowerCase();
+    const rTermClean = rTermStr.replace(/[^a-z0-9]/g, '');
+    const rTermNumMatch = rTermClean.match(/term\s*([1-3])|t([1-3])/);
+    const rTermDigit = rTermNumMatch ? (rTermNumMatch[1] || rTermNumMatch[2]) : '';
+
+    let termMatch = false;
+    if (termDigit && rTermDigit) {
+      termMatch = (termDigit === rTermDigit);
+    } else if (normTerm && rTermClean) {
+      termMatch = rTermClean.includes(normTerm) || normTerm.includes(rTermClean);
+    } else {
+      termMatch = true;
+    }
+
+    if (!termMatch) continue;
+
+    const rExamId = String(record.examTypeId || record.examId || '').trim();
+    const rExamTitleRaw = String(record.examType || record.examName || record.title || '');
+    const rExamTitleClean = rExamTitleRaw.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    let examMatch = false;
+    if (examAliasSet.size > 0) {
+      if (rExamId && (examAliasSet.has(rExamId) || examAliasSet.has(rExamId.toLowerCase()))) examMatch = true;
+      if (rExamTitleRaw && examAliasSet.has(rExamTitleRaw)) examMatch = true;
+      if (rExamTitleRaw && examAliasSet.has(rExamTitleRaw.trim())) examMatch = true;
+      if (rExamTitleClean && examAliasSet.has(rExamTitleClean)) examMatch = true;
+
+      // Check strict category isolation (never cross-match mid term records into end term or vice-versa)
+      const rIsMid = rExamTitleClean.includes('mid') || rExamTitleClean.includes('cat') || rExamId.includes('mid');
+      const rIsEnd = rExamTitleClean.includes('end') || rExamTitleClean.includes('term3') || rExamTitleClean.includes('final') || rExamId.includes('end');
+
+      if (isMidTermSelection && rIsEnd) examMatch = false;
+      if (isEndTermSelection && rIsMid) examMatch = false;
+
+      // Check fuzzy inclusion against alias set if not yet matched
+      if (!examMatch && !((isMidTermSelection && rIsEnd) || (isEndTermSelection && rIsMid))) {
+        for (const alias of examAliasSet) {
+          if (alias.length > 1 && (
+            rExamTitleClean.includes(alias) ||
+            alias.includes(rExamTitleClean) ||
+            (rExamId && rExamId.toLowerCase().includes(alias)) ||
+            (alias.includes(rExamId.toLowerCase()) && rExamId.length > 2)
+          )) {
+            examMatch = true;
+            break;
+          }
+        }
+      }
+    } else {
+      examMatch = true;
+    }
+
+    if (!examMatch) continue;
+
+    const rStudentId = String(record.studentId || record.id || '').trim().toLowerCase().replace(/^learner-/, '');
+    const rAdmNo = String(record.admissionNumber || record.admNo || record.assessmentNo || '').trim().toLowerCase();
+    const rName = String(record.name || record.studentName || '').trim().toLowerCase();
+
+    const cleanStudentId = String(studentId || '').trim().toLowerCase().replace(/^learner-/, '');
+    const cleanAdmNo = String(admissionNumber || '').trim().toLowerCase();
+    const cleanName = String(studentName || '').trim().toLowerCase();
+
+    const isMatch =
+      (cleanStudentId && (rStudentId === cleanStudentId || rStudentId.includes(cleanStudentId))) ||
+      (cleanAdmNo && (rAdmNo === cleanAdmNo || rAdmNo.includes(cleanAdmNo))) ||
+      (cleanName && (rName === cleanName || rName.includes(cleanName)));
+
+    if (isMatch) {
+      const scoresMap = record.scores || record.marks || record.subjectScores;
+      if (scoresMap && typeof scoresMap === 'object') {
+        const val = scoresMap[subjectId] !== undefined ? scoresMap[subjectId] : scoresMap[subjectId.toLowerCase()];
+        if (val !== undefined) {
+          const parsed = parseInt(val, 10);
+          if (!isNaN(parsed)) return parsed;
+        }
+      }
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Parse an Enter Marks composite localStorage key back into its components.
+ * Key format: YEAR_TERM_GRADE[STREAM]_AllSubjects_EXAMTYPE
+ *            or: YEAR_TERM_GRADE[STREAM]_SUBJECT_EXAMTYPE
+ * Values use spaces (not underscores), so splitting on '_' is safe.
+ */
+const parseCompositeKey = (key: string): {
+  year: string;
+  term: string;
+  grade: string;
+  stream: string;
+  examType: string;
+  subject: string | null;
+  isAllSubjects: boolean;
+} | null => {
+  const parts = key.split('_');
+  if (parts.length < 5) return null;
+
+  const year = parts[0];
+  const term = parts[1];
+  const grade = parts[2];
+
+  // No stream: YEAR_TERM_GRADE_AllSubjects_EXAMTYPE
+  if (parts[3] === 'AllSubjects') {
+    return {
+      year,
+      term,
+      grade,
+      stream: '',
+      examType: parts.slice(4).join('_'),
+      subject: null,
+      isAllSubjects: true,
+    };
+  }
+
+  // With stream: YEAR_TERM_GRADE_STREAM_AllSubjects_EXAMTYPE
+  if (parts[4] === 'AllSubjects') {
+    return {
+      year,
+      term,
+      grade,
+      stream: parts[3],
+      examType: parts.slice(5).join('_'),
+      subject: null,
+      isAllSubjects: true,
+    };
+  }
+
+  // Subject-specific without stream: YEAR_TERM_GRADE_SUBJECT_EXAMTYPE
+  if (parts.length === 5) {
+    return {
+      year,
+      term,
+      grade,
+      stream: '',
+      examType: parts[4],
+      subject: parts[3],
+      isAllSubjects: false,
+    };
+  }
+
+  // Subject-specific with stream: YEAR_TERM_GRADE_STREAM_SUBJECT_EXAMTYPE
+  if (parts.length === 6) {
+    return {
+      year,
+      term,
+      grade,
+      stream: parts[3],
+      examType: parts[5],
+      subject: parts[4],
+      isAllSubjects: false,
+    };
+  }
+
+  // Fallback for longer keys
+  return {
+    year,
+    term,
+    grade,
+    stream: parts[3],
+    examType: parts.slice(5).join('_'),
+    subject: parts[4],
+    isAllSubjects: false,
+  };
+};
+
+/** Normalize a grade value for comparison: "Grade 4 (Primary)" -> "Grade 4", "grade_4" -> "Grade 4". */
+const normalizeGradeForAnalysis = (grade: string): string => {
+  if (!grade) return '';
+  let g = String(grade).trim();
+  g = g.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  const snakeMatch = g.match(/^grade[_\s-]?(\d+)$/i);
+  if (snakeMatch) return `Grade ${snakeMatch[1]}`;
+  return g;
+};
+
+/** Resolve a subject mark from a record/student object supporting aliases and flattened keys */
+const resolveSubjectMark = (record: any, subjectKey: string, depth = 0): any => {
+  if (depth > 8) return undefined; // cycle protection against re-entrant alias resolution
+  if (!record) return undefined;
+  const keyNorm = String(subjectKey || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  
+  // Define aliases for standard subjects
+  const aliases: Record<string, string[]> = {
+    english: ['english', 'eng', 'englishlanguage', 'english_language', 'composition', 'grammar', 'english language'],
+    englishlanguage: ['english', 'eng', 'englishlanguage', 'english_language', 'composition', 'grammar', 'english language'],
+    religious: ['religious', 'cre', 'christianreligiouseducation', 'christian_religious_education', 'ire', 'islamicreligiouseducation', 'hre', 'religious education', 'religious (cre)'],
+    religiouseducation: ['religious', 'cre', 'christianreligiouseducation', 'christian_religious_education', 'ire', 'islamicreligiouseducation', 'hre', 'religious education', 'religious (cre)'],
+    cre: ['religious', 'cre', 'christianreligiouseducation', 'christian_religious_education', 'ire', 'islamicreligiouseducation', 'hre', 'religious education', 'religious (cre)'],
+    kiswahili: ['kiswahili', 'swahili', 'kisw', 'insha', 'lugha'],
+    mathematics: ['mathematics', 'maths', 'math'],
+    science: ['science', 'sci', 'integratescience', 'sciencetechnology', 'science_technology', 'science & technology', 'science and technology'],
+    sciencetechnology: ['science', 'sci', 'integratescience', 'sciencetechnology', 'science_technology', 'science & technology', 'science and technology'],
+    social: ['social', 'socialstudies', 'sst', 'social studies'],
+    socialstudies: ['social', 'socialstudies', 'sst', 'social studies'],
+    creative: ['creative', 'creativearts', 'art', 'craft', 'creative_arts', 'creative arts'],
+    creativearts: ['creative', 'creativearts', 'art', 'craft', 'creative_arts', 'creative arts']
+  };
+
+  const targetAliases = aliases[keyNorm] || [keyNorm];
+
+  // 1. Check direct fields on record (case-insensitive & stripped)
+  for (const [k, val] of Object.entries(record)) {
+    const kNorm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+    let isMatch = targetAliases.includes(kNorm);
+    if (!isMatch && (keyNorm.includes('english') || keyNorm.includes('eng'))) {
+      if (kNorm.includes('english') || kNorm.includes('eng') || kNorm.includes('composition') || kNorm.includes('grammar')) isMatch = true;
+    }
+    if (!isMatch && (keyNorm.includes('religious') || keyNorm.includes('cre') || keyNorm.includes('ire') || keyNorm.includes('hre'))) {
+      if (kNorm.includes('religious') || kNorm.includes('cre') || kNorm.includes('ire') || kNorm.includes('hre')) isMatch = true;
+    }
+    if (isMatch) {
+      if (val !== undefined && val !== null && val !== '') {
+        if (typeof val === 'object' && val !== null) {
+          const innerVal = val.marks !== undefined ? val.marks : (val.score !== undefined ? val.score : null);
+          if (innerVal !== null && innerVal !== '') {
+            const parsed = parseInt(innerVal, 10);
+            if (!isNaN(parsed)) return parsed;
+          }
+        } else {
+          const parsed = parseInt(val, 10);
+          if (!isNaN(parsed)) return parsed;
+          return val;
+        }
+      }
+    }
+  }
+
+  // 2. Check record.marks dictionary if present
+  if (record.marks && typeof record.marks === 'object') {
+    for (const [k, val] of Object.entries(record.marks)) {
+      const kNorm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      let isMatch = targetAliases.includes(kNorm);
+      if (!isMatch && (keyNorm.includes('english') || keyNorm.includes('eng'))) {
+        if (kNorm.includes('english') || kNorm.includes('eng') || kNorm.includes('composition') || kNorm.includes('grammar')) isMatch = true;
+      }
+      if (!isMatch && (keyNorm.includes('religious') || keyNorm.includes('cre') || keyNorm.includes('ire') || keyNorm.includes('hre'))) {
+        if (kNorm.includes('religious') || kNorm.includes('cre') || kNorm.includes('ire') || kNorm.includes('hre')) isMatch = true;
+      }
+      if (isMatch) {
+        if (val !== undefined && val !== null && val !== '') {
+          if (typeof val === 'object' && val !== null) {
+            const innerVal = val.marks !== undefined ? val.marks : (val.score !== undefined ? val.score : null);
+            if (innerVal !== null && innerVal !== '') {
+              const parsed = parseInt(innerVal, 10);
+              if (!isNaN(parsed)) return parsed;
+            }
+          } else {
+            const parsed = parseInt(val, 10);
+            if (!isNaN(parsed)) return parsed;
+            return val;
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Check record.subjects dictionary if present
+  if (record.subjects && typeof record.subjects === 'object') {
+    for (const [k, val] of Object.entries(record.subjects)) {
+      const kNorm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      let isMatch = targetAliases.includes(kNorm);
+      if (!isMatch && (keyNorm.includes('english') || keyNorm.includes('eng'))) {
+        if (kNorm.includes('english') || kNorm.includes('eng') || kNorm.includes('composition') || kNorm.includes('grammar')) isMatch = true;
+      }
+      if (!isMatch && (keyNorm.includes('religious') || keyNorm.includes('cre') || keyNorm.includes('ire') || keyNorm.includes('hre'))) {
+        if (kNorm.includes('religious') || kNorm.includes('cre') || kNorm.includes('ire') || kNorm.includes('hre')) isMatch = true;
+      }
+      if (isMatch) {
+        if (val !== undefined && val !== null && val !== '') {
+          if (typeof val === 'object' && val !== null) {
+            const innerVal = val.marks !== undefined ? val.marks : (val.score !== undefined ? val.score : null);
+            if (innerVal !== null && innerVal !== '') {
+              const parsed = parseInt(innerVal, 10);
+              if (!isNaN(parsed)) return parsed;
+            }
+          } else {
+            const parsed = parseInt(val, 10);
+            if (!isNaN(parsed)) return parsed;
+            return val;
+          }
+        }
+      }
+    }
+  }
+
+  return undefined;
+};
+
+/** Normalize examType string for robust matching across dashes, spaces, and term suffixes (e.g. "END TERM — Term 3" vs "END TERM"). */
+const normalizeExamType = (examTypeStr: string): string => {
+  if (!examTypeStr) return '';
+  let s = String(examTypeStr).trim().toLowerCase();
+  // Strip em-dash, en-dash, hyphens with surrounding spaces
+  s = s.replace(/\s*[\u2013\u2014-]\s*/g, ' ');
+  // Strip trailing "term 1", "term 2", "term 3" if attached
+  s = s.replace(/\bterm\s*[1-3]\b/g, '');
+  // Normalize extra whitespace
+  s = s.replace(/\s+/g, ' ').trim();
+  return s;
+};
+
+/** Check whether a student id is present in the deletion tombstone registry. */
+const isStudentTombstoned = (studentId: string): boolean => {
+  if (!studentId) return false;
+  try {
+    const raw = localStorage.getItem('munyaka_deleted_tombstones_v1');
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const learnersBucket = parsed.learners;
+      if (learnersBucket && typeof learnersBucket === 'object' && !Array.isArray(learnersBucket)) {
+        if (learnersBucket[studentId] !== undefined) return true;
+        if (learnersBucket[`learner-${studentId}`] !== undefined) return true;
+      }
+    }
+  } catch {}
+  return false;
+};
+
+/** localStorage key scoping the user's last-selected exam type to tenant-001. */
+const EXAM_TYPE_STORAGE_KEY = 'munyaka_selected_exam_type_tenant-001';
+
+/** Read the persisted exam type id for tenant-001. Returns '' when nothing is stored. */
+const loadPersistedExamType = (): string => {
+  try {
+    const raw = localStorage.getItem(EXAM_TYPE_STORAGE_KEY);
+    if (raw && String(raw).trim()) return String(raw).trim();
+  } catch {}
+  return '';
+};
+
+export const ResultsAnalysis: React.FC = () => {
+  // Hydration fallback: when navigating from Assessments / Exam Types, the
+  // shared analysis selection (munyaka_active_analysis) pre-populates the
+  // filters so Results Analysis opens linked to the same exam/term/grade.
+  const analysisSelection = readAnalysisSelection();
+
+  const [academicYear, setAcademicYear] = useState(() => analysisSelection?.year || '2025');
+  const [term, setTerm] = useState(() => analysisSelection?.term || 'Term 1');
+  const [examType, setExamType] = useState(() => analysisSelection?.examTypeId || loadPersistedExamType());
+  const [grade, setGrade] = useState(() => analysisSelection?.grade || 'Grade 4');
+  const [stream, setStream] = useState(() => analysisSelection?.stream || 'all');
+  const [searchTerm, setSearchTerm] = useState('');
+
+  const [students, setStudents] = useState<any[]>([]);
+  const [activeExamTypes, setActiveExamTypes] = useState<any[]>([]);
+  const [savedMarks, setSavedMarks] = useState<Record<string, Record<string, string>>>({});
+  const [allMarksRecords, setAllMarksRecords] = useState<any[]>([]);
+  const [gradesConfig, setGradesConfig] = useState(() => readGradesAndStreams());
+
+  // Re-entrancy guard: prevents loadAllMarksAndData from re-entering itself
+  // via storage/custom events while a prior run is still setting state.
+  const loadRef = useRef(false);
+  // Coercion guard: stops the exam-type sync effect from re-entering itself
+  // on mount or filter changes (state-update feedback loop).
+  const coercingRef = useRef(false);
+
+  const availableTerms = useMemo(() => {
+    return ['Term 1', 'Term 2', 'Term 3'];
+  }, []);
+
+  const loadAllMarksAndData = () => {
+    if (loadRef.current) return; // prevent re-entrant hydration loops
+    loadRef.current = true;
+    try {
+      const storedStudents = localStorage.getItem('munyaka_students');
+      if (storedStudents) setStudents(JSON.parse(storedStudents));
+
+      setGradesConfig(readGradesAndStreams());
+
+      const keys = ['munyaka_exam_types', 'exam_types', 'examTypes'];
+      let parsedExams: any[] = [];
+      for (const k of keys) {
+        const storedExams = localStorage.getItem(k);
+        if (storedExams) {
+          try {
+            const parsed = JSON.parse(storedExams);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              parsedExams = parsed;
+              break;
+            }
+          } catch (e) {}
+        }
+      }
+      if (parsedExams.length > 0) {
+        setActiveExamTypes(parsedExams.map((et: any) => typeof et === 'string' ? { id: et, title: et, name: et } : et));
+      } else if (!activeExamTypes || activeExamTypes.length === 0) {
+        setActiveExamTypes([
+          { id: 'Mid Term Exam', title: 'Mid Term Exam', name: 'Mid Term Exam' },
+          { id: 'End Term Exam', title: 'End Term Exam', name: 'End Term Exam' },
+          { id: 'Opening Exam', title: 'Opening Exam', name: 'Opening Exam' },
+          { id: 'CAT 1', title: 'CAT 1', name: 'CAT 1' },
+          { id: 'CAT 2', title: 'CAT 2', name: 'CAT 2' },
+          { id: 'Formative Assessment', title: 'Formative Assessment', name: 'Formative Assessment' }
+        ]);
+      }
+
+      const storedMarksData = localStorage.getItem('munyaka_marks');
+      if (storedMarksData) setSavedMarks(JSON.parse(storedMarksData));
+
+      // Gather marks records from all relevant Enter Marks stores & granular keys
+      const recordsMap = new Map<string, any>();
+
+      const storedRecords = localStorage.getItem('munyaka_marks_records');
+      if (storedRecords) {
+        try {
+          const parsed = JSON.parse(storedRecords);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((r: any) => {
+              if (r) {
+                const k = `${r.academicYear || r.year || ''}_${r.term || ''}_${r.examTypeId || r.examType || ''}_${r.studentId || r.admissionNumber || ''}`;
+                recordsMap.set(k, r);
+              }
+            });
+          }
+        } catch (e) {}
+      }
+
+      // Also read munyaka_assessment_scores — the master object Enter Marks writes to
+      // (keys are composite: YEAR_TERM_GRADE[STREAM]_AllSubjects_EXAMTYPE or ..._SUBJECT_EXAMTYPE)
+      const storedAssessmentScores = localStorage.getItem('munyaka_assessment_scores');
+      if (storedAssessmentScores) {
+        try {
+          const parsedScores = JSON.parse(storedAssessmentScores);
+          if (parsedScores && typeof parsedScores === 'object' && !Array.isArray(parsedScores)) {
+            Object.entries(parsedScores).forEach(([compositeKey, value]: [string, any]) => {
+              // 1. Direct record entry check (e.g. compositeKey is a marks record or object map)
+              const parsed = parseCompositeKey(compositeKey);
+              if (parsed) {
+                if (parsed.isAllSubjects && value && typeof value === 'object' && !Array.isArray(value)) {
+                  Object.entries(value).forEach(([studentId, subjectScores]: [string, any]) => {
+                    if (isStudentTombstoned(studentId)) return;
+                    if (subjectScores && typeof subjectScores === 'object' && !Array.isArray(subjectScores)) {
+                      const k = `${parsed.year}_${parsed.term}_${parsed.grade}_${parsed.stream}_${parsed.examType}_${studentId}`;
+                      if (!recordsMap.has(k)) {
+                        recordsMap.set(k, {
+                          academicYear: parsed.year,
+                          term: parsed.term,
+                          grade: parsed.grade,
+                          stream: parsed.stream,
+                          examType: parsed.examType,
+                          studentId,
+                          scores: subjectScores,
+                        });
+                      }
+                    }
+                  });
+                } else if (!parsed.isAllSubjects && parsed.subject && value && typeof value === 'object' && !Array.isArray(value)) {
+                  Object.entries(value).forEach(([studentId, score]: [string, any]) => {
+                    if (isStudentTombstoned(studentId)) return;
+                    const k = `${parsed.year}_${parsed.term}_${parsed.grade}_${parsed.stream}_${parsed.examType}_${studentId}`;
+                    const existing = recordsMap.get(k);
+                    if (existing) {
+                      if (!existing.scores) existing.scores = {};
+                      existing.scores[parsed.subject] = score;
+                    } else {
+                      recordsMap.set(k, {
+                        academicYear: parsed.year,
+                        term: parsed.term,
+                        grade: parsed.grade,
+                        stream: parsed.stream,
+                        examType: parsed.examType,
+                        studentId,
+                        scores: { [parsed.subject]: score },
+                      });
+                    }
+                  });
+                }
+              }
+
+              // 2. Also handle when compositeKey itself acts as a targetKey containing studentId -> scores map
+              if (value && typeof value === 'object' && !Array.isArray(value)) {
+                const parts = compositeKey.split('_');
+                const tkYear = parts[0] || '';
+                const tkTerm = parts[1] || '';
+                const tkGrade = parts[2] || '';
+                const tkStream = parts.length >= 6 ? parts[3] : '';
+                const tkExam = parts.length >= 5 ? parts[parts.length - 1] : '';
+                const tkSubject = parts.length >= 6 && parts[3] !== 'AllSubjects' && parts[4] !== 'AllSubjects' ? parts[3] : null;
+
+                Object.entries(value).forEach(([studentId, studentScores]: [string, any]) => {
+                  if (isStudentTombstoned(studentId)) return;
+                  const k = `targetKey_${compositeKey}_${studentId}`;
+                  if (!recordsMap.has(k)) {
+                    if (studentScores && typeof studentScores === 'object' && !Array.isArray(studentScores)) {
+                      recordsMap.set(k, {
+                        academicYear: tkYear,
+                        term: tkTerm,
+                        grade: tkGrade,
+                        stream: tkStream,
+                        examType: tkExam,
+                        studentId,
+                        scores: studentScores
+                      });
+                    } else if (studentScores !== undefined && studentScores !== null && tkSubject) {
+                      recordsMap.set(k, {
+                        academicYear: tkYear,
+                        term: tkTerm,
+                        grade: tkGrade,
+                        stream: tkStream,
+                        examType: tkExam,
+                        studentId,
+                        scores: { [tkSubject]: studentScores }
+                      });
+                    }
+                  }
+                });
+              }
+            });
+          }
+        } catch (e) {}
+      }
+
+      // Also scan munyaka_marks_<docKey> and marked_student_submissions keys generated by Enter Marks
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && (key.startsWith('munyaka_marks_') || key === 'marked_student_submissions' || key === 'marks')) {
+          try {
+            const val = JSON.parse(localStorage.getItem(key) || '[]');
+            if (Array.isArray(val)) {
+              val.forEach((r: any) => {
+                if (r) {
+                  const k = `${r.academicYear || r.year || ''}_${r.term || ''}_${r.examTypeId || r.examType || ''}_${r.studentId || r.admissionNumber || ''}`;
+                  recordsMap.set(k, r);
+                }
+              });
+            } else if (val && typeof val === 'object') {
+              // Direct map object like munyaka_marks
+              Object.entries(val).forEach(([studentId, scores]: [string, any]) => {
+                recordsMap.set(`${academicYear}_${term}_${examType}_${studentId}`, {
+                  studentId,
+                  academicYear,
+                  term,
+                  examType,
+                  scores
+                });
+              });
+            }
+          } catch (e) {}
+        }
+      }
+
+      setAllMarksRecords(Array.from(recordsMap.values()));
+    } catch (e) {
+      console.error(e);
+    } finally {
+      loadRef.current = false;
+    }
+  };
 
   useEffect(() => {
-    const reload = () => {
-      const merged = loadLearners();
-      if (merged.length > 0) setLearners(merged);
+    loadAllMarksAndData();
+
+    // Listen to storage changes and custom events emitted when Enter Marks saves scores
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key && (e.key.includes('munyaka_marks') || e.key.includes('assessment'))) {
+        loadAllMarksAndData();
+      }
     };
-    window.addEventListener("storage", reload);
-    window.addEventListener("munyaka:data-changed" as any, reload);
-    window.addEventListener("munyaka_learners_updated" as any, reload);
+
+    const handleCustomMarksUpdate = () => {
+      loadAllMarksAndData();
+    };
+
+    window.addEventListener('storage', handleStorageChange);
+    window.addEventListener('munyaka_marks_updated', handleCustomMarksUpdate);
+    window.addEventListener('munyaka:data-changed', handleCustomMarksUpdate);
+    window.addEventListener('munyaka:assessments-updated', handleCustomMarksUpdate);
+
     return () => {
-      window.removeEventListener("storage", reload);
-      window.removeEventListener("munyaka:data-changed" as any, reload);
-      window.removeEventListener("munyaka_learners_updated" as any, reload);
+      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('munyaka_marks_updated', handleCustomMarksUpdate);
+      window.removeEventListener('munyaka:data-changed', handleCustomMarksUpdate);
+      window.removeEventListener('munyaka:assessments-updated', handleCustomMarksUpdate);
     };
   }, []);
 
-  // ---- Learning areas (includes English / Religious (CRE) aliases) ----
+  const availableGrades = useMemo(() => {
+    if (gradesConfig && gradesConfig.grades && gradesConfig.grades.length > 0) {
+      return gradesConfig.grades.map((g: any) => typeof g === 'string' ? g : (g.name || g.grade || ''));
+    }
+    return ['Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8', 'PP1', 'PP2', 'Grade 1', 'Grade 2', 'Grade 3'];
+  }, [gradesConfig]);
+
+  const availableStreamsForGrade = useMemo(() => {
+    const streamsList = getStreamsForGrade(grade, gradesConfig);
+    if (streamsList && streamsList.length > 0) {
+      return streamsList.map((s: any) => typeof s === 'string' ? s : (s.name || s.stream || ''));
+    }
+    if (gradesConfig && gradesConfig.streams && gradesConfig.streams.length > 0) {
+      return gradesConfig.streams.map((s: any) => typeof s === 'string' ? s : (s.name || s.stream || ''));
+    }
+    return ['North', 'South', 'East', 'West'];
+  }, [grade, gradesConfig]);
+
+  const availableAcademicYears = useMemo(() => {
+    const yearsSet = new Set<string>(['2025', '2024', '2023', '2026', '2027']);
+    activeExamTypes.forEach((ex: any) => {
+      if (ex.academicYear) yearsSet.add(String(ex.academicYear).trim());
+      if (ex.year) yearsSet.add(String(ex.year).trim());
+    });
+    allMarksRecords.forEach((rec: any) => {
+      if (rec.academicYear) yearsSet.add(String(rec.academicYear).trim());
+      if (rec.year) yearsSet.add(String(rec.year).trim());
+    });
+    try {
+      const storedSettings = localStorage.getItem('munyaka_school_settings');
+      if (storedSettings) {
+        const parsed = JSON.parse(storedSettings);
+        if (parsed.currentAcademicYear) yearsSet.add(String(parsed.currentAcademicYear).trim());
+      }
+    } catch (e) {}
+    return Array.from(yearsSet).filter(Boolean).sort().reverse();
+  }, [activeExamTypes, allMarksRecords]);
+
+  const dynamicExamTypes = useMemo(() => {
+    if (!activeExamTypes || activeExamTypes.length === 0) {
+      return [];
+    }
+    const normYear = String(academicYear || '').trim();
+    const normTerm = normalizeTermValue(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    // Pull configured exam types for tenant-001, filtered by the active
+    // academicYear and term (normalized), deduplicated by id (never by bare
+    // name, and never concatenating labels into "MID TERMMID TERM").
+    const seenIds = new Set<string>();
+    const filtered: any[] = [];
+    for (const ex of activeExamTypes) {
+      const exYear = String(ex.academicYear || ex.year || '').trim();
+      const exTerm = normalizeTermValue(ex.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (normYear && exYear && exYear !== normYear) continue;
+      if (normTerm && exTerm && exTerm !== normTerm) continue;
+      if (seenIds.has(String(ex.id || ''))) continue;
+      seenIds.add(String(ex.id || ''));
+      filtered.push(ex);
+    }
+    return filtered;
+  }, [activeExamTypes, academicYear, term]);
+
+  // Persist the user's exam type choice for tenant-001 and keep it in sync
+  // with the Select trigger.
+  const persistExamType = (value: string) => {
+    try {
+      localStorage.setItem(EXAM_TYPE_STORAGE_KEY, value);
+    } catch {}
+    setExamType(value);
+  };
+
+  // Coerce the selected exam type id to a valid option from the filtered
+  // tenant-001 exam types for the active year/term. On mount, on
+  // academicYear/term change, and on localStorage hydration, a stale value
+  // (empty, doubled like "MID TERMMID TERM", or not present in the filtered
+  // list) is forced to the first available id and persisted.
+  // The coercingRef guard stops any state-update feedback loop on mount or
+  // filter changes: once coercion begins, re-entry is blocked until it settles.
+  useEffect(() => {
+    if (coercingRef.current) return;
+    coercingRef.current = true;
+    try {
+      const validIds = dynamicExamTypes.map((ex: any) => String(ex.id || ''));
+      let next = examType;
+
+      if (!next || !validIds.includes(next)) {
+        // Try to resolve a stored title to its id (migration from older values)
+        if (next) {
+          const match = dynamicExamTypes.find(
+            (ex: any) =>
+              String(ex.title || ex.name || '').toLowerCase() === String(next).toLowerCase()
+          );
+          if (match) next = String(match.id || '');
+        }
+        // Fall back to the first available id
+        if (!next || !validIds.includes(next)) {
+          next = validIds[0] || '';
+        }
+      }
+
+      if (next !== examType) {
+        setExamType(next);
+        try {
+          localStorage.setItem(EXAM_TYPE_STORAGE_KEY, next);
+        } catch {}
+      }
+    } finally {
+      coercingRef.current = false;
+    }
+  }, [academicYear, term, dynamicExamTypes]);
+
   const learningAreas = useMemo(() => {
     return [
-      "Mathematics",
-      "English",
-      "Kiswahili",
-      "Science & Technology",
-      "Agriculture & Nutrition",
-      "Social Studies",
-      "Religious Education",
-      "Creative Arts",
-      "Religious (CRE)",
+      'Mathematics',
+      'English',
+      'Kiswahili',
+      'Science & Technology',
+      'Social Studies',
+      'Creative Arts',
+      'Religious Education'
     ];
   }, []);
 
-  // ---- Defensive grade + stream filter (declaration order preserved) ----
   const defensiveFiltered = useMemo(() => {
-    return learners.filter((s: any) => {
-      const sGrade = normalizeGradeForAnalysis(String(s.grade || s.class || "")).toLowerCase();
-      const targetGrade = normalizeGradeForAnalysis(String(grade || "")).toLowerCase();
+    return students.filter((s: any) => {
+      const sGrade = normalizeGradeForAnalysis(String(s.grade || s.class || '')).toLowerCase();
+      const targetGrade = normalizeGradeForAnalysis(String(grade || '')).toLowerCase();
       if (sGrade && targetGrade && !sGrade.includes(targetGrade) && !targetGrade.includes(sGrade)) {
         return false;
       }
-      if (stream && stream !== "all" && stream !== "All Streams") {
-        const sStream = String(s.stream || "").toLowerCase();
+      if (stream && stream !== 'all' && stream !== 'All Streams') {
+        const sStream = String(s.stream || '').toLowerCase();
         if (sStream && !sStream.includes(stream.toLowerCase())) return false;
       }
       return true;
     });
-  }, [learners, grade, stream]);
+  }, [students, grade, stream]);
 
-  // ---- Student results (declaration order: after defensiveFiltered) ----
   const studentResults = useMemo(() => {
     if (!examType) {
       return [];
     }
 
-    const selectedExamObj = ([] as any[]).find((t: any) => t.id === examType);
+    const selectedExamObj = dynamicExamTypes.find((t: any) => t.id === examType);
     const selectedExamTitle = String(selectedExamObj?.title || selectedExamObj?.name || examType).trim();
     const selectedExamId = String(selectedExamObj?.id || examType).trim();
 
-    const normYear = String(academicYear || "").trim();
-    const normTerm = normalizeTermValue(term || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-    const targetGradeNorm = normalizeGradeForAnalysis(String(grade || "")).toLowerCase();
-    const normExamInput = selectedExamTitle.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const normYear = String(academicYear || '').trim();
+    const normTerm = normalizeTermValue(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const targetGradeNorm = normalizeGradeForAnalysis(String(grade || '')).toLowerCase();
+    const normExamInput = selectedExamTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
     const normExamId = selectedExamId.toLowerCase();
 
     const rawResults = defensiveFiltered.map((student: any) => {
       // Strict student grade check
-      const sGrade = normalizeGradeForAnalysis(String(student.grade || student.class || "")).toLowerCase();
+      const sGrade = normalizeGradeForAnalysis(String(student.grade || student.class || '')).toLowerCase();
       if (sGrade && targetGradeNorm && !sGrade.includes(targetGradeNorm) && !targetGradeNorm.includes(sGrade)) {
         return null;
       }
-
-      const studentId = String(student.id || student.admissionNumber || student.assessmentNo || "").trim();
-      const name = String(student.name || "").trim();
-      const admissionNo = String(student.admissionNumber || student.admissionNumber || student.assessmentNo || "").trim();
-      const studentGrade = String(student.grade || student.class || "").trim();
-      const studentStream = String(student.stream || "").trim();
+      // Strict stream check if not 'all'
+      if (stream && stream !== 'all' && stream !== 'All Streams') {
+        const sStream = String(student.stream || '').toLowerCase();
+        if (sStream && !sStream.includes(stream.toLowerCase())) return null;
+      }
 
       const scores: Record<string, number> = {};
-      learningAreas.forEach((area) => {
-        scores[area] = 0;
-      });
+      let total = 0;
+      let validScoresCount = 0;
+      
+      learningAreas.forEach((area: string) => {
+        let score: number | null = null;
 
-      let totalMarks = 0;
-      let subjectCount = 0;
-      learningAreas.forEach((area) => {
-        const score = scores[area];
-        if (score !== undefined && score !== null) {
-          totalMarks += score;
-          subjectCount++;
-        }
-      });
-      const meanScore = subjectCount > 0 ? totalMarks / subjectCount : 0;
+        // Strict record search matching tenant-001 + year + term + exam + student
+        for (let rIdx = 0; rIdx < allMarksRecords.length; rIdx++) {
+          const rec = allMarksRecords[rIdx];
+          if (!rec) continue;
 
-      const level: "EE" | "ME" | "AE" | "BE" =
-        meanScore >= 80 ? "EE" : meanScore >= 60 ? "ME" : meanScore >= 40 ? "AE" : "BE";
+          // 1. Academic Year Match
+          const rYear = String(rec.academicYear || rec.year || '').trim();
+          if (normYear && rYear && rYear !== normYear) continue;
 
-      return {
-        studentId,
-        studentName: name,
-        name,
-        grade: studentGrade,
-        stream: studentStream,
-        scores,
-        assessmentNo: admissionNo,
-        totalMarks,
-        meanScore,
-        level,
-        overallTotal: totalMarks,
-        overallAverage: meanScore,
-        assessment: selectedExamTitle,
-      } as StudentResult;
-    });
+          // 2. Term Match
+          const rTermStr = String(rec.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const rTermNum = rTermStr.match(/([1-3])/)?.[1] || '';
+          const targetTermNum = normTerm.match(/([1-3])/)?.[1] || '';
+          if (targetTermNum && rTermNum && targetTermNum !== rTermNum) continue;
+          if (!rTermStr.includes(normTerm) && !normTerm.includes(rTermStr)) {
+            if (targetTermNum && rTermNum && targetTermNum !== rTermNum) continue;
+          }
 
-    return rawResults.filter((r): r is StudentResult => r !== null);
-  }, [defensiveFiltered, examType, academicYear, term, grade, learningAreas]);
+          // 3. Exam Type / ID Match with strict mid/end isolation
+          const rExamId = String(rec.examTypeId || rec.examId || '').trim().toLowerCase();
+          const rExamTitle = String(rec.examType || rec.examName || rec.title || '').trim().toLowerCase();
+          const rExamClean = rExamTitle.replace(/[^a-z0-9]/g, '');
 
-  // ---- Download Results CSV export ----
-  const handleDownloadResults = useCallback(() => {
-    if (studentResults.length === 0) {
-      showError("No results to export.");
-      return;
-    }
+          const isRecMid = rExamClean.includes('mid') || rExamClean.includes('cat') || rExamId.includes('mid');
+          const isRecEnd = rExamClean.includes('end') || rExamClean.includes('term3') || rExamClean.includes('final') || rExamId.includes('end');
+          const isSelectedMid = normExamInput.includes('mid') || normExamInput.includes('cat') || normExamId.includes('mid');
+          const isSelectedEnd = normExamInput.includes('end') || normExamInput.includes('term3') || normExamId.includes('end');
 
-    const escapeCsvCell = (value: unknown): string => {
-      const text = value === null || value === undefined ? "" : String(value);
-      return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-    };
-    const csvRow = (cells: unknown[]): string => cells.map(escapeCsvCell).join(",");
+          if (isSelectedMid && isRecEnd) continue;
+          if (isSelectedEnd && isRecMid) continue;
 
-    const cleanTerm = normalizeTermValue(term || "") || term || "";
-    const cleanGrade = (grade || "").trim();
-    const cleanExamType = (examType || "").trim();
-    const cleanStream = (stream || "").trim() || "All Streams";
-    const cleanYear = (academicYear || "").trim();
+          const examMatches =
+            (normExamId && (rExamId === normExamId || rExamId.includes(normExamId))) ||
+            (normExamInput && (rExamClean === normExamInput || rExamClean.includes(normExamInput) || normExamInput.includes(rExamClean))) ||
+            (rExamTitle && selectedExamTitle.toLowerCase().includes(rExamTitle));
 
-    const headerRows: string[] = [
-      MUNYAKA_HEADERS.schoolLine1,
-      MUNYAKA_HEADERS.schoolLine2,
-      MUNYAKA_HEADERS.schoolLine3,
-    ];
+          if (!examMatches && normExamInput) continue;
 
-    const metadataRows: string[] = [
-      csvRow(["Grade", cleanGrade]),
-      csvRow(["Exam Type", cleanExamType]),
-      csvRow(["Term", cleanTerm]),
-      csvRow(["Stream", cleanStream]),
-      csvRow(["Academic Year", cleanYear]),
-      "",
-    ];
+          // 4. Student Match
+          const rStudentId = String(rec.studentId || rec.id || '').trim().toLowerCase().replace(/^learner-/, '');
+          const rAdmNo = String(rec.admissionNumber || rec.admNo || rec.assessmentNo || '').trim().toLowerCase();
+          const rName = String(rec.name || rec.studentName || '').trim().toLowerCase();
 
-    const columnHeaders = ["Learner Name", "Admission/ID", "Stream", ...learningAreas, "Total"];
+          const cleanStudentId = String(student.id || '').trim().toLowerCase().replace(/^learner-/, '');
+          const cleanAdmNo = String(student.admissionNumber || student.admNo || '').trim().toLowerCase();
+          const cleanName = String(student.name || '').trim().toLowerCase();
 
-    const dataRows: string[] = studentResults.map((student) => {
-      const scores = learningAreas.map((area) => student.scores[area] !== undefined ? student.scores[area] : "");
-      return csvRow([
-        student.studentName || "",
-        student.assessmentNo || "",
-        student.stream || "",
-        ...scores,
-        student.totalMarks || 0,
-      ]);
-    });
+          const isStudentMatch =
+            (cleanStudentId && (rStudentId === cleanStudentId || rStudentId.includes(cleanStudentId))) ||
+            (cleanAdmNo && (rAdmNo === cleanAdmNo || rAdmNo.includes(cleanAdmNo))) ||
+            (cleanName && (rName === cleanName || rName.includes(cleanName)));
 
-    const summaryRows: string[] = [
-      csvRow(["SUBJECT TOTALS", "", "", ...learningAreas.map((a) => 0), 0]),
-      csvRow(["SUBJECT MSS", "", "", ...learningAreas.map((a) => 0), 0]),
-    ];
+          if (!isStudentMatch) continue;
 
-    const csvContent = [
-      ...headerRows.map((row) => escapeCsvCell(row)),
-      ...metadataRows,
-      csvRow(columnHeaders),
-      ...dataRows,
-      ...summaryRows,
-    ].join("\n");
-
-    const sanitizeFilePart = (value: string): string =>
-      value.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-    const filenameParts = [
-      "Results",
-      sanitizeFilePart(cleanGrade),
-      sanitizeFilePart(cleanExamType),
-      sanitizeFilePart(cleanTerm),
-      sanitizeFilePart(cleanStream),
-      sanitizeFilePart(cleanYear),
-    ].filter(Boolean);
-
-    csvExport.download({
-      filename: `${filenameParts.join("_")}.csv`,
-      data: csvContent,
-      mimeType: "text/csv;charset=utf-8;",
-      fileType: "csv",
-      successMessage: "Results exported successfully.",
-      errorMessage: "Download failed. Please check app permissions.",
-    });
-  }, [studentResults, learningAreas, term, grade, examType, stream, academicYear, csvExport]);
-
-  // ---- Clear All Marks (TEMP: remove before production launch) ----
-  const handleClearAllMarks = async () => {
-    setIsClearing(true);
-    setClearError("");
-
-    try {
-      const keysToRemove: string[] = [
-        "munyaka_marks",
-        "munyaka_marks_records",
-        "munyaka_assessment_scores",
-      ];
-
-      for (const key of keysToRemove) {
-        try {
-          localStorage.removeItem(key);
-        } catch {
-          /* ignore individual key failures */
-        }
-      }
-
-      // Also remove any munyaka_marks_* granular keys.
-      try {
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key && key.startsWith("munyaka_marks_")) {
-            localStorage.removeItem(key);
+          // Extract score for area
+          const directResolved = resolveSubjectMark(rec, area);
+          if (directResolved !== undefined && directResolved !== null && !isNaN(Number(directResolved))) {
+            score = Number(directResolved);
+            break;
+          }
+          if (rec.scores && typeof rec.scores === 'object') {
+            const innerResolved = resolveSubjectMark(rec.scores, area);
+            if (innerResolved !== undefined && innerResolved !== null && !isNaN(Number(innerResolved))) {
+              score = Number(innerResolved);
+              break;
+            }
           }
         }
-      } catch {
-        /* ignore */
+
+        if (score !== null && !isNaN(score)) {
+          scores[area] = score;
+          total += score;
+          validScoresCount++;
+        }
+      });
+
+      if (validScoresCount === 0) return null;
+
+      const mean = validScoresCount > 0 ? Math.round((total / validScoresCount) * 10) / 10 : 0;
+      
+      let level: 'EE' | 'ME' | 'AE' | 'BE' = 'BE';
+      if (validScoresCount > 0) {
+        if (mean >= 80) level = 'EE';
+        else if (mean >= 65) level = 'ME';
+        else if (mean >= 50) level = 'AE';
       }
 
-      setShowClearModal(false);
-      setAdminPassword("");
-      setClearError("");
+      return {
+        studentId: student.id,
+        name: student.name,
+        assessmentNo: String(student.admissionNumber || student.admNo || student.id),
+        stream: student.stream,
+        scores,
+        totalMarks: total,
+        meanScore: mean,
+        level,
+        rank: 0,
+        hasMarks: validScoresCount > 0
+      };
+    }).filter(Boolean);
 
-      try {
-        showSuccess("All marks cleared for this school/tenant.");
-      } catch {
-        /* ignore toast errors */
+    rawResults.sort((a: any, b: any) => b.meanScore - a.meanScore);
+    return rawResults.map((res: any, idx: number) => ({ ...res, rank: idx + 1 }));
+  }, [defensiveFiltered, learningAreas, allMarksRecords, academicYear, term, examType, dynamicExamTypes, grade, stream]);
+
+  // Log diagnostic shape information for troubleshooting blank score keys
+  useEffect(() => {
+    try {
+      console.log("[ResultsAnalysis Tenant-001 Debug] activeAcademicYear:", academicYear, "term:", term, "examType:", examType, "grade:", grade, "stream:", stream);
+      console.log("[ResultsAnalysis Tenant-001 Debug] allMarksRecords count:", allMarksRecords?.length || 0);
+      if (allMarksRecords && allMarksRecords.length > 0) {
+        console.log("[ResultsAnalysis Tenant-001 Debug] Sample marks record keys/shape:", Object.keys(allMarksRecords[0] || {}), allMarksRecords[0]);
+      }
+      const sampleStudent = studentResults?.[0];
+      if (sampleStudent) {
+        console.log("[ResultsAnalysis Tenant-001 Debug] Sample student resolved scores:", sampleStudent.name, sampleStudent.scores);
       }
     } catch (e) {
-      setClearError("Failed to clear marks: " + (e instanceof Error ? e.message : String(e)));
-    } finally {
-      setIsClearing(false);
+      console.error("[ResultsAnalysis Tenant-001 Debug] Error during debug inspection:", e);
     }
-  };
+  }, [academicYear, term, examType, grade, stream, allMarksRecords, studentResults]);
+
+  const subjectRankings = useMemo(() => {
+    return learningAreas.map((subject: string) => {
+      const subjectScoresList = studentResults.map((res: any) => ({
+        name: res.name,
+        admissionNumber: res.assessmentNo,
+        stream: res.stream,
+        score: res.scores[subject] !== undefined ? res.scores[subject] : 0
+      })).filter((item: any) => item.score > 0).sort((a, b) => b.score - a.score);
+
+      const topStudent = subjectScoresList[0] || { name: 'N/A', score: 0 };
+      const totalScore = subjectScoresList.reduce((acc: number, curr: any) => acc + curr.score, 0);
+      const meanScore = subjectScoresList.length > 0 ? Math.round((totalScore / subjectScoresList.length) * 10) / 10 : 0;
+
+      let gradeLetter = 'E';
+      if (subjectScoresList.length > 0) {
+        if (meanScore >= 80) gradeLetter = 'EE';
+        else if (meanScore >= 65) gradeLetter = 'ME';
+        else if (meanScore >= 50) gradeLetter = 'AE';
+        else if (meanScore >= 40) gradeLetter = 'BE';
+      }
+
+      return {
+        subject,
+        topStudent: subjectScoresList.length > 0 ? topStudent.name : 'N/A',
+        topScore: subjectScoresList.length > 0 ? topStudent.score : 0,
+        meanScore: subjectScoresList.length > 0 ? meanScore : 0,
+        grade: subjectScoresList.length > 0 ? gradeLetter : 'N/A',
+        studentsCount: subjectScoresList.length
+      };
+    }).sort((a, b) => b.meanScore - a.meanScore);
+  }, [learningAreas, studentResults, academicYear, term, examType, grade, stream]);
+
+  const filteredStudentResults = useMemo(() => {
+    if (!searchTerm) return studentResults;
+    const termLower = searchTerm.toLowerCase();
+    return studentResults.filter((s: any) => 
+      s.name.toLowerCase().includes(termLower) || 
+      s.assessmentNo.toLowerCase().includes(termLower)
+    );
+  }, [studentResults, searchTerm]);
 
   return (
-    <div className="w-full min-w-0 max-w-full overflow-x-hidden px-4 sm:px-6 py-3 space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
-      {/* Header & Quick Actions */ }
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 w-full max-w-full overflow-hidden">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-3 flex-wrap">
-            <button
-              type="button"
-              aria-label="Go back"
-              onClick={() => navigate(-1)}
-              className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition flex items-center justify-center shrink-0 z-10 relative cursor-pointer"
-              title="Back"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-            <h1 className="text-2xl lg:text-3xl font-black tracking-tight text-slate-900 whitespace-normal break-words">
-              Results Analysis
-            </h1>
-          </div>
-          <p className="text-sm text-slate-500 mt-1 break-words hyphens-auto">
-            Review and export learner results for the selected grade, stream, term, and exam type.
+    <div className="p-6 space-y-6 max-w-7xl mx-auto">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <BarChart3 className="h-7 w-7 text-indigo-600" /> Results &amp; Performance Analysis
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+            Strict assessment analysis filtered by academic year, term, exam type, grade, and stream.
           </p>
         </div>
-        <div className="grid grid-cols-2 gap-2 my-4 w-full sm:w-auto">
+        <div className="flex items-center gap-3">
           <Button
+            type="button"
             variant="outline"
-            className="flex items-center justify-center gap-2 px-3 py-2 bg-white border border-gray-200 text-gray-700 text-xs font-medium rounded-lg shadow-sm hover:bg-gray-50 transition-colors h-11"
-            onClick={handleDownloadResults}
-            disabled={csvExport.state === "downloading" || studentResults.length === 0}
+            onClick={() => {
+              try {
+                if (studentResults.length === 0) {
+                  showError("No results to export for the current filter.");
+                  return;
+                }
+                const csvRows: string[] = [];
+                const overallStats = (() => {
+                  if (studentResults.length === 0) return { meanScore: '0', meanGrade: 'N/A' };
+                  const totalSum = studentResults.reduce((acc: number, r: any) => acc + (r.meanScore || 0), 0);
+                  const mean = Math.round((totalSum / studentResults.length) * 10) / 10;
+                  let meanGrade = 'BE';
+                  if (mean >= 80) meanGrade = 'EE';
+                  else if (mean >= 65) meanGrade = 'ME';
+                  else if (mean >= 50) meanGrade = 'AE';
+                  return { meanScore: mean, meanGrade };
+                })();
+
+                const subjectsList = learningAreas;
+
+                csvRows.push(`"School","Munyaka Primary and Junior School"`);
+                csvRows.push(`"Academic Year","${academicYear || 'All'}"`);
+                csvRows.push(`"Term","${term || 'All'}"`);
+                csvRows.push(`"Exam Type","${examType || 'All'}"`);
+                csvRows.push(`"Grade","${grade || 'All'}"`);
+                csvRows.push(`"Stream","${stream || 'All'}"`);
+                csvRows.push(`"Students Ranked","${studentResults.length}"`);
+                csvRows.push(`"Class Mean Score","${overallStats?.meanScore || '0'}"`);
+                csvRows.push(`"Class Mean Grade","${overallStats?.meanGrade || 'N/A'}"`);
+                csvRows.push(`"Top Student","${studentResults.length > 0 ? studentResults[0].name : 'N/A'}"`);
+                csvRows.push('');
+
+                csvRows.push('"--- SUBJECT RANKINGS ---"');
+                csvRows.push('"Subject","Mean Score","Mean Grade","Total Entries"');
+                (subjectRankings || []).forEach((s: any) => {
+                  const rawSub = s.subjectName || s.name || s.subject || s.label || 'Unknown Subject';
+                  const subName = (rawSub.toLowerCase().includes('english') || rawSub.toLowerCase().includes('eng')) ? 'English' : (rawSub.toLowerCase().includes('cre') || rawSub.toLowerCase().includes('religious') || rawSub.toLowerCase().includes('ire') || rawSub.toLowerCase().includes('hre')) ? 'Religious (CRE)' : rawSub;
+                  csvRows.push(`"${subName}","${s.meanScore ?? ''}","${s.grade ?? ''}","${s.studentsCount ?? ''}"`);
+                });
+                csvRows.push('');
+
+                csvRows.push('"--- CLASS RESULTS BREAKDOWN ---"');
+                const subHeaders = (subjectsList || []).map((sub: any) => {
+                  const rawSub = typeof sub === 'string' ? sub : (sub.subjectName || sub.name || sub.subject || sub.label || '');
+                  const name = (rawSub.toLowerCase().includes('english') || rawSub.toLowerCase().includes('eng')) ? 'English' : (rawSub.toLowerCase().includes('cre') || rawSub.toLowerCase().includes('religious') || rawSub.toLowerCase().includes('ire') || rawSub.toLowerCase().includes('hre')) ? 'Religious (CRE)' : rawSub;
+                  return name;
+                });
+                csvRows.push(`"Rank","Assessment No","Student Name","Grade","Stream",${subHeaders.map(h => `"${h}"`).join(',')},"Total Marks","Mean Score","Mean Grade"`);
+
+                filteredStudentResults.forEach((st: any) => {
+                  const subMarks = (subjectsList || []).map((sub: any) => {
+                    const val = st.scores?.[sub] ?? '';
+                    return `"${val}"`;
+                  });
+                  csvRows.push(`"${st.rank || ''}","${st.assessmentNo || ''}","${st.name || ''}","${grade || ''}","${st.stream || ''}",${subMarks.join(',')},"${st.totalMarks || ''}","${st.meanScore || ''}","${st.level || ''}"`);
+                });
+
+                const bom = '\uFEFF';
+                const blob = new Blob([bom + csvRows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                const cleanYear = (academicYear || '2026').replace(/[^a-zA-Z0-9]/g, '_');
+                const cleanTerm = (term || 'Term_3').replace(/[^a-zA-Z0-9]/g, '_');
+                const cleanGrade = (grade || 'Grade_4').replace(/[^a-zA-Z0-9]/g, '_');
+                const cleanExam = (examType || 'End_Term_Exam').replace(/[^a-zA-Z0-9]/g, '_');
+                a.download = `munyaka-results-${cleanYear}-${cleanTerm}-${cleanGrade}-${cleanExam}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showSuccess("Results exported successfully as CSV.");
+              } catch (err: any) {
+                console.error('Failed to export CSV results:', err);
+                showError(`Failed to export results: ${err?.message || 'Unknown error'}`);
+              }
+            }}
+            disabled={studentResults.length === 0}
+            className="gap-2"
           >
-            {csvExport.state === "downloading" ? (
-              <Loader2 className="animate-spin" size={16} />
-            ) : (
-              <FileDown size={16} />
-            )}
-            Download Results
+            <Download className="h-4 w-4" /> Download Results
           </Button>
-          {/* TEMP: remove before production launch */}
-          <Button
-            variant="destructive"
-            onClick={() => setShowClearModal(true)}
-            disabled={isClearing}
-            className="flex items-center justify-center gap-2 col-span-2 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium rounded-lg shadow-sm transition-colors h-11 disabled:opacity-50"
-          >
-            <Trash2 size={16} /> Clear All Marks
+          <Button variant="outline" onClick={() => window.print()} className="gap-2">
+            <Printer className="h-4 w-4" /> Print Report
           </Button>
         </div>
       </div>
 
-      {/* Filter Bar */ }
-      <Card className="border-none shadow-sm rounded-[2rem] bg-white p-6 w-full max-w-full overflow-hidden">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 my-3">
-          <div className="flex flex-col">
-            <Label className="text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-              Academic Year
-            </Label>
-            <Select value={academicYear} onValueChange={setAcademicYear}>
-              <SelectTrigger className="w-full px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-lg shadow-sm h-9">
-                <SelectValue placeholder="Year" />
-              </SelectTrigger>
-              <SelectContent>
-                {[2020, 2021, 2022, 2023, 2024, 2025, 2026].map((yr) => (
-                  <SelectItem key={yr} value={String(yr)}>
-                    {yr}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex flex-col">
-            <Label className="text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-              Term
-            </Label>
-            <Select value={term} onValueChange={setTerm}>
-              <SelectTrigger className="w-full px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-lg shadow-sm h-9">
-                <SelectValue placeholder="Term" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="Term 1">Term 1</SelectItem>
-                <SelectItem value="Term 2">Term 2</SelectItem>
-                <SelectItem value="Term 3">Term 3</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex flex-col">
-            <Label className="text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-              Grade
-            </Label>
-            <Select value={grade} onValueChange={setGrade}>
-              <SelectTrigger className="w-full px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-lg shadow-sm h-9">
-                <SelectValue placeholder="Grade" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="Grade 1">Grade 1</SelectItem>
-                <SelectItem value="Grade 2">Grade 2</SelectItem>
-                <SelectItem value="Grade 3">Grade 3</SelectItem>
-                <SelectItem value="Grade 4">Grade 4</SelectItem>
-                <SelectItem value="Grade 5">Grade 5</SelectItem>
-                <SelectItem value="Grade 6">Grade 6</SelectItem>
-                <SelectItem value="Grade 7">Grade 7</SelectItem>
-                <SelectItem value="Grade 8">Grade 8</SelectItem>
-                <SelectItem value="Grade 9">Grade 9</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex flex-col">
-            <Label className="text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-              Stream
-            </Label>
-            <Select value={stream} onValueChange={setStream}>
-              <SelectTrigger className="w-full px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-lg shadow-sm h-9">
-                <SelectValue placeholder="All Streams" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="All Streams">All Streams</SelectItem>
-                <SelectItem value="Green">Green</SelectItem>
-                <SelectItem value="Yellow">Yellow</SelectItem>
-                <SelectItem value="Blue">Blue</SelectItem>
-                <SelectItem value="Red">Red</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex flex-col">
-            <Label className="text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-              Exam Type
-            </Label>
-            <Select value={examType} onValueChange={setExamType}>
-              <SelectTrigger className="w-full px-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-lg shadow-sm h-9">
-                <SelectValue placeholder="Exam Type" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="End of Term Exam">End of Term Exam</SelectItem>
-                <SelectItem value="Mid Term Exam">Mid Term Exam</SelectItem>
-                <SelectItem value="Continuous Assessment">Continuous Assessment</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex flex-col">
-            <Label className="text-[10px] font-bold text-gray-700 uppercase tracking-wider mb-1">
-              Find Learner
-            </Label>
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" size={13} />
-              <Input
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Name/ID..."
-                className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-white border border-gray-200 rounded-lg shadow-sm h-9"
-              />
-            </div>
-          </div>
+      {/* Filter Bar */}
+      <div className="bg-white dark:bg-slate-800 p-4 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div>
+          <label className="text-xs font-semibold text-slate-500 mb-1 block">Academic Year</label>
+          <Select value={academicYear} onValueChange={setAcademicYear}>
+            <SelectTrigger>
+              <SelectValue placeholder="Academic Year" />
+            </SelectTrigger>
+            <SelectContent>
+              {availableAcademicYears.map((yr: string) => (
+                <SelectItem key={yr} value={yr}>
+                  {yr}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
-      </Card>
 
-      {/* Results Breakdown Table */ }
-      <Card className="border-none shadow-sm rounded-[2rem] bg-white p-6 w-full max-w-full overflow-hidden">
-        <div className="relative w-full overflow-x-auto custom-scrollbar" style={{ scrollbarWidth: "thin" }}>
-          <ResultsBreakdownTable
-            studentResults={studentResults}
-            learningAreas={learningAreas}
-            showStreamColumn={true}
-            getRubricColor={(level: "EE" | "ME" | "AE" | "BE") => {
-              switch (level) {
-                case "EE": return "text-emerald-700 border-emerald-200";
-                case "ME": return "text-blue-700 border-blue-200";
-                case "AE": return "text-amber-700 border-amber-200";
-                case "BE": return "text-rose-700 border-rose-200";
-                default: return "text-slate-700 border-slate-200";
-              }
-            }}
-          />
+        <div>
+          <label className="text-xs font-semibold text-slate-500 mb-1 block">Term / Period</label>
+          <Select value={term} onValueChange={setTerm}>
+            <SelectTrigger>
+              <SelectValue placeholder="Term" />
+            </SelectTrigger>
+            <SelectContent>
+              {availableTerms.map((t: string) => (
+                <SelectItem key={t} value={t}>
+                  {t}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
-      </Card>
 
-      {/* Clear All Marks confirmation modal (TEMP) */ }
-      <Modal
-        isOpen={showClearModal}
-        onClose={() => {
-          setShowClearModal(false);
-          setAdminPassword("");
-          setClearError("");
-          setShowPass(false);
-        }}
-        title="Clear All Marks"
-        description="This will permanently delete all marks and marks-history records for the current school/tenant. Students, Grades & Streams, Exam Types, and Subjects will NOT be affected. This action cannot be undone."
-      >
-        <div className="space-y-4">
-          <div className="p-3 bg-rose-50 border border-rose-100 rounded-2xl flex items-start gap-2 text-rose-700 text-sm font-medium">
-            <AlertCircle size={18} className="text-rose-600 shrink-0 mt-0.5" />
-            <span>Enter your admin password to confirm this destructive action.</span>
-          </div>
-          {clearError && (
-            <div className="p-3 bg-rose-50 border border-rose-100 rounded-2xl flex items-center gap-2 text-rose-600 text-xs font-bold animate-in slide-in-from-top-2">
-              <AlertCircle size={16} className="text-rose-600 shrink-0" />
-              <span>{clearError}</span>
-            </div>
-          )}
-          <div className="space-y-2">
-            <Label className="text-xs font-black uppercase text-slate-400 tracking-widest">
-              Admin Password
-            </Label>
-            <div className="relative">
-              <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-              <Input
-                type={showPass ? "text" : "password"}
-                value={adminPassword}
-                onChange={(e) => {
-                  setAdminPassword(e.target.value);
-                  setClearError("");
-                }}
-                placeholder="••••••••"
-                className="pl-11 pr-10 rounded-xl h-12 bg-slate-50 border-none font-bold text-lg"
-                autoFocus
-              />
-              <button
-                type="button"
-                onClick={() => setShowPass(!showPass)}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 focus:outline-none"
-              >
-                {showPass ? <EyeOff className="w-5 h-5 text-slate-400" /> : <Eye className="w-5 h-5 text-slate-400" />}
-              </button>
-            </div>
-          </div>
+        <div>
+          <label className="text-xs font-semibold text-slate-500 mb-1 block">Exam Type</label>
+          <Select value={examType} onValueChange={persistExamType}>
+            <SelectTrigger>
+              <SelectValue placeholder="Exam Type" />
+            </SelectTrigger>
+            <SelectContent>
+              {dynamicExamTypes.map((ex: any) => (
+                <SelectItem key={ex.id} value={ex.id}>
+                  {ex.title || ex.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
-        <footer>
-          <div className="flex gap-2 justify-end w-full">
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setShowClearModal(false);
-                setAdminPassword("");
-                setClearError("");
-                setShowPass(false);
-              }}
-              className="rounded-xl font-bold h-11 px-6"
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleClearAllMarks}
-              disabled={isClearing}
-              className="rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold h-11 px-8 shadow-lg shadow-rose-100 gap-2"
-            >
-              {isClearing ? <Loader2 className="animate-spin" size={16} /> : <Trash2 size={16} />}
-              Clear All Marks
-            </Button>
+
+        <div>
+          <label className="text-xs font-semibold text-slate-500 mb-1 block">Grade</label>
+          <Select value={grade} onValueChange={(val) => { setGrade(val); setStream('all'); }}>
+            <SelectTrigger>
+              <SelectValue placeholder="Grade" />
+            </SelectTrigger>
+            <SelectContent>
+              {availableGrades.map((g: string) => (
+                <SelectItem key={g} value={g}>
+                  {g}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div>
+          <label className="text-xs font-semibold text-slate-500 mb-1 block">Stream</label>
+          <Select value={stream} onValueChange={setStream}>
+            <SelectTrigger>
+              <SelectValue placeholder="Stream" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Combined (All Streams)</SelectItem>
+              {availableStreamsForGrade.filter(Boolean).map((st: string) => (
+                <SelectItem key={st} value={st}>
+                  {st}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {studentResults.length === 0 && (
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl p-6 text-center text-amber-800 dark:text-amber-200">
+          <p className="font-semibold text-base">No marks recorded for this academic year ({academicYear}), term ({term}), and exam type ({examType}).</p>
+          <p className="text-sm mt-1 text-amber-600 dark:text-amber-400">Please enter marks in the Mark Entry section or select an academic year and exam type that has recorded assessments.</p>
+        </div>
+      )}
+
+      {/* Summary Metrics */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="bg-white dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">Students Ranked</p>
+          <h4 className="text-2xl font-bold text-slate-800 dark:text-slate-100 mt-1">{studentResults.length}</h4>
+        </div>
+        <div className="bg-white dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">Class Mean Score</p>
+          <h4 className="text-2xl font-bold text-indigo-600 dark:text-indigo-400 mt-1">
+            {studentResults.length > 0 ? (Math.round((studentResults.reduce((acc: number, curr: any) => acc + curr.meanScore, 0) / studentResults.length) * 10) / 10) : 0}%
+          </h4>
+        </div>
+        <div className="bg-white dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">Class Mean Grade</p>
+          <h4 className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">
+            {(() => {
+              if (studentResults.length === 0) return 'N/A';
+              const overallMean = studentResults.reduce((acc: number, curr: any) => acc + curr.meanScore, 0) / studentResults.length;
+              if (overallMean >= 80) return 'EE (Exceeding)';
+              if (overallMean >= 65) return 'ME (Meeting)';
+              if (overallMean >= 50) return 'AE (Approaching)';
+              return 'BE (Below)';
+            })()}
+          </h4>
+        </div>
+        <div className="bg-white dark:bg-slate-800 p-4 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm">
+          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">Top Student</p>
+          <h4 className="text-xl font-bold text-slate-800 dark:text-slate-100 mt-1 truncate">
+            {studentResults.length > 0 ? studentResults[0].name : 'N/A'}
+          </h4>
+        </div>
+      </div>
+
+      <Tabs defaultValue="rankings" className="space-y-6">
+        <TabsList className="bg-white dark:bg-slate-800 p-1 border border-slate-200 dark:border-slate-700 rounded-xl">
+          <TabsTrigger value="rankings">Subject Rankings</TabsTrigger>
+          <TabsTrigger value="breakdown">Class Results Breakdown</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="rankings" className="space-y-6">
+          <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center">
+              <h3 className="font-bold text-slate-800 dark:text-white">Subject Performance Rankings</h3>
+            </div>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Subject / Learning Area</TableHead>
+                    <TableHead>Students Count</TableHead>
+                    <TableHead>Top Student</TableHead>
+                    <TableHead>Top Score</TableHead>
+                    <TableHead>Mean Score</TableHead>
+                    <TableHead>Grade</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(subjectRankings || []).map((sr: any) => {
+                    const rawSub = sr.subjectName || sr.name || sr.subject || sr.label || '';
+                    const dispSub = (rawSub.toLowerCase().includes('english') || rawSub.toLowerCase().includes('eng')) ? 'English' : (rawSub.toLowerCase().includes('cre') || rawSub.toLowerCase().includes('religious') || rawSub.toLowerCase().includes('ire') || rawSub.toLowerCase().includes('hre')) ? 'Religious (CRE)' : rawSub;
+                    return (
+                      <TableRow key={sr.subject}>
+                        <TableCell className="font-semibold text-slate-800 dark:text-white">{dispSub}</TableCell>
+                        <TableCell>{sr.studentsCount}</TableCell>
+                        <TableCell>{sr.topStudent}</TableCell>
+                        <TableCell className="font-medium text-indigo-600 dark:text-indigo-400">{sr.topScore}%</TableCell>
+                        <TableCell className="font-bold">{sr.meanScore}%</TableCell>
+                        <TableCell>
+                          <Badge variant={sr.grade === 'EE' ? 'default' : 'secondary'}>{sr.grade}</Badge>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
           </div>
-        </footer>
-      </Modal>
+        </TabsContent>
+
+        <TabsContent value="breakdown" className="space-y-6">
+          <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row justify-between items-center gap-4">
+              <h3 className="font-bold text-slate-800 dark:text-white">Class Results Breakdown</h3>
+              <div className="relative w-full sm:w-72">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <Input 
+                  placeholder="Search student or admission no..." 
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="pl-9"
+                />
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-16">Rank</TableHead>
+                    <TableHead>Student Name</TableHead>
+                    <TableHead>Adm No</TableHead>
+                    {learningAreas.map((subject: string) => {
+                      const dispSub = (subject.toLowerCase().includes('english') || subject.toLowerCase().includes('eng')) ? 'English' : (subject.toLowerCase().includes('cre') || subject.toLowerCase().includes('religious') || subject.toLowerCase().includes('ire') || subject.toLowerCase().includes('hre')) ? 'Religious (CRE)' : subject;
+                      return (
+                        <TableHead key={subject} className="text-center">{dispSub.split(' ')[0]}</TableHead>
+                      );
+                    })}
+                    <TableHead className="text-center font-bold">Total</TableHead>
+                    <TableHead className="text-center font-bold">Mean</TableHead>
+                    <TableHead className="text-center">Level</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredStudentResults.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={learningAreas.length + 6} className="text-center py-8 text-slate-500">
+                        No student marks found matching the selected filters.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filteredStudentResults.map((result: any, index: number) => (
+                      <TableRow key={result.studentId}>
+                        <TableCell className="font-bold text-center">#{result.rank}</TableCell>
+                        <TableCell className="font-medium text-slate-900 dark:text-white">{result.name}</TableCell>
+                        <TableCell className="text-slate-500 text-xs">{result.assessmentNo}</TableCell>
+                        {learningAreas.map((subject: string) => (
+                          <TableCell key={subject} className="text-center">
+                            {result.scores[subject] !== undefined ? result.scores[subject] : '-'}
+                          </TableCell>
+                        ))}
+                        <TableCell className="text-center font-bold">{result.totalMarks}</TableCell>
+                        <TableCell className="text-center font-bold text-indigo-600 dark:text-indigo-400">{result.meanScore}%</TableCell>
+                        <TableCell className="text-center">
+                          <Badge variant={result.level === 'EE' ? 'default' : 'outline'}>{result.level}</Badge>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 };
