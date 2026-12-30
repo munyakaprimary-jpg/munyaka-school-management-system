@@ -151,6 +151,7 @@ const getScoreForStudentSubject = (
     examAliasSet.add('endterm3');
     examAliasSet.add('term3endterm');
     examAliasSet.add('exam_1797741756872');
+    examAliasSet.add('1797702521468');
   }
 
   // 1. Check direct munyaka_marks records or direct student-id object in savedMarks
@@ -188,7 +189,7 @@ const getScoreForStudentSubject = (
 
     if (!termMatch) continue;
 
-    const rExamId = String(record.examTypeId || record.examId || '').trim();
+    const rExamId = String(record.examTypeId || record.examId || record.id || '').trim();
     const rExamTitleRaw = String(record.examType || record.examName || record.title || '');
     const rExamTitleClean = rExamTitleRaw.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -240,7 +241,7 @@ const getScoreForStudentSubject = (
       (cleanName && (rName === cleanName || rName.includes(cleanName)));
 
     if (isMatch) {
-      const scoresMap = record.scores || record.marks || record.subjectScores;
+      const scoresMap = record.scores || record.marks || record.subjectScores || record.subjects;
       if (scoresMap && typeof scoresMap === 'object') {
         const val = scoresMap[subjectId] !== undefined ? scoresMap[subjectId] : scoresMap[subjectId.toLowerCase()];
         if (val !== undefined) {
