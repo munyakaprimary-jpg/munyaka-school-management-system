@@ -800,8 +800,9 @@ export const ResultsAnalysis: React.FC = () => {
     const normYear = String(academicYear || '').trim();
     const normTerm = normalizeTermValue(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
-    // Pull configured exam types for tenant-001 (same registry as Enter Marks),
-    // filtered by the active academicYear and term (normalized), deduplicated by id.
+    // Pull configured exam types for tenant-001, filtered by the active
+    // academicYear and term (normalized), deduplicated by id (never by bare
+    // name, and never concatenating labels into "MID TERMMID TERM").
     const seenIds = new Set<string>();
     const filtered: any[] = [];
     for (const ex of activeExamTypes) {
@@ -809,9 +810,8 @@ export const ResultsAnalysis: React.FC = () => {
       const exTerm = normalizeTermValue(ex.term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
       if (normYear && exYear && exYear !== normYear) continue;
       if (normTerm && exTerm && exTerm !== normTerm) continue;
-      const exId = String(ex.id || '').trim();
-      if (!exId || seenIds.has(exId)) continue;
-      seenIds.add(exId);
+      if (seenIds.has(String(ex.id || ''))) continue;
+      seenIds.add(String(ex.id || ''));
       filtered.push(ex);
     }
     return filtered;
@@ -1237,17 +1237,11 @@ export const ResultsAnalysis: React.FC = () => {
               <SelectValue placeholder="Exam Type" />
             </SelectTrigger>
             <SelectContent>
-              {dynamicExamTypes.map((ex: any) => {
-                const label = ex.title || ex.name || ex.id;
-                const displayLabel = ex.term && !label.toLowerCase().includes(ex.term.toLowerCase())
-                  ? `${label} — ${ex.term}`
-                  : label;
-                return (
-                  <SelectItem key={ex.id} value={ex.id}>
-                    {displayLabel}
-                  </SelectItem>
-                );
-              })}
+              {dynamicExamTypes.map((ex: any) => (
+                <SelectItem key={ex.id} value={ex.id}>
+                  {ex.title || ex.name}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
