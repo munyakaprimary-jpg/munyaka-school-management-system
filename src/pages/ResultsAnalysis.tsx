@@ -137,7 +137,7 @@ const getScoreForStudentSubject = (
 
   // Strict isolation between Mid Term and End Term buckets:
   const isMidTermSelection = normExamInput.includes('mid') || normExamInput.includes('term2') || normExamInput.includes('assessment') || normExamInput.includes('cat');
-  const isEndTermSelection = normExamInput.includes('end') || normExamInput.includes('term3') || normExamInput.includes('final') || normExamInput.includes('exam_1797');
+  const isEndTermSelection = normExamInput.includes('end') || normExamInput.includes('term3') || normExamInput.includes('final') || normExamInput.includes('exam_1797') || normExamInput.includes('1797702521468');
 
   if (isMidTermSelection) {
     examAliasSet.add('midterm');
@@ -747,6 +747,51 @@ export const ResultsAnalysis: React.FC = () => {
     window.addEventListener('munyaka_marks_updated', handleCustomMarksUpdate);
     window.addEventListener('munyaka:data-changed', handleCustomMarksUpdate);
     window.addEventListener('munyaka:assessments-updated', handleCustomMarksUpdate);
+
+    // Also check IndexedDB blob / async store if available for tenant-001 saved marks
+    const checkIndexedDbBlob = async () => {
+      try {
+        const idbKey = 'munyaka_saved_exam_papers:tenant-001';
+        const request = indexedDB.open('munyaka_db', 1);
+        request.onsuccess = (event: any) => {
+          const db = event.target.result;
+          if (db.objectStoreNames.contains('keyval')) {
+            const tx = db.transaction('keyval', 'readonly');
+            const store = tx.objectStore('keyval');
+            const req = store.get(idbKey);
+            req.onsuccess = () => {
+              if (req.result) {
+                loadAllMarksAndData();
+              }
+            };
+          }
+        };
+      } catch (e) {}
+    };
+    checkIndexedDbBlob();
+
+    // Also check IndexedDB blob / async store if available for tenant-001 saved marks
+    const checkIndexedDbBlob = async () => {
+      try {
+        const idbKey = 'munyaka_saved_exam_papers:tenant-001';
+        const request = indexedDB.open('munyaka_db', 1);
+        request.onsuccess = (event: any) => {
+          const db = event.target.result;
+          if (db.objectStoreNames.contains('keyval')) {
+            const tx = db.transaction('keyval', 'readonly');
+            const store = tx.objectStore('keyval');
+            const req = store.get(idbKey);
+            req.onsuccess = () => {
+              if (req.result) {
+                // If IDB has saved exam papers / marks blob, merge into records
+                loadAllMarksAndData();
+              }
+            };
+          }
+        };
+      } catch (e) {}
+    };
+    checkIndexedDbBlob();
 
     return () => {
       window.removeEventListener('storage', handleStorageChange);
