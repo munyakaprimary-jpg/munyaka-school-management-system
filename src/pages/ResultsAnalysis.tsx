@@ -835,6 +835,9 @@ export const ResultsAnalysis: React.FC = () => {
   // filter changes: once coercion begins, re-entry is blocked until it settles.
   useEffect(() => {
     if (coercingRef.current) return;
+    if (examType && dynamicExamTypes.some((ex: any) => String(ex.id || '') === examType)) {
+      return;
+    }
     coercingRef.current = true;
     try {
       const validIds = dynamicExamTypes.map((ex: any) => String(ex.id || ''));
@@ -855,7 +858,7 @@ export const ResultsAnalysis: React.FC = () => {
         }
       }
 
-      if (next !== examType) {
+      if (next !== examType && next) {
         setExamType(next);
         try {
           localStorage.setItem(EXAM_TYPE_STORAGE_KEY, next);
