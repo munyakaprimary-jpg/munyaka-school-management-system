@@ -388,14 +388,13 @@ const resolveSubjectMark = (record: any, subjectKey: string, depth = 0): any => 
     if (isMatch) {
       if (val !== undefined && val !== null && val !== '') {
         if (typeof val === 'object' && val !== null) {
-          const vObj = val as any;
-          const innerVal = vObj.marks !== undefined ? vObj.marks : (vObj.score !== undefined ? vObj.score : null);
+          const innerVal = val.marks !== undefined ? val.marks : (val.score !== undefined ? val.score : null);
           if (innerVal !== null && innerVal !== '') {
-            const parsed = parseInt(String(innerVal), 10);
+            const parsed = parseInt(innerVal, 10);
             if (!isNaN(parsed)) return parsed;
           }
         } else {
-          const parsed = parseInt(String(val), 10);
+          const parsed = parseInt(val, 10);
           if (!isNaN(parsed)) return parsed;
           return val;
         }
@@ -505,49 +504,6 @@ const loadPersistedExamType = (): string => {
     if (raw && String(raw).trim()) return String(raw).trim();
   } catch {}
   return '';
-};
-
-/** Resolve the selected exam from the tenant-001 exam registry (munyaka_exam_types)
- * so the selected exam id maps to its exact paired identifiers: id, name/label
- * (title), code, and type. Lookup is by exact id only — never cross-matching
- * MID TERM and END TERM buckets. Returns null when the id is not in the registry.
- */
-const resolveSelectedExam = (examTypeId: string): {
-  id: string;
-  title: string;
-  code: string;
-  type: string;
-  term: string;
-  academicYear: string;
-} | null => {
-  if (!examTypeId) return null;
-  try {
-    let parsed: any[] = [];
-    for (const k of ['munyaka_exam_types', 'exam_types', 'examTypes']) {
-      const raw = localStorage.getItem(k);
-      if (raw) {
-        try {
-          const p = JSON.parse(raw);
-          if (Array.isArray(p) && p.length > 0) {
-            parsed = p;
-            break;
-          }
-        } catch {}
-      }
-    }
-    const entry = parsed.find((e: any) => String(e.id || '').trim() === String(examTypeId).trim());
-    if (!entry) return null;
-    return {
-      id: String(entry.id || '').trim(),
-      title: String(entry.title || entry.name || entry.code || entry.id || '').trim(),
-      code: String(entry.code || entry.id || '').trim(),
-      type: String(entry.type || entry.assessmentType || entry.status || 'exam').trim(),
-      term: String(entry.term || '').trim(),
-      academicYear: String(entry.academicYear || entry.year || '').trim(),
-    };
-  } catch {
-    return null;
-  }
 };
 
 export const ResultsAnalysis: React.FC = () => {
@@ -943,42 +899,22 @@ export const ResultsAnalysis: React.FC = () => {
     const selectedExamTitle = String(selectedExamObj?.title || selectedExamObj?.name || examType).trim();
     const selectedExamId = String(selectedExamObj?.id || examType).trim();
 
-    // Resolve the selected exam from the tenant-001 exam registry so the
-    // selected exam id maps to its exact paired identifiers (id, name/label,
-    // code, type). Lookup is by exact id only — never cross-matching MID TERM
-    // and END TERM buckets.
-    const resolvedExam = resolveSelectedExam(selectedExamId);
-    const resolvedExamId = String(resolvedExam?.id || selectedExamId).trim();
-    const resolvedExamTitle = String(resolvedExam?.title || selectedExamTitle).trim();
-    const resolvedExamCode = String(resolvedExam?.code || '').trim();
-    const resolvedExamTitleLower = resolvedExamTitle.toLowerCase();
-    const resolvedExamIdLower = resolvedExamId.toLowerCase();
-    const resolvedExamCodeLower = resolvedExamCode.toLowerCase();
-
-    // Exact-match identifier set for the resolved exam (case-insensitive).
-    const resolvedExamIds = new Set<string>();
-    [resolvedExamIdLower, resolvedExamCodeLower, resolvedExamTitleLower].forEach((v) => {
-      if (v) resolvedExamIds.add(v);
-    });
-
-    // Strict mid/end bucket isolation derived from the resolved exam only.
-    const isSelectedMid = resolvedExamTitleLower.includes('mid') || resolvedExamTitleLower.includes('cat') || resolvedExamIdLower.includes('mid');
-    const isSelectedEnd = resolvedExamTitleLower.includes('end') || resolvedExamTitleLower.includes('term3') || resolvedExamTitleLower.includes('final') || resolvedExamIdLower.includes('end');
-
     const normYear = String(academicYear || '').trim();
     const normTerm = normalizeTermValue(term || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     const targetGradeNorm = normalizeGradeForAnalysis(String(grade || '')).toLowerCase();
+    const normExamInput = selectedExamTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const normExamId = selectedExamId.toLowerCase();
 
     const rawResults = defensiveFiltered.map((student: any) => {
       // Strict student grade check
       const sGrade = normalizeGradeForAnalysis(String(student.grade || student.class || '')).toLowerCase();
-      if (sGrade && targetGradeNorm && sGrade !== targetGradeNorm) {
+      if (sGrade && targetGradeNorm && !sGrade.includes(targetGradeNorm) && !targetGradeNorm.includes(sGrade)) {
         return null;
       }
       // Strict stream check if not 'all'
       if (stream && stream !== 'all' && stream !== 'All Streams') {
         const sStream = String(student.stream || '').toLowerCase();
-        if (sStream && sStream !== String(stream).toLowerCase()) return null;
+        if (sStream && !sStream.includes(stream.toLowerCase())) return null;
       }
 
       const scores: Record<string, number> = {};
@@ -1006,37 +942,25 @@ export const ResultsAnalysis: React.FC = () => {
             if (targetTermNum && rTermNum && targetTermNum !== rTermNum) continue;
           }
 
-          // Grade match (strict, normalized) — part of the 5-tuple
-          const rGrade = normalizeGradeForAnalysis(String(rec.grade || rec.class || '')).toLowerCase();
-          if (targetGradeNorm && rGrade && rGrade !== targetGradeNorm) continue;
+          // 3. Exam Type / ID Match with strict mid/end isolation
+          const rExamId = String(rec.examTypeId || rec.examId || '').trim().toLowerCase();
+          const rExamTitle = String(rec.examType || rec.examName || rec.title || '').trim().toLowerCase();
+          const rExamClean = rExamTitle.replace(/[^a-z0-9]/g, '');
 
-          // Stream match (strict) — 'all' / 'Combined (All Streams)' includes
-          // every stream for this grade + year + term + exam; a specific
-          // stream matches only that stream.
-          const rStream = String(rec.stream || '').trim();
-          if (stream && stream !== 'all' && stream !== 'All Streams') {
-            if (!rStream || rStream.toLowerCase() !== String(stream).toLowerCase()) continue;
-          }
-
-          // 3. Exam Type / ID Match — strict exact match against the resolved
-          //    exam's exact paired identifiers (id, code, title). No fuzzy
-          //    inclusion and no cross-matching between MID TERM and END TERM.
-          const rExamId = String(rec.examTypeId || rec.examId || '').trim();
-          const rExamTitle = String(rec.examType || rec.examName || rec.title || '').trim();
-          const rExamIdLower = rExamId.toLowerCase();
-          const rExamTitleLower = rExamTitle.toLowerCase();
-
-          const isRecMid = rExamTitleLower.includes('mid') || rExamTitleLower.includes('cat') || rExamIdLower.includes('mid');
-          const isRecEnd = rExamTitleLower.includes('end') || rExamTitleLower.includes('term3') || rExamTitleLower.includes('final') || rExamIdLower.includes('end');
+          const isRecMid = rExamClean.includes('mid') || rExamClean.includes('cat') || rExamId.includes('mid');
+          const isRecEnd = rExamClean.includes('end') || rExamClean.includes('term3') || rExamClean.includes('final') || rExamId.includes('end');
+          const isSelectedMid = normExamInput.includes('mid') || normExamInput.includes('cat') || normExamId.includes('mid');
+          const isSelectedEnd = normExamInput.includes('end') || normExamInput.includes('term3') || normExamId.includes('end');
 
           if (isSelectedMid && isRecEnd) continue;
           if (isSelectedEnd && isRecMid) continue;
 
           const examMatches =
-            (rExamId && resolvedExamIds.has(rExamIdLower)) ||
-            (rExamTitle && resolvedExamIds.has(rExamTitleLower));
+            (normExamId && (rExamId === normExamId || rExamId.includes(normExamId))) ||
+            (normExamInput && (rExamClean === normExamInput || rExamClean.includes(normExamInput) || normExamInput.includes(rExamClean))) ||
+            (rExamTitle && selectedExamTitle.toLowerCase().includes(rExamTitle));
 
-          if (!examMatches) continue;
+          if (!examMatches && normExamInput) continue;
 
           // 4. Student Match
           const rStudentId = String(rec.studentId || rec.id || '').trim().toLowerCase().replace(/^learner-/, '');
