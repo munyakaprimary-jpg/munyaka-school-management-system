@@ -388,15 +388,16 @@ const resolveSubjectMark = (record: any, subjectKey: string, depth = 0): any => 
     if (isMatch) {
       if (val !== undefined && val !== null && val !== '') {
         if (typeof val === 'object' && val !== null) {
-          const innerVal = val.marks !== undefined ? val.marks : (val.score !== undefined ? val.score : null);
+          const vObj = val as Record<string, any>;
+          const innerVal = vObj.marks !== undefined ? vObj.marks : (vObj.score !== undefined ? vObj.score : null);
           if (innerVal !== null && innerVal !== '') {
-            const parsed = parseInt(innerVal, 10);
+            const parsed = parseInt(String(innerVal), 10);
             if (!isNaN(parsed)) return parsed;
           }
         } else {
-          const parsed = parseInt(val, 10);
+          const parsed = parseInt(String(val), 10);
           if (!isNaN(parsed)) return parsed;
-          return val;
+          return val as any;
         }
       }
     }
@@ -416,15 +417,16 @@ const resolveSubjectMark = (record: any, subjectKey: string, depth = 0): any => 
       if (isMatch) {
         if (val !== undefined && val !== null && val !== '') {
           if (typeof val === 'object' && val !== null) {
-            const innerVal = val.marks !== undefined ? val.marks : (val.score !== undefined ? val.score : null);
+            const vObj = val as Record<string, any>;
+            const innerVal = vObj.marks !== undefined ? vObj.marks : (vObj.score !== undefined ? vObj.score : null);
             if (innerVal !== null && innerVal !== '') {
-              const parsed = parseInt(innerVal, 10);
+              const parsed = parseInt(String(innerVal), 10);
               if (!isNaN(parsed)) return parsed;
             }
           } else {
-            const parsed = parseInt(val, 10);
+            const parsed = parseInt(String(val), 10);
             if (!isNaN(parsed)) return parsed;
-            return val;
+            return val as any;
           }
         }
       }
@@ -445,15 +447,16 @@ const resolveSubjectMark = (record: any, subjectKey: string, depth = 0): any => 
       if (isMatch) {
         if (val !== undefined && val !== null && val !== '') {
           if (typeof val === 'object' && val !== null) {
-            const innerVal = val.marks !== undefined ? val.marks : (val.score !== undefined ? val.score : null);
+            const vObj = val as Record<string, any>;
+            const innerVal = vObj.marks !== undefined ? vObj.marks : (vObj.score !== undefined ? vObj.score : null);
             if (innerVal !== null && innerVal !== '') {
-              const parsed = parseInt(innerVal, 10);
+              const parsed = parseInt(String(innerVal), 10);
               if (!isNaN(parsed)) return parsed;
             }
           } else {
-            const parsed = parseInt(val, 10);
+            const parsed = parseInt(String(val), 10);
             if (!isNaN(parsed)) return parsed;
-            return val;
+            return val as any;
           }
         }
       }
