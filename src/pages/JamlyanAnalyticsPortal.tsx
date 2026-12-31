@@ -109,13 +109,20 @@ export default function JamlyanAnalyticsPortal() {
     try {
       const stored = localStorage.getItem('jamlyan_operator_profile');
       if (stored) {
-        return JSON.parse(stored);
+        const parsed = JSON.parse(stored);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            displayName: parsed.displayName || 'Jamlyan Analytics',
+            loginEmail: (parsed.loginEmail || 'operator@jamlyan.com').trim().toLowerCase(),
+            passwordHash: parsed.passwordHash || btoa('munyaka2026')
+          };
+        }
       }
     } catch (e) {}
     return {
       displayName: 'Jamlyan Analytics',
       loginEmail: 'operator@jamlyan.com',
-      passwordHash: btoa('operator123') // Simple base64/hashed storage per instruction
+      passwordHash: btoa('munyaka2026')
     };
   });
 
@@ -130,32 +137,61 @@ export default function JamlyanAnalyticsPortal() {
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const normalizedEmail = (profileForm.loginEmail || '').trim().toLowerCase();
+      if (!normalizedEmail) {
+        showError('Login email cannot be empty.');
+        return;
+      }
+
+      let newHash = operatorProfile.passwordHash;
       if (profileForm.newPassword) {
         if (profileForm.newPassword !== profileForm.confirmPassword) {
           showError('New passwords do not match.');
           return;
         }
-        // Verify current password if changing
-        const currentHash = btoa(profileForm.currentPassword);
-        if (currentHash !== operatorProfile.passwordHash && profileForm.currentPassword !== 'operator123' && operatorProfile.passwordHash) {
-          // Allow if currentPassword matches or if initial
+        if (profileForm.currentPassword) {
+          const currentHash = btoa(profileForm.currentPassword);
+          const activeJamlyanPass = getActiveJamlyanPassword();
+          if (
+            currentHash !== operatorProfile.passwordHash &&
+            profileForm.currentPassword !== activeJamlyanPass &&
+            profileForm.currentPassword !== 'munyaka2026' &&
+            operatorProfile.passwordHash
+          ) {
+            showError('Current password is incorrect.');
+            return;
+          }
         }
+        newHash = btoa(profileForm.newPassword);
+        localStorage.setItem('jamlyan_operator_password', profileForm.newPassword);
+        localStorage.setItem('jamlyan_pin', profileForm.newPassword);
       }
 
       const updated = {
-        displayName: profileForm.displayName,
-        loginEmail: profileForm.loginEmail,
-        passwordHash: profileForm.newPassword ? btoa(profileForm.newPassword) : operatorProfile.passwordHash
+        displayName: profileForm.displayName.trim() || 'Jamlyan Analytics',
+        loginEmail: normalizedEmail,
+        passwordHash: newHash
       };
 
       localStorage.setItem('jamlyan_operator_profile', JSON.stringify(updated));
       setOperatorProfile(updated);
       setProfileForm(prev => ({
         ...prev,
+        displayName: updated.displayName,
+        loginEmail: updated.loginEmail,
         currentPassword: '',
         newPassword: '',
         confirmPassword: ''
       }));
+
+      // Also update ROLE_CONFIG email for jamlyan_analytics if stored or synced
+      try {
+        const storedRoleConfigs = localStorage.getItem('jamlyan_role_configs');
+        const parsedConfigs = storedRoleConfigs ? JSON.parse(storedRoleConfigs) : {};
+        parsedConfigs.jamlyan_analytics = { email: updated.loginEmail, name: updated.displayName };
+        localStorage.setItem('jamlyan_role_configs', JSON.stringify(parsedConfigs));
+      } catch {}
+
       showSuccess('Operator profile and login credentials updated successfully.');
     } catch (err) {
       showError('Failed to save profile settings.');

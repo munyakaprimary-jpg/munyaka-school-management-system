@@ -91,10 +91,21 @@ export const JAMLYAN_PIN_KEY = 'jamlyan_pin';
 
 export const getActiveJamlyanPassword = (): string => {
   try {
+    const profileRaw = localStorage.getItem('jamlyan_operator_profile');
+    if (profileRaw) {
+      const parsed = JSON.parse(profileRaw);
+      if (parsed && parsed.passwordHash) {
+        // Decode base64 stored passwordHash
+        try {
+          const decoded = atob(parsed.passwordHash);
+          if (decoded) return decoded;
+        } catch {}
+      }
+    }
     const stored = readTrimmed(JAMLYAN_PASSWORD_KEY) || readTrimmed(JAMLYAN_PIN_KEY);
-    return stored || DEFAULT_ADMIN_PASSWORD;
+    return stored || 'munyaka2026';
   } catch {
-    return DEFAULT_ADMIN_PASSWORD;
+    return 'munyaka2026';
   }
 };
 
