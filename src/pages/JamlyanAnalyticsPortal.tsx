@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { getUnifiedLicenseInfo, useUnifiedLicense } from '../utils/subscriptionUtils';
 import {
   ShieldCheck,
@@ -632,6 +633,103 @@ export default function JamlyanAnalyticsPortal() {
                     <p className="text-sm font-bold text-emerald-400 mt-1 flex items-center gap-1.5"><CheckCircle2 size={14} /> Enforced</p>
                   </div>
                 </div>
+              </CardContent>
+            </Card>
+          </div>
+        ) : activeTab === 'profile' ? (
+          <div className="space-y-6">
+            <Card className="rounded-[2rem] bg-slate-900 border-slate-800 text-white shadow-xl">
+              <CardHeader>
+                <CardTitle className="text-xl font-black flex items-center gap-2 text-amber-400">
+                  <UserCog size={22} /> Operator Profile Settings
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleSaveProfile} className="space-y-6">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div className="space-y-2">
+                      <Label htmlFor="displayName" className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                        <User size={14} className="text-amber-400" /> Display Name
+                      </Label>
+                      <Input
+                        id="displayName"
+                        value={profileForm.displayName}
+                        onChange={(e) => setProfileForm(prev => ({ ...prev, displayName: e.target.value }))}
+                        className="bg-slate-950 border-slate-800 text-white rounded-2xl h-12 focus:border-amber-500"
+                        placeholder="Jamlyan Analytics Operator"
+                        required
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="loginEmail" className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                        <Mail size={14} className="text-amber-400" /> Login Email
+                      </Label>
+                      <Input
+                        id="loginEmail"
+                        type="email"
+                        value={profileForm.loginEmail}
+                        onChange={(e) => setProfileForm(prev => ({ ...prev, loginEmail: e.target.value }))}
+                        className="bg-slate-950 border-slate-800 text-white rounded-2xl h-12 focus:border-amber-500"
+                        placeholder="operator@jamlyan.com"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="border-t border-slate-800 pt-6 space-y-4">
+                    <h3 className="text-sm font-black text-white flex items-center gap-2">
+                      <KeyRound size={16} className="text-amber-400" /> Change Operator Password
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Stored strictly under <code className="text-amber-300 font-mono">jamlyan_operator_profile</code> (hashed securely, separate from tenant-001 school accounts).
+                    </p>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="currentPassword" className="text-xs font-bold text-slate-300">Current Password</Label>
+                        <Input
+                          id="currentPassword"
+                          type="password"
+                          value={profileForm.currentPassword}
+                          onChange={(e) => setProfileForm(prev => ({ ...prev, currentPassword: e.target.value }))}
+                          className="bg-slate-950 border-slate-800 text-white rounded-2xl h-12 focus:border-amber-500"
+                          placeholder="••••••••"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="newPassword" className="text-xs font-bold text-slate-300">New Password</Label>
+                        <Input
+                          id="newPassword"
+                          type="password"
+                          value={profileForm.newPassword}
+                          onChange={(e) => setProfileForm(prev => ({ ...prev, newPassword: e.target.value }))}
+                          className="bg-slate-950 border-slate-800 text-white rounded-2xl h-12 focus:border-amber-500"
+                          placeholder="••••••••"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="confirmPassword" className="text-xs font-bold text-slate-300">Confirm New Password</Label>
+                        <Input
+                          id="confirmPassword"
+                          type="password"
+                          value={profileForm.confirmPassword}
+                          onChange={(e) => setProfileForm(prev => ({ ...prev, confirmPassword: e.target.value }))}
+                          className="bg-slate-950 border-slate-800 text-white rounded-2xl h-12 focus:border-amber-500"
+                          placeholder="••••••••"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end pt-4">
+                    <Button
+                      type="submit"
+                      className="bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-2xl px-8 h-12 shadow-lg shadow-amber-600/30"
+                    >
+                      Save Profile Settings
+                    </Button>
+                  </div>
+                </form>
               </CardContent>
             </Card>
           </div>
