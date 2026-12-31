@@ -894,19 +894,28 @@ export default function Attendance() {
           const [sKey, sVal] = Array.isArray(item) ? item : [item.id || item.admissionNo || item.name, item];
           if (!sVal || typeof sVal !== 'object') continue;
 
-          const learnerId = String(sVal.id || sVal.learnerId || sVal.admissionNo || sVal.studentId || sKey || '');
+          // Unwrap accidental { value: ... } wrapper if present
+          const actualVal = (sVal as any).value && typeof (sVal as any).value === 'object' ? (sVal as any).value : sVal;
+          if (!actualVal || typeof actualVal !== 'object') continue;
+
+          // Filter strictly: skip any key equal to "value" or missing real learner identity
+          if (String(sKey).trim().toLowerCase() === 'value') continue;
+
+          const learnerId = String(actualVal.id || actualVal.learnerId || actualVal.admissionNo || actualVal.studentId || sKey || '');
+          if (!learnerId || learnerId.toLowerCase() === 'value') continue;
+
           const mStatus = normalizeStatus(
-            sVal.morningStatus ?? sVal.morning ?? sVal.am ?? sVal.morning_status ?? sVal.status
+            actualVal.morningStatus ?? actualVal.morning ?? actualVal.am ?? actualVal.morning_status ?? actualVal.status
           );
           const aStatus = normalizeStatus(
-            sVal.afternoonStatus ?? sVal.afternoon ?? sVal.pm ?? sVal.afternoon_status
+            actualVal.afternoonStatus ?? actualVal.afternoon ?? actualVal.pm ?? actualVal.afternoon_status
           );
-          const remarks = String(sVal.remarks || sVal.note || sVal.comment || '');
+          const remarks = String(actualVal.remarks || actualVal.note || actualVal.comment || '');
 
           let entry = learnerMap.get(learnerId);
           if (!entry) {
-            const matchName = String(sVal.name || sVal.studentName || '').trim().toLowerCase();
-            const matchAdm = String(sVal.admissionNo || sVal.admissionNumber || '').trim();
+            const matchName = String(actualVal.name || actualVal.studentName || '').trim().toLowerCase();
+            const matchAdm = String(actualVal.admissionNo || actualVal.admissionNumber || '').trim();
             for (const [eKey, eVal] of learnerMap.entries()) {
               if (
                 (matchAdm && eVal.admissionNo === matchAdm) ||
@@ -919,14 +928,14 @@ export default function Attendance() {
           }
 
           if (!entry) {
-            const grade = String(sVal.grade || '');
-            const stream = String(sVal.stream || '');
+            const grade = String(actualVal.grade || '');
+            const stream = String(actualVal.stream || '');
             entry = {
               id: learnerId,
               academicYear,
               term,
-              admissionNo: cleanAdmissionNo(sVal.admissionNo || sVal.admissionNumber || learnerId),
-              name: sVal.name || sVal.studentName || learnerId,
+              admissionNo: cleanAdmissionNo(actualVal.admissionNo || actualVal.admissionNumber || learnerId),
+              name: actualVal.name || actualVal.studentName || learnerId,
               grade,
               stream,
               gradeStream: `${grade} ${stream}`.trim(),
