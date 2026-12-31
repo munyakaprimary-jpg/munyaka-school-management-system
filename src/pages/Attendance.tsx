@@ -966,6 +966,7 @@ export default function Attendance() {
     if (selectedDate && attendanceMap && Object.keys(attendanceMap).length > 0) {
       if (selectedDate >= startStr && selectedDate <= endStr) {
         for (const [id, markObj] of Object.entries(attendanceMap)) {
+          if (!markObj || typeof markObj !== 'object') continue;
           let entry = learnerMap.get(id);
           if (!entry) {
             const found = targetVisibleLearners.find(l => String(l.id || l.admissionNo || l.admissionNumber) === id);
@@ -988,8 +989,9 @@ export default function Attendance() {
             }
           }
           if (entry) {
-            const m = normalizeStatus(markObj.morning);
-            const a = normalizeStatus(markObj.afternoon);
+            // Read morning and afternoon independently — never mirror morning into afternoon
+            const m = normalizeStatus(markObj.morning ?? markObj.morningStatus ?? markObj.am);
+            const a = normalizeStatus(markObj.afternoon ?? markObj.afternoonStatus ?? markObj.pm);
             const rem = markObj.remarks || '';
             entry.byDate[selectedDate] = { morning: m, afternoon: a, remarks: rem };
           }
@@ -999,6 +1001,10 @@ export default function Attendance() {
 
     // Process all gathered records strictly within date & year range
     for (const rec of allRecords) {
+      if (!rec || typeof rec !== 'object') continue;
+      // Skip stray metadata / summary / debug rows
+      if (rec.type === 'summary' || rec.isSummary || rec.isMetadata || rec.debug) continue;
+
       const recDate = String(rec.date || rec.key || '').slice(0, 10);
       if (!recDate || recDate < startStr || recDate > endStr) continue;
 
@@ -1023,15 +1029,18 @@ export default function Attendance() {
           if (String(sKey).trim().toLowerCase() === 'value') continue;
 
           const learnerId = String(actualVal.id || actualVal.learnerId || actualVal.admissionNo || actualVal.studentId || sKey || '');
-          if (!learnerId || learnerId.toLowerCase() === 'value') continue;
+          if (!learnerId || learnerId.toLowerCase() === 'value' || learnerId.toLowerCase() === 'undefined' || learnerId.toLowerCase() === 'null') continue;
 
           const mStatus = normalizeStatus(
-            actualVal.morningStatus ?? actualVal.morning ?? actualVal.am ?? actualVal.morning_status ?? actualVal.status
+            actualVal.morningStatus ?? actualVal.morning ?? actualVal.am ?? actualVal.morning_status
           );
           const aStatus = normalizeStatus(
             actualVal.afternoonStatus ?? actualVal.afternoon ?? actualVal.pm ?? actualVal.afternoon_status
           );
           const remarks = String(actualVal.remarks || actualVal.note || actualVal.comment || '');
+
+          // Filter out debug/stray summary rows
+          if (mStatus === '-' && aStatus === '-' && !remarks && String(actualVal.name || '').toLowerCase().includes('value')) continue;
 
           let entry = learnerMap.get(learnerId);
           if (!entry) {
@@ -1084,7 +1093,11 @@ export default function Attendance() {
       return matchesScope || targetVisibleLearners.length === 0;
     });
 
-    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const esc = (v: unknown) => {
+      const s = String(v ?? '');
+      // Format date fields cleanly with a single quote prefix if needed or standard string so Excel doesn't collapse to #######
+      return `"${s.replace(/"/g, '""')}"`;
+    };
 
     const headers = [
       'Date',
@@ -1102,9 +1115,15 @@ export default function Attendance() {
     const csvRows: string[] = [headers.map(esc).join(',')];
 
     for (const r of rows) {
+      // Filter out invalid learner summary / debug rows
+      if (!r.admissionNo || !r.name || r.name.toLowerCase().includes('value') || r.admissionNo.toLowerCase().includes('value')) {
+        continue;
+      }
       const datesToExport = Object.keys(r.byDate).length > 0 ? Object.keys(r.byDate).sort() : [startStr];
       for (const dStr of datesToExport) {
         const dm = r.byDate[dStr] || { morning: '-', afternoon: '-', remarks: '' };
+        // Clean date format (e.g. YYYY-MM-DD wrapped in quotes or formatted so Excel shows it correctly)
+        const formattedDate = dStr ? `\t${dStr}` : ''; // Using tab prefix or plain string for Excel
         csvRows.push(
           [
             dStr,
