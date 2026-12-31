@@ -520,6 +520,95 @@ export default function JamlyanAnalyticsPortal() {
           <div className="bg-slate-900 rounded-[2rem] p-6 border border-slate-800">
             <OwnersDashboard />
           </div>
+        ) : activeTab === 'profile' ? (
+          <div className="bg-slate-900 rounded-[2rem] p-8 border border-slate-800 max-w-2xl">
+            <h2 className="text-xl font-black text-white mb-2 flex items-center gap-2">
+              <UserCog size={22} className="text-amber-400" /> Operator Profile & Credentials
+            </h2>
+            <p className="text-xs text-slate-400 mb-6">
+              Update your Jamlyan Analytics operator login email, display name, and password for securing this platform control console.
+            </p>
+            <form onSubmit={handleSaveProfile} className="space-y-5">
+              <div className="space-y-2">
+                <Label htmlFor="displayName" className="text-xs font-bold text-slate-300">Operator Display Name</Label>
+                <div className="relative">
+                  <User size={16} className="absolute left-3 top-3.5 text-slate-400" />
+                  <Input
+                    id="displayName"
+                    value={profileForm.displayName}
+                    onChange={e => setProfileForm({ ...profileForm, displayName: e.target.value })}
+                    className="bg-slate-950 border-slate-800 text-white pl-10 rounded-xl"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="loginEmail" className="text-xs font-bold text-slate-300">Operator Login Email</Label>
+                <div className="relative">
+                  <Mail size={16} className="absolute left-3 top-3.5 text-slate-400" />
+                  <Input
+                    id="loginEmail"
+                    type="email"
+                    value={profileForm.loginEmail}
+                    onChange={e => setProfileForm({ ...profileForm, loginEmail: e.target.value })}
+                    className="bg-slate-950 border-slate-800 text-white pl-10 rounded-xl"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-800 space-y-4">
+                <h3 className="text-sm font-black text-white flex items-center gap-2">
+                  <KeyRound size={16} className="text-amber-400" /> Change Password
+                </h3>
+                <div className="space-y-2">
+                  <Label htmlFor="currentPassword" className="text-xs font-bold text-slate-300">Current Password</Label>
+                  <Input
+                    id="currentPassword"
+                    type="password"
+                    placeholder="••••••••"
+                    value={profileForm.currentPassword}
+                    onChange={e => setProfileForm({ ...profileForm, currentPassword: e.target.value })}
+                    className="bg-slate-950 border-slate-800 text-white rounded-xl"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="newPassword" className="text-xs font-bold text-slate-300">New Password</Label>
+                  <Input
+                    id="newPassword"
+                    type="password"
+                    placeholder="Leave blank to keep current password"
+                    value={profileForm.newPassword}
+                    onChange={e => setProfileForm({ ...profileForm, newPassword: e.target.value })}
+                    className="bg-slate-950 border-slate-800 text-white rounded-xl"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="confirmPassword" className="text-xs font-bold text-slate-300">Confirm New Password</Label>
+                  <Input
+                    id="confirmPassword"
+                    type="password"
+                    placeholder="Confirm new password"
+                    value={profileForm.confirmPassword}
+                    onChange={e => setProfileForm({ ...profileForm, confirmPassword: e.target.value })}
+                    className="bg-slate-950 border-slate-800 text-white rounded-xl"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-4">
+                <Button
+                  type="submit"
+                  className="bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-xl h-11 px-6 shadow-lg shadow-amber-900/30"
+                >
+                  Save Profile Settings
+                </Button>
+              </div>
+            </form>
+          </div>
         ) : activeTab === 'locks' ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <Card className="rounded-[2rem] bg-slate-900 border-slate-800 text-white shadow-xl">
@@ -635,9 +724,9 @@ export default function JamlyanAnalyticsPortal() {
               </CardContent>
             </Card>
           </div>
-        ) : (
+        ) : activeTab === 'overview' ? (
           <div className="space-y-8">
-            {/* Top Banner / Billing Cards Rendered ONLY on Overview / Dashboard and Subscription & Billing */}
+            {/* Top Banner / Billing Cards Rendered ONLY on Overview / Dashboard */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <Card className="rounded-[2.2rem] bg-slate-900 border-slate-800 text-white shadow-xl overflow-hidden relative">
                 <div className="absolute right-0 top-0 translate-x-6 -translate-y-6 w-32 h-32 bg-indigo-500/10 rounded-full blur-2xl"></div>
@@ -697,7 +786,7 @@ export default function JamlyanAnalyticsPortal() {
               </CardContent>
             </Card>
           </div>
-        )}
+        ) : null}
       </main>
     </div>
   );
