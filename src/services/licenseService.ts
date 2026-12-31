@@ -5,6 +5,7 @@ import {
   LicensePaymentDetails,
   LicenseStatus,
 } from '@/types/license';
+import { rehyphenateKey } from './licenseServiceHelper';
 
 // ─────────────────────────────────────────────
 // Constants
