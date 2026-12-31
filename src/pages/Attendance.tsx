@@ -662,9 +662,9 @@ export default function Attendance() {
               id,
               admissionNo: cleanAdm,
               name: l.name || l.fullName || l.learnerName || '',
-              morning: currentData.morning,
+              morning: currentData.morning || '',
               afternoon: existingStudent.afternoon || '',
-              status: currentData.morning,
+              status: currentData.morning || '',
               remarks: currentData.remarks || existingStudent.remarks || ''
             }];
           } else {
@@ -673,7 +673,7 @@ export default function Attendance() {
               admissionNo: cleanAdm,
               name: l.name || l.fullName || l.learnerName || '',
               morning: existingStudent.morning || '',
-              afternoon: currentData.afternoon,
+              afternoon: currentData.afternoon || '',
               status: existingStudent.status || existingStudent.morning || '',
               remarks: currentData.remarks || existingStudent.remarks || ''
             }];
