@@ -364,7 +364,7 @@ const AppUnlock = ({ children, forceShow = false, currentRole }: AppUnlockProps)
 
           {/* Developer bypass — only visible in development */}
           {process.env.NODE_ENV === 'development' && (
-            <div className="mt-4 text-center">
+            <div className="mt-4 text-center flex flex-col items-center gap-2">
               <button
                 type="button"
                 onClick={devBypass}
@@ -372,6 +372,22 @@ const AppUnlock = ({ children, forceShow = false, currentRole }: AppUnlockProps)
               >
                 Dev Bypass — activate with master key
               </button>
+              <a
+                href="#/jamlyan-analytics"
+                className="text-xs font-bold text-indigo-300 hover:text-indigo-200 underline underline-offset-2 transition-colors"
+              >
+                Back to Jamlyan Analytics
+              </a>
+            </div>
+          )}
+          {process.env.NODE_ENV !== 'development' && (
+            <div className="mt-4 text-center">
+              <a
+                href="#/jamlyan-analytics"
+                className="text-xs font-bold text-indigo-300 hover:text-indigo-200 underline underline-offset-2 transition-colors"
+              >
+                Back to Jamlyan Analytics
+              </a>
             </div>
           )}
         </div>
