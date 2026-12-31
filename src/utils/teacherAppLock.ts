@@ -29,12 +29,23 @@ export const LEGACY_LOCK_KEYS = [
 /**
  * Read the unified lock flag from localStorage.
  * Returns true ONLY when `isTeacherAppLocked === 'true'`.
+ * If Owner Bypass is active (`munyaka_lock_bypass === 'true'`) or license is activated, returns false.
  */
 export function getTeacherAppLock(): boolean {
   try {
+    if (localStorage.getItem('munyaka_lock_bypass') === 'true') {
+      return false;
+    }
+    const activeLic = localStorage.getItem('munyaka_active_license');
+    if (activeLic) {
+      const parsed = JSON.parse(activeLic);
+      if (parsed && parsed.isActivated === true) {
+        return false;
+      }
+    }
     return localStorage.getItem(TEACHER_APP_LOCK_KEY) === 'true';
   } catch {
-    return false;
+    return localStorage.getItem(TEACHER_APP_LOCK_KEY) === 'true';
   }
 }
 
