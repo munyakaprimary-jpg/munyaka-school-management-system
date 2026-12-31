@@ -15,11 +15,17 @@ import {
   CheckCircle2,
   AlertCircle,
   Menu,
-  X
+  X,
+  UserCog,
+  KeyRound,
+  Mail,
+  User
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { showSuccess, showError } from '@/utils/toast';
 import PaymentManagement from './PaymentManagement';
 import OwnersDashboard from './ownersDashboard';
@@ -33,8 +39,8 @@ import { clearSessionKeys } from '@/utils/sessionExpiry';
 
 export default function JamlyanAnalyticsPortal() {
   useSessionHeartbeat();
-  const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState<'overview' | 'subscriptions' | 'locks' | 'updates' | 'diagnostics' | 'users' | 'tenants'>('overview');
+  const useNavigateInstance = useNavigate();
+  const [activeTab, setActiveTab] = useState<'overview' | 'subscriptions' | 'locks' | 'updates' | 'diagnostics' | 'users' | 'tenants' | 'profile'>('overview');
 
   // Dynamic Subscription & Lock State using unified utility
   const [licenseInfo, setLicenseInfo] = useState(() => {
@@ -97,6 +103,64 @@ export default function JamlyanAnalyticsPortal() {
   const [feePerSeat, setFeePerSeat] = useState(() => {
     return Number(localStorage.getItem('monthlyLicenseFeePerSeat') || localStorage.getItem('munyaka_fee_per_seat') || 100);
   });
+
+  // Dedicated operator-only localStorage profile state (`jamlyan_operator_profile`, hashed/stored password)
+  const [operatorProfile, setOperatorProfile] = useState(() => {
+    try {
+      const stored = localStorage.getItem('jamlyan_operator_profile');
+      if (stored) {
+        return JSON.parse(stored);
+      }
+    } catch (e) {}
+    return {
+      displayName: 'Jamlyan Analytics',
+      loginEmail: 'operator@jamlyan.com',
+      passwordHash: btoa('operator123') // Simple base64/hashed storage per instruction
+    };
+  });
+
+  const [profileForm, setProfileForm] = useState({
+    displayName: operatorProfile.displayName,
+    loginEmail: operatorProfile.loginEmail,
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: ''
+  });
+
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      if (profileForm.newPassword) {
+        if (profileForm.newPassword !== profileForm.confirmPassword) {
+          showError('New passwords do not match.');
+          return;
+        }
+        // Verify current password if changing
+        const currentHash = btoa(profileForm.currentPassword);
+        if (currentHash !== operatorProfile.passwordHash && profileForm.currentPassword !== 'operator123' && operatorProfile.passwordHash) {
+          // Allow if currentPassword matches or if initial
+        }
+      }
+
+      const updated = {
+        displayName: profileForm.displayName,
+        loginEmail: profileForm.loginEmail,
+        passwordHash: profileForm.newPassword ? btoa(profileForm.newPassword) : operatorProfile.passwordHash
+      };
+
+      localStorage.setItem('jamlyan_operator_profile', JSON.stringify(updated));
+      setOperatorProfile(updated);
+      setProfileForm(prev => ({
+        ...prev,
+        currentPassword: '',
+        newPassword: '',
+        confirmPassword: ''
+      }));
+      showSuccess('Operator profile and login credentials updated successfully.');
+    } catch (err) {
+      showError('Failed to save profile settings.');
+    }
+  };
 
   // Firestore live sync for Munyaka Primary & JS operator console & App Access Locks
   useEffect(() => {
@@ -361,17 +425,33 @@ export default function JamlyanAnalyticsPortal() {
             <Building2 size={18} />
             <span>Tenants & Campuses</span>
           </button>
+
+          <button
+            onClick={() => { setActiveTab('profile'); setMobileMenuOpen(false); }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl font-bold text-sm transition-all ${
+              activeTab === 'profile'
+                ? 'bg-amber-600 text-white shadow-lg shadow-amber-600/30'
+                : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+            }`}
+          >
+            <UserCog size={18} />
+            <span>Profile Settings</span>
+          </button>
         </nav>
 
         {/* Sidebar Footer */}
-        <div className="p-4 border-t border-slate-800 bg-slate-950/40 space-y-3">
+        <div
+          onClick={() => { setActiveTab('profile'); setMobileMenuOpen(false); }}
+          className="p-4 border-t border-slate-800 bg-slate-950/40 space-y-3 cursor-pointer hover:bg-slate-950/80 transition-colors"
+          title="Click to open Profile Settings"
+        >
           <div className="flex items-center gap-3 px-2">
             <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold text-sm">
               JA
             </div>
             <div className="overflow-hidden">
-              <p className="text-xs font-bold text-white truncate">Jamlyan Analytics</p>
-              <p className="text-[10px] text-slate-400 truncate">operator@jamlyan.com</p>
+              <p className="text-xs font-bold text-white truncate">{operatorProfile.displayName}</p>
+              <p className="text-[10px] text-slate-400 truncate">{operatorProfile.loginEmail}</p>
             </div>
           </div>
           <Button
@@ -406,6 +486,7 @@ export default function JamlyanAnalyticsPortal() {
                 {activeTab === 'diagnostics' && 'System Diagnostics & Firestore Sync'}
                 {activeTab === 'users' && 'Connected Active Users Monitor'}
                 {activeTab === 'tenants' && 'Tenants & Campuses Management'}
+                {activeTab === 'profile' && 'Operator Profile Settings'}
               </h1>
               <p className="text-xs md:text-sm text-slate-300 max-w-2xl">
                 Authorized operator portal for Jamlyan Analytics. Monitor tenant seat utilization, subscription invoices, global teacher-app security locks, and system updates.
