@@ -240,9 +240,9 @@ interface AppUnlockProps {
 }
 
 const AppUnlock = ({ children, forceShow = false, currentRole }: AppUnlockProps) => {
-  // Auto-bypass lock entirely
+  // Auto-bypass lock entirely removed to respect locked state when tenant-001 is locked and OWNER BYPASS is OFF
   useEffect(() => {
-    devBypass();
+    // devBypass();
   }, []);
 
   const [activeLicense, setActiveLicense] = useState<License | null>(() => getActiveLicense());
@@ -278,7 +278,20 @@ const AppUnlock = ({ children, forceShow = false, currentRole }: AppUnlockProps)
     return () => clearInterval(id);
   }, []);
 
-  const isLocked = false;
+  const isLocked = (() => {
+    try {
+      const globalLock = localStorage.getItem('munyaka_global_app_lock');
+      if (globalLock === 'true') {
+        const role = String(authRole || '').toLowerCase();
+        const isOwnerBypassOn = localStorage.getItem('munyaka_lock_bypass') === 'true';
+        if (isOwnerBypassOn) return false;
+        // When tenant-001 is locked/autolocked and OWNER BYPASS is OFF, EVERY role including Admin and teachers must be locked out.
+        // Only jamlyan-analytics is accessible (handled via routing).
+        return true;
+      }
+    } catch {}
+    return false;
+  })();
 
   // ── Locked: full-screen gate ──────────────────
   if (isLocked) {
