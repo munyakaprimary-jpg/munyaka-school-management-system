@@ -308,7 +308,6 @@ export default function Attendance() {
 
   // 1. Hydrate UI state on mount and whenever date, session, grade, or stream changes strictly from tenant-001 store
   useEffect(() => {
-    loadMasterLearners();
     loadRollCallRecords();
   }, [selectedDate, selectedGrade, selectedStream, activeSession]);
 
@@ -1210,7 +1209,6 @@ export default function Attendance() {
 
           <Button
             onClick={() => {
-              loadMasterLearners();
               loadRollCallRecords();
               toast.success('Refreshed learners & attendance data');
             }}
