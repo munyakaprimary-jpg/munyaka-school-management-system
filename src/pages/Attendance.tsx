@@ -306,10 +306,115 @@ export default function Attendance() {
   const tenantKey = (dateStr: string) => `tenant-001_attendance_${dateStr}`;
   const legacyAttendanceKey = (dateStr: string) => `roll_call_records_${dateStr}`;
 
-  // 1. Hydrate UI state on mount and whenever date, session, grade, or stream changes strictly from tenant-001 store
+  const loadMasterLearners = () => {
+    try {
+      let list: Learner[] = [];
+      try {
+        const storedFromHelper = mergeStoredLearners();
+        if (Array.isArray(storedFromHelper) && storedFromHelper.length > 0) {
+          list = storedFromHelper;
+        }
+      } catch (err) {}
+
+      if (list.length === 0) {
+        try {
+          const direct = getStoredLearners();
+          if (Array.isArray(direct) && direct.length > 0) {
+            list = direct;
+          }
+        } catch (e) {}
+      }
+
+      if (list.length === 0) {
+        const raw = localStorage.getItem('munyaka_learners') || localStorage.getItem('munyaka_students');
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            const items = Array.isArray(parsed) ? parsed : (parsed.learners || parsed.students || parsed.data || []);
+            if (Array.isArray(items)) {
+              list = items;
+            }
+          } catch (e) {}
+        }
+      }
+
+      setLearners(list);
+
+      const gradeSet = new Set<string>();
+      const streamSet = new Set<string>();
+
+      try {
+        const savedGradesSetting = localStorage.getItem('munyaka_grades') || localStorage.getItem('configured_streams');
+        if (savedGradesSetting) {
+          const parsedGrades = JSON.parse(savedGradesSetting);
+          if (Array.isArray(parsedGrades)) {
+            parsedGrades.forEach((g: any) => {
+              if (g) {
+                const gName = g.name || g.id;
+                if (gName) {
+                  gradeSet.add(String(gName).trim().toUpperCase());
+                }
+                if (Array.isArray(g.streams)) {
+                  g.streams.forEach((s: any) => {
+                    const sName = s?.name || s?.id || s;
+                    if (sName) {
+                      streamSet.add(String(sName).trim());
+                    }
+                  });
+                }
+              }
+            });
+          }
+        }
+      } catch (err) {}
+
+      list.forEach((l: any) => {
+        const g = l.grade || l.classLevel || l.gradeId;
+        const s = l.stream || l.streamId;
+        if (g && String(g).trim()) {
+          const normG = String(g).trim().toUpperCase();
+          gradeSet.add(normG);
+        }
+        if (s && String(s).trim()) streamSet.add(String(s).trim());
+      });
+
+      const sortedGrades = Array.from(gradeSet).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      const sortedStreams = dedupeCaseInsensitive(Array.from(streamSet)).sort((a, b) =>
+        a.localeCompare(b, undefined, { sensitivity: 'base' }),
+      );
+
+      setGrades(sortedGrades);
+      setStreams(sortedStreams);
+    } catch (err) {
+      console.error('Failed to load master learners directory:', err);
+    }
+  };
+
   useEffect(() => {
+    loadMasterLearners();
     loadRollCallRecords();
-  }, [selectedDate, selectedGrade, selectedStream, activeSession]);
+
+    const handleStorageChange = () => {
+      loadMasterLearners();
+      loadRollCallRecords();
+    };
+
+    window.addEventListener('storage', handleStorageChange);
+    window.addEventListener('munyaka:data-changed', handleStorageChange);
+    window.addEventListener('munyaka_learners_updated', handleStorageChange);
+
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('munyaka:data-changed', handleStorageChange);
+      window.removeEventListener('munyaka_learners_updated', handleStorageChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (learnersRaw.length > 0) {
+      loadRollCallRecords();
+    }
+  }, [selectedDate, selectedGrade, selectedStream, learnersRaw]);
 
   const loadRollCallRecords = () => {
     try {
