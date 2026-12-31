@@ -284,12 +284,40 @@ const AppUnlock = ({ children, forceShow = false, currentRole }: AppUnlockProps)
       if (globalLock === 'true') {
         const role = String(authRole || '').toLowerCase();
         const isOwnerBypassOn = localStorage.getItem('munyaka_lock_bypass') === 'true';
+        const pathname = window.location.hash.replace(/^#/, '') || window.location.pathname;
+        const isJamlyanAnalytics = pathname.includes('jamlyan-analytics');
+
+        console.log('[LOCK_GATE]', {
+          path: pathname,
+          role,
+          isLocked: true,
+          isAutolocked: true,
+          ownerBypass: isOwnerBypassOn,
+          licenseVerified: false
+        });
+
+        // CRITICAL INSTRUCTION REQUIREMENT:
+        // When tenant is locked/autolocked and ownerBypass !== true:
+        // ONLY /jamlyan-analytics is allowed through. EVERY other route renders the License Activation key prompt regardless of role.
         if (isOwnerBypassOn) return false;
-        // When tenant-001 is locked/autolocked and OWNER BYPASS is OFF, EVERY role including Admin and teachers must be locked out.
-        // Only jamlyan-analytics is accessible (handled via routing).
+        if (isJamlyanAnalytics) return false;
         return true;
+      } else {
+        const role = String(authRole || '').toLowerCase();
+        const isOwnerBypassOn = localStorage.getItem('munyaka_lock_bypass') === 'true';
+        const pathname = window.location.hash.replace(/^#/, '') || window.location.pathname;
+        console.log('[LOCK_GATE]', {
+          path: pathname,
+          role,
+          isLocked: false,
+          isAutolocked: false,
+          ownerBypass: isOwnerBypassOn,
+          licenseVerified: true
+        });
       }
-    } catch {}
+    } catch (e) {
+      console.error('[LOCK_GATE] error:', e);
+    }
     return false;
   })();
 
