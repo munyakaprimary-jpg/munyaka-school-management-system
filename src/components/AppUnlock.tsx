@@ -94,6 +94,10 @@ const ActivationForm = ({ onSuccess, onCancel }: ActivationFormProps) => {
         await new Promise(r => setTimeout(r, 800));
         try {
           const license = activateLicense(String(key || '').trim());
+          localStorage.setItem('munyaka_license_verified', 'true');
+          localStorage.setItem('munyaka_global_app_lock', 'false');
+          localStorage.setItem('munyaka_auto_locked', 'false');
+          localStorage.setItem('munyaka_lock_bypass', 'true');
       showSuccess(`License activated! Valid until ${formatDate(license.expiresAt)}`);
       onSuccess();
     } catch (err) {
@@ -189,7 +193,14 @@ const ActivationForm = ({ onSuccess, onCancel }: ActivationFormProps) => {
         {/* Emergency dev bypass — always visible, no key required */}
         <button
           type="button"
-          onClick={() => { devBypass(); onSuccess(); }}
+          onClick={() => {
+            devBypass();
+            localStorage.setItem('munyaka_license_verified', 'true');
+            localStorage.setItem('munyaka_global_app_lock', 'false');
+            localStorage.setItem('munyaka_auto_locked', 'false');
+            localStorage.setItem('munyaka_lock_bypass', 'true');
+            onSuccess();
+          }}
           className="w-full mt-1 text-[10px] font-mono text-indigo-400/70 hover:text-indigo-400 underline underline-offset-2 transition-colors"
         >
           Skip / Force Activate (dev)
@@ -282,15 +293,25 @@ const AppUnlock = ({ children, forceShow = false, currentRole, onSuccess }: AppU
   const isLocked = (() => {
     try {
       const globalLock = localStorage.getItem('munyaka_global_app_lock');
-      if (globalLock === 'true') {
-        const role = String(authRole || '').toLowerCase();
-        const isOwnerBypassOn = localStorage.getItem('munyaka_lock_bypass') === 'true';
-        if (isOwnerBypassOn) return false;
-        // When tenant-001 is locked/autolocked and OWNER BYPASS is OFF, EVERY role including Admin and teachers must be locked out.
-        // Only jamlyan-analytics is accessible (handled via routing).
+      const bypass = localStorage.getItem('munyaka_lock_bypass') === 'true';
+      const licenseVerified = localStorage.getItem('munyaka_license_verified') === 'true';
+      const autoLocked = localStorage.getItem('munyaka_auto_locked') === 'true';
+
+      const ownerBypass = bypass || licenseVerified;
+      const isAutolocked = autoLocked || globalLock === 'true';
+
+      console.log('[LOCK_GATE]', { isLocked: globalLock === 'true', isAutolocked, ownerBypass, isLicenseKeyVerified: licenseVerified, hash: window.location.hash });
+
+      if (window.location.hash.includes('jamlyan-analytics')) {
+        return false;
+      }
+
+      if ((globalLock === 'true' || autoLocked) && !ownerBypass) {
         return true;
       }
-    } catch {}
+    } catch (e) {
+      console.error('[LOCK_GATE] error', e);
+    }
     return false;
   })();
 
@@ -363,24 +384,31 @@ const AppUnlock = ({ children, forceShow = false, currentRole, onSuccess }: AppU
             </p>
           </div>
 
-          {/* Developer bypass — only visible in development */}
-          {process.env.NODE_ENV === 'development' && (
-            <div className="mt-4 text-center flex flex-col items-center gap-2">
-              <button
-                type="button"
-                onClick={devBypass}
-                className="text-[10px] font-mono text-indigo-500/60 hover:text-indigo-400 underline underline-offset-2 transition-colors"
-              >
-                Dev Bypass — activate with master key
-              </button>
-              <a
-                href="#/jamlyan-analytics"
-                className="text-xs font-bold text-indigo-300 hover:text-indigo-200 underline underline-offset-2 transition-colors"
-              >
-                Back to Jamlyan Analytics
-              </a>
-            </div>
-          )}
+          {/* Developer bypass — always visible */}
+          <div className="mt-4 text-center flex flex-col items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                devBypass();
+                localStorage.setItem('munyaka_license_verified', 'true');
+                localStorage.setItem('munyaka_global_app_lock', 'false');
+                localStorage.setItem('munyaka_auto_locked', 'false');
+                localStorage.setItem('munyaka_lock_bypass', 'true');
+                setActiveLicense(getActiveLicense());
+                setStats(getAllLicenses().length);
+                setNow(new Date());
+              }}
+              className="text-[10px] font-mono text-indigo-400/80 hover:text-indigo-300 underline underline-offset-2 transition-colors font-bold"
+            >
+              Skip / Force Activate (dev)
+            </button>
+            <a
+              href="#/jamlyan-analytics"
+              className="text-xs font-bold text-indigo-300 hover:text-indigo-200 underline underline-offset-2 transition-colors"
+            >
+              Back to Jamlyan Analytics
+            </a>
+          </div>
           {process.env.NODE_ENV !== 'development' && (
             <div className="mt-4 text-center">
               <a
