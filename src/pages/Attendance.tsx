@@ -418,23 +418,50 @@ export default function Attendance() {
 
   const loadRollCallRecords = () => {
     try {
-      // Check canonical tenant-001 attendance store first
-      const tenantStoreRaw = localStorage.getItem(tenantKey(selectedDate)) || localStorage.getItem('tenant-001_attendance');
+      // Scrub any polluted afternoon status in munyaka_attendance_records if activeSessionSaved === 'morning'
+      try {
+        const rawMun = localStorage.getItem('munyaka_attendance_records');
+        if (rawMun) {
+          const parsedMun = JSON.parse(rawMun);
+          if (Array.isArray(parsedMun)) {
+            let modified = false;
+            parsedMun.forEach((rec: any) => {
+              if (rec && rec.activeSessionSaved === 'morning' && rec.students) {
+                Object.values(rec.students).forEach((sVal: any) => {
+                  if (sVal && typeof sVal === 'object') {
+                    if (sVal.afternoon === 'Present' || sVal.afternoon === 'P') {
+                      sVal.afternoon = '';
+                      modified = true;
+                    }
+                  }
+                });
+              }
+            });
+            if (modified) {
+              localStorage.setItem('munyaka_attendance_records', JSON.stringify(parsedMun));
+            }
+          }
+        }
+      } catch (e) {}
+
+      // Check canonical school_attendance_v1 / tenant-001 attendance store first
+      const tenantStoreRaw = localStorage.getItem(tenantKey(selectedDate)) || localStorage.getItem('tenant-001_attendance') || localStorage.getItem('school_attendance_v1');
       let loadedMap: Record<string, { morning: string | null; afternoon: string | null; remarks: string }> = {};
 
       if (tenantStoreRaw) {
         try {
           const parsed = JSON.parse(tenantStoreRaw);
-          // If parsed is a record keyed by admissionNo or studentId
           const recordsContainer = parsed[selectedDate]?.students || parsed.students || parsed;
           if (recordsContainer && typeof recordsContainer === 'object') {
             Object.entries(recordsContainer).forEach(([id, val]: [string, any]) => {
               if (val && typeof val === 'object') {
                 if (String(id).trim().toLowerCase() === 'value') return;
+                // If val has nested .value wrapper, unwrap it safely
+                const actualVal = val.value && typeof val.value === 'object' ? val.value : val;
                 loadedMap[id] = {
-                  morning: val.morning !== undefined && val.morning !== null && val.morning !== '' ? val.morning : (val.morningStatus || null),
-                  afternoon: val.afternoon !== undefined && val.afternoon !== null && val.afternoon !== '' ? val.afternoon : (val.afternoonStatus || null),
-                  remarks: val.remarks || ''
+                  morning: actualVal.morning !== undefined && actualVal.morning !== null && actualVal.morning !== '' ? actualVal.morning : (actualVal.morningStatus || null),
+                  afternoon: actualVal.afternoon !== undefined && actualVal.afternoon !== null && actualVal.afternoon !== '' ? actualVal.afternoon : (actualVal.afternoonStatus || null),
+                  remarks: actualVal.remarks || ''
                 };
               }
             });
@@ -727,7 +754,26 @@ export default function Attendance() {
       try { munyakaList = JSON.parse(munyakaRaw); } catch(e) {}
       if (!Array.isArray(munyakaList)) munyakaList = [];
       
-      munyakaList.push(recordPayload);
+      munyakaList.push({
+        date: selectedDate,
+        grade: selectedGrade,
+        stream: selectedStream,
+        updatedAt: new Date().toISOString(),
+        markedBy: `Teacher Portal (${activeSession.toUpperCase()} Session)`,
+        bypassCutoffUsed: bypassCutoff,
+        activeSessionSaved: activeSession,
+        students: Object.fromEntries(
+          Object.entries(updatedStudents).map(([id, sData]: [string, any]) => [
+            id,
+            {
+              ...sData,
+              morning: activeSession === 'morning' ? (sData.morning || '') : (sData.morning || ''),
+              afternoon: activeSession === 'afternoon' ? (sData.afternoon || '') : '',
+              status: activeSession === 'morning' ? (sData.morning || '') : (sData.afternoon || '')
+            }
+          ])
+        )
+      });
       localStorage.setItem('munyaka_attendance_records', JSON.stringify(munyakaList));
 
       // Save via firestoreSync helper
@@ -735,7 +781,7 @@ export default function Attendance() {
         learnerId: id,
         learnerName: sData.name,
         morningStatus: sData.morning || '',
-        afternoonStatus: sData.afternoon || '',
+        afternoonStatus: activeSession === 'afternoon' ? (sData.afternoon || '') : '',
         remarks: sData.remarks || '',
         date: selectedDate,
       }));
