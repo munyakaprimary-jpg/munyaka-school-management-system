@@ -543,7 +543,7 @@ export default function Posters() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 items-start">
           {filteredPosters.map((poster) => {
             const expired = isPosterExpired(poster);
             const editable = canEditPoster(poster, user);
@@ -570,7 +570,7 @@ export default function Posters() {
                   <img
                     src={poster.imageUrl}
                     alt={poster.title}
-                    className="w-full h-56 object-contain bg-slate-50 rounded-md group-hover:scale-[1.02] transition-transform duration-300"
+                    className="w-full h-56 object-contain group-hover:scale-[1.02] transition-transform duration-300"
                     loading="lazy"
                   />
                   {poster.pinned && (
@@ -656,7 +656,7 @@ export default function Posters() {
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
                     <Button
                       size="sm"
                       onClick={() => setLightboxPoster(poster)}
