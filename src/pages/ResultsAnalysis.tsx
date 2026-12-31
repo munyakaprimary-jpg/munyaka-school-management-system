@@ -770,29 +770,6 @@ export const ResultsAnalysis: React.FC = () => {
     };
     checkIndexedDbBlob();
 
-    // Also check IndexedDB blob / async store if available for tenant-001 saved marks
-    const checkIndexedDbBlob = async () => {
-      try {
-        const idbKey = 'munyaka_saved_exam_papers:tenant-001';
-        const request = indexedDB.open('munyaka_db', 1);
-        request.onsuccess = (event: any) => {
-          const db = event.target.result;
-          if (db.objectStoreNames.contains('keyval')) {
-            const tx = db.transaction('keyval', 'readonly');
-            const store = tx.objectStore('keyval');
-            const req = store.get(idbKey);
-            req.onsuccess = () => {
-              if (req.result) {
-                // If IDB has saved exam papers / marks blob, merge into records
-                loadAllMarksAndData();
-              }
-            };
-          }
-        };
-      } catch (e) {}
-    };
-    checkIndexedDbBlob();
-
     return () => {
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('munyaka_marks_updated', handleCustomMarksUpdate);
