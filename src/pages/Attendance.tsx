@@ -302,157 +302,105 @@ export default function Attendance() {
     toast.success(nextVal ? 'Manual Afternoon Attendance Lock enabled.' : 'Manual Afternoon Attendance Lock released.');
   };
 
-  // 1. Master State Synchronization: Pull from primary master learners store
+  // Canonical tenant-001 storage keys & session hydration
+  const tenantKey = (dateStr: string) => `tenant-001_attendance_${dateStr}`;
+  const legacyAttendanceKey = (dateStr: string) => `roll_call_records_${dateStr}`;
+
+  // 1. Hydrate UI state on mount and whenever date, session, grade, or stream changes strictly from tenant-001 store
   useEffect(() => {
     loadMasterLearners();
     loadRollCallRecords();
+  }, [selectedDate, selectedGrade, selectedStream, activeSession]);
 
-    // Listen for storage changes across modules
-    const handleStorageChange = () => {
-      loadMasterLearners();
-      loadRollCallRecords();
-    };
-
-    window.addEventListener('storage', handleStorageChange);
-    window.addEventListener('munyaka:data-changed', handleStorageChange);
-    window.addEventListener('munyaka_learners_updated', handleStorageChange);
-
-    return () => {
-      window.removeEventListener('storage', handleStorageChange);
-      window.removeEventListener('munyaka:data-changed', handleStorageChange);
-      window.removeEventListener('munyaka_learners_updated', handleStorageChange);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (learners.length > 0) {
-      loadRollCallRecords();
-    }
-  }, [selectedDate, selectedGrade, selectedStream, learners]);
-
-  const loadMasterLearners = () => {
+  const loadRollCallRecords = () => {
     try {
-      // 1. Try unified mergeStoredLearners
-      let list: Learner[] = [];
-      try {
-        const storedFromHelper = mergeStoredLearners();
-        if (Array.isArray(storedFromHelper) && storedFromHelper.length > 0) {
-          list = storedFromHelper;
-        }
-      } catch (err) {}
+      // Check canonical tenant-001 attendance store first
+      const tenantStoreRaw = localStorage.getItem(tenantKey(selectedDate)) || localStorage.getItem('tenant-001_attendance');
+      let loadedMap: Record<string, { morning: string | null; afternoon: string | null; remarks: string }> = {};
 
-      // 2. Fallback to getStoredLearners or direct keys
-      if (list.length === 0) {
+      if (tenantStoreRaw) {
         try {
-          const direct = getStoredLearners();
-          if (Array.isArray(direct) && direct.length > 0) {
-            list = direct;
+          const parsed = JSON.parse(tenantStoreRaw);
+          // If parsed is a record keyed by admissionNo or studentId
+          const recordsContainer = parsed[selectedDate]?.students || parsed.students || parsed;
+          if (recordsContainer && typeof recordsContainer === 'object') {
+            Object.entries(recordsContainer).forEach(([id, val]: [string, any]) => {
+              if (val && typeof val === 'object') {
+                if (String(id).trim().toLowerCase() === 'value') return;
+                loadedMap[id] = {
+                  morning: val.morning !== undefined && val.morning !== null && val.morning !== '' ? val.morning : (val.morningStatus || null),
+                  afternoon: val.afternoon !== undefined && val.afternoon !== null && val.afternoon !== '' ? val.afternoon : (val.afternoonStatus || null),
+                  remarks: val.remarks || ''
+                };
+              }
+            });
           }
         } catch (e) {}
       }
 
-      if (list.length === 0) {
-        const raw = localStorage.getItem('munyaka_learners') || localStorage.getItem('munyaka_students');
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw);
-            const items = Array.isArray(parsed) ? parsed : (parsed.learners || parsed.students || parsed.data || []);
-            if (Array.isArray(items)) {
-              list = items;
-            }
-          } catch (e) {}
-        }
-      }
-
-      setLearners(list);
-
-      // Extract unique grades & streams from both master learners AND Grades & Streams settings
-      const gradeSet = new Set<string>();
-      const streamSet = new Set<string>();
-
-      // 1. Pull from Grades & Streams settings if available
+      // Fallback / merge with roll_call_records
+      const rawRollCalls = localStorage.getItem('roll_call_records') || localStorage.getItem('munyaka_attendance_records') || '{}';
       try {
-        const savedGradesSetting = localStorage.getItem('munyaka_grades') || localStorage.getItem('configured_streams');
-        if (savedGradesSetting) {
-          const parsedGrades = JSON.parse(savedGradesSetting);
-          if (Array.isArray(parsedGrades)) {
-            parsedGrades.forEach((g: any) => {
-              if (g) {
-                const gName = g.name || g.id;
-                if (gName) {
-                  gradeSet.add(String(gName).trim().toUpperCase());
+        const parsedRollCalls = JSON.parse(rawRollCalls);
+        if (Array.isArray(parsedRollCalls)) {
+          setHistoricalRecords(parsedRollCalls);
+          parsedRollCalls.forEach((rec: any) => {
+            if (rec && rec.date === selectedDate && rec.students) {
+              Object.entries(rec.students).forEach(([id, sVal]: [string, any]) => {
+                if (sVal && typeof sVal === 'object') {
+                  if (String(id).trim().toLowerCase() === 'value') return;
+                  if (!loadedMap[id]) loadedMap[id] = { morning: null, afternoon: null, remarks: '' };
+                  if (!loadedMap[id].morning && sVal.morning) loadedMap[id].morning = sVal.morning;
+                  if (!loadedMap[id].afternoon && sVal.afternoon) loadedMap[id].afternoon = sVal.afternoon;
+                  if (!loadedMap[id].remarks && sVal.remarks) loadedMap[id].remarks = sVal.remarks;
                 }
-                if (Array.isArray(g.streams)) {
-                  g.streams.forEach((s: any) => {
-                    const sName = s?.name || s?.id || s;
-                    if (sName) {
-                      streamSet.add(String(sName).trim());
-                    }
-                  });
-                }
+              });
+            }
+          });
+        } else if (typeof parsedRollCalls === 'object' && parsedRollCalls !== null) {
+          const list = Object.entries(parsedRollCalls).map(([key, val]: [string, any]) => ({
+            key,
+            ...val
+          }));
+          setHistoricalRecords(list);
+
+          const activeKey = `${selectedDate}_${selectedGrade}_${selectedStream}`;
+          const existingRecord = parsedRollCalls[activeKey] || parsedRollCalls[`${selectedGrade}_${selectedStream}_${selectedDate}`] || parsedRollCalls[selectedDate];
+
+          if (existingRecord?.students) {
+            Object.entries(existingRecord.students).forEach(([id, sVal]: [string, any]) => {
+              if (sVal && typeof sVal === 'object') {
+                if (String(id).trim().toLowerCase() === 'value') return;
+                if (!loadedMap[id]) loadedMap[id] = { morning: null, afternoon: null, remarks: '' };
+                if (!loadedMap[id].morning && sVal.morning) loadedMap[id].morning = sVal.morning;
+                if (!loadedMap[id].afternoon && sVal.afternoon) loadedMap[id].afternoon = sVal.afternoon;
+                if (!loadedMap[id].remarks && sVal.remarks) loadedMap[id].remarks = sVal.remarks;
               }
             });
           }
         }
-      } catch (err) {}
+      } catch (e) {}
 
-      list.forEach((l: any) => {
-        const g = l.grade || l.classLevel || l.gradeId;
-        const s = l.stream || l.streamId;
-        if (g && String(g).trim()) {
-          const normG = String(g).trim().toUpperCase();
-          gradeSet.add(normG);
-        }
-        if (s && String(s).trim()) streamSet.add(String(s).trim());
+      // Apply to attendanceMap without overwriting existing local session marks with null/default
+      setAttendanceMap(prev => {
+        const merged = { ...prev };
+        const targetLearners = getFilteredLearners();
+        targetLearners.forEach(learner => {
+          const id = learner.id || learner.admissionNo || learner.admissionNumber || '';
+          if (!id) return;
+          const loaded = loadedMap[id];
+          if (loaded) {
+            merged[id] = {
+              morning: loaded.morning !== undefined && loaded.morning !== null && loaded.morning !== '' ? loaded.morning : (prev[id]?.morning || null),
+              afternoon: loaded.afternoon !== undefined && loaded.afternoon !== null && loaded.afternoon !== '' ? loaded.afternoon : (prev[id]?.afternoon || null),
+              remarks: loaded.remarks || prev[id]?.remarks || ''
+            };
+          } else if (!merged[id]) {
+            merged[id] = { morning: null, afternoon: null, remarks: '' };
+          }
+        });
+        return merged;
       });
-
-      const sortedGrades = Array.from(gradeSet).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-      // Case-insensitive dedupe: "Yellow" / "YELLOW" collapse to one entry.
-      const sortedStreams = dedupeCaseInsensitive(Array.from(streamSet)).sort((a, b) =>
-        a.localeCompare(b, undefined, { sensitivity: 'base' }),
-      );
-
-      setGrades(sortedGrades);
-      setStreams(sortedStreams);
-    } catch (err) {
-      console.error('Failed to load master learners directory:', err);
-      toast.error('Failed to load registered learners from master directory.');
-    }
-  };
-
-  const loadRollCallRecords = () => {
-    try {
-      const rawRollCalls = localStorage.getItem('roll_call_records') || localStorage.getItem('munyaka_attendance_records') || '{}';
-      const parsedRollCalls = JSON.parse(rawRollCalls);
-      
-      if (Array.isArray(parsedRollCalls)) {
-        setHistoricalRecords(parsedRollCalls);
-      } else if (typeof parsedRollCalls === 'object' && parsedRollCalls !== null) {
-        const list = Object.entries(parsedRollCalls).map(([key, val]: [string, any]) => ({
-          key,
-          ...val
-        }));
-        setHistoricalRecords(list);
-      }
-
-      const activeKey = `${selectedDate}_${selectedGrade}_${selectedStream}`;
-      const existingRecord = parsedRollCalls[activeKey] || parsedRollCalls[`${selectedGrade}_${selectedStream}_${selectedDate}`];
-
-      const initialMap: Record<string, { morning: string | null; afternoon: string | null; remarks: string }> = {};
-      const targetLearners = getFilteredLearners();
-
-      targetLearners.forEach((learner) => {
-        const id = learner.id || learner.admissionNo || learner.admissionNumber || Math.random().toString();
-        const studentRecord = existingRecord?.students?.[id] || existingRecord?.learners?.[id];
-        
-        initialMap[id] = {
-          morning: studentRecord?.morning !== undefined ? studentRecord.morning : (studentRecord?.status !== undefined ? studentRecord.status : null),
-          afternoon: studentRecord?.afternoon !== undefined ? studentRecord.afternoon : null,
-          remarks: studentRecord?.remarks || ''
-        };
-      });
-
-      setAttendanceMap(initialMap);
     } catch (e) {
       console.error('Error loading roll call records:', e);
     }
@@ -642,6 +590,29 @@ export default function Attendance() {
 
       masterParsed[activeKey] = recordPayload;
       masterParsed[`${selectedGrade}_${selectedStream}_${selectedDate}`] = recordPayload;
+
+      // 1. Write immediately to canonical tenant-001 attendance store (scoped key + universal key)
+      const tenantStoreKey = tenantKey(selectedDate);
+      let tenantStoreData: any = {};
+      try {
+        const existingTenantRaw = localStorage.getItem(tenantStoreKey);
+        if (existingTenantRaw) tenantStoreData = JSON.parse(existingTenantRaw);
+      } catch (e) {}
+
+      tenantStoreData[selectedDate] = {
+        ...(tenantStoreData[selectedDate] || {}),
+        date: selectedDate,
+        grade: selectedGrade,
+        stream: selectedStream,
+        updatedAt: new Date().toISOString(),
+        students: {
+          ...(tenantStoreData[selectedDate]?.students || {}),
+          ...updatedStudents
+        }
+      };
+
+      localStorage.setItem(tenantStoreKey, JSON.stringify(tenantStoreData));
+      localStorage.setItem('tenant-001_attendance', JSON.stringify(tenantStoreData));
 
       localStorage.setItem('roll_call_records', JSON.stringify(masterParsed));
       localStorage.setItem('munyaka_roll_call', JSON.stringify(masterParsed));
