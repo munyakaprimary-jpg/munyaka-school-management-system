@@ -237,9 +237,10 @@ interface AppUnlockProps {
    *  the first-paint flash where the role is briefly undefined.
    */
   currentRole?: string | null;
+  onSuccess?: () => void;
 }
 
-const AppUnlock = ({ children, forceShow = false, currentRole }: AppUnlockProps) => {
+const AppUnlock = ({ children, forceShow = false, currentRole, onSuccess }: AppUnlockProps) => {
   // Auto-bypass lock entirely removed to respect locked state when tenant-001 is locked and OWNER BYPASS is OFF
   useEffect(() => {
     // devBypass();
