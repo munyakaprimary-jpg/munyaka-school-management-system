@@ -912,7 +912,7 @@ export const ResultsAnalysis: React.FC = () => {
           if (isSelectedEnd && isRecMid) continue;
 
           const examMatches =
-            (normExamId && (rExamId === normExamId || rExamId.includes(normExamId))) ||
+            (normExamId && (rExamId === normExamId || rExamId.includes(normExamId) || rExamTitle === normExamId || rExamTitle.includes(normExamId))) ||
             (normExamInput && (rExamClean === normExamInput || rExamClean.includes(normExamInput) || normExamInput.includes(rExamClean))) ||
             (rExamTitle && selectedExamTitle.toLowerCase().includes(rExamTitle));
 
