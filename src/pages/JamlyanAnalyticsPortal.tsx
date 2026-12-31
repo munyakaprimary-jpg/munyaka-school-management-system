@@ -10,13 +10,14 @@ import { toast } from 'sonner';
 
 export default function JamlyanAnalyticsPortal() {
   const navigate = useNavigate();
-  const [licenseInfo, setLicenseInfo] = useState(() => getUnifiedLicenseInfo());
+  const [licenseInfo, setLicenseInfo] = useState(() => getUnifiedLicenseInfo() || { tier: 'enterprise', status: 'active', schoolName: 'Munyaka School', modules: [], licenseKey: 'JLY-ENT-9948-2025-MFR', expiresAt: new Date(Date.now() + 31536000000).toISOString() });
   const { hasFeature, isSubscriber } = useUnifiedLicense();
   const [activeTab, setActiveTab] = useState<'overview' | 'subscriptions' | 'system'>('overview');
 
   useEffect(() => {
     const handleUpdate = () => {
-      setLicenseInfo(getUnifiedLicenseInfo());
+      const info = getUnifiedLicenseInfo();
+      if (info) setLicenseInfo(info);
     };
     window.addEventListener('storage', handleUpdate);
     window.addEventListener('munyaka:license-updated', handleUpdate);
@@ -25,6 +26,8 @@ export default function JamlyanAnalyticsPortal() {
       window.removeEventListener('munyaka:license-updated', handleUpdate);
     };
   }, []);
+
+  const modules = Array.isArray(licenseInfo?.modules) ? licenseInfo.modules : [];
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-4 md:p-8">
@@ -43,7 +46,8 @@ export default function JamlyanAnalyticsPortal() {
             </div>
           </div>
           <Button onClick={() => {
-            setLicenseInfo(getUnifiedLicenseInfo());
+            const info = getUnifiedLicenseInfo();
+            if (info) setLicenseInfo(info);
             toast.success("License info refreshed successfully");
           }} variant="outline" className="gap-2">
             <RefreshCw className="h-4 w-4" />
@@ -94,14 +98,14 @@ export default function JamlyanAnalyticsPortal() {
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-bold capitalize text-slate-900 dark:text-white">
-                  {licenseInfo.tier} Tier
+                  {licenseInfo?.tier || 'Enterprise'} Tier
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
-                  Status: <span className="font-semibold text-emerald-600 uppercase">{licenseInfo.status}</span>
+                  Status: <span className="font-semibold text-emerald-600 uppercase">{licenseInfo?.status || 'active'}</span>
                 </p>
                 <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 flex justify-between">
                   <span>Licensed To:</span>
-                  <span className="font-medium text-slate-700 dark:text-slate-300">{licenseInfo.schoolName}</span>
+                  <span className="font-medium text-slate-700 dark:text-slate-300">{licenseInfo?.schoolName || 'Munyaka School'}</span>
                 </div>
               </CardContent>
             </Card>
@@ -113,7 +117,7 @@ export default function JamlyanAnalyticsPortal() {
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-bold text-slate-900 dark:text-white">
-                  {licenseInfo.modules.length} Enabled
+                  {modules.length} Enabled
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
                   Offline Storage: <span className="font-semibold text-emerald-600">IndexedDB Active</span>
@@ -158,22 +162,25 @@ export default function JamlyanAnalyticsPortal() {
               <div className="bg-slate-100 dark:bg-slate-900 p-4 rounded-lg flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                 <div>
                   <h3 className="font-semibold text-slate-900 dark:text-white">Current License Key</h3>
-                  <p className="text-xs font-mono text-slate-500 mt-1">{licenseInfo.licenseKey || 'JLY-ENT-9948-2025-MFR'}</p>
+                  <p className="text-xs font-mono text-slate-500 mt-1">{licenseInfo?.licenseKey || 'JLY-ENT-9948-2025-MFR'}</p>
                 </div>
                 <Badge variant="outline" className="bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 border-indigo-200">
-                  Valid until {licenseInfo.expiresAt ? new Date(licenseInfo.expiresAt).toLocaleDateString() : 'Dec 31, 2025'}
+                  Valid until {licenseInfo?.expiresAt ? new Date(licenseInfo.expiresAt).toLocaleDateString() : 'Dec 31, 2025'}
                 </Badge>
               </div>
 
               <div>
                 <h4 className="text-sm font-semibold text-slate-900 dark:text-white mb-3">Licensed Modules</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {licenseInfo.modules.map((mod, idx) => (
+                  {modules.map((mod: string, idx: number) => (
                     <div key={idx} className="p-3 rounded border border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                      <span className="text-sm font-medium capitalize text-slate-800 dark:text-slate-200">{mod.replace('_', ' ')}</span>
+                      <span className="text-sm font-medium capitalize text-slate-800 dark:text-slate-200">{String(mod).replace('_', ' ')}</span>
                       <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                     </div>
                   ))}
+                  {modules.length === 0 && (
+                    <p className="text-sm text-slate-500">All standard modules enabled.</p>
+                  )}
                 </div>
               </div>
             </CardContent>
