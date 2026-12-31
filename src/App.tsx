@@ -569,15 +569,14 @@ const App = () => {
                         <MediaPlayerProvider>
                           <Routes>
                             {/* Public Routes */}
-                            <Route path="/login" element={<Login />} />
-                            <Route path="/portal" element={<ParentPortal />} />
-                            <Route path="/reset-password" element={<PasswordResetCallback />} />
-                            <Route path="/jamlyan-analytics" element={<JamlyanAnalyticsPortal />} />
-                            <Route path="/jamlyan-analytics/subscriptions" element={<JamlyanAnalyticsPortal />} />
-                            <Route path="/jamlyan-analytics/login" element={<JamlyanAnalyticsPortal />} />
-      
-                            {/* Protected Routes */}
-                            <Route path="/payment-management" element={<ProtectedRoute allowedRoles={['jamlyan_analytics', 'platform_owner', 'owner', 'super_admin']}><PaymentManagement /></ProtectedRoute>} />
+                      <Route path="/login" element={<Login />} />
+                      <Route path="/portal" element={<ParentPortal />} />
+                      <Route path="/reset-password" element={<PasswordResetCallback />} />
+
+                      {/* Protected Routes */}
+                      <Route path="/jamlyan-analytics" element={<ProtectedRoute allowedRoles={['jamlyan_analytics', 'platform_owner', 'owner', 'super_admin']}><JamlyanAnalyticsPortal /></ProtectedRoute>} />
+                      <Route path="/jamlyan-analytics/subscriptions" element={<ProtectedRoute allowedRoles={['jamlyan_analytics', 'platform_owner', 'owner', 'super_admin']}><JamlyanAnalyticsPortal /></ProtectedRoute>} />
+                      <Route path="/payment-management" element={<ProtectedRoute allowedRoles={['jamlyan_analytics', 'platform_owner', 'owner', 'super_admin']}><PaymentManagement /></ProtectedRoute>} />
                       <Route path="/" element={<ProtectedRoute><AppUnlock><Layout><Dashboard /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/dashboard" element={<ProtectedRoute><AppUnlock><Layout><Dashboard /></Layout></AppUnlock></ProtectedRoute>} />
                       <Route path="/student-dashboard" element={<ProtectedRoute><AppUnlock><Layout><StudentDashboard /></Layout></AppUnlock></ProtectedRoute>} />

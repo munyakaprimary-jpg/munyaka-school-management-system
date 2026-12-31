@@ -282,11 +282,11 @@ const AppUnlock = ({ children, forceShow = false, currentRole }: AppUnlockProps)
     try {
       const globalLock = localStorage.getItem('munyaka_global_app_lock');
       if (globalLock === 'true') {
+        const role = String(authRole || '').toLowerCase();
         const isOwnerBypassOn = localStorage.getItem('munyaka_lock_bypass') === 'true';
         if (isOwnerBypassOn) return false;
-        // Keep the top-level school lock gate strictly blocking ALL school routes (including /dashboard for Admin)
-        // whenever locked/autolocked and ownerBypass !== true and licenseVerified !== true, with [LOCK_GATE] logging intact.
-        console.log('[LOCK_GATE] School app is locked. Blocking route for role:', authRole);
+        // When tenant-001 is locked/autolocked and OWNER BYPASS is OFF, EVERY role including Admin and teachers must be locked out.
+        // Only jamlyan-analytics is accessible (handled via routing).
         return true;
       }
     } catch {}
