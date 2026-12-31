@@ -659,8 +659,8 @@ export default function Attendance() {
       const flatRecordsToSave = Object.entries(updatedStudents).map(([id, sData]: [string, any]) => ({
         learnerId: id,
         learnerName: sData.name,
-        morningStatus: sData.morning || 'Present',
-        afternoonStatus: sData.afternoon || 'Present',
+        morningStatus: sData.morning || '',
+        afternoonStatus: sData.afternoon || '',
         remarks: sData.remarks || '',
         date: selectedDate,
       }));
