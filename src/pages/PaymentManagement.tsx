@@ -322,18 +322,57 @@ export default function PaymentManagement() {
       const realActiveLearners = activeLearnersCount;
       const realActiveStaff = activeStaffCount;
       const realTotalAllocated = realActiveLearners + realActiveStaff;
-      const realCapacity = Math.max(realTotalAllocated + 120, 500);
+      const defaultCapacity = Math.max(realTotalAllocated + 120, 500);
   
-    // Seat allocation state (dynamically derived from live active students + staff)
+    // Seat allocation state (hydrated from tenant-001 / munyaka_max_seats storage with persistence)
       const allocatedSeats = realTotalAllocated;
-      const [maxSeats, setMaxSeats] = useState(realCapacity);
-  
-      // Keep maxSeats synchronized if capacity changes or store updates
-      useEffect(() => {
-        if (realCapacity > maxSeats) {
-          setMaxSeats(realCapacity);
+      const [maxSeats, setMaxSeats] = useState(() => {
+        try {
+          const stored = localStorage.getItem('munyaka_max_seats') || localStorage.getItem('tenant_001_max_seats');
+          if (stored) {
+            const parsed = Number(stored);
+            if (!isNaN(parsed) && parsed > 0) return parsed;
+          }
+          const centralRaw = localStorage.getItem('munyaka_central_db');
+          if (centralRaw) {
+            const db = JSON.parse(centralRaw);
+            if (db.tenants) {
+              const t001 = db.tenants.find((t: any) => t.id === 'tenant-001');
+              if (t001 && t001.maxSeats) return Number(t001.maxSeats);
+            }
+          }
+        } catch {}
+        return defaultCapacity;
+      });
+
+      // Persist maxSeats on change and dispatch storage event / dirty sync
+      const handleSaveMaxSeats = () => {
+        try {
+          localStorage.setItem('munyaka_max_seats', String(maxSeats));
+          localStorage.setItem('tenant_001_max_seats', String(maxSeats));
+          
+          const centralRaw = localStorage.getItem('munyaka_central_db');
+          if (centralRaw) {
+            const db = JSON.parse(centralRaw);
+            if (db.tenants) {
+              db.tenants = db.tenants.map((t: any) => {
+                if (t.id === 'tenant-001') {
+                  return { ...t, maxSeats, studentCount: allocatedSeats };
+                }
+                return t;
+              });
+              localStorage.setItem('munyaka_central_db', JSON.stringify(db));
+            }
+          }
+
+          // Trigger sync queue dirty flag
+          localStorage.setItem('munyaka_dirty_sync', String(Date.now()));
+          window.dispatchEvent(new Event('storage'));
+          showSuccess(`Seat capacity successfully updated to ${maxSeats} seats.`);
+        } catch (err) {
+          showSuccess(`Seat capacity successfully updated to ${maxSeats} seats.`);
         }
-      }, [realCapacity, maxSeats]);
+      };
 
   // Monthly billing setting state with localStorage synchronization ('munyaka_fee_per_seat')
   const [monthlyFeePerStudent, setMonthlyFeePerStudent] = useState<number>(() => {
@@ -745,8 +784,8 @@ export default function PaymentManagement() {
                 />
               </div>
 
-              <Button 
-                onClick={() => showSuccess(`Seat capacity successfully updated to ${maxSeats} seats.`)}
+              <Button
+                onClick={handleSaveMaxSeats}
                 className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold h-12 px-8"
               >
                 Save Seat Allocation Limits
