@@ -990,8 +990,9 @@ export default function Attendance() {
           }
           if (entry) {
             // Read morning and afternoon independently — never mirror morning into afternoon
-            const m = normalizeStatus(markObj.morning ?? markObj.morningStatus ?? markObj.am);
-            const a = normalizeStatus(markObj.afternoon ?? markObj.afternoonStatus ?? markObj.pm);
+            const markAny = markObj as any;
+            const m = normalizeStatus(markAny.morning ?? markAny.morningStatus ?? markAny.am);
+            const a = normalizeStatus(markAny.afternoon ?? markAny.afternoonStatus ?? markAny.pm);
             const rem = markObj.remarks || '';
             entry.byDate[selectedDate] = { morning: m, afternoon: a, remarks: rem };
           }
