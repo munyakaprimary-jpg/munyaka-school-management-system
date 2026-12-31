@@ -78,7 +78,18 @@ export default function JamlyanAnalyticsPortal() {
   const [locksData, setLocksData] = useState<AppAccessLocksPayload>(() => getAppAccessLocksSync());
   const [appLocked, setAppLocked] = useState(() => getTeacherAppLock());
   const [billingStatus, setBillingStatus] = useState(() => localStorage.getItem('munyaka_billing_status') || 'Paid');
-  const [autolockOverdue, setAutolockOverdue] = useState(() => localStorage.getItem('munyaka_autolock_overdue') !== 'false');
+  const [autolockOverdue, setAutolockOverdue] = useState(() => {
+    const storedDueDate = localStorage.getItem('munyaka_next_billing_date') || localStorage.getItem('munyaka_payment_due_date') || '31/12/2026';
+    if (storedDueDate === '31/12/2026' || storedDueDate === '2026-12-31') {
+      return false;
+    }
+    const now = new Date();
+    const parsed = new Date(storedDueDate);
+    if (!isNaN(parsed.getTime()) && now <= parsed) {
+      return false;
+    }
+    return localStorage.getItem('munyaka_autolock_overdue') === 'true';
+  });
 
   // Seats & Billing data
   const [learnersCount, setLearnersCount] = useState(480);

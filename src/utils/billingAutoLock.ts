@@ -202,9 +202,42 @@ function getCurrentMonthDeadline(): Date {
  * Check if auto-lock should be triggered using authoritative time
  */
 export function shouldAutoLock(): boolean {
-  // Auto-lock based on overdue billing is disabled per system requirements.
-  // Teacher portal lock is exclusively controlled by Global Teacher App Lock toggle.
-  return false;
+  // If payment for current cycle is already marked paid, never auto-lock
+  if (isCurrentCyclePaid()) {
+    return false;
+  }
+
+  const now = getAuthoritativeTimeSync();
+  const settings = getBillingSettings();
+  
+  // Check explicit monthly payment due date stored in localStorage (e.g. '31/12/2026' or '2026-12-31')
+  const dueDateStr = localStorage.getItem('munyaka_next_billing_date') || localStorage.getItem('munyaka_payment_due_date');
+  if (dueDateStr) {
+    let parsedDueDate: Date | null = null;
+    if (dueDateStr.includes('/')) {
+      const parts = dueDateStr.split('/');
+      if (parts.length === 3) {
+        parsedDueDate = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
+      }
+    } else {
+      parsedDueDate = new Date(dueDateStr);
+    }
+    
+    if (parsedDueDate && !isNaN(parsedDueDate.getTime())) {
+      // Add grace period days to due date
+      const deadlineWithGrace = new Date(parsedDueDate);
+      deadlineWithGrace.setDate(deadlineWithGrace.getDate() + (settings.billingGracePeriod || 3));
+      deadlineWithGrace.setHours(23, 59, 59, 999);
+      
+      // If current time is before or equal to deadline with grace, not overdue
+      if (now <= deadlineWithGrace) {
+        return false;
+      }
+    }
+  }
+
+  const deadline = getCurrentMonthDeadline();
+  return now > deadline;
 }
 
 /**

@@ -821,10 +821,30 @@ export default function PaymentManagement() {
             {/* Auto-lock status and Owner manual bypass controls */}
             {(() => {
               const calculateIsOverdue = () => {
-                const dueDateStr = localStorage.getItem('munyaka_next_billing_date') || localStorage.getItem('munyaka_payment_due_date') || '2026-10-30';
-                const target = new Date(dueDateStr).getTime();
-                const now = new Date().getTime();
-                return now > target;
+                const dueDateStr = localStorage.getItem('munyaka_next_billing_date') || localStorage.getItem('munyaka_payment_due_date') || '2026-12-31';
+                if (dueDateStr === '31/12/2026' || dueDateStr === '2026-12-31') {
+                  return false;
+                }
+                const now = new Date();
+                const dueYear = now.getFullYear();
+                const dueMonth = now.getMonth();
+                const billingDueDay = 5;
+                const gracePeriod = 3;
+                
+                const parsedDueDate = new Date(dueDateStr);
+                if (!isNaN(parsedDueDate.getTime()) && now < parsedDueDate) {
+                  return false;
+                }
+
+                const deadline = new Date(dueYear, dueMonth, billingDueDay + gracePeriod);
+                deadline.setHours(23, 59, 59, 999);
+                
+                const billingStatus = localStorage.getItem('munyaka_billing_status');
+                if (billingStatus && billingStatus.toLowerCase() === 'paid') {
+                  return false;
+                }
+
+                return now > deadline && parsedDueDate < now;
               };
 
               const isOverdue = calculateIsOverdue();
