@@ -39,7 +39,7 @@ import { clearSessionKeys } from '@/utils/sessionExpiry';
 
 export default function JamlyanAnalyticsPortal() {
   useSessionHeartbeat();
-  const useNavigateInstance = useNavigate();
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<'overview' | 'subscriptions' | 'locks' | 'updates' | 'diagnostics' | 'users' | 'tenants' | 'profile'>('overview');
 
   // Dynamic Subscription & Lock State using unified utility
