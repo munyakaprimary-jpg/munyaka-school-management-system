@@ -100,6 +100,60 @@ export default function Attendance() {
   const [selectedTerm, setSelectedTerm] = useState<string>('Term 1');
   const [activeSession, setActiveSession] = useState<'morning' | 'afternoon'>('morning');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedLearners, setSelectedLearners] = useState<Record<string, boolean>>({});
+
+  const toggleSelectAll = () => {
+    const filtered = getFilteredLearners();
+    const allSelected = filtered.length > 0 && filtered.every((l) => selectedLearners[l.id || l.admissionNo || l.admissionNumber || '']);
+    const next: Record<string, boolean> = {};
+    if (!allSelected) {
+      filtered.forEach((l) => {
+        const id = l.id || l.admissionNo || l.admissionNumber || '';
+        if (id) next[id] = true;
+      });
+    }
+    setSelectedLearners(next);
+  };
+
+  const toggleSelectLearner = (id: string) => {
+    setSelectedLearners((prev) => ({
+      ...prev,
+      [id]: !prev[id],
+    }));
+  };
+
+  const unmarkSelectedActiveSession = () => {
+    const updated = { ...attendanceMap };
+    let count = 0;
+    Object.keys(selectedLearners).forEach((id) => {
+      if (selectedLearners[id]) {
+        const cur = updated[id] || { morning: '-', afternoon: '-', remarks: '' };
+        updated[id] = {
+          ...cur,
+          [activeSession]: '-',
+        };
+        count++;
+      }
+    });
+    setAttendanceMap(updated);
+    if (selectedDate && selectedGrade && selectedStream) {
+      const centralRaw = localStorage.getItem('munyaka_central_db') || localStorage.getItem('school_attendance_v1');
+      if (centralRaw) {
+        try {
+          const db = JSON.parse(centralRaw);
+          if (!db.attendanceLogs) db.attendanceLogs = {};
+          const dateKey = `${selectedDate}_${selectedGrade}_${selectedStream}`;
+          db.attendanceLogs[dateKey] = updated;
+          localStorage.setItem('munyaka_central_db', JSON.stringify(db));
+          localStorage.setItem('school_attendance_v1', JSON.stringify(db));
+        } catch (e) {}
+      }
+    }
+    setSelectedLearners({});
+    toast.success(`Unmarked active session (${activeSession}) for ${count} selected learners`);
+  };
+
+  const selectedCount = Object.values(selectedLearners).filter(Boolean).length;
   const [bypassCutoff, setBypassCutoff] = useState<boolean>(() => {
     const saved = localStorage.getItem('adminScheduleOverride');
     return saved ? JSON.parse(saved) : false;
@@ -1104,8 +1158,8 @@ export default function Attendance() {
     const hasMorningMarks = rows.some(r => Object.values(r.byDate).some(dm => dm.morning && dm.morning !== '-'));
     const hasAfternoonMarks = rows.some(r => Object.values(r.byDate).some(dm => dm.afternoon && dm.afternoon !== '-'));
 
-    const showMorningCol = activeSession === 'morning' || (activeSession === 'all' && hasMorningMarks) || (!hasAfternoonMarks && hasMorningMarks);
-    const showAfternoonCol = activeSession === 'afternoon' || (activeSession === 'all' && hasAfternoonMarks) || (!hasMorningMarks && hasAfternoonMarks);
+    const showMorningCol = activeSession === 'morning' || ((activeSession as string) === 'all' && hasMorningMarks) || (!hasAfternoonMarks && hasMorningMarks);
+    const showAfternoonCol = activeSession === 'afternoon' || ((activeSession as string) === 'all' && hasAfternoonMarks) || (!hasMorningMarks && hasAfternoonMarks);
     // If neither or both are marked in 'all' mode, show both by default
     const includeMorning = showMorningCol || (!showMorningCol && !showAfternoonCol);
     const includeAfternoon = showAfternoonCol || (!showMorningCol && !showAfternoonCol);
@@ -1766,6 +1820,11 @@ export default function Attendance() {
               <Button size="sm" variant="outline" className="h-7 text-xs bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-100" onClick={() => markAll(activeSession, 'Present')}>
                 All {activeSession} Present
               </Button>
+              {selectedCount > 0 && (
+                <Button size="sm" variant="outline" className="h-7 text-xs bg-white text-amber-700 border-amber-200 hover:bg-amber-100" onClick={unmarkSelectedActiveSession}>
+                  Unmark Selected ({selectedCount})
+                </Button>
+              )}
             </div>
           </div>
 
@@ -1774,7 +1833,15 @@ export default function Attendance() {
             <table className="w-full text-left border-collapse whitespace-nowrap text-[10px]">
               <thead>
                 <tr className="bg-slate-100/80 text-slate-600 font-semibold border-b border-slate-200 text-[10px] uppercase tracking-tight">
-                  <th className="py-1.5 px-2 w-8 text-center whitespace-nowrap">#</th>
+                  <th className="py-1.5 px-2 w-8 text-center whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={filteredLearners.length > 0 && filteredLearners.every((l) => selectedLearners[l.id || l.admissionNo || l.admissionNumber || ''])}
+                      onChange={toggleSelectAll}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5 cursor-pointer"
+                      title="Select All Filtered Learners"
+                    />
+                  </th>
                   <th className="py-1.5 px-2 whitespace-nowrap">Admission No</th>
                   <th className="py-1.5 px-2 whitespace-nowrap">Learner Name</th>
                   <th className="py-1.5 px-2 whitespace-nowrap">Grade / Stream</th>
@@ -1814,7 +1881,14 @@ export default function Attendance() {
 
                     return (
                       <tr key={id} className="hover:bg-slate-50/80 transition-colors whitespace-nowrap">
-                        <td className="py-1.5 px-2 text-center font-medium text-slate-400 text-[10px] whitespace-nowrap">{idx + 1}</td>
+                        <td className="py-1.5 px-2 text-center font-medium text-slate-400 text-[10px] whitespace-nowrap">
+                          <input
+                            type="checkbox"
+                            checked={!!selectedLearners[id]}
+                            onChange={() => toggleSelectLearner(id)}
+                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-3.5 h-3.5 cursor-pointer"
+                          />
+                        </td>
                         <td className="py-1.5 px-2 font-mono font-medium text-slate-700 text-[10px] whitespace-nowrap">{adm}</td>
                         <td className="py-1.5 px-2 font-semibold text-slate-900 text-[11px] whitespace-nowrap">{name}</td>
                         <td className="py-1.5 px-2 text-slate-600 whitespace-nowrap">
