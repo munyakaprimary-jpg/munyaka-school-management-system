@@ -1108,8 +1108,7 @@ export default function Attendance() {
       'Learner Name',
       'Grade',
       'Stream',
-      'Morning Status',
-      'Afternoon Status',
+      ...(activeSession === 'morning' ? ['Morning Status'] : activeSession === 'afternoon' ? ['Afternoon Status'] : ['Morning Status', 'Afternoon Status']),
       'Remarks',
     ];
 
@@ -1123,21 +1122,26 @@ export default function Attendance() {
       const datesToExport = Object.keys(r.byDate).length > 0 ? Object.keys(r.byDate).sort() : [startStr];
       for (const dStr of datesToExport) {
         const dm = r.byDate[dStr] || { morning: '-', afternoon: '-', remarks: '' };
-        // Clean date format (e.g. YYYY-MM-DD wrapped in quotes or formatted so Excel shows it correctly)
-        const formattedDate = dStr ? `\t${dStr}` : ''; // Using tab prefix or plain string for Excel
+        
+        // If only morning or only afternoon is marked/selected for export, filter columns accordingly
+        const rowValues = [
+          dStr,
+          academicYearFilter !== 'All Years' ? academicYearFilter : dStr.slice(0, 4),
+          term,
+          r.admissionNo,
+          r.name,
+          r.grade,
+          r.stream,
+          ...(activeSession === 'morning' ? [dm.morning] : activeSession === 'afternoon' ? [dm.afternoon] : [dm.morning, dm.afternoon]),
+          dm.remarks || '',
+        ];
+
+        // Skip row if the session in question was never marked (both '-' or empty when filtered)
+        if (activeSession === 'morning' && dm.morning === '-') continue;
+        if (activeSession === 'afternoon' && dm.afternoon === '-') continue;
+
         csvRows.push(
-          [
-            dStr,
-            academicYearFilter !== 'All Years' ? academicYearFilter : dStr.slice(0, 4),
-            term,
-            r.admissionNo,
-            r.name,
-            r.grade,
-            r.stream,
-            dm.morning,
-            dm.afternoon,
-            dm.remarks || '',
-          ]
+          rowValues
             .map(esc)
             .join(',')
         );
