@@ -989,7 +989,7 @@ export default function Attendance() {
             }
           }
           if (entry) {
-            // Read morning and afternoon independently — never mirror morning into afternoon
+            // Read morning and afternoon independently — never mirror morning into afternoon or default unmarked sessions to 'P'
             const markAny = markObj as any;
             const m = normalizeStatus(markAny.morning ?? markAny.morningStatus ?? markAny.am);
             const a = normalizeStatus(markAny.afternoon ?? markAny.afternoonStatus ?? markAny.pm);
