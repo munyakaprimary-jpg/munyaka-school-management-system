@@ -94,13 +94,13 @@ export function StaffAttendanceRegister() {
 
       setLearners(filteredRoster);
 
-      // Initialize attendance records (default to 'present')
+      // Initialize attendance records (morning present by default, afternoon unassigned/neutral until marked)
       const initialMap: Record<string, AttendanceRecord> = {};
       filteredRoster.forEach((l) => {
         initialMap[l.id] = {
           learnerId: l.id,
           morningStatus: "present",
-          afternoonStatus: "present",
+          afternoonStatus: undefined as any,
         };
       });
 
@@ -110,7 +110,18 @@ export function StaffAttendanceRegister() {
         const attendanceLogs = db.attendanceLogs || db.attendance || {};
         const dateKey = `${selectedDate}_${selectedGrade}_${selectedStream}`;
         if (attendanceLogs[dateKey]) {
-          setAttendance(attendanceLogs[dateKey]);
+          const loaded = attendanceLogs[dateKey];
+          // Ensure afternoonStatus is not defaulted to present if not explicitly saved
+          const cleanedLoaded: Record<string, AttendanceRecord> = {};
+          Object.keys(loaded).forEach(k => {
+            cleanedLoaded[k] = {
+              ...loaded[k],
+              afternoonStatus: loaded[k].afternoonStatus !== undefined && loaded[k].afternoonStatus !== null && loaded[k].afternoonStatus !== ''
+                ? loaded[k].afternoonStatus
+                : undefined,
+            };
+          });
+          setAttendance(cleanedLoaded);
         } else {
           setAttendance(initialMap);
         }
@@ -126,7 +137,7 @@ export function StaffAttendanceRegister() {
     setAttendance((prev) => ({
       ...prev,
       [learnerId]: {
-        ...(prev[learnerId] || { learnerId, morningStatus: "present", afternoonStatus: "present" }),
+        ...(prev[learnerId] || { learnerId, morningStatus: "present", afternoonStatus: undefined }),
         [rollType]: status,
       },
     }));
@@ -138,7 +149,7 @@ export function StaffAttendanceRegister() {
       const updated = { ...prev };
       Object.keys(updated).forEach((id) => {
         updated[id] = {
-          ...updated[id],
+          ...(updated[id] || { learnerId: id, morningStatus: "present", afternoonStatus: undefined }),
           [rollType]: status,
         };
       });
@@ -181,7 +192,7 @@ export function StaffAttendanceRegister() {
 
   const totalLearners = learners.length;
   const morningPresentCount = Object.values(attendance).filter((a) => a.morningStatus === "present").length;
-  const afternoonPresentCount = Object.values(attendance).filter((a) => a.afternoonStatus === "present").length;
+  const afternoonPresentCount = Object.values(attendance).filter((a) => a && a.afternoonStatus === "present").length;
 
   return (
     <div className="space-y-6">
@@ -381,7 +392,7 @@ export function StaffAttendanceRegister() {
                 </tr>
               ) : (
                 filteredLearners.map((learner, index) => {
-                  const rec = attendance[learner.id] || { learnerId: learner.id, morningStatus: "present", afternoonStatus: "present" };
+                  const rec = attendance[learner.id] || { learnerId: learner.id, morningStatus: "present", afternoonStatus: undefined };
                   return (
                     <tr key={learner.id} className="hover:bg-blue-50/30 transition-colors">
                       <td className="py-3.5 px-4 font-medium text-gray-400">{index + 1}</td>
