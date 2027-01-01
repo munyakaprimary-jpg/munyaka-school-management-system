@@ -711,6 +711,9 @@ const Login: React.FC = () => {
       const matchedName = String(matched.name || '').toUpperCase();
       
       let finalRbacRole = matched.rbacRole || mapRoleLabelToRbacKey(rawMatchedRole) || rawMatchedRole.toLowerCase();
+      if (finalRbacRole === 'unmapped' || !finalRbacRole) {
+        finalRbacRole = rawMatchedRole.toLowerCase().includes('teacher') ? 'subject_teacher' : 'staff';
+      }
       if (normalizedRoleKey.includes('ICT') || normalizedRoleKey.includes('IT')) {
         finalRbacRole = 'ict_teacher';
       } else if (normalizedRoleKey.includes('CLASS_TEACHER') || normalizedRoleKey.includes('HOMEROOM')) {

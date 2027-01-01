@@ -769,8 +769,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       const nid = String(s.nationalId || '').trim().toLowerCase();
       const email = String(s.email || '').trim().toLowerCase();
       const phone = String(s.phone || '').trim().toLowerCase();
-      const staffId = String(s.staffId || '').trim().toLowerCase();
-      return tsc === cleanInput || nid === cleanInput || email === cleanInput || phone === cleanInput || staffId === cleanInput;
+      const staffId = String(s.staffId || s.uid || '').trim().toLowerCase();
+      const fullName = String(s.name || '').trim().toLowerCase();
+      return tsc === cleanInput || nid === cleanInput || email === cleanInput || phone === cleanInput || staffId === cleanInput || fullName === cleanInput;
     });
 
     if (matchedStaff) {
@@ -814,6 +815,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       const rawRole = String((matchedStaff as any).role || (matchedStaff as any).category || (matchedStaff as any).title || (matchedStaff as any).designation || 'Subject Teacher').trim();
       const exactRole = getExactStaffRoleTitle(rawRole);
       const rbacKey = mapRoleLabelToRbacKey(exactRole);
+      const finalRole = exactRole === 'unmapped' || !exactRole ? (rawRole.toLowerCase().includes('teacher') ? 'Subject Teacher' : 'Staff Member') : exactRole;
+      const finalRbacKey = rbacKey === 'unmapped' || !rbacKey ? (rawRole.toLowerCase().includes('teacher') ? 'subject_teacher' : 'staff') : rbacKey;
 
       const loggedUser: User = {
         id: (matchedStaff as any).id || 'staff-' + Date.now(),

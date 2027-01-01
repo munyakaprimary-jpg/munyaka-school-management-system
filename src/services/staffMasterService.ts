@@ -45,6 +45,7 @@ export interface MasterStaffRecord {
   allocationRules?: Array<{ id: string; grade: string; streams: string[]; subjects: string[] }>;
   status?: string;
   staffId?: string;
+  uid?: string;
   /** The ONLY staff login credential (MUN-XXXX format, e.g. MUN-4L2L).
    *  Legacy `password` values are auto-migrated into this field on load
    *  and the stale `password` property is deleted. */
@@ -265,10 +266,11 @@ export const verifyStaffLogin = async (identifier: string, accessCode: string): 
   const staff = Array.from(map.values());
 
   const matched = staff.find((s: any) => {
-    const staffId = String(s.staffId || s.staff_id || s.id || '').trim().toLowerCase();
+    const staffId = String(s.staffId || s.staff_id || s.id || s.uid || '').trim().toLowerCase();
     const email = String(s.email || '').trim().toLowerCase();
     const phone = String(s.phone || s.phoneNumber || '').trim().toLowerCase();
-    return (staffId && staffId === id) || (email && email === id) || (phone && phone === id);
+    const fullName = String(s.fullName || s.name || '').trim().toLowerCase();
+    return (staffId && staffId === id) || (email && email === id) || (phone && phone === id) || (fullName && fullName === id);
   });
 
   if (!matched) {
@@ -430,6 +432,7 @@ export const getStaffMaster = (): MasterStaffRecord[] => {
         ? derivedAlloc.allocations
         : (s.allocations || s.subjectAllocations || s.detailedAssignments || []),
       staffId: s.staffId || s.staff_id || '',
+      uid: s.uid || s.id || '',
       // accessCode is the ONLY credential field — no tempAccessCode/code mirrors
       accessCode: accessCode,
     };
