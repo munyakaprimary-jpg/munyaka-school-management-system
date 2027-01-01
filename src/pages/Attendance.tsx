@@ -1100,6 +1100,16 @@ export default function Attendance() {
       return `"${s.replace(/"/g, '""')}"`;
     };
 
+    // Determine dynamically whether morning, afternoon, or both are marked across the exported records/session filter
+    const hasMorningMarks = rows.some(r => Object.values(r.byDate).some(dm => dm.morning && dm.morning !== '-'));
+    const hasAfternoonMarks = rows.some(r => Object.values(r.byDate).some(dm => dm.afternoon && dm.afternoon !== '-'));
+
+    const showMorningCol = activeSession === 'morning' || (activeSession === 'all' && hasMorningMarks) || (!hasAfternoonMarks && hasMorningMarks);
+    const showAfternoonCol = activeSession === 'afternoon' || (activeSession === 'all' && hasAfternoonMarks) || (!hasMorningMarks && hasAfternoonMarks);
+    // If neither or both are marked in 'all' mode, show both by default
+    const includeMorning = showMorningCol || (!showMorningCol && !showAfternoonCol);
+    const includeAfternoon = showAfternoonCol || (!showMorningCol && !showAfternoonCol);
+
     const headers = [
       'Date',
       'Academic Year',
@@ -1108,7 +1118,8 @@ export default function Attendance() {
       'Learner Name',
       'Grade',
       'Stream',
-      ...(activeSession === 'morning' ? ['Morning Status'] : activeSession === 'afternoon' ? ['Afternoon Status'] : ['Morning Status', 'Afternoon Status']),
+      ...(includeMorning ? ['Morning Status'] : []),
+      ...(includeAfternoon ? ['Afternoon Status'] : []),
       'Remarks',
     ];
 
@@ -1123,25 +1134,26 @@ export default function Attendance() {
       for (const dStr of datesToExport) {
         const dm = r.byDate[dStr] || { morning: '-', afternoon: '-', remarks: '' };
         
-        // If only morning or only afternoon is marked/selected for export, filter columns accordingly
-        const rowValues = [
-          dStr,
-          academicYearFilter !== 'All Years' ? academicYearFilter : dStr.slice(0, 4),
-          term,
-          r.admissionNo,
-          r.name,
-          r.grade,
-          r.stream,
-          ...(activeSession === 'morning' ? [dm.morning] : activeSession === 'afternoon' ? [dm.afternoon] : [dm.morning, dm.afternoon]),
-          dm.remarks || '',
-        ];
+        // Skip row if neither session has a mark when filtered
+        const hasAnyMark = (includeMorning && dm.morning !== '-') || (includeAfternoon && dm.afternoon !== '-');
+        if (!hasAnyMark && (hasMorningMarks || hasAfternoonMarks)) continue;
 
-        // Skip row if the session in question was never marked (both '-' or empty when filtered)
-        if (activeSession === 'morning' && dm.morning === '-') continue;
-        if (activeSession === 'afternoon' && dm.afternoon === '-') continue;
+        const sessionValues: string[] = [];
+        if (includeMorning) sessionValues.push(dm.morning);
+        if (includeAfternoon) sessionValues.push(dm.afternoon);
 
         csvRows.push(
-          rowValues
+          [
+            dStr,
+            academicYearFilter !== 'All Years' ? academicYearFilter : dStr.slice(0, 4),
+            term,
+            r.admissionNo,
+            r.name,
+            r.grade,
+            r.stream,
+            ...sessionValues,
+            dm.remarks || '',
+          ]
             .map(esc)
             .join(',')
         );
